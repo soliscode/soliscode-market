@@ -2244,7 +2244,7 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 
 #### ST-117 — Cancel request does not consume rate limit tokens
 
-**ACs:** AC-RL-05 (implicit: cancel weight configurable, default consumes 1 but exempt from Feature 004 R-1)
+**ACs:** AC-RL-35 (cancel weight configurable, default 0: consumes no token)
 **Topology:** A
 **Test method:** `cancelDoesNotConsumeDefaultToken_Feature004()`
 
@@ -3277,7 +3277,7 @@ The following ACs are INTERNAL_STATE only or require infrastructure not present 
 | 024 — Min Qty | AC-MQ-01, AC-MQ-04–10, AC-MQ-15–20, AC-MQ-22–24 | INTERNAL_STATE | Matching-layer skip logic, queue position preservation |
 | 025 — Peg Orders | AC-PEG-03–11, AC-PEG-14–16, AC-PEG-25–36, AC-PEG-39, AC-PEG-44–50, AC-PEG-52 | INTERNAL_STATE | Cascade reprice, dormancy states, GTD expiry, SBE fields |
 | 026 — Incremental MD | AC-IMD-09–15, AC-IMD-16–19, AC-IMD-23–28, AC-IMD-29–34 | INTERNAL_STATE | Coalescing, relay DELTA frames, HA failover, auction uncross deltas |
-| 027 — Rate Limiting | AC-RL-06–14, AC-RL-19–28, AC-RL-30 | INTERNAL_STATE (Unit) | Token weight arithmetic, firm bucket concurrency, OTR monitoring |
+| 027 — Rate Limiting | AC-RL-06–08, AC-RL-19–28 | INTERNAL_STATE (Unit) | Token weight arithmetic, OTR monitoring (AC-RL-10 to 14 and 30 removed with the firm bucket, T-0375) |
 | 028 — Order Audit Trail | All | INTERNAL_STATE | DB rows, timestamps, two-timestamp pairs, compliance mode |
 | 029 — EOD Processing | AC-EOD-02, AC-EOD-03, AC-EOD-06–10, AC-EOD-13–25 | INTERNAL_STATE / Integration | Sequencer log position, EOD processor internals, Settlement computation accuracy |
 

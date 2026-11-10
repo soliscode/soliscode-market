@@ -449,7 +449,6 @@ CREATE TABLE market_firm_config (
 );
 -- Supported config_key values:
 --   max-firm-open-exposure   (long)    Per-firm aggregate open exposure cap (N-2F)
---   max-orders-per-second    (integer) Per-firm message rate limit (R-1F)
 --   max-order-notional       (long)    Per-firm per-order notional cap (N-1, RF-N-1D)
 ```
 
@@ -458,10 +457,8 @@ Example seed data:
 ```sql
 INSERT INTO market_firm_config (firm_id, config_key, value) VALUES
   ('PRIME_DEALER',   'max-firm-open-exposure',  '50000000'),
-  ('PRIME_DEALER',   'max-orders-per-second',   '500'),
   ('PRIME_DEALER',   'max-order-notional',      '5000000'),
   ('PROP_DESK',      'max-firm-open-exposure',  '0'),        -- no cap
-  ('RETAIL_BROKER',  'max-orders-per-second',   '50'),
   ('RETAIL_BROKER',  'max-order-notional',      '100000');
 ```
 

@@ -21,26 +21,35 @@ Two decisions in this revision are the user's (2026-11-09): the cancel types' we
 
 ### What is built
 
-As of master on 2026-11-09:
+As of T-0375 (2026-11-09):
 
 | Part | State |
 |------|-------|
-| RL-1 | Partly built. Only `NewOrderSingle` and `OrderCancelReplaceRequest` reach the bucket. Cancels skip the rate-limit step whatever their weight, and `Quote`, `QuoteRequest`, `QuoteResponse`, `QuoteCancel`, and `OrderMassCancelRequest` are never rate-limited |
-| RL-2 | Partly built. The keys are `market.rate-limit.weights.*`, without `mass-cancel`. Since T-0280 a weight left out is `1.0`, cancels included; because cancels skip the step, no cancel is limited today |
-| RL-3 | Not built. `SessionsProperties.SessionConfig` has no rate-limit fields, and `SessionRateLimitContextFactory` does not use its session id. The venue defaults of `capacity` and `refill-per-second` are built: `100` and `50` |
-| The firm bucket (old RL-4 and RL-5) | Built, off by default (`market.rate-limit.firm.enabled=false`). This revision removes it |
-| RL-6 | Built for `NewOrderSingle` and `OrderCancelReplaceRequest`, with `Text="Rate limit exceeded: session message rate"` |
+| RL-1 | Built. Every order-entry message type reaches the throttle, cancels and RFQ messages included (see "Where the rate-limit step runs" below) |
+| RL-2 | Built, `mass-cancel` included. The cancel types default to `0`, every other type to `1.0` |
+| RL-3 | Built. Each entry of `market.sessions.list[]` and `market.firms[].sessions[]` can carry a `rate-limit` block; fields are resolved one at a time; an override out of range is refused at boot |
+| RL-4 and RL-5 (removal) | Built. The firm bucket is gone, and any `market.rate-limit.firm.*` key is refused at boot, whatever the switch says |
+| RL-6 | Built for every order-entry type and every cause, with the texts above |
 | RL-7 | Built |
-| RL-8 | Not built. The threshold is bound and `WeightedTokenBucket.shouldFireWarning` is evaluated, but its result is discarded and no `TradingSessionStatus` is sent |
-| RL-9 | Not built. No rate-limit metric is registered |
-| RL-11 | Built as a boot-time switch, `market.rate-limit.enabled` (default `false`): with it off, no rate-limit bean, setting, or session context exists, and order-to-trade ratio monitoring is off too, whatever `otr.max-ratio` says |
-| RL-12 to RL-19, TX-1 to TX-8 | Designed. TX-1 to TX-8 also depend on the FIX 5.0 SP2 order-entry dialect (Feature 040, T-0182), which is not built |
-| Runtime adjustment of the venue `capacity` and `refill-per-second` (Feature 039, T-0159) | Built |
-| OTR-1 | Partly built. Only `NewOrderSingle` is counted; `OrderCancelReplaceRequest` and `OrderCancelRequest` are not. The window's default is 60 seconds (T-0280) |
-| OTR-2 | Built, with `Text="Rate limit exceeded: order-to-trade ratio <ratio>"` |
-| OTR-3 | Partly built. Cancels are never rejected by the OTR check; there is no market-maker exemption |
+| RL-8 | Built. The warning is a `TradingSessionStatus` with `TradSesStatus=101`; `<remaining>` is floored, `<capacity>` and `<pct>` are rounded to integers. The at-most-once cycle starts again when the effective threshold changes |
+| RL-9 | Built. The metrics are registered when the venue has a metrics registry, tagged with the session |
+| RL-11 | Built. The throttle is wired whatever `market.rate-limit.enabled` says at boot, and the switch is read on each message |
+| RL-12 to RL-19 | Built |
+| TX-1 to TX-8 | Designed, not built (#376). They depend on the FIX 5.0 SP2 order-entry dialect (Feature 040, T-0182), which is not built. The `extension.*` settings bind and resolve per session but have no effect (AC-RL-67) |
+| OTR-1 | Partly built (#377). One monitor per session context, not per `participantId`; only `NewOrderSingle` is counted, not `OrderCancelReplaceRequest` or `OrderCancelRequest`. The window's default is 60 seconds |
+| OTR-2 | Built, with `Text="Rate limit exceeded: order-to-trade ratio <ratio>"`. It runs whenever `otr.max-ratio` is set, whatever the master switch says |
+| OTR-3 | Partly built (#377). Cancels are never rejected by the OTR check; there is no market-maker exemption |
 
-The code creates one `OrderToTradeMonitor` per session context. OTR-1 says the monitor is keyed per `participantId`. This revision does not change OTR-1, and does not resolve that difference.
+#### Where the rate-limit step runs
+
+The arrival-order gate (Rule RL-15) runs for every order-entry message when it arrives, before it is translated. The bucket check (step 11) runs at a point that depends on the message type, always before the message changes any venue state:
+
+| Message type | Step 11 runs |
+|--------------|--------------|
+| `NewOrderSingle`, `OrderCancelReplaceRequest` | In the pre-trade validation pipeline, at step 11 |
+| `OrderCancelRequest` | In the cancel's translation, after its order lookups and checks, before the request changes the order's context |
+| `QuoteRequest`, `Quote`, `QuoteResponse`, `QuoteCancel` | In their translation, after their own checks, before any RFQ identifier is registered |
+| `OrderMassCancelRequest` | After the request is decoded, before its orders are enumerated |
 
 ---
 
@@ -78,7 +87,7 @@ Each message type has a configurable weight. The cancel message types (`OrderCan
 
 Weights are decimal values >= 0. A weight of `0` means the message type consumes no tokens and is never over the limit. A weight-0 message still keeps its place in a session's arrival order while that session has messages queued (Rule RL-15). Cancel message types are exempt by default because cancels are risk-reducing: blocking a cancel can increase firm exposure and is operationally dangerous. This default is consistent with Feature 004 Rule R-1, which explicitly states that `OrderCancelRequest` does not consume a rate-limit token. Operators may set a cancel weight > 0 to apply limits to cancels, but doing so should be documented in the operator runbook as a non-standard configuration with associated operational risk.
 
-**Changed from the built defaults:** T-0280 made every weight left out `1.0`. This revision makes `weights.cancel` and `weights.quote-cancel` default to `0`. No client sees a change from it, because cancels skip the rate-limit step today and `QuoteCancel` is never rate-limited (see "What is built"). An operator who set a cancel weight above `0` sees it applied for the first time.
+**Changed from the built defaults:** T-0280 made every weight left out `1.0`. This revision makes `weights.cancel` and `weights.quote-cancel` default to `0`. No client saw a change from it, because before T-0375 cancels skipped the rate-limit step and `QuoteCancel` was never rate-limited. An operator who set a cancel weight above `0` sees it applied for the first time.
 
 Weights are venue-wide. They cannot be overridden per session.
 
@@ -180,7 +189,7 @@ On a session with the throttle extension on, the warning is delivered as Rule TX
 
 The switch can be changed at runtime, for the venue and for each session (Rule RL-19). So every session has its throttle state (bucket, queue, breach count) whatever the switch says at boot, and the switch is read on each message. **Changed:** the switch was a boot-time setting, with no rate-limit state at all when it was off.
 
-The switch covers Rules RL-1 to RL-18 and TX-1 to TX-8. Order-to-trade ratio monitoring (Rules OTR-1 to OTR-3) has its own setting, `market.rate-limit.otr.max-ratio`, and does not depend on the switch. **Changed:** today it runs only when the switch is on.
+The switch covers Rules RL-1 to RL-18 and TX-1 to TX-8. Order-to-trade ratio monitoring (Rules OTR-1 to OTR-3) has its own setting, `market.rate-limit.otr.max-ratio`, and does not depend on the switch. **Changed:** before T-0375 it ran only when the switch was on.
 
 ### Rule RL-12 — Throttle Action
 
@@ -259,7 +268,7 @@ The count and its window start empty at each logon. The session may log on again
 
 The following settings are adjustable at runtime through the Feature 039 pipeline, both as venue defaults and as per-session overrides: `enabled`, `capacity`, `refill-per-second`, `action`, `queue.max-messages`, `queue.max-wait-millis`, `disconnect.enabled`, `disconnect.max-throttled`, `disconnect.window-seconds`, and `warning-threshold-pct`. A change takes effect on an active session on its next message, and on its queue at the next check of the queue (design.md, "Queue Release"). A value outside a field's range is refused.
 
-- **A per-session key exists for each session in `market.sessions.list`.** Its boot value is the session's override, or "inherit" when the session has none. Setting a per-session key to "inherit" makes the session use the venue default for that field. RESET restores the boot value.
+- **A per-session key exists for each configured order-entry session**, in `market.sessions.list` or `market.firms[].sessions` (key names: design.md, "Runtime Keys"). Its boot value is the session's override, or "inherit" when the session has none. Setting a per-session key to "inherit" makes the session use the venue default for that field. RESET restores the boot value.
 - **A change of venue default** reaches every active session that has no override for that field, and no other.
 - **A change resets only the state it concerns**, and only on the sessions whose effective value changes:
 
@@ -412,7 +421,7 @@ The following metrics are exposed via the standard observability pipeline (Featu
 | `rate-limit.otr.current` | Gauge (per session) | Current order-to-trade ratio |
 | `rate-limit.otr.breach` | Counter (per session) | OTR threshold breaches |
 
-`rate-limit.firm.rejected` is removed with Rule RL-4. None of these metrics is built (see "What is built").
+`rate-limit.firm.rejected` is removed with Rule RL-4.
 
 ### Rule RL-10 — Interaction with Feature 004
 
@@ -528,7 +537,7 @@ Rule R-2 (maximum concurrent resting orders) in Feature 004 is unchanged and ind
 | `market.rate-limit.otr.window-seconds` | integer | `60`; 0 or less means 60 | Rolling window for OTR calculation |
 | `market.rate-limit.otr.max-ratio` | decimal >= 0 | none (disabled) | Maximum permitted order-to-trade ratio |
 | `market.rate-limit.otr.action` | `MONITOR`, `REJECT` | `MONITOR` | Action when OTR is exceeded |
-| `market.sessions.list[].rate-limit.*` | as the venue keys above | inherit | Per-session overrides (RL-3) |
+| `market.sessions.list[].rate-limit.*`, `market.firms[].sessions[].rate-limit.*` | as the venue keys above | inherit | Per-session overrides (RL-3) |
 
 The `market.rate-limit.firm.*` keys (`enabled`, `capacity`, `refill-per-second`, `allow-lazy-buckets`) are removed and refused at boot (RL-4).
 

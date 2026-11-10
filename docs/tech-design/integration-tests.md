@@ -504,7 +504,7 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 | `should_reject_when_gtdExpiryBeforeNow` | GTD validation | `ExpireDate` in the past → rejection |
 | `should_reject_when_participant_suspended` | Suspension | `ParticipantSuspensionRegistry.contains(senderCompId)` true → rejection |
 | `should_throttle_when_sessionRateExceeded` | Session rate limit | `WeightedTokenBucket` depleted → rejection with `OrdRejReason=0, Text="Rate limit exceeded"` |
-| `should_throttle_when_firmRateExceeded` | Firm rate limit | `FirmTokenBucket` depleted across multiple sessions of same firm |
+| ~~`should_throttle_when_firmRateExceeded`~~ | Removed (T-0375) | The firm bucket is gone: each session of a firm has its own bucket (`TopologyCRateLimitSystemTest#sessionsOfOneFirmHaveTheirOwnBuckets`) |
 | `should_reject_when_orderToTradeRatioExceeded` | OTR limit | High cancel-to-fill ratio beyond configured OTR threshold → rejection |
 | `should_reject_when_instrument_not_allowed_for_session` | Instrument access | Session has restricted allowlist; instrument not in allowlist → rejection |
 | `should_pass_all_checks_when_order_is_valid` | Happy path | All checks pass; order reaches matching layer; `ExecType=New` returned |

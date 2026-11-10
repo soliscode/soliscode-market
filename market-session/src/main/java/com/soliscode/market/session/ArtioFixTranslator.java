@@ -96,11 +96,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final int QUOTE_STATUS_NOT_FOUND = 9;
     private static final int QUOTE_CANCEL_ALL = 4;
     private static final int FIX_TIF_DAY = OeCodes.TIF_DAY;
-    private static final int FIX_TIF_GTC = OeCodes.TIF_GTC;
-    private static final int FIX_TIF_OPG = OeCodes.TIF_OPG;
     private static final int FIX_TIF_IOC = OeCodes.TIF_IOC;
     private static final int FIX_TIF_FOK = OeCodes.TIF_FOK;
-    private static final int FIX_TIF_CLO = OeCodes.TIF_CLO;
     private static final int FIX_TIF_GTD = OeCodes.TIF_GTD;
 
     // Order type
@@ -108,8 +105,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final int FIX_ORDTYPE_LIMIT = OeCodes.ORD_TYPE_LIMIT;
     private static final int FIX_ORDTYPE_STOP = OeCodes.ORD_TYPE_STOP;
     private static final int FIX_ORDTYPE_STOPLIMIT = OeCodes.ORD_TYPE_STOP_LIMIT;
-    private static final int FIX_ORDTYPE_MOO_LEGACY = OeCodes.ORD_TYPE_MARKET_ON_OPEN;
-    private static final int FIX_ORDTYPE_MOC_LEGACY = OeCodes.ORD_TYPE_MARKET_ON_CLOSE;
 
     // Side
     private static final int FIX_SIDE_BUY = OeCodes.SIDE_BUY;
@@ -374,18 +369,18 @@ public final class ArtioFixTranslator implements VenueClockAware {
             int fixOrdType = a.orderType();
             int fixTif = a.hasTimeInForce() ? a.timeInForce() : FIX_TIF_DAY;
 
-            if (!isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
+            if (!OeOrderMappings.isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
                 rejectWithCause(rejectCallback, orderId,
                         RejectCause.INCOHERENT_TIF_ORDTYPE,
                         "Incoherent OrdType/TIF combination");
                 return null;
             }
 
-            int auctionInternalOrderType = mapAuctionOrdTypeAndTifToInternal(fixOrdType, fixTif);
+            int auctionInternalOrderType = OeOrderMappings.mapAuctionOrdTypeAndTifToInternal(fixOrdType, fixTif);
 
             OrderTypeFeature otFeature = auctionInternalOrderType >= 0
-                    ? mapInternalOrderTypeToFeature(auctionInternalOrderType)
-                    : mapOrdTypeToFeature(fixOrdType);
+                    ? OeOrderMappings.mapInternalOrderTypeToFeature(auctionInternalOrderType)
+                    : OeOrderMappings.mapOrdTypeToFeature(fixOrdType);
             if (otFeature == null || !featureSet.supports(otFeature)) {
                 String text = otFeature != null
                         ? FeatureRejectText.forValue(otFeature)
@@ -419,14 +414,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 }
             }
 
-            TifFeature tifFeature = mapTifToFeature(fixTif);
+            TifFeature tifFeature = OeOrderMappings.mapTifToFeature(fixTif);
             if (tifFeature != null && !featureSet.supports(tifFeature)) {
                 rejectWithCause(rejectCallback, orderId,
                         RejectCause.UNSUPPORTED_TIME_IN_FORCE,
                         FeatureRejectText.forValue(tifFeature));
                 return null;
             }
-            SideFeature sideFeature = mapSideToFeature(fixSide);
+            SideFeature sideFeature = OeOrderMappings.mapSideToFeature(fixSide);
             if (sideFeature == null || !featureSet.supports(sideFeature)) {
                 String text = sideFeature != null
                         ? FeatureRejectText.forValue(sideFeature)
@@ -453,7 +448,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String clOrdId = a.clOrdId().toString();
             String account = a.hasAccount() ? a.account().toString() : null;
             int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
-            int domainSide = domainSide(fixSide);
+            int domainSide = OeOrderMappings.domainSide(fixSide);
 
             long gtdExpireAt = 0L;
             String expireDate = null;
@@ -471,14 +466,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
             long pegLimitPrice = 0L;
             if (a.hasPegPriceType()) {
                 int rawPegType = a.pegPriceType();
-                PegTypeFeature pegFeature = mapPegPriceTypeToFeature(rawPegType);
+                PegTypeFeature pegFeature = OeOrderMappings.mapPegPriceTypeToFeature(rawPegType);
                 if (pegFeature != null && !featureSet.supports(pegFeature)) {
                     rejectWithCause(rejectCallback, orderId,
                             RejectCause.UNSUPPORTED_PEG_TYPE,
                             FeatureRejectText.forValue(pegFeature));
                     return null;
                 }
-                pegType = mapPegPriceType(rawPegType, domainSide);
+                pegType = OeOrderMappings.mapPegPriceType(rawPegType, domainSide);
             }
             if (a.hasPegOffset()) {
                 pegOffset = a.pegOffset();
@@ -510,13 +505,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             int internalOrderType = auctionInternalOrderType >= 0
                     ? auctionInternalOrderType
-                    : deriveOrderType(fixOrdType, fixTif);
+                    : OeOrderMappings.deriveOrderType(fixOrdType, fixTif);
             OrderContext immutable = new OrderContext(
                     orderId, clOrdId, instrumentId, sessionId,
                     domainSide, internalOrderType,
                     fixTif, price, qty, displayQty, minQty,
                     accountId, firmId, gtdExpireAt,
-                    System.nanoTime(), expireDate, stopPrice,
+                    receiptNanos(rateLimitCtx), expireDate, stopPrice,
                     pegType, pegOffset, pegLimitPrice,
                     execInstMask);
             MutableOrderContext ctx = new MutableOrderContext(
@@ -534,8 +529,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     immutable, instrumentId, rateLimitCtx, "D",
                     firmId, senderCompId, restingOrderCount, transactTimeMs);
             if (rejection != null) {
-                rejectWithCause(rejectCallback, orderId,
-                        ValidationCauses.infer(rejection), rejection);
+                if (!RateLimitChecker.throttled(rateLimitCtx)) { // a throttled order's reply is the session layer's
+                    rejectWithCause(rejectCallback, orderId, ValidationCauses.infer(rejection), rejection);
+                }
                 return null;
             }
 
@@ -583,6 +579,20 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final DirectBuffer buffer, final int offset, final int length,
             final int sessionId,
             final RejectionCallback rejectCallback) {
+        return translateCancel(buffer, offset, length, sessionId, null, rejectCallback);
+    }
+
+    /// As [#translateCancel(DirectBuffer, int, int, int, RejectionCallback)], through the session's throttle.
+    /// @param buffer body buffer
+    /// @param offset start offset
+    /// @param length body length
+    /// @param sessionId the integer session identifier
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
+    /// @param rejectCallback callback for sending rejections
+    /// @return a validated `MatchingCommand`, or `null` if rejected or throttled
+    public @Nullable MatchingCommand translateCancel(final DirectBuffer buffer, final int offset, final int length,
+            final int sessionId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final RejectionCallback rejectCallback) {
         try {
             OeCancelView a = decode(MSG_TYPE_ORDER_CANCEL_REQUEST, buffer, offset, length).cancel();
 
@@ -628,6 +638,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
+            if (preTradeValidator.rateLimitStep("F", rateLimitCtx) != null) {
+                return null; // throttled (Feature 027): its reply is the session layer's
+            }
             if (ctx.isSuspended()) {
                 String cancelClOrdId = a.clOrdId().toString();
                 orderContextStore.updateClOrdId(orderId, cancelClOrdId);
@@ -754,11 +767,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String clOrdId = a.clOrdId().toString();
             String account = a.hasAccount() ? a.account().toString() : origCtx.account();
             int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
-            int domainSide = domainSide(fixSide);
+            int domainSide = OeOrderMappings.domainSide(fixSide);
 
             // T-0219 (F-002 Rule 7): the replacement must keep the order's type class and leave
             // quantity above what has already filled.
-            int replacementOrderType = deriveOrderType(fixOrdType, fixTif);
+            int replacementOrderType = OeOrderMappings.deriveOrderType(fixOrdType, fixTif);
             if (OrderType.reportedClass(replacementOrderType) != OrderType.reportedClass(origCtx.orderType())) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
                         "OrdType cannot be changed via cancel/replace");
@@ -797,7 +810,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             int pegOffset = 0;
             long pegLimitPrice = 0L;
             if (a.hasPegPriceType()) {
-                pegType = mapPegPriceType(a.pegPriceType(), domainSide);
+                pegType = OeOrderMappings.mapPegPriceType(a.pegPriceType(), domainSide);
             }
             if (a.hasPegOffset()) {
                 pegOffset = a.pegOffset();
@@ -856,7 +869,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     domainSide, replacementOrderType,
                     fixTif, price, qty, displayQty, minQty,
                     accountId, firmId, replacementExpireAt,
-                    System.nanoTime(), expireDate, stopPrice,
+                    receiptNanos(rateLimitCtx), expireDate, stopPrice,
                     pegType, pegOffset, pegLimitPrice,
                     replacementExecInst);
 
@@ -865,7 +878,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     replacementCtx, instrumentId, rateLimitCtx, "G",
                     firmId, senderCompId, restingOrderCount, transactTimeMs);
             if (rejection != null) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, rejection);
+                if (!RateLimitChecker.throttled(rateLimitCtx)) { // a throttled request's reply is the session layer's
+                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, rejection);
+                }
                 return null;
             }
 
@@ -1058,6 +1073,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// T-0301 (ADR 047): whether `clOrdId` is one the session has already used in RFQ, as a
     /// QuoteRespID, or its participant as a QuoteID (one id space per session).
+    /// Feature 027 Rule RL-16: a message released from the throttle's queue was received when it arrived.
+    private static long receiptNanos(final @Nullable SessionRateLimitContext rateLimitCtx) {
+        return rateLimitCtx != null && rateLimitCtx.releasing()
+                ? rateLimitCtx.releaseArrivalNanos() : System.nanoTime();
+    }
+
     private boolean usedInRfq(final int sessionId, final String clOrdId) {
         return rfqIds.isUsed(sessionId, participant(sessionId), clOrdId);
     }
@@ -1091,12 +1112,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param sessionId session identifier
     /// @param firmId firm identifier
     /// @param senderCompId FIX SenderCompID
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
-    /// @return a populated command, or `null` if rejected
+    /// @return a populated command, or `null` if rejected or throttled
     public @Nullable RfqCommand translateQuoteRequest(
             final DirectBuffer buffer, final int offset, final int length,
             final int sessionId, final int firmId, final String senderCompId,
-            final RejectionCallback rejectCallback) {
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
         try {
             quoteRequestAcceptor.reset();
             quoteRequestParser.onMessage(buffer, offset, length);
@@ -1176,6 +1198,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
 
+            if (preTradeValidator.rateLimitStep("R", rateLimitCtx) != null) {
+                return null; // throttled (Feature 027): its reply is the session layer's
+            }
             long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId, domainSide, senderCompId);
             if (rfqId < 0) {
                 rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
@@ -1222,10 +1247,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param sessionId session identifier
     /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
     /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not quote)
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     public @Nullable RfqCommand translateQuote(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final int firmId, final RejectionCallback rejectCallback) {
+            final int sessionId, final int dealerId, final int firmId,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
         try {
             quoteAcceptor.reset();
             quoteParser.onMessage(buffer, offset, length);
@@ -1277,6 +1304,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     return null;
                 }
             }
+            if (preTradeValidator.rateLimitStep("S", rateLimitCtx) != null) {
+                return null; // throttled (Feature 027): its reply is the session layer's
+            }
             long quoteId = rfqIds.newQuote(participant(sessionId), sessionId, dealerQuoteId, rfq.rfqId());
             if (quoteId < 0) {
                 rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
@@ -1322,11 +1352,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param length body length
     /// @param sessionId session identifier
     /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     public @Nullable RfqCommand translateQuoteCancel(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final RejectionCallback rejectCallback) {
+            final int sessionId, final int dealerId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final RejectionCallback rejectCallback) {
         try {
             quoteCancelAcceptor.reset();
             quoteCancelParser.onMessage(buffer, offset, length);
@@ -1367,6 +1399,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 quoteId = quote.quoteId();
             }
 
+            if (preTradeValidator.rateLimitStep("Z", rateLimitCtx) != null) {
+                return null; // throttled (Feature 027): its reply is the session layer's
+            }
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(3)
                     .sessionId(dealerId).participantId(rfqIds.participantId(participant(sessionId)))
@@ -1394,10 +1429,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param length body length
     /// @param sessionId session identifier
     /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not accept)
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     public @Nullable RfqCommand translateQuoteResponse(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int firmId, final RejectionCallback rejectCallback) {
+            final int sessionId, final int firmId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final RejectionCallback rejectCallback) {
         try {
             quoteResponseAcceptor.reset();
             quoteResponseParser.onMessage(buffer, offset, length);
@@ -1476,6 +1513,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 quoteId = quote.quoteId();
             }
 
+            if (preTradeValidator.rateLimitStep("AJ", rateLimitCtx) != null) {
+                return null; // throttled (Feature 027): its reply is the session layer's
+            }
             // Claimed last, so that a refused response does not use up its id.
             if (!quoteRespId.isEmpty()) {
                 if (orderContextStore.isClOrdIdUsed(quoteRespId)
@@ -1581,140 +1621,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final String reason) {
         rejectCallback.rejectOrderWithReason(orderId,
                 rejectCodeMapper.ordRejReason(cause), reason);
-    }
-
-    private static int domainSide(final int fixSide) {
-        return fixSide == FIX_SIDE_BUY ? 0 : 1;
-    }
-
-    private static int deriveOrderType(final int fixOrdType, final int fixTif) {
-        return switch (fixOrdType) {
-            case FIX_ORDTYPE_MARKET    -> 1;
-            case FIX_ORDTYPE_STOP      -> 4;
-            case FIX_ORDTYPE_STOPLIMIT -> 5;
-            default -> switch (fixTif) {
-                case FIX_TIF_IOC -> 2;
-                case FIX_TIF_FOK -> 3;
-                default          -> 0;
-            };
-        };
-    }
-
-    private static byte mapPegPriceType(final int fixValue, final int domainSide) {
-        return switch (fixValue) {
-            case OeCodes.PEG_PRIMARY -> domainSide == 0
-                    ? PegType.BID_PEG.wireValue() : PegType.ASK_PEG.wireValue();
-            case OeCodes.PEG_MIDPOINT -> PegType.MID_PEG.wireValue();
-            case OeCodes.PEG_MARKET -> PegType.MARKET_PEG.wireValue();
-            case OeCodes.PEG_LAST -> PegType.LAST_PEG.wireValue();
-            default -> PegType.NONE.wireValue();
-        };
-    }
-
-    private static int mapAuctionOrdTypeAndTifToInternal(final int fixOrdType, final int fixTif) {
-        boolean isOpg = fixTif == FIX_TIF_OPG;
-        boolean isClo = fixTif == FIX_TIF_CLO;
-        boolean isLegacyM = fixOrdType == FIX_ORDTYPE_MOO_LEGACY;
-        boolean isLegacyC = fixOrdType == FIX_ORDTYPE_MOC_LEGACY;
-        if (isOpg) {
-            if (isLegacyM || fixOrdType == FIX_ORDTYPE_MARKET) {
-                return OrderType.MOO.wireValue();
-            }
-            if (fixOrdType == FIX_ORDTYPE_LIMIT) {
-                return OrderType.LOO.wireValue();
-            }
-        }
-        if (isClo) {
-            if (isLegacyC || fixOrdType == FIX_ORDTYPE_MARKET) {
-                return OrderType.MOC.wireValue();
-            }
-            if (fixOrdType == FIX_ORDTYPE_LIMIT) {
-                return OrderType.LOC.wireValue();
-            }
-        }
-        return -1;
-    }
-
-    private static boolean isCoherentAuctionOrdTypeAndTif(final int fixOrdType, final int fixTif) {
-        if (fixOrdType == FIX_ORDTYPE_MOO_LEGACY && fixTif != FIX_TIF_OPG) {
-            return false;
-        }
-        if (fixOrdType == FIX_ORDTYPE_MOC_LEGACY && fixTif != FIX_TIF_CLO) {
-            return false;
-        }
-        if (fixTif == FIX_TIF_OPG
-                && fixOrdType != FIX_ORDTYPE_MOO_LEGACY
-                && fixOrdType != FIX_ORDTYPE_MARKET
-                && fixOrdType != FIX_ORDTYPE_LIMIT) {
-            return false;
-        }
-        if (fixTif == FIX_TIF_CLO
-                && fixOrdType != FIX_ORDTYPE_MOC_LEGACY
-                && fixOrdType != FIX_ORDTYPE_MARKET
-                && fixOrdType != FIX_ORDTYPE_LIMIT) {
-            return false;
-        }
-        return true;
-    }
-
-    private static @Nullable OrderTypeFeature mapOrdTypeToFeature(final int fixOrdType) {
-        return switch (fixOrdType) {
-            case FIX_ORDTYPE_MARKET    -> OrderTypeFeature.MARKET;
-            case FIX_ORDTYPE_LIMIT     -> OrderTypeFeature.LIMIT;
-            case FIX_ORDTYPE_STOP      -> OrderTypeFeature.STOP;
-            case FIX_ORDTYPE_STOPLIMIT -> OrderTypeFeature.STOP_LIMIT;
-            case OeCodes.ORD_TYPE_PEGGED -> OrderTypeFeature.PEGGED;
-            default -> null;
-        };
-    }
-
-    private static @Nullable OrderTypeFeature mapInternalOrderTypeToFeature(final int internalOrderType) {
-        if (internalOrderType == OrderType.MOO.wireValue()) {
-            return OrderTypeFeature.MOO;
-        }
-        if (internalOrderType == OrderType.LOO.wireValue()) {
-            return OrderTypeFeature.LOO;
-        }
-        if (internalOrderType == OrderType.MOC.wireValue()) {
-            return OrderTypeFeature.MOC;
-        }
-        if (internalOrderType == OrderType.LOC.wireValue()) {
-            return OrderTypeFeature.LOC;
-        }
-        return null;
-    }
-
-    private static @Nullable TifFeature mapTifToFeature(final int fixTif) {
-        return switch (fixTif) {
-            case FIX_TIF_DAY -> TifFeature.DAY;
-            case FIX_TIF_GTC -> TifFeature.GTC;
-            case FIX_TIF_OPG -> TifFeature.OPG;
-            case FIX_TIF_IOC -> TifFeature.IOC;
-            case FIX_TIF_FOK -> TifFeature.FOK;
-            case FIX_TIF_CLO -> TifFeature.CLO;
-            case FIX_TIF_GTD -> TifFeature.GTD;
-            default -> null;
-        };
-    }
-
-    private static @Nullable SideFeature mapSideToFeature(final int fixSide) {
-        return switch (fixSide) {
-            case FIX_SIDE_BUY  -> SideFeature.BUY;
-            case FIX_SIDE_SELL -> SideFeature.SELL;
-            case OeCodes.SIDE_SELL_SHORT -> SideFeature.SELL_SHORT;
-            case OeCodes.SIDE_SELL_SHORT_EXEMPT -> SideFeature.SELL_SHORT_EXEMPT;
-            default -> null;
-        };
-    }
-
-    private static @Nullable PegTypeFeature mapPegPriceTypeToFeature(final int rawPegType) {
-        return switch (rawPegType) {
-            case OeCodes.PEG_MIDPOINT -> PegTypeFeature.MIDPOINT;
-            case OeCodes.PEG_LAST -> PegTypeFeature.LAST;
-            case OeCodes.PEG_MARKET -> PegTypeFeature.MARKET;
-            case OeCodes.PEG_PRIMARY -> PegTypeFeature.PRIMARY;
-            default -> null;
-        };
     }
 
     // ==================================================================

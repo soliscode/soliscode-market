@@ -91,8 +91,7 @@ class ArtioFixTranslatorSuspendTest {
                 instrumentService, new LastTradePriceCache(16), bestPriceCache,
                 msm, tc, sessionRegistry,
                 new KillSwitchRegistry(), membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
 
         MarketFeatureSet featureSet = new MarketFeatureSet(

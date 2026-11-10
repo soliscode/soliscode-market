@@ -77,8 +77,7 @@ class PreTradeValidatorRiskTest {
                 marketStateManager, tradingStateCache, sessionRegistry,
                 new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 positionStore, dailyVolumeStore, openOrderTracker, firmOpenOrderTracker, limitResolver,
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
     }
@@ -508,8 +507,7 @@ class PreTradeValidatorRiskTest {
                 msm, tc, pr,
                 new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
 
         String result = validate(validator, buyOrder(ONE, 999L), 0);
@@ -532,8 +530,7 @@ class PreTradeValidatorRiskTest {
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 msm, tc, pr, new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 positionStore, dailyVolumeStore, tracker, firmOpenOrderTracker,
                 makeLimitResolver(riskConfig),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
@@ -554,8 +551,7 @@ class PreTradeValidatorRiskTest {
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 msm, tc, pr, new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 positionStore, dailyVolumeStore, openOrderTracker, firmTracker,
                 makeLimitResolver(riskConfig),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
@@ -588,8 +584,7 @@ class PreTradeValidatorRiskTest {
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 msm, tc, pr, new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 null, null, null, null, makeLimitResolver(riskConfig),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
     }

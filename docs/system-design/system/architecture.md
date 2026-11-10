@@ -1374,14 +1374,14 @@ Per-session config (list); each session has:
 |-----|------|-------------|
 | `sender-comp-id` | string | FIX SenderCompID |
 | `target-comp-id` | string | FIX TargetCompID |
-| `firm-id` | string | Optional firm identifier; groups sessions for firm-level checks (WT-1, N-2F, R-1F, OTR-1); sessions sharing a `firm-id` are treated as belonging to the same firm; absent = session has no firm association. **All sessions sharing a `firm-id` must be assigned to the same session-layer process instance** — firm-level checks (N-2F, R-1F, WT-1, OTR-1) use in-memory shared state (`FirmRegistry`, `FirmOpenOrderTracker`, `FirmRateLimiter`, `ParticipantOtrRegistry`) that is not visible across process boundaries. `MarketConfigValidator` rejects startup with FATAL if two sessions sharing a `firm-id` are assigned to different `process-instance-id` values. See v2 note below. |
+| `firm-id` | string | Optional firm identifier; groups sessions for firm-level checks (WT-1, N-2F, OTR-1); sessions sharing a `firm-id` are treated as belonging to the same firm; absent = session has no firm association. **All sessions sharing a `firm-id` must be assigned to the same session-layer process instance** — firm-level checks (N-2F, WT-1, OTR-1) use in-memory shared state (`FirmRegistry`, `FirmOpenOrderTracker`, `ParticipantOtrRegistry`) that is not visible across process boundaries. `MarketConfigValidator` rejects startup with FATAL if two sessions sharing a `firm-id` are assigned to different `process-instance-id` values. See v2 note below. |
 | `heartbeat-interval` | integer | Overrides the global default |
 | `cancel-on-disconnect` | boolean | Cancel all orders on logout |
 | `gtc-carry-over` | boolean | When `false` (default), GTC orders for this session are cancelled at market close by `TradingScheduler`. When `true`, GTC orders survive market close and the business-day boundary; they remain in the book and are re-validated at next-day PRE_OPEN. Has no effect on disconnect-triggered cancellation — `cancel-on-disconnect` governs that path independently. See Feature 008 Rule C-03. |
 | `allowed-instruments` | list or `"*"` | Permitted instrument symbols; `"*"` = all |
 | `process-instance-id` | string | Identifies which session-layer process instance this session is assigned to in Topology C (multi-process). Sessions with the same `firm-id` must share the same `process-instance-id`. `MarketConfigValidator` enforces this at startup. Ignored in Topology A/B (single session-layer process). |
 
-> **Same-process constraint for firm-level checks (v1):** All firm-level pre-trade checks (N-2F, R-1F, WT-1, OTR-1) rely on in-memory shared state within a single session-layer process. In Topology C deployments with multiple session-layer processes, all FIX sessions belonging to the same firm must connect to the same process instance. This is a v1 architectural limitation. **v2 planned improvement:** a dedicated pre-trade risk gateway process will hold all firm-level accumulators and serve as a central authority for firm-level checks across any number of session-layer processes, eliminating the same-process constraint.
+> **Same-process constraint for firm-level checks (v1):** All firm-level pre-trade checks (N-2F, WT-1, OTR-1) rely on in-memory shared state within a single session-layer process. In Topology C deployments with multiple session-layer processes, all FIX sessions belonging to the same firm must connect to the same process instance. This is a v1 architectural limitation. **v2 planned improvement:** a dedicated pre-trade risk gateway process will hold all firm-level accumulators and serve as a central authority for firm-level checks across any number of session-layer processes, eliminating the same-process constraint.
 
 ### 5.7 Transport and Codec
 
@@ -1495,13 +1495,12 @@ All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-u
 
 ### 5.11 Participants
 
-Per-firm config (optional list); each entry applies to all sessions sharing the same `firm-id`. This block is only required when per-firm overrides of firm-level limits are needed; the global defaults (`market.pre-trade.max-firm-open-exposure`, `market.pre-trade.rate-limit.firm-orders-per-second`, `market.pre-trade.max-order-notional`) apply to all firms without an explicit entry.
+Per-firm config (optional list); each entry applies to all sessions sharing the same `firm-id`. This block is only required when per-firm overrides of firm-level limits are needed; the global defaults (`market.pre-trade.max-firm-open-exposure`, `market.pre-trade.max-order-notional`) apply to all firms without an explicit entry.
 
 | Key | Type | Description |
 |-----|------|-------------|
 | `firm-id` | string | Firm identifier; must match the `firm-id` on one or more session configs |
 | `max-firm-open-exposure` | long | Per-firm override of `market.pre-trade.max-firm-open-exposure`; positive value replaces the global default; `0` = no limit for this firm; absent = inherit global |
-| `max-orders-per-second` | integer | Per-firm override of the firm-level rate limit (R-1F); positive value replaces `rate-limit.firm-orders-per-second`; `0` = no firm rate limit; absent = inherit global |
 | `max-order-notional` | long | Per-firm override of the per-order notional cap (N-1, RF-N-1D); positive value replaces `max-order-notional`; `0` = no notional cap for this firm; absent = inherit global |
 
 **Configuration source:** The `market.participants` block can be sourced from YAML (static) or from the `market_firm_config` database table (see [framework-patterns.md §6](../../../tech-design/reference/framework-patterns.md)) when `market.config.source=JDBC`. The database source is recommended for production deployments: it enables firm onboarding and parameter changes without process restart.
@@ -1512,18 +1511,13 @@ Per-firm config (optional list); each entry applies to all sessions sharing the 
 market:
   pre-trade:
     max-firm-open-exposure: 10000000      # global default: 10M notional cap
-    rate-limit:
-      firm-orders-per-second: 200         # global default: 200 msg/s per firm
     max-order-notional: 1000000           # global default: 1M per order
   participants:
     - firm-id: "PRIME_DEALER"
       max-firm-open-exposure: 50000000    # higher cap for this firm
-      max-orders-per-second: 500          # higher rate limit
       max-order-notional: 5000000         # higher notional cap
     - firm-id: "PROP_DESK"
       max-firm-open-exposure: 0           # no cap for this firm
-    - firm-id: "RETAIL_BROKER"
-      max-orders-per-second: 50           # lower rate limit for retail
   firms:
     - name: "PRIME_DEALER"
       sessions:

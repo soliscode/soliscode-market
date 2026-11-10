@@ -2,124 +2,187 @@ package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
 
-/// Orchestrates all rate-limit logic at `PreTradeValidator` step 11 (Feature 027).
+import com.soliscode.market.session.SessionRateLimitContext.Outcome;
+
+/// The message-rate throttle's decisions (Feature 027): the bucket check at step 11 of the
+/// pre-trade checks ([#check]), the arrival-order gate before translation ([#gate]), and the
+/// order-to-trade ratio check.
 ///
-/// Flow: `weightFor(msgType)` → session `tryConsume(weight)` → firm
-/// `tryConsume(weight)` (with session refund on rejection) → warning threshold check →
-/// OTR check. Returns `null` on pass or a rejection reason string on failure.
+/// A throttle decision is recorded on the session's [SessionRateLimitContext] as an
+/// [Outcome]: the message is held for the queue, dropped, rejected, or rejected with a
+/// disconnection to follow. The caller sends nothing for a throttled message: the session layer
+/// reads the outcome after the message and acts on it (Rules RL-6, RL-13 to RL-18).
 ///
-/// Thread safety: session thread (T1) only — no shared mutable state beyond the injected
-/// `FirmTokenBucketRegistry` (which is thread-safe).
+/// Thread safety: the session layer's poller thread only; the shared state it reads is
+/// [RateLimitSettings]'.
 public final class RateLimitChecker {
 
     private final MessageWeightTable weightTable;
-    private final FirmTokenBucketRegistry firmBucketRegistry;
-    private final boolean firmBucketEnabled;
     private final RateLimitSettings settings;
+    private final RateLimitMetrics metrics;
 
-    /// Creates a rate limit checker. The warning threshold and OTR
-    /// threshold/action are read live from the shared [RateLimitSettings]
-    /// holder (T-0161), so a runtime reconfiguration takes effect on the
-    /// next check without rebuilding the checker.
+    /// Creates a checker.
     ///
-    /// @param weightTableArg message weight lookup table
-    /// @param firmBucketRegistryArg per-firm bucket registry
-    /// @param firmBucketEnabledArg true if firm-level rate limiting
-    ///        is active
-    /// @param settingsArg shared live rate-limit settings (warning + OTR)
-    public RateLimitChecker(
-            final MessageWeightTable weightTableArg,
-            final FirmTokenBucketRegistry firmBucketRegistryArg,
-            final boolean firmBucketEnabledArg,
-            final RateLimitSettings settingsArg) {
+    /// @param weightTableArg the message weights
+    /// @param settingsArg the venue settings (the OTR threshold and action are read from them)
+    /// @param metricsArg the rate-limit metrics
+    public RateLimitChecker(final MessageWeightTable weightTableArg, final RateLimitSettings settingsArg,
+                            final RateLimitMetrics metricsArg) {
         this.weightTable = weightTableArg;
-        this.firmBucketRegistry = firmBucketRegistryArg;
-        this.firmBucketEnabled = firmBucketEnabledArg;
         this.settings = settingsArg;
+        this.metrics = metricsArg;
     }
 
-    /// Fixed-config convenience constructor: wraps the given warning / OTR
-    /// values into a private [RateLimitSettings] that never changes. Used by
-    /// the many unit tests that exercise the check logic with static
-    /// thresholds (the caps in the holder are unused — the checker reads
-    /// only the warning + OTR fields).
+    /// Creates a checker that records no metrics.
     ///
-    /// @param weightTableArg message weight lookup table
-    /// @param firmBucketRegistryArg per-firm bucket registry
-    /// @param firmBucketEnabledArg true if firm-level rate limiting is active
-    /// @param warningThresholdPctArg utilization % below which a warning
-    ///        fires; `null` or `0` = disabled
-    /// @param otrMaxRatioArg max order-to-trade ratio before action;
-    ///        `null` = effectively never breaches
-    /// @param otrActionArg action on OTR breach; `null` = MONITOR
-    public RateLimitChecker(
-            final MessageWeightTable weightTableArg,
-            final FirmTokenBucketRegistry firmBucketRegistryArg,
-            final boolean firmBucketEnabledArg,
-            final @Nullable Double warningThresholdPctArg,
-            final @Nullable Double otrMaxRatioArg,
-            final @Nullable OtrAction otrActionArg) {
-        this(weightTableArg, firmBucketRegistryArg, firmBucketEnabledArg,
-                new RateLimitSettings(0.0, 0.0, 0.0, 0.0,
-                        otrMaxRatioArg != null ? otrMaxRatioArg : Double.MAX_VALUE,
-                        otrActionArg != null ? otrActionArg : OtrAction.MONITOR,
-                        warningThresholdPctArg != null ? warningThresholdPctArg : 0.0));
+    /// @param weightTableArg the message weights
+    /// @param settingsArg the venue settings
+    public RateLimitChecker(final MessageWeightTable weightTableArg, final RateLimitSettings settingsArg) {
+        this(weightTableArg, settingsArg, RateLimitMetrics.NOOP);
     }
 
-    /// Performs all rate-limit checks for an inbound order message.
+    /// Returns the message weights.
     ///
-    /// @param msgType FIX MsgType string (e.g. "D", "F", "G")
-    /// @param sessionCtx per-session rate-limit state; `null` = rate limiting disabled
-    /// @param firmId integer firmId; 0 = no firm
+    /// @return the weight table
+    public MessageWeightTable weightTable() {
+        return weightTable;
+    }
+
+    /// Returns the metrics this checker records.
     ///
-    /// @return `null` if all checks pass; a rejection reason string (for FIX tag 58) if
-    ///         rejected
-    public @Nullable String check(final String msgType, final @Nullable SessionRateLimitContext sessionCtx,
-                                  final int firmId) {
-        if (sessionCtx == null) {
-            // rate limiting disabled for this session
+    /// @return the metrics
+    public RateLimitMetrics metrics() {
+        return metrics;
+    }
+
+    /// Returns whether the throttle stopped the message being processed on this session, so that
+    /// its caller sends nothing for it.
+    ///
+    /// @param ctx the session's rate-limit state, or `null`
+    /// @return whether it did
+    public static boolean throttled(final @Nullable SessionRateLimitContext ctx) {
+        return ctx != null && ctx.outcome().throttled();
+    }
+
+    /// Step 11: the bucket check, then for orders the order-to-trade ratio check (Rules RL-1,
+    /// RL-12, OTR-2). A released message passes the bucket without a second deduction (Rule
+    /// RL-16).
+    ///
+    /// @param msgType the FIX `MsgType`
+    /// @param ctx the session's rate-limit state; `null` passes
+    /// @return `null` if the message passes; otherwise the `Text` of its rejection, and when the
+    ///         throttle stopped it ([#throttled]) the outcome is on `ctx`
+    public @Nullable String check(final String msgType, final @Nullable SessionRateLimitContext ctx) {
+        if (ctx == null) {
             return null;
         }
-
-        double weight = weightTable.weightFor(msgType);
-
-        // --- Session token bucket check ---
-        WeightedTokenBucket sessionBucket = sessionCtx.tokenBucket();
-        if (sessionBucket != null && !sessionBucket.tryConsume(weight)) {
-            return "Rate limit exceeded: session message rate";
-        }
-
-        // --- Firm token bucket check (refund session on failure) ---
-        if (firmBucketEnabled && firmId > 0) {
-            FirmTokenBucket firmBucket = firmBucketRegistry.bucketFor(firmId);
-            if (firmBucket != null && !firmBucket.tryConsume(weight)) {
-                if (sessionBucket != null) {
-                    sessionBucket.refund(weight);
-                }
-                return "Rate limit exceeded: firm message rate";
+        if (!ctx.releasing() && ctx.settings().enabled()) {
+            double weight = weightTable.weightFor(msgType);
+            boolean passed = weight == 0.0 || ctx.tokenBucket().tryConsume(weight);
+            ctx.publishUtilization(ctx.tokenBucket().utilizationPct());
+            ctx.checkWarning();
+            if (!passed) {
+                return overLimit(ctx);
             }
         }
+        return otrCheck(msgType, ctx);
+    }
 
-        // --- Warning threshold notification ---
-        double warningThresholdPct = settings.warningThresholdPct();
-        if (warningThresholdPct > 0.0 && sessionBucket != null) {
-            // Warning firing is handled externally (SessionHandler reads shouldFireWarning())
-            sessionBucket.shouldFireWarning(warningThresholdPct);
+    /// The arrival-order gate, run when a message arrives and before it is translated (Rule
+    /// RL-15): while the session has messages queued, every order-entry message is over the
+    /// limit, and a weight-0 message joins the queue whatever the action.
+    ///
+    /// @param msgType the FIX `MsgType`
+    /// @param ctx the session's rate-limit state
+    /// @param length the message's length in bytes
+    /// @return whether the gate decided the message (the outcome is on `ctx`)
+    public boolean gate(final String msgType, final SessionRateLimitContext ctx, final int length) {
+        ctx.beginMessage(length);
+        if (!ctx.settings().enabled() || ctx.queue().isEmpty()) {
+            return false;
         }
+        if (weightTable.weightFor(msgType) == 0.0) {
+            enqueue(ctx);
+        } else {
+            overLimit(ctx);
+        }
+        return true;
+    }
 
-        // --- OTR check ---
-        // OTR enablement is gated by the presence of a per-session monitor
-        // (created at boot); the threshold/action are read live so they are
-        // runtime-adjustable (T-0161).
-        OrderToTradeMonitor otrMonitor = sessionCtx.otrMonitor();
-        if (otrMonitor != null) {
-            double ratio = otrMonitor.currentRatio();
-            if (ratio > settings.otrMaxRatio() && settings.otrAction() == OtrAction.REJECT) {
+    /// Records a queued message's expiry (Rule RL-14), which may pass the disconnection limit.
+    ///
+    /// @param ctx the session's rate-limit state
+    /// @return [Outcome#REJECTED], or [Outcome#DISCONNECT] if the limit is passed
+    public Outcome expired(final SessionRateLimitContext ctx) {
+        metrics.queueExpired(ctx.sessionKey());
+        return throttled(ctx, ThrottleCause.EXPIRED, false);
+    }
+
+    private String overLimit(final SessionRateLimitContext ctx) {
+        // Rule TX-5's ThrottleInst, which would choose the action here, is built with the
+        // throttle extension (T-0376).
+        switch (ctx.settings().action()) {
+            case DROP -> throttled(ctx, ThrottleCause.OVER_LIMIT, true);
+            case QUEUE -> enqueue(ctx);
+            default -> throttled(ctx, ThrottleCause.OVER_LIMIT, false);
+        }
+        return text(ctx);
+    }
+
+    private void enqueue(final SessionRateLimitContext ctx) {
+        if (ctx.queue().size() >= ctx.settings().queueMaxMessages()) {
+            metrics.queueOverflow(ctx.sessionKey());
+            throttled(ctx, ThrottleCause.QUEUE_FULL, false);
+        } else if (ctx.currentLength() > ThrottleQueue.SLOT_BYTES) {
+            metrics.queueOverflow(ctx.sessionKey());
+            throttled(ctx, ThrottleCause.TOO_LARGE, false);
+        } else {
+            ctx.outcome(Outcome.HELD, ThrottleCause.OVER_LIMIT);
+        }
+    }
+
+    private Outcome throttled(final SessionRateLimitContext ctx, final ThrottleCause cause, final boolean drop) {
+        SessionThrottleSettings s = ctx.settings();
+        Outcome outcome;
+        if (ctx.breachCounter().recordAndCheck(System.nanoTime(), s.disconnectEnabled(),
+                s.disconnectMaxThrottled(), s.disconnectWindowSeconds())) {
+            outcome = Outcome.DISCONNECT;
+        } else {
+            outcome = drop ? Outcome.DROPPED : Outcome.REJECTED;
+        }
+        if (outcome == Outcome.DROPPED) {
+            metrics.dropped(ctx.sessionKey());
+        } else {
+            metrics.rejected(ctx.sessionKey());
+        }
+        ctx.outcome(outcome, cause);
+        return outcome;
+    }
+
+    /// Returns the `Text` of the rejection of the message being processed: its cause's, with the
+    /// disconnection notice when it triggers one (Rules RL-6, RL-18).
+    ///
+    /// @param ctx the session's rate-limit state
+    /// @return the text
+    public static String text(final SessionRateLimitContext ctx) {
+        String text = ctx.cause().text();
+        return ctx.outcome() == Outcome.DISCONNECT ? text + ThrottleCause.DISCONNECT_SUFFIX : text;
+    }
+
+    private @Nullable String otrCheck(final String msgType, final SessionRateLimitContext ctx) {
+        OrderToTradeMonitor otrMonitor = ctx.otrMonitor();
+        if (otrMonitor == null || !(MessageWeightTable.MSG_TYPE_NEW_ORDER.equals(msgType)
+                || MessageWeightTable.MSG_TYPE_CANCEL_REPLACE.equals(msgType))) {
+            return null;
+        }
+        double ratio = otrMonitor.currentRatio();
+        ctx.publishOtrRatio(ratio);
+        if (ratio > settings.otrMaxRatio()) {
+            metrics.otrBreach(ctx.sessionKey());
+            if (settings.otrAction() == OtrAction.REJECT) {
                 return "Rate limit exceeded: order-to-trade ratio " + ratio;
             }
-            // MONITOR mode (or under threshold): no rejection
         }
-
         return null;
     }
 

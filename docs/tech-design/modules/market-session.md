@@ -150,7 +150,9 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `ArtioSecurityStatusBroadcaster` | Artio sibling of SecurityStatusBroadcaster — fans |
 | `ArtioSecurityStatusRequestHandler` | Artio sibling of SecurityStatusRequestHandler — handles inbound |
 | `ArtioTradeCaptureReportBuilder` | T-0307: writes TrdType 828=0, TrdSubType 829 by mechanism (`setTrdSubTypes`, -1 omits), TrdMatchID 880 (not 0) and SecondaryExecID 527 (RFQ). Artio sibling of TradeCaptureReportBuilder — builds |
+| `ArtioThrottle` | Package-private (T-0375, Feature 027): runs the throttle for `ArtioMarketAcceptor` on the order-entry library's poller thread: the arrival gate and its outcome, drain and release of the queue on each arrival and duty cycle (`dutyCycle`, the poller's after-poll hook via `ArtioMarketAcceptor.throttleDutyCycle`), disconnection, and venue logouts asked from other threads (`requestVenueLogout`). Its `Host` interface is implemented by the acceptor. |
 | `AuthFailureThrottler` | Tracks consecutive authentication failures per SenderCompID and enforces lockout after |
+| `BreachCounter` | Feature 027 Rule RL-18: a session's throttled messages in a rolling window of one-second slots. |
 | `BestPriceCache` | Per-instrument best bid/ask cache. Updated from PriceReference events (eventType=3). |
 | `CancelOnDisconnectHandler` | Encapsulates cancel-on-disconnect (CoD) logic invoked by |
 | `CertificateCompIdValidator` | Validates that the client certificate CN matches the FIX SenderCompID when mTLS is enabled |
@@ -172,10 +174,9 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `FirmDailyVolumeStore` | Aggregates daily cumulative fills per (firmId, instrumentId) pair. |
 | `FirmOpenOrderTracker` | Rule N-2F: per-firm aggregate open exposure tracker. |
 | `FirmPositionStore` | Aggregates cumulative filled quantity per (firmId, instrumentId) pair, summing fills from |
-| `FirmTokenBucket` | Firm-level aggregate token bucket shared across all sessions belonging to the same firm |
-| `FirmTokenBucketRegistry` | Registry of per-firm token buckets (Feature 027). |
 | `FixSpecRejectCodeMapper` | FIX-spec-correct default mapping for `RejectCause` to |
 | `GtdExpiryMonitor` | Dedicated low-priority thread that monitors GTD order expiry times and synthesizes |
+| `InboundOrderContext` | Package-private: the acceptor's pre-scan of an inbound order-entry message (ClOrdID, OrigClOrdID, Symbol, Side, and since T-0375 QuoteReqID 131, QuoteID 117, MassCancelRequestType 530) for the rejects it sends. Moved out of `ArtioMarketAcceptor` unchanged (T-0375). |
 | `JdbcReferencePriceStore` | JDBC-backed implementation of `ReferencePriceStore`. |
 | `KillSwitchRegistry` | Thread-safe sets of blocked sessions, firms, and accounts. |
 | `LastTradePriceCache` | Per-instrument last trade price cache with venue segmentation (CLOB vs RFQ). Feature 018. T-0307: `updateRfq` called by `RfqTradeDownstream` once per RFQ trade; entries in a copy-on-write map, each price written by one poller. |
@@ -187,6 +188,8 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `MessageWeightTable` | Immutable lookup table mapping FIX `MsgType` string to a consumption weight used by the |
 | `MutableOrderContext` | Mutable session-layer context for a live order. Wraps the immutable `OrderContext` from |
 | `MutableRfqCommand` | Mutable POJO implementation of `RfqCommand` for FIX-to-domain translation. |
+| `OeOrderMappings` | Package-private: `ArtioFixTranslator`'s static mappings of FIX order-entry values (side, order type, peg type, auction order types, feature catalog). Moved out of the translator unchanged (T-0375). |
+| `OeRejectSender` | Package-private: the rejects `ArtioMarketAcceptor` sends (`ExecutionReport` rejects, `OrderCancelReject`, `QuoteStatusReport` refusals, `BusinessMessageReject`). Moved out of the acceptor unchanged (T-0375). |
 | `OpenOrderTracker` | Tracks open order exposure per session for Rule R-2 (resting-order count) and Rule N-2 |
 | `OrderContextLogWriter` | Chronicle Queue-backed writer and replayer for `OrderContextStore` state. |
 | `OrderContextStore` | Thread-safe map of orderId to `MutableOrderContext`, with a |
@@ -204,7 +207,14 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `PreTradeValidator` | Applies business-rule pre-trade checks in the defined order (step 0 + 29 steps). |
 | `PresetRejectCodeMapper` | Per-venue `RejectCodeMapper` (T-0054 Phase 3 / ADR 021) composing |
 | `QuiescenceMonitor` | Tracks conditions for planned-update quiescence gating. |
-| `RateLimitChecker` | Orchestrates all rate-limit logic at `PreTradeValidator` step 11 (Feature 027). |
+| `RateLimitAction` | Feature 027: the throttle action, `REJECT`, `DROP` or `QUEUE` (T-0375). |
+| `RateLimitChecker` | Feature 027: the arrival-order gate (`gate`), the step-11 check for every order-entry type (`check`: bucket, action, queue bounds, breach count, warning, then OTR on 35=D and 35=G), and queue expiry (`expired`); records the outcome on the session's context (T-0375). |
+| `RateLimitConfigReloader` | Feature 027 / 039: copies runtime changes of the `RateLimitKeys` into `RateLimitSettings` or a session's `SessionRateLimitOverride`. |
+| `RateLimitKeys` | Feature 027 / 039: the runtime keys, venue (`rate-limit.enabled`, `rate-limit.session.*`, `rate-limit.warning-threshold-pct`, `rate-limit.otr.*`) and per session (`rate-limit.sessions.<sender>:<target>.<field>`, typed `String`, `inherit` for the venue default; record `SessionKey`). |
+| `RateLimitKeysRegistrar` | Contributes `RateLimitKeys` to the `ConfigKeyCatalog`. |
+| `RateLimitMetrics` | Feature 027 Rule RL-9: the per-session rate-limit metrics as an interface; `NOOP` records nothing. |
+| `RateLimitRanges` | Feature 027: the settings' ranges, checked at boot and at runtime. |
+| `RateLimitSettings` | Feature 027: the throttle's venue defaults, runtime-adjustable, with one generation per concern and a separate test-reset generation (`requestTestReset`); nested record `Defaults`. |
 | `ReferencePriceStore` | Interface for persisting and loading per-instrument reference prices across restarts. |
 | `RejectCodeMapper` | Maps a semantic `RejectCause` to the FIX-wire `OrdRejReason` |
 | `RejectCodePreset` | Enumerates the named per-venue reject-code presets shipped with |
@@ -218,13 +228,19 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `SessionDispatcher` | Routes encoded `MatchingCommand`s to the correct sequencer `Transport` endpoint |
 | `SessionEventLogWatermark` | Durable record of the last matching-layer event log position processed by the session layer. |
 | `SessionOutboundWriter` | T-0152 / T-0204 / T-0255 — the single legal gateway for outbound `Session.trySend`, `FixLibrary.poll`, `FixLibrary.initiate` and session disconnects. |
-| `SessionRateLimitContext` | Per-session holder for rate-limit state (Feature 027). |
-| `SessionRateLimitContextFactory` | Creates per-session `SessionRateLimitContext` instances at logon time. |
+| `SessionOverrideField` | Feature 027: the ten runtime-adjustable per-session fields: key suffix, parse and range check of the text value, apply. |
+| `SessionRateLimitContext` | Feature 027: one session's throttle state (effective settings, bucket, queue, breach counter, warning, OTR monitor) and the throttle's outcome for the message being processed (`Outcome`: `NONE`, `HELD`, `DROPPED`, `REJECTED`, `DISCONNECT`). Poller thread only. |
+| `SessionRateLimitContextFactory` | Creates each session's `SessionRateLimitContext` at logon, whatever the master switch says; warns of capacities below the largest weight. Nested record `ExtensionDefaults`. |
+| `SessionRateLimitOverride` | Feature 027 Rule RL-3: one session's overrides, any field `null` to inherit, runtime-mutable with per-concern generations; nested record `Values`. |
+| `SessionRateLimitOverrides` | Feature 027: the configured sessions' overrides keyed by CompID pair. |
 | `SessionRegistry` | Maps session SenderCompID/TargetCompID to firmId and session |
+| `SessionThrottleSettings` | Feature 027: a session's effective throttle settings, resolved field by field from its override and the venue defaults. |
 | `SessionTradingStateCache` | Cross-session-readable cache of per-instrument trading state (phase and circuit breaker status). |
 | `TradePairingCoordinator` | Pairs aggressor and passive fill events into `TradeCaptureReport` |
 | `TradeReportIdGenerator` | Generates monotonically increasing TradeReportID (FIX tag 571) values as decimal strings. |
-| `WeightedTokenBucket` | Per-session continuous fractional token bucket for message rate limiting (Feature 027). |
+| `ThrottleCause` | Feature 027 Rule RL-6: why the throttle rejected a message, with each cause's `Text`, the disconnection suffix and the Logout text. |
+| `ThrottleQueue` | Feature 027 Rules RL-14, RL-15: one session's ring of 2,048-byte slots holding copies of over-limit messages in arrival order; grows once on a runtime raise, never shrinks. |
+| `WeightedTokenBucket` | Per-session continuous fractional token bucket (Feature 027). A runtime change keeps its tokens, capped at the new capacity; `reset()` fills it. |
 | `features/SessionMsgTypeFeatureMap` | Static immutable lookup from FIX `MsgType` (the value of tag 35) to |
 | `dialect/SessionDialectResolver` | Resolves an inbound FIX session's bound plugin at Logon time. |
 

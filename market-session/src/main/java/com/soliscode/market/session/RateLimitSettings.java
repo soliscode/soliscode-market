@@ -2,203 +2,348 @@ package com.soliscode.market.session;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-/// Mutable, thread-safe holder for the runtime-adjustable rate-limit caps
-/// (Feature 027 + Feature 039 runtime reconfig).
+/// The venue defaults of the message-rate throttle, runtime-adjustable (Feature 027 Rule RL-19,
+/// Feature 039), and the order-to-trade ratio settings.
 ///
-/// Before T-0159 the per-session [WeightedTokenBucket] and per-firm
-/// [FirmTokenBucket] captured their `capacity` / `refillPerSecond` as
-/// `final` fields at construction, so the only way to change a cap was to
-/// reboot the venue with new YAML. This holder makes the session- and
-/// firm-level caps a single shared, mutable source of truth that the
-/// buckets read live on every `tryConsume`. A
-/// [RateLimitConfigReloader] writes new values here when the operator
-/// pushes a typed-config admin command through `SystemConfigService`; in
-/// Topology B/C the same command is applied on every process via the
-/// broadcast tailer, so each process's holder converges.
+/// Each session resolves its effective settings field by field from these defaults and its own
+/// [SessionRateLimitOverride] ([SessionThrottleSettings]). A setter bumps only the generation of
+/// its own concern (the switch, the bucket, the queue, the breach counter, the warning), so a
+/// change resets only the state it concerns: a session's components compare the generation they
+/// last saw, and then the effective value, before they change anything.
 ///
-/// ### Generation / epoch
+/// The order-to-trade ratio threshold and action are read live and have no generation: no
+/// runtime change clears an OTR window. The test-reset generation ([#requestTestReset]) is
+/// separate and bumped only by `TestResetService`.
 ///
-/// Every cap mutation bumps a monotonic [#generation]. A bucket records
-/// the generation it last observed and, when it sees a newer one, refills
-/// itself to the (new) capacity before applying the normal time-based
-/// refill. This gives two properties the bucket alone cannot:
-///
-///  - **Immediate enforcement** for already-connected sessions: lowering a
-///    cap takes effect on the very next message rather than only for
-///    sessions that log on afterwards.
-///  - **Deterministic post-reconfig state**: a bucket is always full at the
-///    new capacity right after a reconfig, which is what
-///    `TestResetService.resetAll()` relies on to give each system test a
-///    pristine bucket without enumerating live sessions.
-///
-/// ### Thread safety
-///
-/// Caps are `volatile`; the generation is an [AtomicLong]. Writes come
-/// from the admin command thread (REST thread in Topology A, broadcast
-/// tailer thread in B/C); reads come from the session thread (T1) on the
-/// rate-limit hot path. Reading a `volatile double` and an `AtomicLong`
-/// is allocation-free and lock-free, so the hot path stays clean.
+/// Thread safety: the values are `volatile` and the generations atomic. Writes come from the
+/// admin command thread (or the broadcast tailer in Topology B and C); reads come from the
+/// session layer's poller thread.
 public final class RateLimitSettings {
 
+    private volatile boolean enabled;
     private volatile double sessionCapacity;
     private volatile double sessionRefillPerSecond;
-    private volatile double firmCapacity;
-    private volatile double firmRefillPerSecond;
+    private volatile RateLimitAction action;
+    private volatile int queueMaxMessages;
+    private volatile long queueMaxWaitMillis;
+    private volatile boolean disconnectEnabled;
+    private volatile int disconnectMaxThrottled;
+    private volatile int disconnectWindowSeconds;
+    private volatile double warningThresholdPct;
     private volatile double otrMaxRatio;
     private volatile RateLimitChecker.OtrAction otrAction;
-    private volatile double warningThresholdPct;
-    private final AtomicLong generation = new AtomicLong();
 
-    /// Creates a settings holder seeded with the boot-time caps and OTR /
-    /// warning thresholds.
+    private final AtomicLong switchGeneration = new AtomicLong();
+    private final AtomicLong bucketGeneration = new AtomicLong();
+    private final AtomicLong queueGeneration = new AtomicLong();
+    private final AtomicLong breachGeneration = new AtomicLong();
+    private final AtomicLong warningGeneration = new AtomicLong();
+    private final AtomicLong testResetGeneration = new AtomicLong();
+    /// When the bucket's settings last changed, `System.nanoTime()`.
+    private volatile long bucketChangedNanos = System.nanoTime();
+
+    /// Creates the settings from their boot values.
     ///
-    /// OTR "enablement" is not carried here: the per-session OTR monitor is
-    /// created (or not) at boot, and the checker only consults `otrMaxRatio`
-    /// when a monitor exists. So a disabled-OTR deployment simply never
-    /// reaches these fields. Likewise `warningThresholdPct` of `0` means no
-    /// warning (utilisation can never fall below 0%).
-    ///
-    /// @param sessionCapacityArg per-session bucket capacity at boot
-    /// @param sessionRefillPerSecondArg per-session refill rate at boot
-    /// @param firmCapacityArg per-firm bucket capacity at boot
-    /// @param firmRefillPerSecondArg per-firm refill rate at boot
-    /// @param otrMaxRatioArg OTR breach threshold at boot
-    /// @param otrActionArg OTR breach action at boot
-    /// @param warningThresholdPctArg bucket-utilisation warning point at boot
-    ///        (0 = disabled)
-    public RateLimitSettings(final double sessionCapacityArg,
-                             final double sessionRefillPerSecondArg,
-                             final double firmCapacityArg,
-                             final double firmRefillPerSecondArg,
-                             final double otrMaxRatioArg,
-                             final RateLimitChecker.OtrAction otrActionArg,
-                             final double warningThresholdPctArg) {
-        this.sessionCapacity = sessionCapacityArg;
-        this.sessionRefillPerSecond = sessionRefillPerSecondArg;
-        this.firmCapacity = firmCapacityArg;
-        this.firmRefillPerSecond = firmRefillPerSecondArg;
-        this.otrMaxRatio = otrMaxRatioArg;
-        this.otrAction = otrActionArg;
-        this.warningThresholdPct = warningThresholdPctArg;
+    /// @param boot the boot values
+    public RateLimitSettings(final Defaults boot) {
+        this.enabled = boot.enabled();
+        this.sessionCapacity = boot.capacity();
+        this.sessionRefillPerSecond = boot.refillPerSecond();
+        this.action = boot.action();
+        this.queueMaxMessages = boot.queueMaxMessages();
+        this.queueMaxWaitMillis = boot.queueMaxWaitMillis();
+        this.disconnectEnabled = boot.disconnectEnabled();
+        this.disconnectMaxThrottled = boot.disconnectMaxThrottled();
+        this.disconnectWindowSeconds = boot.disconnectWindowSeconds();
+        this.warningThresholdPct = boot.warningThresholdPct();
+        this.otrMaxRatio = boot.otrMaxRatio();
+        this.otrAction = boot.otrAction();
     }
 
-    /// Returns the current per-session token-bucket capacity.
+    /// Creates settings with the documented defaults, the throttle on or off.
     ///
-    /// @return the current per-session bucket capacity
+    /// @param enabledArg whether the throttle is on
+    /// @return the settings
+    public static RateLimitSettings withDefaults(final boolean enabledArg) {
+        return new RateLimitSettings(Defaults.standard(enabledArg));
+    }
+
+    /// Returns whether the throttle is on for the venue (Rule RL-11).
+    ///
+    /// @return whether the throttle is on for the venue (Rule RL-11)
+    public boolean enabled() {
+        return enabled;
+    }
+
+    /// Returns the bucket capacity.
+    ///
+    /// @return the bucket capacity
     public double sessionCapacity() {
         return sessionCapacity;
     }
 
-    /// Returns the current per-session token-bucket refill rate.
+    /// Returns the refill rate, tokens per second.
     ///
-    /// @return the current per-session refill rate (tokens/second)
+    /// @return the refill rate, tokens per second
     public double sessionRefillPerSecond() {
         return sessionRefillPerSecond;
     }
 
-    /// Returns the current per-firm token-bucket capacity.
+    /// Returns the throttle action.
     ///
-    /// @return the current per-firm bucket capacity
-    public double firmCapacity() {
-        return firmCapacity;
+    /// @return the throttle action
+    public RateLimitAction action() {
+        return action;
     }
 
-    /// Returns the current per-firm token-bucket refill rate.
+    /// Returns the queue length bound.
     ///
-    /// @return the current per-firm refill rate (tokens/second)
-    public double firmRefillPerSecond() {
-        return firmRefillPerSecond;
+    /// @return the queue length bound
+    public int queueMaxMessages() {
+        return queueMaxMessages;
     }
 
-    /// Returns the current order-to-trade-ratio breach threshold.
+    /// Returns the longest a message may wait in the queue, milliseconds.
     ///
-    /// @return the current OTR breach threshold
-    public double otrMaxRatio() {
-        return otrMaxRatio;
+    /// @return the longest a message may wait in the queue, milliseconds
+    public long queueMaxWaitMillis() {
+        return queueMaxWaitMillis;
     }
 
-    /// Returns the current order-to-trade-ratio breach action.
+    /// Returns whether a session is disconnected on sustained breach (Rule RL-18).
     ///
-    /// @return the current OTR breach action
-    public RateLimitChecker.OtrAction otrAction() {
-        return otrAction;
+    /// @return whether a session is disconnected on sustained breach (Rule RL-18)
+    public boolean disconnectEnabled() {
+        return disconnectEnabled;
     }
 
-    /// Returns the current warning-threshold percentage of capacity.
+    /// Returns the throttled messages allowed in the disconnection window.
     ///
-    /// @return the current warning-threshold percentage (0 = disabled)
+    /// @return the throttled messages allowed in the disconnection window
+    public int disconnectMaxThrottled() {
+        return disconnectMaxThrottled;
+    }
+
+    /// Returns the disconnection window, seconds.
+    ///
+    /// @return the disconnection window, seconds
+    public int disconnectWindowSeconds() {
+        return disconnectWindowSeconds;
+    }
+
+    /// Returns the warning threshold, percent of capacity; 0 means no warning.
+    ///
+    /// @return the warning threshold, percent of capacity; 0 means no warning
     public double warningThresholdPct() {
         return warningThresholdPct;
     }
 
-    /// Returns the current settings generation counter.
+    /// Returns the order-to-trade ratio threshold.
     ///
-    /// @return the current generation; bumped on every reconfiguration
-    public long generation() {
-        return generation.get();
+    /// @return the order-to-trade ratio threshold
+    public double otrMaxRatio() {
+        return otrMaxRatio;
     }
 
-    /// Sets the per-session capacity and bumps the generation.
+    /// Returns the order-to-trade ratio action.
     ///
-    /// @param value the new capacity
+    /// @return the order-to-trade ratio action
+    public RateLimitChecker.OtrAction otrAction() {
+        return otrAction;
+    }
+
+    /// Returns when the bucket's settings last changed.
+    ///
+    /// @return `System.nanoTime()` of the change
+    public long bucketChangedNanos() {
+        return bucketChangedNanos;
+    }
+
+    /// Returns the generation of the switch.
+    ///
+    /// @return the generation of the switch
+    public long switchGeneration() {
+        return switchGeneration.get();
+    }
+
+    /// Returns the generation of the bucket's settings.
+    ///
+    /// @return the generation of the bucket's settings
+    public long bucketGeneration() {
+        return bucketGeneration.get();
+    }
+
+    /// Returns the generation of the action and the queue's settings.
+    ///
+    /// @return the generation of the action and the queue's settings
+    public long queueGeneration() {
+        return queueGeneration.get();
+    }
+
+    /// Returns the generation of the disconnection settings.
+    ///
+    /// @return the generation of the disconnection settings
+    public long breachGeneration() {
+        return breachGeneration.get();
+    }
+
+    /// Returns the generation of the warning threshold.
+    ///
+    /// @return the generation of the warning threshold
+    public long warningGeneration() {
+        return warningGeneration.get();
+    }
+
+    /// Returns the test-reset generation.
+    ///
+    /// @return the test-reset generation
+    public long testResetGeneration() {
+        return testResetGeneration.get();
+    }
+
+    /// Sets whether the throttle is on for the venue.
+    ///
+    /// @param value whether the throttle is on for the venue
+    public void setEnabled(final boolean value) {
+        this.enabled = value;
+        switchGeneration.incrementAndGet();
+    }
+
+    /// Sets the bucket capacity.
+    ///
+    /// @param value the bucket capacity
     public void setSessionCapacity(final double value) {
         this.sessionCapacity = value;
-        generation.incrementAndGet();
+        bucketChangedNanos = System.nanoTime();
+        bucketGeneration.incrementAndGet();
     }
 
-    /// Sets the per-session refill rate and bumps the generation.
+    /// Sets the refill rate, tokens per second.
     ///
-    /// @param value the new refill rate
+    /// @param value the refill rate, tokens per second
     public void setSessionRefillPerSecond(final double value) {
         this.sessionRefillPerSecond = value;
-        generation.incrementAndGet();
+        bucketChangedNanos = System.nanoTime();
+        bucketGeneration.incrementAndGet();
     }
 
-    /// Sets the per-firm capacity and bumps the generation.
+    /// Sets the throttle action.
     ///
-    /// @param value the new capacity
-    public void setFirmCapacity(final double value) {
-        this.firmCapacity = value;
-        generation.incrementAndGet();
+    /// @param value the throttle action
+    public void setAction(final RateLimitAction value) {
+        this.action = value;
+        queueGeneration.incrementAndGet();
     }
 
-    /// Sets the per-firm refill rate and bumps the generation.
+    /// Sets the queue length bound.
     ///
-    /// @param value the new refill rate
-    public void setFirmRefillPerSecond(final double value) {
-        this.firmRefillPerSecond = value;
-        generation.incrementAndGet();
+    /// @param value the queue length bound
+    public void setQueueMaxMessages(final int value) {
+        this.queueMaxMessages = value;
+        queueGeneration.incrementAndGet();
     }
 
-    /// Sets the OTR breach threshold and bumps the generation.
+    /// Sets the longest a message may wait, milliseconds.
     ///
-    /// @param value the new threshold
-    public void setOtrMaxRatio(final double value) {
-        this.otrMaxRatio = value;
-        generation.incrementAndGet();
+    /// @param value the longest a message may wait, milliseconds
+    public void setQueueMaxWaitMillis(final long value) {
+        this.queueMaxWaitMillis = value;
+        queueGeneration.incrementAndGet();
     }
 
-    /// Sets the OTR breach action and bumps the generation.
+    /// Sets whether to disconnect on sustained breach.
     ///
-    /// @param value the new action
-    public void setOtrAction(final RateLimitChecker.OtrAction value) {
-        this.otrAction = value;
-        generation.incrementAndGet();
+    /// @param value whether to disconnect on sustained breach
+    public void setDisconnectEnabled(final boolean value) {
+        this.disconnectEnabled = value;
+        breachGeneration.incrementAndGet();
     }
 
-    /// Sets the warning-threshold percentage and bumps the generation.
+    /// Sets the throttled messages allowed in the window.
     ///
-    /// @param value the new threshold (0 disables the warning)
+    /// @param value the throttled messages allowed in the window
+    public void setDisconnectMaxThrottled(final int value) {
+        this.disconnectMaxThrottled = value;
+        breachGeneration.incrementAndGet();
+    }
+
+    /// Sets the disconnection window, seconds.
+    ///
+    /// @param value the disconnection window, seconds
+    public void setDisconnectWindowSeconds(final int value) {
+        this.disconnectWindowSeconds = value;
+        breachGeneration.incrementAndGet();
+    }
+
+    /// Sets the warning threshold, percent (0 disables the warning).
+    ///
+    /// @param value the warning threshold, percent (0 disables the warning)
     public void setWarningThresholdPct(final double value) {
         this.warningThresholdPct = value;
-        generation.incrementAndGet();
+        warningGeneration.incrementAndGet();
     }
 
-    /// Bumps the generation without changing any value, forcing every bucket
-    /// to refill to its current capacity and the OTR monitor to clear its
-    /// window on next access. Used by `TestResetService.resetAll()` to hand
-    /// each test a pristine rate-limit slate.
-    public void bumpGeneration() {
-        generation.incrementAndGet();
+    /// Sets the order-to-trade ratio threshold.
+    ///
+    /// @param value the order-to-trade ratio threshold
+    public void setOtrMaxRatio(final double value) {
+        this.otrMaxRatio = value;
+    }
+
+    /// Sets the order-to-trade ratio action.
+    ///
+    /// @param value the order-to-trade ratio action
+    public void setOtrAction(final RateLimitChecker.OtrAction value) {
+        this.otrAction = value;
+    }
+
+    /// Asks every session to reset its throttle state on its own thread, at its next message or
+    /// duty cycle: full bucket, empty breach count, warning cleared, OTR window cleared, and its
+    /// queue discarded. Only `TestResetService` calls it.
+    public void requestTestReset() {
+        testResetGeneration.incrementAndGet();
+    }
+
+    /// The boot values of the venue defaults.
+    ///
+    /// @param enabled whether the throttle is on
+    /// @param capacity the bucket capacity
+    /// @param refillPerSecond the refill rate, tokens per second
+    /// @param action the throttle action
+    /// @param queueMaxMessages the queue length bound
+    /// @param queueMaxWaitMillis the longest a message may wait, milliseconds
+    /// @param disconnectEnabled whether to disconnect on sustained breach
+    /// @param disconnectMaxThrottled the throttled messages allowed in the window
+    /// @param disconnectWindowSeconds the disconnection window, seconds
+    /// @param warningThresholdPct the warning threshold, percent; 0 = none
+    /// @param otrMaxRatio the order-to-trade ratio threshold
+    /// @param otrAction the order-to-trade ratio action
+    public record Defaults(boolean enabled, double capacity, double refillPerSecond, RateLimitAction action,
+                           int queueMaxMessages, long queueMaxWaitMillis, boolean disconnectEnabled,
+                           int disconnectMaxThrottled, int disconnectWindowSeconds, double warningThresholdPct,
+                           double otrMaxRatio, RateLimitChecker.OtrAction otrAction) {
+
+        /// The default capacity.
+        public static final int CAPACITY = 100;
+        /// The default refill rate.
+        public static final int REFILL_PER_SECOND = 50;
+        /// The default queue length bound.
+        public static final int QUEUE_MAX_MESSAGES = 100;
+        /// The default longest wait, milliseconds.
+        public static final int QUEUE_MAX_WAIT_MILLIS = 1000;
+        /// The default number of throttled messages allowed in the window.
+        public static final int DISCONNECT_MAX_THROTTLED = 100;
+        /// The default disconnection window, seconds.
+        public static final int DISCONNECT_WINDOW_SECONDS = 10;
+
+        /// The documented defaults (Feature 027, "Configuration"), the OTR check never breaching.
+        ///
+        /// @param enabledArg whether the throttle is on
+        /// @return the defaults
+        public static Defaults standard(final boolean enabledArg) {
+            return new Defaults(enabledArg, CAPACITY, REFILL_PER_SECOND, RateLimitAction.REJECT,
+                    QUEUE_MAX_MESSAGES, QUEUE_MAX_WAIT_MILLIS, false, DISCONNECT_MAX_THROTTLED,
+                    DISCONNECT_WINDOW_SECONDS, 0.0, Double.MAX_VALUE, RateLimitChecker.OtrAction.MONITOR);
+        }
     }
 }

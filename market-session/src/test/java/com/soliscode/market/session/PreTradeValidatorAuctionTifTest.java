@@ -210,8 +210,7 @@ class PreTradeValidatorAuctionTifTest {
                 marketStateManager, stateCache, sessionRegistry,
                 new KillSwitchRegistry(),
                 membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 null, null, null, null, null,
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE,
                 policy);

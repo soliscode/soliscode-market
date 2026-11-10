@@ -60,8 +60,7 @@ class PreTradeValidatorParticipantTest {
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 marketStateManager, tradingStateCache, sessionRegistry,
                 new KillSwitchRegistry(), membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 60_000L, 5_000L, 10_000);
     }
 

@@ -42,7 +42,7 @@
 | `AdminConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.admin.enabled", havingValue = "true", matchIfMissing = true)` | Admin enabled (default true) | Wires all `market-admin` beans: `AdminCommandRouter`, `AdminFIXAcceptor`, `AdminFIXHandler`, `AdminRestController`, `AdminHealthAggregator`, `AdminCommandLogger`, `AdminInstrumentResolver`, `AdminResponseConverter`, `AdminCompIdValidator`, `AdminFIXTranslator`, `AdminCommandRateLimiter` (Rule AD-17), `AdminStartupChecker` (partial kill switch detection, Rule KS-15); selects `InProcessAdminTransport` (Topology A) or `SocketAdminTransport` (Topology B/C) per target process |
 | `SessionRegistryConfiguration` | `@Configuration` | Always | Wires `InstrumentRegistry`, `AccountRegistry`, `ParticipantRegistry`, `FirmRegistry`, `FirmConfigLoader`; populates all registries from YAML or JDBC source at startup |
 | `PreTradeConfiguration` | `@Configuration` | Always | Wires all Feature 018 risk accumulators (`PositionStore`, `FirmPositionStore`, `DailyVolumeStore`, `FirmDailyVolumeStore`), `LimitResolver`, `AccountRiskConfigRegistry`, `RiskAccumulatorPersister` (JDBC only), `RiskConfigReloader`, `RiskAdminCommandHandler`, `OpenOrderTracker`, `FirmOpenOrderTracker`, `ShortSaleStateCache`, `ActiveRfqSet`, `PreTradeValidator` |
-| `RateLimitConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rate-limit.enabled", havingValue = "true")` | Rate limiting enabled | Wires `FirmTokenBucketRegistry`, `MessageWeightTable`, `RateLimitChecker` |
+| `RateLimitConfiguration` | `@Configuration` | Always (T-0375: no longer conditional on `market.rate-limit.enabled`) | Wires `RateLimitSettings`, `SessionRateLimitOverrides`, `RateLimitKeys` and its registrar, `MessageWeightTable`, `RateLimitMetrics`, `RateLimitChecker`, `SessionRateLimitContextFactory`, `RateLimitConfigReloader` (Feature 027) |
 | `DropCopyConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.drop-copy.enabled", havingValue = "true")` | Drop copy enabled | Wires `DropCopyDispatcher`, `TradeCaptureReportBuilder`, `TradeReportIdGenerator`. T-0307: holds every configured `DROP_COPY` session of the `SessionRegistry` at start-up (`DropCopyDispatcher.hold`); passes `market.drop-copy.trd-sub-type.order-book` / `.rfq` to `ArtioTradeCaptureReportBuilder.setTrdSubTypes` (below -1 stops the start) |
 | `EodConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.eod.output-dir")` | EOD output directory configured | Wires `EodController`, `EodProcessor` (both settlement modes, T-0253), `SettlementPositionAccumulator`, `SettlementFormat`, `EodWatermark`, `EodEventSource`, `BusinessCalendar`, `EodMetrics`; includes `@Scheduled` cron for the admin-cut check (Feature 029). T-0246: the `EodEventSource` is `SettlementEventSource` over `SettlementEventLog` (persistence: the matching event log joined with the order contexts) or `InProcessSettlementCapture` (no persistence: the matching event stream, in memory); `EodWatermark` is `FileEodWatermark` with persistence, `InMemoryEodWatermark` without; `ContinuousSettlementJob` only where `market.eod.continuous-settlement-enabled=true`. T-0307 (ADR 049 §2): where RFQ runs, a second source (`RfqSettlementSource`): `RfqSettlementJournal` over the RFQ event journal (durable RFQ stores), else a second `InProcessSettlementCapture` filled by the RFQ poller's trade listener (`acceptRfq`); its cuts `FileEodWatermark(outputDir, 15)` with persistence, else in memory, with its floor recorded on the first start; `EodProcessor.addSource` and `EodController.addSourceCuts`. `EndOfDayRun.setRfqCut` sends the RFQ `EOD_CUT` after matching's |
 
@@ -386,41 +386,12 @@ public record MarketProperties(
         }
     }
 
-    public record RateLimit(
-        boolean enabled,            // default false; gates RateLimitConfiguration
-        Session session,
-        Firm firm,
-        Weights weights,
-        Double warningThresholdPct,    // null = disabled
-        Otr otr
-    ) {
-        public record Session(
-            Integer capacity,           // null = rate limiting disabled globally
-            Integer refillPerSecond     // null = rate limiting disabled globally
-        ) {}
-
-        public record Firm(
-            boolean enabled,
-            Integer capacity,           // required if enabled
-            Integer refillPerSecond     // required if enabled
-        ) {}
-
-        public record Weights(
-            double newOrder,            // default 1.0
-            double cancel,              // default 1.0
-            double cancelReplace,       // default 1.0
-            double quoteRequest,        // default 1.0
-            double quote,               // default 1.0
-            double quoteResponse,       // default 1.0
-            double quoteCancel          // default 1.0
-        ) {}
-
-        public record Otr(
-            int windowSeconds,          // default 300
-            Double maxRatio,            // null = disabled
-            OtrAction action            // default MONITOR
-        ) {}
-    }
+    // T-0375: market.rate-limit.* binds to its own @ConfigurationProperties record,
+    // RateLimitProperties (enabled; session: capacity, refill-per-second, action, queue,
+    // disconnect, extension; weights incl. mass-cancel; warning-threshold-pct; otr).
+    // The firm record is gone and market.rate-limit.firm.* is refused at boot.
+    // A session's overrides are SessionsProperties.SessionConfig.rateLimit
+    // (SessionRateLimitProperties). See docs/tech-design/features/027-rate-limiting.md.
 
     public record Risk(
         long maxNetLongPosition,        // -1 = not configured
@@ -1050,48 +1021,22 @@ public class PreTradeConfiguration {
 
 ### 4.3c RateLimitConfiguration
 
-Activated only when `market.rate-limit.enabled=true`.
+Always active (T-0375). The throttle is wired whatever `market.rate-limit.enabled` says; the switch is a field of `RateLimitSettings`, read on each message, and runtime-adjustable (Feature 027 Rule RL-11).
 
-```java
-@Configuration
-@ConditionalOnProperty(name = "market.rate-limit.enabled", havingValue = "true")
-public class RateLimitConfiguration {
+| Bean | Built from |
+|------|-----------|
+| `RateLimitSettings` | `RateLimitProperties.defaults()` |
+| `SessionRateLimitOverrides` | Every order-entry entry of `market.firms[].sessions[]` and `market.sessions.list[]` (not `DROP_COPY` or `MARKET_DATA`), with its `rate-limit` block (`SessionRateLimitProperties`), keyed by CompID pair |
+| `RateLimitKeys`, `ConfigKeyRegistrar` | The venue keys and the per-session keys (`rate-limit.sessions.<sender>:<target>.<field>`), defaults the boot values |
+| `MessageWeightTable` | `market.rate-limit.weights.*`, each left out taking its type's default |
+| `RateLimitMetrics` | `MicrometerRateLimitMetrics` when a `MeterRegistry` exists, else `RateLimitMetrics.NOOP` |
+| `RateLimitChecker` | The weight table, the settings and the metrics |
+| `SessionRateLimitContextFactory` | The settings, the checker, the overrides and the extension defaults; logs the capacity-below-weight WARN at boot |
+| `RateLimitConfigReloader` | The keys, the settings and the overrides; repeats the WARN after each capacity change |
 
-    @Bean
-    public MessageWeightTable messageWeightTable(MarketProperties props) {
-        return MessageWeightTable.fromConfig(props.rateLimit().weights());
-    }
+`RateLimitSettingsValidator` (`com.soliscode.market.app`), run by `MarketConfigValidator`, refuses any `market.rate-limit.firm.*` property and any setting out of range at boot. `TestResetService` calls `RateLimitSettings.requestTestReset()` first, and at step 16 resets only the rate-limit keys whose value differs from their boot default.
 
-    @Bean
-    public FirmTokenBucketRegistry firmTokenBucketRegistry(
-            FirmRegistry firmRegistry,
-            MarketProperties props) {
-        // Creates a FirmTokenBucket for each firm where firm-level bucketing is enabled.
-        // Returns a registry that returns null for firms with no rate limit configured.
-        if (!props.rateLimit().firm().enabled()) {
-            return FirmTokenBucketRegistry.disabled();
-        }
-        return FirmTokenBucketRegistry.fromFirmRegistry(
-            firmRegistry, props.rateLimit().firm());
-    }
-
-    @Bean
-    public RateLimitChecker rateLimitChecker(
-            MarketProperties props,
-            MessageWeightTable messageWeightTable,
-            FirmTokenBucketRegistry firmTokenBucketRegistry) {
-        return new RateLimitChecker(
-            messageWeightTable,
-            firmTokenBucketRegistry,
-            props.rateLimit().firm().enabled(),
-            props.rateLimit().warningThresholdPct(),
-            props.rateLimit().otr().maxRatio(),
-            props.rateLimit().otr().action());
-    }
-}
-```
-
-**When `market.rate-limit.enabled=false`:** The three beans are not created. `PreTradeConfiguration.preTradeValidator()` injects `RateLimitChecker` as `@Autowired(required = false)`, receiving `null`. `PreTradeValidator` step 11 skips the rate-limit check when `rateLimitChecker` is null.
+The order-entry library's poller runs `ArtioMarketAcceptor::throttleDutyCycle` after each poll (`SessionArtioLibraryConfiguration`), which releases and expires queued messages.
 
 ---
 
@@ -2105,7 +2050,7 @@ The `market.topology` property determines the active Spring profile. `MarketAppl
 | `market.pre-trade.price-band.enabled` | `false` | Price band pre-trade check skipped in `PreTradeValidator`; no reference-price lookup |
 | `market.market-data.sink.enabled` | `false` | No `TimeSeriesSink` bean created; no `SinkThread`; `BookChangeConsumer` does not write to any external database |
 | `market.admin.enabled` | `true` | When `false`, no admin interface beans created |
-| `market.rate-limit.enabled` | `false` | `RateLimitConfiguration` not loaded; `RateLimitChecker` bean absent; `PreTradeValidator` receives `null` and skips step 11 entirely |
+| `market.rate-limit.enabled` | `false` | Since T-0375 the throttle is wired whatever the switch says, and the switch is read on each message (Feature 027 Rule RL-11); with it off nothing is throttled. Order-to-trade monitoring runs when `market.rate-limit.otr.max-ratio` is set, whatever the switch says |
 | `market.drop-copy.enabled` | `false` | `DropCopyConfiguration` not loaded; `DropCopyDispatcher` and `TradeCaptureReportBuilder` absent; `MarketAcceptor` skips drop copy fan-out |
 | `market.pre-trade.trading-hours` | absent | `TradingScheduler` not created; market is always open (`MarketStateManager` defaults to open) |
 | `market.session.reference-price.store-type` | `NONE` | No reference price persistence; `LastTradePriceCache` starts empty; cold start has no price band protection until first trade |

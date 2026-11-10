@@ -53,9 +53,9 @@ reset (design — see design.md "Wire-level reset").
 ## Acceptance Criteria
 
 - **AC-039-01** A `UPDATE_CONFIG_TYPED` admin command can change
-  `rate-limit.session.capacity` / `…refill-per-second` and
-  `rate-limit.firm.capacity` / `…refill-per-second` on a running venue.
-  *(Implemented, T-0159.)*
+  `rate-limit.session.capacity` / `…refill-per-second` on a running venue.
+  *(Implemented, T-0159. The `rate-limit.firm.*` caps it also covered were
+  removed with Feature 027's firm bucket, T-0375.)*
 - **AC-039-02** The change is enforced on a session that was already logged on
   before the change. *(Implemented, T-0159 — `RateLimitSystemTest` reconfigures
   the shared, long-lived session.)*
@@ -70,8 +70,8 @@ reset (design — see design.md "Wire-level reset").
 - **AC-039-06** The `topology-a-ratelimit` boot profile is removed and its tests
   run against the shared `topology-a` context. *(Implemented, T-0159.)*
 - **AC-039-07** OTR threshold/action, collar width/mode, and warning threshold
-  are runtime-adjustable. *(Planned — migration items 2–3; needs the `DOUBLE`
-  wire tag for cross-process `Double` keys.)*
+  are runtime-adjustable. *(OTR threshold/action and warning threshold
+  implemented, on the `DOUBLE` wire tag; collar planned — migration item 3.)*
 - **AC-039-08** A wire-level venue-state reset command drives `resetAll()` on
   every process of a multi-process topology. *(Planned — design only.)*
 
@@ -81,11 +81,15 @@ reset (design — see design.md "Wire-level reset").
 |---|---|---|---|
 | `rate-limit.session.capacity` | int | boot YAML value | Per-session token-bucket capacity |
 | `rate-limit.session.refill-per-second` | int | boot YAML value | Per-session refill rate |
-| `rate-limit.firm.capacity` | int | boot YAML value | Per-firm token-bucket capacity |
-| `rate-limit.firm.refill-per-second` | int | boot YAML value | Per-firm refill rate |
-| `rate-limit.otr.max-ratio` | double | boot YAML value | OTR breach threshold *(planned)* |
-| `rate-limit.otr.action` | enum | boot YAML value | `MONITOR` / `REJECT` on breach *(planned)* |
-| `rate-limit.warning-threshold-pct` | double | boot YAML value | Bucket-utilisation warning point *(planned)* |
+| `rate-limit.enabled` | boolean | boot YAML value | Feature 027 master switch (T-0375) |
+| `rate-limit.session.action` | enum | boot YAML value | `REJECT` / `DROP` / `QUEUE` (T-0375) |
+| `rate-limit.session.queue.max-messages`, `…queue.max-wait-millis` | int | boot YAML value | Throttle queue bounds (T-0375) |
+| `rate-limit.session.disconnect.enabled` | boolean | boot YAML value | Disconnection on sustained breach (T-0375) |
+| `rate-limit.session.disconnect.max-throttled`, `…disconnect.window-seconds` | int | boot YAML value | Disconnection threshold and window (T-0375) |
+| `rate-limit.otr.max-ratio` | double | boot YAML value | OTR breach threshold |
+| `rate-limit.otr.action` | enum | boot YAML value | `MONITOR` / `REJECT` on breach |
+| `rate-limit.warning-threshold-pct` | double | boot YAML value | Bucket-utilisation warning point; `0`, or greater than 0 and less than 100 |
+| `rate-limit.sessions.<sender>:<target>.<field>` | string | the session's boot override as text, or `inherit` | Per-session override of one Feature 027 field; `inherit` means the venue default (T-0375; design.md, "Per-session keys") |
 | `matching.market-order-collar.width-bps` | int | boot YAML value | Market-order collar width *(planned)* |
 | `matching.market-order-price-protection` | enum | boot YAML value | `NONE` / `COLLAR` *(planned)* |
 | `pre-trade.max-resting-orders` | int | boot YAML value | Per-session resting-order ceiling *(planned)* |
@@ -95,9 +99,10 @@ restore-to-boot.
 
 ## Edge Cases
 
-- **Tightening a cap below current usage** — the bucket re-initialises to the
-  new (lower) capacity on the next message (generation bump), so enforcement is
-  immediate and deterministic rather than waiting for natural token drain.
+- **Tightening a cap below current usage** — on the next message the bucket
+  keeps its tokens, capped at the new (lower) capacity, so enforcement is
+  immediate and a change never refills a bucket (Feature 027 Rule RL-19,
+  T-0375; T-0159's bucket refilled to the new capacity).
 - **Idempotent re-apply / replay** — listeners are replay-safe; applying the
   same value twice is a no-op beyond a redundant generation bump.
 - **`Double` key on a multi-process topology before the wire tag lands** —
@@ -108,6 +113,8 @@ restore-to-boot.
 ## Out of Scope (v1)
 
 - Per-account / per-firm scoped overrides of these caps (Feature 031 Phase 4+).
+  Feature 027's per-session rate-limit overrides are keys of their own
+  (design.md, "Per-session keys").
 - Category (c) parameters (restart-only).
 - Structural subsystem `enabled` toggles and OTR window size (preallocated).
 - A bespoke operator UI (the surface is the existing admin REST/FIX/JMX).

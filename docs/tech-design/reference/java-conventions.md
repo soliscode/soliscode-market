@@ -137,12 +137,12 @@
 | market-session | `ParticipantSuspensionRegistry` | `CopyOnWriteArraySet<String>` of suspended `SenderCompID` strings; checked by `PreTradeValidator`; written by `SessionAdminCommandHandler` |
 | market-session | `SessionAdminCommandHandler` | Handles `SUSPEND_PARTICIPANT`, `UNSUSPEND_PARTICIPANT`, `QUERY_ALL_SESSIONS`, `QUERY_SESSION_DETAIL`, `QUERY_PARTICIPANT`, `QUERY_SYSTEM_HEALTH`; reads `ParticipantSuspensionRegistry`, `OrderContextStore`, and session rate-limit state |
 | market-session | `WeightedTokenBucket` | Per-session continuous fractional token bucket; allocation-free after construction; single-threaded (session thread only) |
-| market-session | `FirmTokenBucket` | Firm-level aggregate token bucket shared across sessions for the same firm; `tryConsume()` and `refund()` are `synchronized` |
-| market-session | `FirmTokenBucketRegistry` | `ConcurrentHashMap<Integer, FirmTokenBucket>` keyed on `firmId`; populated at startup |
+| market-session | `ThrottleQueue` | Per-session ring of pre-allocated 2,048-byte slots holding over-limit messages in arrival order; single-threaded (session thread only) |
+| market-session | `RateLimitSettings` | The throttle's venue defaults, `volatile` fields with one atomic generation per concern; written by the admin command thread, read by session threads |
 | market-session | `MessageWeightTable` | Immutable lookup table mapping FIX `MsgType` to consumption weight; loaded from config at startup |
 | market-session | `OrderToTradeMonitor` | Per-session rolling-window order-to-trade ratio tracker using a pre-allocated circular buffer of second-granularity slots |
-| market-session | `RateLimitChecker` | Orchestrates rate-limit logic at `PreTradeValidator` step 11: session bucket, firm bucket, warning threshold notification, and OTR check |
-| market-session | `SessionRateLimitContext` | Per-session holder for `WeightedTokenBucket` (nullable) and `OrderToTradeMonitor` (nullable); created at Logon, discarded at Logout |
+| market-session | `RateLimitChecker` | The arrival-order gate and the step-11 check: bucket, throttle action, queue bounds, disconnection count, warning threshold, and OTR check |
+| market-session | `SessionRateLimitContext` | Per-session throttle state (bucket, queue, breach counter, warning, `OrderToTradeMonitor` when OTR is on); created at Logon whatever the master switch says, discarded at Logout |
 | market-session | `PasswordAuthenticator` | Verifies FIX Password (tag 554) against bcrypt hashes from `market_sessions` JDBC table (Rule S-07); immutable after startup |
 | market-session | `CertificateCompIdValidator` | Validates client certificate CN matches SenderCompID when mTLS enabled (Rule S-08); stateless |
 | market-session | `AuthFailureThrottler` | Tracks consecutive auth failures per SenderCompID; enforces lockout after threshold (Rule S-09); thread-safe (`ConcurrentHashMap`) |

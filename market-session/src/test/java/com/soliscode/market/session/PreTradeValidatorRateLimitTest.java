@@ -46,8 +46,7 @@ class PreTradeValidatorRateLimitTest {
                 marketStateManager, tradingStateCache, sessionRegistry,
                 new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.defaults(), RateLimitSettings.withDefaults(true)),
                 60_000L, 5_000L, 10_000);
     }
 
@@ -61,8 +60,7 @@ class PreTradeValidatorRateLimitTest {
     @Test
     @DisplayName("should accept orders within rate limit")
     void shouldAcceptOrdersWithinRateLimit() {
-        WeightedTokenBucket bucket = new WeightedTokenBucket(100.0, 0.0);
-        SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
+        SessionRateLimitContext rlCtx = RateLimitTestContexts.withTokens(100.0, 100.0);
         String result = validator.validate(ctx(), 1, rlCtx, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();
     }
@@ -71,9 +69,7 @@ class PreTradeValidatorRateLimitTest {
     @Test
     @DisplayName("should reject when rate limit exceeded")
     void shouldRejectWhenRateLimitExceeded() {
-        WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
-        bucket.tryConsume(1.0);
-        SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
+        SessionRateLimitContext rlCtx = RateLimitTestContexts.withTokens(1.0, 0.0);
         String result = validator.validate(ctx(), 1, rlCtx, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).contains("Rate limit");
     }
@@ -82,9 +78,7 @@ class PreTradeValidatorRateLimitTest {
     @Test
     @DisplayName("should not consume rate limit token for cancel request")
     void shouldNotConsumeRateLimitTokenForCancelRequest() {
-        WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
-        bucket.tryConsume(1.0);
-        SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
+        SessionRateLimitContext rlCtx = RateLimitTestContexts.withTokens(1.0, 0.0);
         String result = validator.validate(ctx(), 1, rlCtx, "F", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();
     }

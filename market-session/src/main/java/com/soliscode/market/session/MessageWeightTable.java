@@ -7,9 +7,10 @@ import java.util.Map;
 /// Immutable lookup table mapping FIX `MsgType` string to a consumption weight used by the
 /// session token bucket (Feature 027).
 ///
-/// Loaded at startup from `market.rate-limit.weight.*` configuration.
-/// Session-level FIX messages (Logon, Logout, Heartbeat, ResendRequest, SequenceReset) are never
-/// passed to `RateLimitChecker` and therefore do not appear in this table.
+/// Loaded at startup from `market.rate-limit.weights.*` configuration (Feature 027 Rule RL-2): the
+/// cancel types (35=F, 35=q, 35=Z) default to 0, every other order-entry type to 1. Session-level
+/// FIX messages (Logon, Logout, Heartbeat, ResendRequest, SequenceReset) and `UserRequest` are
+/// never passed to `RateLimitChecker` and do not appear in this table.
 ///
 /// Thread safety: immutable after construction; safe for concurrent reads.
 public final class MessageWeightTable {
@@ -20,6 +21,8 @@ public final class MessageWeightTable {
     public static final String MSG_TYPE_CANCEL = "F";
     /// FIX MsgType for OrderCancelReplaceRequest.
     public static final String MSG_TYPE_CANCEL_REPLACE = "G";
+    /// FIX MsgType for OrderMassCancelRequest.
+    public static final String MSG_TYPE_MASS_CANCEL = "q";
     /// FIX MsgType for QuoteRequest.
     public static final String MSG_TYPE_QUOTE_REQUEST = "R";
     /// FIX MsgType for Quote.
@@ -49,6 +52,7 @@ public final class MessageWeightTable {
     /// @param newOrder weight for 35=D
     /// @param cancel weight for 35=F
     /// @param cancelReplace weight for 35=G
+    /// @param massCancel weight for 35=q
     /// @param quoteRequest weight for 35=R
     /// @param quote weight for 35=S
     /// @param quoteResponse weight for 35=AJ
@@ -58,6 +62,7 @@ public final class MessageWeightTable {
             final double newOrder,
             final double cancel,
             final double cancelReplace,
+            final double massCancel,
             final double quoteRequest,
             final double quote,
             final double quoteResponse,
@@ -66,6 +71,7 @@ public final class MessageWeightTable {
         w.put(MSG_TYPE_NEW_ORDER, newOrder);
         w.put(MSG_TYPE_CANCEL, cancel);
         w.put(MSG_TYPE_CANCEL_REPLACE, cancelReplace);
+        w.put(MSG_TYPE_MASS_CANCEL, massCancel);
         w.put(MSG_TYPE_QUOTE_REQUEST, quoteRequest);
         w.put(MSG_TYPE_QUOTE, quote);
         w.put(MSG_TYPE_QUOTE_RESPONSE, quoteResponse);
@@ -73,10 +79,37 @@ public final class MessageWeightTable {
         return new MessageWeightTable(w);
     }
 
-    /// Creates a `MessageWeightTable` where all tracked message types have weight `1.0`.
+    /// Creates a `MessageWeightTable` with the defaults of Rule RL-2: 0 for the cancel types, 1 for
+    /// the others.
+    ///
+    /// @return the default weight table
+    public static MessageWeightTable defaults() {
+        return of(1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0);
+    }
+
+    /// Creates a `MessageWeightTable` where every tracked message type has weight `1.0`.
     ///
     /// @return a weight table with all weights set to `1.0`
     public static MessageWeightTable allOnes() {
-        return of(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+        return of(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+    }
+
+    /// Returns the largest weight in the table.
+    ///
+    /// @return the largest weight
+    public double maxWeight() {
+        double max = 0.0;
+        for (final double v : weights.values()) {
+            max = Math.max(max, v);
+        }
+        return max;
+    }
+
+    /// Returns whether a message type is an order-entry type the throttle sees (Rule RL-1).
+    ///
+    /// @param msgType the FIX MsgType
+    /// @return whether it is
+    public boolean isCounted(final String msgType) {
+        return weights.containsKey(msgType);
     }
 }

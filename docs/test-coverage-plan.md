@@ -562,7 +562,7 @@ plumbing in `ClobMatchingEngine.priceMatches`.
   `FatFingerSystemTest`.
 
 ### 5.3 Rate limiting (Feature 027)
-**Implementation:** `RateLimitChecker`, `FirmTokenBucket`,
+**Implementation:** `RateLimitChecker`, `FirmTokenBucket` (retired by T-0375),
 `OrderToTradeMonitor`. All have unit tests.
 
 **Unit tests to add:** none.
@@ -571,7 +571,7 @@ plumbing in `ClobMatchingEngine.priceMatches`.
 - `messageRateLimitRejectsWhenExceeded`
 - `orderToTradeRatioRejectsAfterBreach`
 - `rateLimitWindowRolls`
-- `firmRateLimitIndependentOfSession`
+- `firmRateLimitIndependentOfSession` (retired by T-0375 with the firm bucket)
 
 **Design doc updates:**
 - `docs/system-design/features/027-rate-limiting/requirements.md` —
@@ -580,7 +580,7 @@ plumbing in `ClobMatchingEngine.priceMatches`.
   the table currently relies on it being implicit.
 - `docs/tech-design/features/027-rate-limiting.md` AC mapping — add
   rows for `RateLimitChecker.check`, `OrderToTradeMonitor.recordOrder`,
-  and `FirmTokenBucket.tryConsume`.
+  and `FirmTokenBucket.tryConsume` (retired by T-0375).
 - `docs/tech-design/features/027-rate-limiting-tests.md` — add a row
   for `RateLimitSystemTest`.
 

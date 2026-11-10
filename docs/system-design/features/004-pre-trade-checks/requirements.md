@@ -31,7 +31,7 @@
 | 9b | Peg type validity (P-PEG-2) | NOS, C/R (peg orders only) |
 | 10 | Duplicate ClOrdID | NOS, C/R |
 | 11 | Message rate limit (R-1) | NOS, C/R |
-| 11a | Firm-level message rate limit (R-1F, optional) | NOS, C/R |
+| 11a | Removed (R-1F, T-0375) | — |
 | 12 | Max concurrent resting orders | NOS |
 | 13 | Positive price guard (P-4) | NOS, C/R (if price changes) |
 | 14 | Tick-size conformance | NOS, C/R (if price changes) |
@@ -58,7 +58,7 @@ NOS = `NewOrderSingle`; C/R = `OrderCancelReplaceRequest`; Cancel = `OrderCancel
 
 > **Audit log entries:** Every pre-trade rejection is written as a structured audit log entry. Each entry includes a `ruleId` field (e.g., `"P-1"`, `"N-3"`, `"P-AGG-1"`) identifying the specific rule that fired. This prevents ambiguous citations (e.g., citing `P-3` when `P-AGG-1` was actually triggered) and satisfies MiFID II Article 25 record-keeping requirements. The `ruleId` is included in both the `market-audit` log and any corresponding `ExecutionReport` `Text` field annotation. See Feature 028 for the full audit log schema.
 
-> **OTR (Order-to-Trade Ratio) enforcement scope:** Order-to-trade ratio monitoring and enforcement (MiFID II RTS 6 Article 17) is handled by Feature 027 — Rate Limiting. Feature 004 does not implement OTR checks; it applies only message-rate limits (Rule R-1, R-1F) and resting order count limits (Rule R-2). Operators requiring OTR enforcement must configure Feature 027.
+> **OTR (Order-to-Trade Ratio) enforcement scope:** Order-to-trade ratio monitoring and enforcement (MiFID II RTS 6 Article 17) is handled by Feature 027 — Rate Limiting. Feature 004 does not implement OTR checks; it applies only the message-rate limit (Rule R-1, superseded by Feature 027) and resting order count limits (Rule R-2). Operators requiring OTR enforcement must configure Feature 027.
 
 > **Out of scope — Margin / Buying Power:** Exchange-side margin checking and buying power enforcement are not implemented in v1. The pre-trade risk framework (Rules N-1 through N-4) covers per-order notional caps, open exposure, position limits, and daily volume/notional limits, which are the primary risk controls for an exchange operator. Margin and buying power calculations — which require knowledge of a participant's collateral, portfolio, and credit lines held at a clearing house or prime broker — are the responsibility of the participant's own risk systems and their clearing relationship. If a participant's clearing firm requires pre-trade margin enforcement at the exchange layer, this must be addressed via a future feature.
 
@@ -362,37 +362,15 @@ Rejection: `OrdRejReason=6`, `Text="Duplicate ClOrdID"`.
 
 If `market.pre-trade.rate-limit.orders-per-second` is configured, each session is allocated a per-second token bucket of that capacity. Each `NewOrderSingle` and `OrderCancelReplaceRequest` consumes one token. If no tokens remain, reject with `ExecutionReport`, `ExecType=Rejected`, `OrdRejReason=0`, `Text="Rate limit exceeded: session message rate"`. The rejection is a standard `ExecutionReport` (not a `BusinessMessageReject`), because the message is structurally valid and the MsgType is supported — it is rejected for a business-level policy reason.
 
-`OrderCancelRequest` does not consume a rate-limit token.
+`OrderCancelRequest` does not consume a rate-limit token by default. Under Feature 027, which supersedes this rule (Feature 027 Rule RL-10), every order-entry message type reaches the throttle, cancels included; the cancel types default to weight `0`, so they consume no token unless the operator sets a weight above `0` (Feature 027 Rule RL-2).
 
 Tokens refill at the start of each second. Burst configuration (`market.pre-trade.rate-limit.burst`) allows a one-time burst up to `burst` tokens above the per-second limit.
 
 > **FIX rejection code:** Rate-limit rejections always use `ExecType=Rejected, OrdRejReason=0 (BrokerCredit)` — never `BusinessMessageReject (35=j)`. `BusinessMessageReject` is for structurally valid messages on wrong ports or with unsupported `MsgType`; a rate-limited order is semantically valid and warrants a proper `ExecutionReport` rejection so the client's OMS can record the rejection.
 
-### Rule R-1F — Per-Firm Message Rate Limit (Optional)
+### Rule R-1F — Removed
 
-If `market.pre-trade.rate-limit.firm-orders-per-second` is configured (global default) or a per-firm override is set (`market.participants[<firmId>].max-orders-per-second`), `FirmRateLimiter` maintains a per-firm token bucket keyed on `firmId`. Each `NewOrderSingle` and `OrderCancelReplaceRequest` from any session belonging to that firm consumes one token from the firm's bucket. If no tokens remain, reject with `ExecutionReport`, `ExecType=Rejected`, `OrdRejReason=0`, `Text="Rate limit exceeded: firm message rate"`.
-
-**Effective limit resolution:**
-- If `market.participants[<firmId>].max-orders-per-second` is set to a positive value, that per-firm limit is used.
-- If the per-firm entry is absent, `market.pre-trade.rate-limit.firm-orders-per-second` (global default) applies.
-- A per-firm value of `0` means no firm-level rate limit for that firm, regardless of the global default.
-- If neither a global default nor a per-firm override is configured, R-1F is skipped entirely.
-
-> **Disabling firm-level rate limit:** Setting `firm-orders-per-second=0` disables the firm-level rate limit entirely for that firm. This is distinct from not configuring the key (which uses the global default). See Feature 027 for the full rate-limiting configuration reference.
-
-Sessions with no `firm-id` configured are not subject to R-1F (only to R-1).
-
-> **Startup validation:** At startup, `MarketConfigValidator` emits a WARN for any FIX session configured without a `firm-id` binding. Sessions without `firm-id` are exempt from firm-level OTR and notional checks; this must be an intentional configuration, not an oversight.
-
-`FirmRateLimiter` uses a `LongObjectHashMap<TokenBucket>` keyed on `firmId` (Agrona, no per-message allocation). Tokens refill at the start of each second. The same `TokenBucket` implementation used by R-1 is reused; no burst configuration is provided at the firm level (the per-session burst parameter is not propagated to the firm bucket).
-
-Rule R-1F is applied after Rule R-1 (per-session). An order that fails R-1 is rejected before R-1F is evaluated.
-
-`OrderCancelRequest` does not consume a firm rate-limit token.
-
-`FirmRateLimiter` uses the same `FirmRegistry` instance as N-2F, RF-N-1D, RF-N-3 (dealer check), WT-1, and OTR-1.
-
-> **Same-process constraint:** All firm-level checks (R-1F, N-2F, WT-1, OTR-1) use in-memory shared state that is not visible across process boundaries. In Topology C, all sessions sharing a `firm-id` must be assigned to the same session-layer process instance. `MarketConfigValidator` enforces this at startup. See architecture.md §5.6 for configuration details and the v2 risk gateway roadmap item.
+The per-firm message rate limit is removed (T-0375). Feature 027 makes the FIX session the only key of the message-rate throttle (Feature 027 Rules RL-1 and RL-4); there is no aggregate rate limit per firm. Feature 027's firm bucket (`market.rate-limit.firm.*`), the form R-1F was built in, is gone, and its keys are refused at boot.
 
 ### Rule R-2 — Maximum Concurrent Resting Orders (Optional)
 
@@ -784,7 +762,7 @@ At market open, `TradingScheduler` sets `MarketStateManager` to OPEN, resets `Da
 When an `OrderCancelReplaceRequest` is received:
 
 - Rules that apply to **modified fields only**: P-1, P-2, P-3, C-1 (only if limit/stop price changes); Q-1, Q-2, Q-3, Q-4, Q-5, N-1 (only if qty or price changes). P-1 (tick-size) re-runs independently for both `LimitPx` (if changed) and `StopPx` (if changed); each price field is validated independently against the tick-size rule. If only the stop price changes, P-1 runs only for the stop price; if only the limit price changes, P-1 runs only for the limit price; if both change, both are validated independently. **Stop price on stop/stop-limit cancel/replace:** P-1 (tick-size conformance) re-runs for the stop price if the stop price changes on a cancel/replace of a stop or stop-limit order; the limit price P-1 check and stop price P-1 check re-run independently.
-- Rules that always apply regardless of what changed: TM-1, I-1, I-2, A-1, A-2, D-1 (for the new `ClOrdID`), R-1, R-1F, T-1, T-2, T-3, T-4, N-2 (delta check), N-3, SS-1, SS-2, WT-1.
+- Rules that always apply regardless of what changed: TM-1, I-1, I-2, A-1, A-2, D-1 (for the new `ClOrdID`), R-1, T-1, T-2, T-3, T-4, N-2 (delta check), N-3, SS-1, SS-2, WT-1.
 - Rules that do **not** apply to cancel/replace: R-2 (order is already counted), N-4 (no new qty introduced until fills occur).
 
 **N-2 vs. N-3 re-evaluation asymmetry on cancel/replace:** N-2 (notional exposure) uses a delta-only check on cancel/replace — only the change in quantity × price is evaluated against the remaining headroom. N-3 (position limits) performs a full re-evaluation of the new order state against the current position, as position limits may have changed between the original submission and the cancel/replace. This asymmetry is intentional: N-2 is a session-scoped running counter that naturally supports delta updates; N-3 reads a shared position store that may have been updated by fills on other orders.
@@ -847,7 +825,7 @@ When an `OrderCancelReplaceRequest` is received:
 | AC-PT-47 | TransactTime slightly in the future but within max-age-seconds tolerance → accepted | Unit |
 | AC-PT-48 | Orders within message rate limit → accepted | Unit |
 | AC-PT-49 | Orders exceeding message rate limit → Rejected, OrdRejReason=0, Text contains "rate limit" | Unit |
-| AC-PT-50 | OrderCancelRequest does not consume a rate-limit token | Unit |
+| AC-PT-50 | OrderCancelRequest does not consume a rate-limit token (default cancel weight 0, Feature 027 Rule RL-2) | Unit |
 | AC-PT-51 | NewOrderSingle when session is at max-resting-orders limit → Rejected, OrdRejReason=3 | Unit |
 | AC-PT-52 | NewOrderSingle when session is below max-resting-orders limit → not rejected by Rule R-2 | Unit |
 | AC-PT-53 | A fill reduces the resting-order count, allowing a subsequent order that was previously at the limit | Integration |
@@ -943,10 +921,10 @@ When an `OrderCancelReplaceRequest` is received:
 | AC-PT-121 | Peg order with TIF=FOK: rejected at step 1a with `OrdRejReason=0`, Text contains "TimeInForce not compatible with peg orders" | Unit |
 | AC-PT-122 | Peg order submitted during `PRE_OPEN` phase: rejected with `OrdRejReason=2`, Text contains "Order type not permitted in current market phase" | Unit |
 | AC-PT-123 | Peg order with valid type (`MIDPOINT`), zero offset, TIF=Day, instrument enabled, `CONTINUOUS` phase: accepted through all P-PEG checks | Unit |
-| AC-PT-124 | Two sessions from same firm; combined rate exceeds `rate-limit.firm-orders-per-second`; order from second session → Rejected, OrdRejReason=0, Text contains "Firm order rate limit" | Unit |
-| AC-PT-125 | Firm-level rate limit: per-firm override above global; firm within per-firm limit but above global → not rejected (per-firm override applies) | Unit |
-| AC-PT-126 | Firm-level rate limit: per-firm override set to 0; global configured → R-1F skipped for that firm; order accepted | Unit |
-| AC-PT-127 | Session with no firm-id; firm rate limit configured → R-1F skipped for that session | Unit |
+| AC-PT-124 | Removed with Rule R-1F (T-0375) | — |
+| AC-PT-125 | Removed with Rule R-1F (T-0375) | — |
+| AC-PT-126 | Removed with Rule R-1F (T-0375) | — |
+| AC-PT-127 | Removed with Rule R-1F (T-0375) | — |
 | AC-PT-128 | ~~Dealer quote where `price × qty > max-order-notional` → Rejected, OrdRejReason=3, Text contains "Dealer quote notional"~~ Superseded (T-0308): a quote is not checked on its notional; the trade is (Feature 011 AC-RFQ-121, AC-RFQ-122) | Unit |
 | AC-PT-129 | ~~Dealer quote where `price × qty ≤ max-order-notional` → not rejected by RF-N-1D~~ Superseded (T-0308), as AC-PT-128 | Unit |
 | AC-PT-130 | ~~Two-sided dealer quote: bid side valid, ask side exceeds notional cap → Rejected~~ Superseded (T-0308), as AC-PT-128 | Unit |
@@ -974,7 +952,6 @@ When an `OrderCancelReplaceRequest` is received:
 | `market.pre-trade.trading-hours.close` | UTC time | (not configured) | Market close time (exclusive) |
 | `market.pre-trade.rate-limit.orders-per-second` | integer | (not configured) | Per-session message rate limit |
 | `market.pre-trade.rate-limit.burst` | integer | (not configured) | One-time burst tokens above per-second limit |
-| `market.pre-trade.rate-limit.firm-orders-per-second` | integer | (not configured) | Global default per-firm aggregate message rate limit across all sessions sharing the same `firm-id`; absent = no firm-level rate limit |
 | `market.pre-trade.max-resting-orders` | integer | 1,000 | Maximum concurrent resting orders per session (Rule R-2) |
 | `market.pre-trade.max-firm-resting-orders` | integer | (none) | Maximum concurrent resting orders per firm, across its sessions (Rule R-2, T-0260) |
 | `market.pre-trade.max-venue-resting-orders` | integer | `market.matching.order-state-pool-size` | Maximum concurrent resting orders for the venue (Rule R-2, T-0260); must not exceed the order-state pool |
@@ -982,7 +959,6 @@ When an `OrderCancelReplaceRequest` is received:
 | `market.pre-trade.max-open-exposure` | long | (not configured) | Per-session cumulative resting notional cap |
 | `market.pre-trade.max-firm-open-exposure` | long | 0 (disabled) | Global default firm-level cumulative resting notional cap summed across all sessions sharing a `firm-id`; `0` = disabled |
 | `market.participants[<firmId>].max-firm-open-exposure` | long | (inherits global) | Per-firm override of `max-firm-open-exposure`; positive value replaces the global default for this firm; `0` = no limit for this firm regardless of global default; absent = inherit global |
-| `market.participants[<firmId>].max-orders-per-second` | integer | (inherits global) | Per-firm override of the firm-level rate limit (R-1F); positive value replaces `rate-limit.firm-orders-per-second` for this firm; `0` = no firm rate limit for this firm; absent = inherit global |
 | `market.participants[<firmId>].max-order-notional` | long | (inherits global) | Per-firm override of the per-order notional cap (N-1, RF-N-1D); positive value replaces `max-order-notional` for this firm; `0` = no notional cap for this firm; absent = inherit global |
 | `market.pre-trade.max-net-long-position` | long | (not configured) | Maximum net long position per participant per instrument |
 | `market.pre-trade.max-net-short-position` | long | (not configured) | Maximum net short position per participant per instrument |
@@ -1027,7 +1003,7 @@ A summary for operators and for callers that generate a venue's configuration (t
 | Order notional (N-1) | order | `market.risk.max-order-notional` | required: the venue does not start without a positive value | `Order notional exceeds maximum` | 3 |
 | Position (N-3) | account and instrument | `market.risk.max-net-long-position`, `-net-short-`, `-gross-` | `max-net-long-position` required (positive), the others none | `Position limit exceeded` | 3 |
 | Daily volume (N-4) | account and instrument | `market.risk.max-daily-qty`, `max-daily-notional` | `max-daily-qty` required (positive), `max-daily-notional` none | `Daily volume limit exceeded` | 3 |
-| Message rate (R-1, R-1F, OTR) | session, firm | `market.rate-limit.*` | off (`enabled: false`) | `Rate limit exceeded: session message rate` / `…: firm message rate` / `…: order-to-trade ratio …` | 0 |
+| Message rate (R-1, OTR) | session | `market.rate-limit.*` | off (`enabled: false`) | `Rate limit exceeded: session message rate` / `…: order-to-trade ratio …` | 0 |
 | Price bounds (P-2) | instrument | `market.instruments[*].lowest-price`, `highest-price` | none | `Price below minimum` / `Price above maximum` | 3 |
 | Price band (P-3) | instrument or venue | `market.pre-trade.price-band.*` | off | `Price outside allowed price band` | 3 |
 | Matching queue full | venue | `market.transport.inbound-queue-capacity` | 4,096 | `Venue busy - request not processed (queue full)` | 0 |
@@ -1036,7 +1012,7 @@ The risk limits (N-1 to N-4) can be overridden per account, firm and instrument 
 
 **A price band on an instrument that has not traded.** The band's reference is the last trade (`LAST_TRADE`) or the best opposite price (`BEST_OPPOSITE`). With neither, and no reference price persisted from an earlier run, the check is skipped and the order is accepted.
 
-**The `OrdRejReason` column** is what the venue sends: `3` (Exceeds limit) for every limit on an order (T-0260 for the open-order limits, T-0264 for the others), `0` for the rate limits (Rules R-1, R-1F) and for a full matching queue. The [Rule-to-OrdRejReason Mapping](#rule-to-ordrejreason-mapping) has every refusal.
+**The `OrdRejReason` column** is what the venue sends: `3` (Exceeds limit) for every limit on an order (T-0260 for the open-order limits, T-0264 for the others), `0` for the rate limits (Rule R-1) and for a full matching queue. The [Rule-to-OrdRejReason Mapping](#rule-to-ordrejreason-mapping) has every refusal.
 
 **Sizing for about 100 instruments and 170 sessions** (the simulator's "NASDAQ Mini", measured by its T-0054):
 
@@ -1058,7 +1034,6 @@ When `market.config.source=JDBC`, YAML `market.participants` entries are ignored
 | Config key (in `market_firm_config`) | Description |
 |--------------------------------------|-------------|
 | `max-firm-open-exposure` | Per-firm aggregate open exposure cap (N-2F) |
-| `max-orders-per-second` | Per-firm message rate limit (R-1F) |
 | `max-order-notional` | Per-firm per-order notional cap (N-1, RF-N-1D) |
 
 ## Edge Cases
@@ -1088,8 +1063,7 @@ When `market.config.source=JDBC`, YAML `market.participants` entries are ignored
 - N-2 and N-2F both configured: an order may pass N-2 (per-session cap not exceeded) but fail N-2F (firm aggregate cap exceeded); both checks apply independently
 - Session with no firm-id and global max-firm-open-exposure configured: N-2F is skipped for that session; N-2 (per-session) still applies
 - Per-firm override of 0 with positive global default: firm is exempt from N-2F; per-session N-2 cap still applies
-- FirmRegistry instantiation: FirmRegistry is instantiated if any of `firm-level-smp=true`, `max-firm-open-exposure > 0`, `rate-limit.firm-orders-per-second` is configured, or any per-firm config entry is present; instantiated once and shared between R-1F, N-2F, RF-N-1D, RF-N-3 (dealer check), and WT-1
-- Firm rate limit and session rate limit both configured: an order must pass both R-1 (per-session token bucket) and R-1F (per-firm token bucket); failure at R-1 stops processing before R-1F is evaluated
+- FirmRegistry instantiation: FirmRegistry is instantiated if any of `firm-level-smp=true`, `max-firm-open-exposure > 0` is configured, or any per-firm config entry is present; instantiated once and shared between N-2F, RF-N-1D, RF-N-3 (dealer check), and WT-1
 - Per-firm notional cap (RF-N-1D): if `max-order-notional` is not configured globally and no per-firm override is set for the dealer's firm, RF-N-1D is skipped
 - RF-N-3 dealer check: if the winning dealer has no `PositionStore` entry (no prior fills on this instrument), effective position is treated as 0; the check proceeds from that baseline
 - Short sell on instrument not enrolled in SSR: Rule SS-2 skipped; Rule SS-1 still applies if enforcement is enabled
@@ -1143,7 +1117,7 @@ The following table maps each pre-trade rule to the specific `OrdRejReason` code
 | N-2F | Firm open exposure limit exceeded | 3 | "Firm open exposure limit exceeded" |
 | N-3 | Position limit exceeded | 3 | "Position limit exceeded" |
 | N-4 | Daily volume limit exceeded | 3 | "Daily volume limit exceeded" |
-| R-1 / R-1F | Rate limit exceeded (per-session or per-firm) | 0 | "Rate limit exceeded: session message rate" / "Rate limit exceeded: firm message rate" / "Rate limit exceeded: order-to-trade ratio <ratio>" — always `OrdRejReason=0`, never `BusinessMessageReject (35=j)`, because the message is structurally valid and warrants a proper `ExecutionReport` rejection |
+| R-1 | Rate limit exceeded (per session) | 0 | "Rate limit exceeded: session message rate" / "Rate limit exceeded: order-to-trade ratio <ratio>" (Feature 027 Rule RL-6 gives the reply for each message type and cause) — always `OrdRejReason=0`, never `BusinessMessageReject (35=j)`, because the message is structurally valid and warrants a proper `ExecutionReport` rejection |
 | R-2 | Maximum resting orders limit reached (session, firm or venue) | 3 | "Maximum resting order count exceeded: session" / "…: firm" / "…: venue" |
 | TM-1 (unknown symbol) | Unknown symbol | 1 | "Unknown symbol: <symbol>" (an instrument the validator does not find: "Unknown instrument") |
 | TM-1 (wrong mode) | Instrument does not take orders (RFQ-only) | 4 | "Instrument does not allow order entry in current trading mode" (cause `WRONG_TRADING_PHASE`: `8` under the NYSE- and Nasdaq-style presets) |

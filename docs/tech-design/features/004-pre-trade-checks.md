@@ -21,7 +21,7 @@ The 29-step validation pipeline is expressed as a concrete sequential method cha
 |--------|------|
 | `market-session` | Primary: `PreTradeValidator`, all supporting caches and stores, `GtdExpiryMonitor` |
 | `market-api` | Add `TradingMode` enum; add `TradingState` enum if not already present; extend `InstrumentConfig` accessor interface with new pre-trade fields |
-| `market-app` | Wire new constructor dependencies into `PreTradeValidator`; create `TradingScheduler`, `GtdExpiryMonitor`, `OpenOrderTracker`, `PositionStore`, `DailyVolumeStore`, `FirmOpenOrderTracker`, `FirmRateLimiter`, `ShortSaleStateCache`, `ActiveRfqSet`; add `MarketConfigValidator` checks for width-bps and wash-trade-prevention constraints |
+| `market-app` | Wire new constructor dependencies into `PreTradeValidator`; create `TradingScheduler`, `GtdExpiryMonitor`, `OpenOrderTracker`, `PositionStore`, `DailyVolumeStore`, `FirmOpenOrderTracker`, `ShortSaleStateCache`, `ActiveRfqSet`; add `MarketConfigValidator` checks for width-bps and wash-trade-prevention constraints |
 
 No changes to `market-matching`, `market-transport`, `market-sequencer`, `market-rfq`, or `market-marketdata`.
 
@@ -68,17 +68,9 @@ boolean tryConsume()  // returns true if token available; false on exhaustion
 
 Token state: two `int` fields (`remainingTokens`, `lastRefillSecond`). `tryConsume()` calls `(int)(System.currentTimeMillis() / 1000)`, refills if the second has advanced, then decrements. All operations are on the session thread; no synchronization needed.
 
-### `FirmRateLimiter`
+### `FirmRateLimiter` — removed
 
-```java
-// Rule R-1F: per-firm token bucket keyed on firmId
-// LongObjectHashMap<TokenBucket> — Agrona, no boxing, no per-message allocation
-// Shared across sessions belonging to the same firm
-FirmRateLimiter(LongObjectHashMap<FirmRateLimitConfig> firmConfigs)
-boolean tryConsume(int firmId)
-```
-
-`TokenBucket` is a plain object (`remainingTokens`, `lastRefillSecond`). Cross-session access on the same `TokenBucket` requires synchronization: `synchronized (bucket)` on the `TokenBucket` instance. The firm bucket is not on the allocation-free hot path; brief lock contention is acceptable. Each `TokenBucket` is only shared across sessions in the same firm.
+Rule R-1F is removed (T-0375): Feature 027 makes the FIX session the only key of the message-rate throttle, and the firm bucket that implemented a firm-level limit (`FirmTokenBucket`, `FirmTokenBucketRegistry`) is gone. See [027-rate-limiting.md](027-rate-limiting.md).
 
 ### `OpenOrderTracker`
 
@@ -109,7 +101,7 @@ void removeOrder(int firmId, long notional)
 boolean tryReplaceOrder(int firmId, long oldNotional, long newNotional)
 ```
 
-`FirmExposureRecord` has a single `long runningSum` field. Cross-session writes require synchronization: `synchronized (record)`. Same rationale as `FirmRateLimiter` — not on the hot path.
+`FirmExposureRecord` has a single `long runningSum` field. Cross-session writes require synchronization: `synchronized (record)`. Not on the hot path.
 
 ### `PositionStore`
 
@@ -168,10 +160,12 @@ void remove(long rfqId)
 
 Per-session object; single-threaded (session thread only). Updated on accepted `QuoteRequest` forward and on `RfqEvent` terminal states.
 
-### `TokenBucket` (shared implementation for R-1 and R-1F)
+### `TokenBucket` (R-1)
+
+Superseded by Feature 027's `WeightedTokenBucket` (see [027-rate-limiting.md](027-rate-limiting.md)).
 
 ```java
-// Reusable token bucket; used by RateLimiter and FirmRateLimiter
+// Reusable token bucket; used by RateLimiter
 // int remainingTokens, int lastRefillSecond, int capacity, int burst
 TokenBucket(int tokensPerSecond, int burst)
 boolean tryConsume()
@@ -195,12 +189,11 @@ public PreTradeValidator(
     MarketStateManager marketStateManager,
     SessionTradingStateCache sessionTradingStateCache,  // NEW — I-1, I-2
     ParticipantRegistry participantRegistry,             // NEW — A-1, A-2
-    FirmRegistry firmRegistry,                           // NEW — WT-1, R-1F, N-2F
+    FirmRegistry firmRegistry,                           // NEW — WT-1, N-2F
     OpenOrderTracker openOrderTracker,                   // NEW — R-2, N-2
     FirmOpenOrderTracker firmOpenOrderTracker,           // NEW — N-2F (nullable if not configured)
     PositionStore positionStore,                         // NEW — N-3 (nullable if not configured)
     DailyVolumeStore dailyVolumeStore,                   // NEW — N-4 (nullable if not configured)
-    FirmRateLimiter firmRateLimiter,                     // NEW — R-1F (nullable if not configured)
     ShortSaleStateCache shortSaleStateCache,             // NEW — SS-2 (nullable if not configured)
     ActiveRfqSet activeRfqSet,                           // NEW — RF-6
     MarketProperties.PreTrade config                    // already present implicitly, now explicit
@@ -252,9 +245,8 @@ ValidationResult validate(OrderContext ctx, int instrumentId, boolean isCancelRe
     // Step 10: Duplicate ClOrdID (D-1)
     if (!isCancelReplace) { /* check orderContextStore.clOrdIdExists() */ }
     else { /* check new ClOrdID not previously used */ }
-    // Step 11, 11a: Rate limits (R-1, R-1F)
+    // Step 11: Rate limit (R-1, superseded by Feature 027: rateLimitChecker.check(msgType, rateLimitCtx))
     if (config.ordersPerSecond() > 0 && !rateLimiter.tryConsume()) return reject(0, "Order rate limit exceeded");
-    if (firmRateLimiter != null && p.firmId() != 0 && !firmRateLimiter.tryConsume(p.firmId())) return reject(0, "Firm order rate limit exceeded");
     // Step 12: Max resting orders (R-2) — NOS only
     if (!isCancelReplace && config.maxRestingOrders() > 0 && openOrderTracker.getRestingCount() >= config.maxRestingOrders()) return reject(3, "Maximum resting orders reached");
     // Step 13: Positive price guard (P-4)
@@ -284,7 +276,7 @@ ValidationResult validate(OrderContext ctx, int instrumentId, boolean isCancelRe
 }
 ```
 
-**Cancel/replace routing:** `FIXTranslator.translateCancelReplace()` calls `validate(..., true)`. Rules that apply only to changed fields (P-1, P-2, P-3, C-1, Q-1..Q-3, N-1) check whether the relevant field has changed before running. Rules that always apply regardless (TM-1, I-1, I-2, A-1, A-2, D-1, R-1, R-1F, T-1..T-3, T-4, N-2 delta, N-3, SS-1, SS-2, WT-1) run unconditionally. Rules that never apply to C/R (R-2, N-4) are skipped.
+**Cancel/replace routing:** `FIXTranslator.translateCancelReplace()` calls `validate(..., true)`. Rules that apply only to changed fields (P-1, P-2, P-3, C-1, Q-1..Q-3, N-1) check whether the relevant field has changed before running. Rules that always apply regardless (TM-1, I-1, I-2, A-1, A-2, D-1, R-1, T-1..T-3, T-4, N-2 delta, N-3, SS-1, SS-2, WT-1) run unconditionally. Rules that never apply to C/R (R-2, N-4) are skipped.
 
 **Cancel exemption:** `OrderCancelRequest` does not enter `PreTradeValidator` at all. `FIXTranslator.translateCancel()` bypasses the validator entirely — only the `OrderContextStore` lookup and `pendingReplace` flag check occur.
 
@@ -412,7 +404,7 @@ FIX Client → SessionHandler.onMessage()
         reads: SessionTradingStateCache, ParticipantRegistry, MarketStateManager,
                LastTradePriceCache, BestPriceCache, InstrumentRegistry,
                OpenOrderTracker, FirmOpenOrderTracker, PositionStore,
-               DailyVolumeStore, RateLimiter, FirmRateLimiter,
+               DailyVolumeStore, RateLimiter,
                ShortSaleStateCache, FirmRegistry, OrderContextStore (D-1)
         → returns null (valid)
     → OpenOrderTracker.tryAddOrder(orderId, notional)
@@ -484,7 +476,6 @@ All new configuration keys live under `market.pre-trade.*` and `market.instrumen
 | `max-gtd-days` | int | (absent) | T-4: how many calendar days ahead (venue zone) a GTD expiry may fall; beyond it the order is rejected, `OrdRejReason=11`. `PreTradeProperties.maxGtdDays` → `PreTradeValidator.setMaxGtdDays` (T-0236) |
 | `rate-limit.orders-per-second` | int | (absent) | R-1: per-session token bucket capacity |
 | `rate-limit.burst` | int | (absent) | R-1: one-time burst tokens |
-| `rate-limit.firm-orders-per-second` | int | (absent) | R-1F: global per-firm rate limit default |
 | `max-resting-orders` | int | (absent) | R-2: per-session concurrent resting order cap |
 | `max-order-notional` | long | (absent) | N-1: per-order notional cap |
 | `max-open-exposure` | long | (absent) | N-2: per-session running notional cap |
@@ -510,7 +501,6 @@ All new configuration keys live under `market.pre-trade.*` and `market.instrumen
 | Key | Type | Default | Purpose |
 |-----|------|---------|---------|
 | `max-firm-open-exposure` | long | inherits global | N-2F per-firm override; 0 = no limit |
-| `max-orders-per-second` | int | inherits global | R-1F per-firm override; 0 = no limit |
 | `max-order-notional` | long | inherits global | N-1/RF-N-1D per-firm override; 0 = no cap |
 
 ### Per-Instrument Configuration (`market.instruments[*].*`)
@@ -564,7 +554,6 @@ Two new startup validation checks:
 | No reference price for C-1 stop price sanity | Check skipped; order accepted. |
 | `OpenOrderTracker` or `FirmOpenOrderTracker` entry missing on fill/cancel event | Log WARN and continue. The matching layer is the authority for order state; the tracker is a session-layer approximation. Missing entries do not affect matching correctness. |
 | `RateLimiter` exhaustion | `ExecType=Rejected, OrdRejReason=0, Text="Order rate limit exceeded"`. Not `BusinessMessageReject`. |
-| `FirmRateLimiter` exhaustion | `ExecType=Rejected, OrdRejReason=0, Text="Firm order rate limit exceeded"`. |
 | Instrument state = `OPENING_AUCTION` or `CLOSING_AUCTION` uncrossing | All messages including `OrderCancelRequest` rejected with `OrdRejReason=2, Text="Instrument in auction uncrossing"`. This is the one exception to the cancel-exempt rule. |
 
 ---
@@ -602,7 +591,7 @@ The 139 ACs from requirements.md map to `PreTradeValidator` unit tests and a sma
 | AC-PT-110 (config validation) | `MarketConfigValidatorTest` | Unit |
 | AC-PT-111..116 (N-2F firm exposure) | `FirmOpenOrderTrackerTest` | Unit + Integration |
 | AC-PT-117..123 (P-PEG-1..P-PEG-4) | `PreTradeValidatorPegTest` | Unit |
-| AC-PT-124..127 (R-1F firm rate) | `FirmRateLimiterTest` | Unit |
+| AC-PT-124..127 (R-1F firm rate) | Removed with Rule R-1F (T-0375) | — |
 | AC-PT-128..131 (RF-N-1D dealer notional) | `PreTradeValidatorRfqTest` | Unit |
 | AC-PT-132..134 (RF-N-3 dealer position) | `PreTradeValidatorRfqTest` | Integration |
 | AC-PT-138 (unknown symbol) | `FIXTranslatorNewOrderTest`, `PreTradeCheckSystemTest#unknownSymbolRejected` | Unit + System |
@@ -625,7 +614,6 @@ All pre-trade state is owned by the session thread (T1) for the session that ini
 
 | Shared State | Synchronization Mechanism | Rationale |
 |-------------|--------------------------|-----------|
-| `FirmRateLimiter.TokenBucket` (per firm) | `synchronized (bucket)` | Multiple session threads in the same firm share a bucket; brief contention is acceptable (not hot path) |
 | `FirmOpenOrderTracker.FirmExposureRecord` (per firm) | `synchronized (record)` | Same rationale |
 | `PositionStore.PositionRecord` (per participantId+instrumentId) | `synchronized (record)` | Both pre-trade check (read) and fill-notification update (write) must be atomic together |
 | `DailyVolumeStore.DailyVolumeRecord` (per participantId+instrumentId) | `synchronized (record)` | Same as PositionStore |
@@ -662,13 +650,13 @@ Fill notifications arrive on the session thread (T1) via the SPSC outbound queue
 | Feature 009 — Persistence | `ReferencePriceStore` loads persisted reference prices into `LastTradePriceCache` at startup before event-log catch-up (ADR 012). Event-log catch-up fills override persisted values. D-1 deduplication registry is rebuilt from `OrderContextStore` on startup (Topology B/C). |
 | Feature 011 — RFQ Engine | RF-1..RF-6 and RF-N rules validate RFQ messages before they reach the RFQ engine. `ActiveRfqSet` is updated from `RfqEvent` terminal state notifications. |
 | Feature 016 — Market Phases and Auctions | `SessionTradingStateCache` (session layer) mirrors the per-instrument `TradingState` managed by `InstrumentStateStore` (matching layer). Feature 016's `TradingScheduler` extensions and circuit breaker update `SessionTradingStateCache` via the admin/scheduler path. I-1 and I-2 read from `SessionTradingStateCache`. The full 10-state model (CLOSED, PRE_OPEN, OPENING_AUCTION, CONTINUOUS, INTRADAY_AUCTION, PRE_CLOSE, CLOSING_AUCTION, POST_CLOSE, HALTED, SUSPENDED) must be handled; the I-2 phase/order-type matrix in requirements.md is the specification. |
-| Feature 018 — Pre-Trade Risk Limits | N-1..N-4 and N-2F are the "pre-trade risk limits" from Feature 018's specification. The `PositionStore`, `DailyVolumeStore`, `FirmOpenOrderTracker`, and `FirmRateLimiter` classes defined here are the implementations that Feature 018 depends on. |
+| Feature 018 — Pre-Trade Risk Limits | N-1..N-4 and N-2F are the "pre-trade risk limits" from Feature 018's specification. The `PositionStore`, `DailyVolumeStore`, and `FirmOpenOrderTracker` classes defined here are the implementations that Feature 018 depends on. |
 | Feature 019 — Fat-Finger Protection | N-1 (notional value cap) is the per-order fat-finger check. `max-order-notional` config key is shared with Feature 019. |
 | Feature 020 — Kill Switch | A-1 reads `ParticipantRecord.killSwitchActive` flag. Feature 020 sets this flag via the admin API. |
 | Feature 023 — Iceberg Orders | Q-5 (`DisplayQty` validation) and `minDisplayQty` per instrument are prerequisites for Feature 023. |
 | Feature 024 — Minimum Quantity Orders | Q-4 (`MinQty` validation) is a prerequisite for Feature 024. |
 | Feature 025 — Peg Orders | P-PEG-1..P-PEG-4 are prerequisites for Feature 025. `peg-orders.enabled` per instrument and peg type/offset validation must be implemented here. |
-| Feature 027 — Rate Limiting | Feature 004 Rule R-1 implements the base token bucket. Feature 027 extends with firm-level aggregation and OTR monitoring. The `RateLimiter` and `FirmRateLimiter` classes defined here are shared; Feature 027 adds `OTRMonitor` and firm-level aggregation on top. When Feature 027 is deployed, its rate limits supersede R-1; R-1 remains as a base guard. |
+| Feature 027 — Rate Limiting | Feature 027 supersedes Rule R-1: step 11 calls `RateLimitChecker.check` for every order-entry type, cancels included (default weight 0), and an arrival-order gate runs before translation. There is no firm-level rate limit: Rule R-1F and Feature 027's firm bucket were removed in T-0375. See [027-rate-limiting.md](027-rate-limiting.md). |
 
 ---
 

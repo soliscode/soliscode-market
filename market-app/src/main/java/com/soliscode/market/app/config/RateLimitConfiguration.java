@@ -1,92 +1,99 @@
 package com.soliscode.market.app.config;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.ConfigKeyRegistrar;
 import com.soliscode.market.api.SystemConfigService;
-import com.soliscode.market.session.FirmTokenBucket;
-import com.soliscode.market.session.FirmTokenBucketRegistry;
 import com.soliscode.market.session.MessageWeightTable;
 import com.soliscode.market.session.RateLimitChecker;
 import com.soliscode.market.session.RateLimitConfigReloader;
 import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.RateLimitKeysRegistrar;
+import com.soliscode.market.session.RateLimitMetrics;
 import com.soliscode.market.session.RateLimitSettings;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
-import com.soliscode.market.session.SessionRegistry;
+import com.soliscode.market.session.SessionRateLimitOverride;
+import com.soliscode.market.session.SessionRateLimitOverrides;
 
-/// Wires rate-limiting beans (Feature 027).
+import io.micrometer.core.instrument.MeterRegistry;
+
+/// Wires the message-rate throttle and order-to-trade ratio monitoring (Feature 027).
 ///
-/// Only instantiated when `market.rate-limit.enabled=true`.
-/// When disabled, `RateLimitChecker` bean is absent;
-/// `PreTradeConfiguration.preTradeValidator` receives `null` and
-/// [com.soliscode.market.session.PreTradeValidator] skips step 11.
+/// T-0375: wired whatever `market.rate-limit.enabled` says (Rule RL-11). The switch is a field of
+/// the [RateLimitSettings], read on each message and adjustable at runtime; every session gets its
+/// throttle state at logon. Order-to-trade monitoring runs when `otr.max-ratio` is set, whatever
+/// the switch says.
 ///
-/// Phase B.2 of `docs/implementation-gap-plan.md` added
-/// `SessionRateLimitContextFactory` and eager firm-bucket population.
-///
-/// T-0159 (Feature 039 runtime reconfig): the session- and firm-level caps
-/// are held in a shared mutable [RateLimitSettings] bean and exposed as
-/// runtime-adjustable typed [RateLimitKeys]. A [RateLimitConfigReloader]
-/// copies operator-pushed config changes into the settings holder, and
-/// every token bucket reads its caps live from that holder — so the venue
-/// no longer needs a reboot to change a rate-limit cap, and the
-/// `topology-a-ratelimit` system-test profile is retired in favour of
-/// runtime reconfig on the shared `topology-a` context.
+/// The venue defaults and each configured session's overrides (Rule RL-3) are runtime-adjustable
+/// typed keys ([RateLimitKeys], Rule RL-19), copied into the live settings by the
+/// [RateLimitConfigReloader].
 @Configuration
 @Profile({"session-active", "rfq-active", "rfq-standby", "admin-active", "admin-standby"})
-@ConditionalOnProperty(name = "market.rate-limit.enabled", havingValue = "true")
 public class RateLimitConfiguration {
 
-    private static final int DEFAULT_SESSION_CAPACITY = 100;
-    private static final int DEFAULT_SESSION_REFILL = 50;
-    private static final int DEFAULT_FIRM_CAPACITY = 100;
-    private static final int DEFAULT_FIRM_REFILL = 50;
+    private static final String DEFAULT_ACCEPTOR_COMP_ID = "MARKET";
 
     /// Creates rate limit configuration.
     public RateLimitConfiguration() {}
 
-    /// Shared, mutable holder for the runtime-adjustable session/firm caps,
-    /// seeded from the boot-time YAML values.
+    /// The venue defaults, live, seeded from the boot configuration.
     ///
     /// @param rateLimit rate-limit properties
     /// @return the live rate-limit settings holder
     @Bean
     public RateLimitSettings rateLimitSettings(final RateLimitProperties rateLimit) {
-        return new RateLimitSettings(
-                sessionCapacity(rateLimit),
-                sessionRefill(rateLimit),
-                firmCapacity(rateLimit),
-                firmRefill(rateLimit),
-                otrMaxRatio(rateLimit),
-                otrAction(rateLimit),
-                warningThresholdPct(rateLimit));
+        return new RateLimitSettings(rateLimit.defaults());
     }
 
-    /// Typed `ConfigKey` instances for the runtime-adjustable caps, with
-    /// `defaultValue` seeded from the boot-time YAML so a RESET restores the
-    /// booted configuration.
+    /// The configured order-entry sessions' overrides, from `market.firms[].sessions[]` and
+    /// `market.sessions.list[]`, each session present whether or not it overrides anything.
+    ///
+    /// @param firms firm properties
+    /// @param sessions session properties
+    /// @return the overrides
+    @Bean
+    public SessionRateLimitOverrides sessionRateLimitOverrides(final FirmsProperties firms,
+                                                               final SessionsProperties sessions) {
+        String acceptor = sessions.acceptorCompId() != null ? sessions.acceptorCompId() : DEFAULT_ACCEPTOR_COMP_ID;
+        List<SessionRateLimitOverrides.Entry> entries = new ArrayList<>();
+        if (firms.firms() != null) {
+            for (final FirmsProperties.Firm firm : firms.firms()) {
+                if (firm.sessions() != null) {
+                    for (final SessionsProperties.SessionConfig s : firm.sessions()) {
+                        add(entries, acceptor, s);
+                    }
+                }
+            }
+        }
+        if (sessions.list() != null) {
+            for (final SessionsProperties.SessionConfig s : sessions.list()) {
+                add(entries, acceptor, s);
+            }
+        }
+        return new SessionRateLimitOverrides(entries);
+    }
+
+    /// The runtime keys of the venue defaults and the per-session overrides, their defaults the
+    /// boot values, so that a RESET restores the booted configuration.
     ///
     /// @param rateLimit rate-limit properties
-    /// @return the boot-seeded rate-limit keys
+    /// @param overrides the configured sessions' overrides
+    /// @return the keys
     @Bean
-    public RateLimitKeys rateLimitKeys(final RateLimitProperties rateLimit) {
-        return new RateLimitKeys(
-                sessionCapacity(rateLimit),
-                sessionRefill(rateLimit),
-                firmCapacity(rateLimit),
-                firmRefill(rateLimit),
-                otrMaxRatio(rateLimit),
-                otrAction(rateLimit),
-                warningThresholdPct(rateLimit));
+    public RateLimitKeys rateLimitKeys(final RateLimitProperties rateLimit,
+                                       final SessionRateLimitOverrides overrides) {
+        return new RateLimitKeys(rateLimit.defaults(), overrides);
     }
 
-    /// Registers the rate-limit caps with the typed-key catalog. Declared
-    /// as a `@Bean` (not `@Component`) because `market-session` stays
-    /// annotation-free per the constitution.
+    /// Registers the rate-limit keys with the typed-key catalog. Declared as a `@Bean` (not
+    /// `@Component`) because `market-session` stays annotation-free per the constitution.
     ///
     /// @param keys the boot-seeded rate-limit keys
     /// @return the rate-limit keys registrar
@@ -95,161 +102,88 @@ public class RateLimitConfiguration {
         return new RateLimitKeysRegistrar(keys);
     }
 
-    /// Subscribes the live settings holder to runtime changes of the
-    /// rate-limit keys and registers the listeners eagerly.
-    ///
-    /// @param systemConfigService the typed-config service
-    /// @param keys the rate-limit keys
-    /// @param settings the live settings holder
-    /// @return the registered reloader
-    @Bean
-    public RateLimitConfigReloader rateLimitConfigReloader(
-            final SystemConfigService systemConfigService,
-            final RateLimitKeys keys,
-            final RateLimitSettings settings) {
-        RateLimitConfigReloader reloader =
-                new RateLimitConfigReloader(systemConfigService, keys, settings);
-        reloader.register();
-        return reloader;
-    }
-
-    /// Creates the message weight table from configuration.
+    /// The message weights (Rule RL-2).
     ///
     /// @param rateLimit rate-limit properties
     /// @return message weight table
     @Bean
     public MessageWeightTable messageWeightTable(final RateLimitProperties rateLimit) {
-        if (rateLimit.weights() == null) {
-            return MessageWeightTable.allOnes();
-        }
         RateLimitProperties.Weights w = rateLimit.weights();
-        return MessageWeightTable.of(
-                w.newOrder(),
-                w.cancel(),
-                w.cancelReplace(),
-                w.quoteRequest(),
-                w.quote(),
-                w.quoteResponse(),
-                w.quoteCancel());
-    }
-
-    /// Creates the firm token bucket registry with eager bucket population.
-    /// Buckets read their caps live from [RateLimitSettings] so runtime
-    /// reconfig applies to the eagerly-created firm buckets too.
-    ///
-    /// @param rateLimit rate-limit properties
-    /// @param sessionRegistry participant registry
-    /// @param settings the live settings holder
-    /// @return firm token bucket registry
-    @Bean
-    public FirmTokenBucketRegistry firmTokenBucketRegistry(
-            final RateLimitProperties rateLimit,
-            final SessionRegistry sessionRegistry,
-            final RateLimitSettings settings) {
-        FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
-        // Eagerly create a firm bucket for every firm known from the YAML
-        // session list. FirmIds are assigned sequentially (1..N) by
-        // SessionRegistryConfiguration.
-        if (rateLimit.firm() != null && rateLimit.firm().enabled()) {
-            for (int firmId = 1; firmId <= sessionRegistry.size(); firmId++) {
-                registry.register(firmId, new FirmTokenBucket(
-                        settings::firmCapacity,
-                        settings::firmRefillPerSecond,
-                        settings::generation));
-            }
+        if (w == null) {
+            return MessageWeightTable.defaults();
         }
-        return registry;
+        return MessageWeightTable.of(w.newOrder(), w.cancel(), w.cancelReplace(), w.massCancel(),
+                w.quoteRequest(), w.quote(), w.quoteResponse(), w.quoteCancel());
     }
 
-    /// Creates the rate limit checker.
+    /// The rate-limit metrics (Rule RL-9), in Micrometer when a registry is present.
     ///
-    /// @param rateLimit rate-limit properties
+    /// @param meterRegistry the meter registry, if any
+    /// @return the metrics
+    @Bean
+    public RateLimitMetrics rateLimitMetrics(final ObjectProvider<MeterRegistry> meterRegistry) {
+        MeterRegistry registry = meterRegistry.getIfAvailable();
+        return registry != null ? new MicrometerRateLimitMetrics(registry) : RateLimitMetrics.NOOP;
+    }
+
+    /// The throttle's decisions.
+    ///
     /// @param messageWeightTable message weight table
-    /// @param firmTokenBucketRegistry firm bucket registry
-    /// @param settings the live rate-limit settings holder (runtime-adjustable)
+    /// @param settings the live rate-limit settings holder
+    /// @param metrics the rate-limit metrics
     /// @return rate limit checker
     @Bean
-    public RateLimitChecker rateLimitChecker(
-            final RateLimitProperties rateLimit,
-            final MessageWeightTable messageWeightTable,
-            final FirmTokenBucketRegistry firmTokenBucketRegistry,
-            final RateLimitSettings settings) {
-
-        boolean firmEnabled = rateLimit.firm() != null && rateLimit.firm().enabled();
-        // Warning threshold and OTR threshold/action are read live from the
-        // shared settings holder (T-0161), so they are runtime-adjustable.
-        return new RateLimitChecker(
-                messageWeightTable,
-                firmTokenBucketRegistry,
-                firmEnabled,
-                settings);
+    public RateLimitChecker rateLimitChecker(final MessageWeightTable messageWeightTable,
+                                             final RateLimitSettings settings, final RateLimitMetrics metrics) {
+        return new RateLimitChecker(messageWeightTable, settings, metrics);
     }
 
-    /// Factory for per-session rate-limit contexts. Injected into
-    /// `MarketAcceptor` to replace the hard-coded `rateLimitCtx = null`
-    /// in `onLogon`. The factory eagerly creates firm buckets from the YAML
-    /// session list and supports lazy creation at runtime when
-    /// `market.rate-limit.firm.allow-lazy-buckets=true`. Buckets are bound
-    /// to the live [RateLimitSettings] holder.
+    /// Creates each session's rate-limit state at logon. Logs, at boot, each capacity below the
+    /// largest weight.
     ///
     /// @param rl rate-limit properties
-    /// @param firmBucketRegistry firm bucket registry
     /// @param settings the live settings holder
+    /// @param checker the throttle's decisions
+    /// @param overrides the configured sessions' overrides
     /// @return session rate limit context factory
     @Bean
     public SessionRateLimitContextFactory sessionRateLimitContextFactory(
-            final RateLimitProperties rl,
-            final FirmTokenBucketRegistry firmBucketRegistry,
-            final RateLimitSettings settings) {
-
-        int otrWindow = rl.otr() != null ? rl.otr().windowSeconds() : RateLimitProperties.Otr.DEFAULT_WINDOW_SECONDS;
-        boolean otrEnabled = rl.otr() != null && rl.otr().maxRatio() != null;
-        boolean firmEnabled = rl.firm() != null && rl.firm().enabled();
-        boolean allowLazy = rl.firm() != null && rl.firm().allowLazyBuckets();
-
-        return new SessionRateLimitContextFactory(
-                settings, otrWindow, otrEnabled,
-                firmBucketRegistry, firmEnabled, allowLazy);
+            final RateLimitProperties rl, final RateLimitSettings settings, final RateLimitChecker checker,
+            final SessionRateLimitOverrides overrides) {
+        SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(settings, checker, overrides,
+                rl.otrWindowSeconds(), rl.otrEnabled(), rl.extensionDefaults());
+        factory.warnIfCapacityBelowWeights();
+        return factory;
     }
 
-    private static int sessionCapacity(final RateLimitProperties rl) {
-        return rl.session() != null && rl.session().capacity() != null
-                ? rl.session().capacity() : DEFAULT_SESSION_CAPACITY;
+    /// Subscribes the live settings and overrides to runtime changes of the rate-limit keys.
+    ///
+    /// @param systemConfigService the typed-config service
+    /// @param keys the rate-limit keys
+    /// @param settings the live settings holder
+    /// @param factory logs a capacity below the largest weight after a change
+    /// @return the registered reloader
+    @Bean
+    public RateLimitConfigReloader rateLimitConfigReloader(
+            final SystemConfigService systemConfigService,
+            final RateLimitKeys keys,
+            final RateLimitSettings settings,
+            final SessionRateLimitContextFactory factory) {
+        RateLimitConfigReloader reloader = new RateLimitConfigReloader(systemConfigService, keys, settings,
+                factory::warnIfCapacityBelowWeights);
+        reloader.register();
+        return reloader;
     }
 
-    private static int sessionRefill(final RateLimitProperties rl) {
-        return rl.session() != null && rl.session().refillPerSecond() != null
-                ? rl.session().refillPerSecond() : DEFAULT_SESSION_REFILL;
-    }
-
-    private static int firmCapacity(final RateLimitProperties rl) {
-        return rl.firm() != null && rl.firm().capacity() != null
-                ? rl.firm().capacity() : DEFAULT_FIRM_CAPACITY;
-    }
-
-    private static int firmRefill(final RateLimitProperties rl) {
-        return rl.firm() != null && rl.firm().refillPerSecond() != null
-                ? rl.firm().refillPerSecond() : DEFAULT_FIRM_REFILL;
-    }
-
-    private static double otrMaxRatio(final RateLimitProperties rl) {
-        // A disabled-OTR deployment has no per-session monitor, so this value
-        // is never consulted; fall back to "effectively never breaches".
-        if (rl.otr() != null && rl.otr().maxRatio() != null) {
-            return rl.otr().maxRatio();
+    private static void add(final List<SessionRateLimitOverrides.Entry> entries, final String acceptor,
+                            final SessionsProperties.SessionConfig s) {
+        String type = s.sessionType() != null ? s.sessionType().toUpperCase(Locale.ROOT) : "ORDER_ENTRY";
+        if ("DROP_COPY".equals(type) || "MARKET_DATA".equals(type)) {
+            return;
         }
-        return Double.MAX_VALUE;
-    }
-
-    private static RateLimitChecker.OtrAction otrAction(final RateLimitProperties rl) {
-        if (rl.otr() != null && rl.otr().action() != null) {
-            return rl.otr().action();
-        }
-        return RateLimitChecker.OtrAction.MONITOR;
-    }
-
-    private static double warningThresholdPct(final RateLimitProperties rl) {
-        Double v = rl.warningThresholdPct();
-        return v != null ? v : 0.0;
+        String sender = s.senderCompId() != null ? s.senderCompId() : acceptor;
+        SessionRateLimitProperties rl = s.rateLimit();
+        SessionRateLimitOverride.Values values = rl != null ? rl.values() : SessionRateLimitOverride.Values.NONE;
+        entries.add(SessionRateLimitOverrides.Entry.of(sender, s.targetCompId(), values));
     }
 }

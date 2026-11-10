@@ -95,8 +95,7 @@ class ArtioFixTranslatorRfqTest {
                 msm, tc, sessionRegistry,
                 killSwitch,
                 membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
 
         translator = new ArtioFixTranslator(
@@ -162,7 +161,7 @@ class ArtioFixTranslatorRfqTest {
                 new String[] {"2", "D", "35"});
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         RfqCommand cmd = Objects.requireNonNull(translator.translateQuoteRequest(
-                f.buffer(), f.offset(), f.length(), REQUESTER, 9, "CLIENT1", rejectCallback()));
+                f.buffer(), f.offset(), f.length(), REQUESTER, 9, "CLIENT1", null, rejectCallback()));
 
         assertThat(rejections).isEmpty();
         assertThat(cmd.firmId()).isEqualTo(9);
@@ -528,7 +527,7 @@ class ArtioFixTranslatorRfqTest {
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
         assertThat(translator.translateQuoteResponse(new org.agrona.concurrent.UnsafeBuffer(raw), 0, raw.length,
-                REQUESTER, 0, rejectCallback())).isNull();
+                REQUESTER, 0, null, rejectCallback())).isNull();
         assertThat(rejections).singleElement().asString().startsWith("BMR:0:").contains("QuoteRespType (694)");
     }
 
@@ -811,19 +810,19 @@ class ArtioFixTranslatorRfqTest {
     private @Nullable RfqCommand callQuoteRequest(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteRequest(
-                f.buffer(), f.offset(), f.length(), sessionId, 0, "CLIENT1", rejectCallback());
+                f.buffer(), f.offset(), f.length(), sessionId, 0, "CLIENT1", null, rejectCallback());
     }
 
     private @Nullable RfqCommand callQuote(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), 0, rejectCallback());
+                dealerIdOf(sessionId), 0, null, rejectCallback());
     }
 
     private @Nullable RfqCommand callQuoteCancel(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), rejectCallback());
+                dealerIdOf(sessionId), null, rejectCallback());
     }
 
     private @Nullable RfqCommand callQuoteResponse(final int sessionId, final Encoder enc) {
@@ -833,13 +832,13 @@ class ArtioFixTranslatorRfqTest {
     private @Nullable RfqCommand callQuoteResponse(final int sessionId, final int firmId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, firmId,
-                rejectCallback());
+                null, rejectCallback());
     }
 
     private @Nullable RfqCommand callQuote(final int sessionId, final int firmId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), firmId, rejectCallback());
+                dealerIdOf(sessionId), firmId, null, rejectCallback());
     }
 
     /// The id the engine knows a session by as a dealer: DEALER1's on each of its logons.

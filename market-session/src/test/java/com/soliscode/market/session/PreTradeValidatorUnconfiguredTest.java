@@ -45,8 +45,7 @@ class PreTradeValidatorUnconfiguredTest {
                 marketStateManager, tradingStateCache, sessionRegistry,
                 new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
 
         OrderContext ctx = new OrderContext(

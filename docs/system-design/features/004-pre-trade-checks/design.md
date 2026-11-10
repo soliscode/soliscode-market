@@ -139,7 +139,7 @@ sequenceDiagram
 
 ### Feature 027 — Capacity Management / Rate Limiting
 
-Feature 004 Rule R-1 implements a per-session token-bucket message rate limiter applied inline in `PreTradeValidator`. Feature 027 extends this with explicit session-level and firm-level rate limits, order-to-trade ratio monitoring, and configurable burst capacity. The two features share the `RateLimiter` class and configuration key space (`market.pre-trade.rate-limit.*`). Feature 027 adds firm-level aggregated rate tracking (summing across sessions sharing a `firm-id`) and OTR monitoring, which are not present in Feature 004. When Feature 027 is deployed, its rate limits supersede the simple R-1 token bucket; R-1 remains as a base-level guard for the pre-Feature-027 code path. Operators should configure both consistently to avoid unexpected rejections.
+Feature 004 Rule R-1 describes a per-session message rate limit applied at step 11 of `PreTradeValidator`. Feature 027 supersedes it (Feature 027 Rule RL-10) with a weight-based token bucket per FIX session, venue defaults with per-session overrides, a throttle action (reject, drop, or queue), disconnection on sustained breach, and order-to-trade ratio monitoring, configured under `market.rate-limit.*`. The bucket check stays at step 11; Feature 027 adds an arrival-order gate before translation, and every order-entry message type reaches the throttle, cancels included at a default weight of `0`. There is no firm-level rate limit: Rule R-1F and Feature 027's firm bucket were removed in T-0375.
 
 ## Open Questions
 

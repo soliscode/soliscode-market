@@ -27,6 +27,8 @@ consumers re-initialise on a change.
 
 The **proving slice** (T-0159) implements this end-to-end for the per-session
 and per-firm rate-limit caps and retires the `topology-a-ratelimit` profile.
+T-0375 removed the per-firm caps with Feature 027's firm bucket, and added the
+rest of Feature 027's keys, per-session keys among them.
 
 ## Scope
 
@@ -60,11 +62,11 @@ base `topology-a` / `topology-c-primary` config, and classifies each:
 
 | Profile (topology-a / -c) | Config delta (YAML keys) | Class | Notes |
 |---|---|---|---|
-| `*-ratelimit` | `rate-limit.session.{capacity,refill-per-second}`, `rate-limit.firm.{capacity,refill-per-second}` | **(b)** | **Implemented (T-0159).** Caps held in `RateLimitSettings`, exposed as `RateLimitKeys`. |
-| `*-ratelimit` / `*-otr-reject` | `rate-limit.otr.max-ratio`, `rate-limit.otr.action` | **(b)** | Ratio is a `double` / action an enum → needs a `DOUBLE` wire tag (see Propagation) and a `RateLimitChecker` live-read. Migration item 2. |
-| `*-ratelimit` | `rate-limit.warning-threshold-pct` | **(b)** | `double`; live-read in `RateLimitChecker`. Migration item 2. |
+| `*-ratelimit` | `rate-limit.session.{capacity,refill-per-second}` | **(b)** | **Implemented (T-0159).** Caps held in `RateLimitSettings`, exposed as `RateLimitKeys`. The `rate-limit.firm.*` keys were removed with the firm bucket (T-0375). |
+| `*-ratelimit` / `*-otr-reject` | `rate-limit.otr.max-ratio`, `rate-limit.otr.action` | **(b)** | **Implemented.** Ratio a `double` (the `DOUBLE` wire tag, T-0161), action an enum, read live by `RateLimitChecker`. |
+| `*-ratelimit` | `rate-limit.warning-threshold-pct` | **(b)** | **Implemented.** `double`, `0` or greater than 0 and less than 100; read live per session (T-0375). |
 | `*-ratelimit` / `*-otr-reject` | `rate-limit.otr.window-seconds` | **(c)** | Structural: the OTR ring-buffer array size. |
-| `*-ratelimit` | `rate-limit.enabled`, and Feature 027's action, queue, disconnection and per-session keys | **(b)** | Designed in the Feature 027 revision of 2026-10-17: the throttle is wired whatever the switch says, and the switch is read on each message (Feature 027 design, "Wiring and the Master Switch", "Runtime Keys"). Was (c), gating whole-subsystem bean creation. `rate-limit.firm.enabled` is removed with the firm bucket. |
+| `*-ratelimit` | `rate-limit.enabled`, and Feature 027's action, queue, disconnection and per-session keys | **(b)** | **Implemented (T-0375).** The throttle is wired whatever the switch says, and the switch is read on each message (Feature 027 design, "Wiring and the Master Switch", "Runtime Keys"). Was (c), gating whole-subsystem bean creation. `rate-limit.firm.enabled` is removed with the firm bucket. The per-session key grammar is under "Per-session keys" below. |
 | `*-collar` | `matching.market-order-price-protection`, `matching.market-order-collar.{reference,width-bps}` | **(b)** | Read live in `ClobMatchingEngine`; mutation applies on the matching thread via a settings holder. Migration item 3. |
 | `*-peg` | `matching.peg.*` (enabled-types, offset-mode, reference/phase actions, cascade depth) | **(b)** / **(c)** | Numeric `reprice-cascade-depth-limit` is (b); the structural `peg.enabled` + enabled-types set is (c)-ish. Migration item 5. |
 | `*-min-dealer` | `rfq.quote-window.{default-type,min-dealers,timer-seconds}`, `rfq.done-away-notification` | **(b)** | Already partially adjustable via **instrument-group effective config** (Feature 033) → lean toward **(a)** for the per-group path. Migration item 4. |
@@ -97,14 +99,48 @@ Category (b) reuses the Feature 031 typed-config command set unchanged — no ne
 |---|---|---|---|---|
 | `rate-limit.session.capacity` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
 | `rate-limit.session.refill-per-second` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
-| `rate-limit.firm.capacity` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
-| `rate-limit.firm.refill-per-second` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
-| `rate-limit.otr.max-ratio` | Double | LIVE / IMMEDIATE | VENUE_OPERATOR | planned |
-| `rate-limit.otr.action` | Enum | LIVE / IMMEDIATE | VENUE_OPERATOR | planned |
-| `rate-limit.warning-threshold-pct` | Double | LIVE / IMMEDIATE | VENUE_OPERATOR | planned |
+| `rate-limit.enabled` | Boolean | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** (T-0375) |
+| `rate-limit.session.action` | Enum | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** (T-0375) |
+| `rate-limit.session.queue.max-messages`, `rate-limit.session.queue.max-wait-millis` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** (T-0375) |
+| `rate-limit.session.disconnect.enabled` | Boolean | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** (T-0375) |
+| `rate-limit.session.disconnect.max-throttled`, `rate-limit.session.disconnect.window-seconds` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** (T-0375) |
+| `rate-limit.otr.max-ratio` | Double | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
+| `rate-limit.otr.action` | Enum | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
+| `rate-limit.warning-threshold-pct` | Double | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** |
+| `rate-limit.sessions.<sender>:<target>.<field>` | String | LIVE / IMMEDIATE | VENUE_OPERATOR | **done** (T-0375); see "Per-session keys" |
 | `matching.market-order-collar.width-bps` | Integer | LIVE / PER_ORDER | RISK_ADMIN | planned |
 | `matching.market-order-price-protection` | Enum | LIVE / PER_ORDER | RISK_ADMIN | planned |
 | `pre-trade.max-resting-orders` | Integer | LIVE / IMMEDIATE | VENUE_OPERATOR | planned |
+
+The `rate-limit.firm.capacity` and `rate-limit.firm.refill-per-second` keys
+(done in T-0159) were removed in T-0375 with Feature 027's firm bucket.
+
+### Per-session keys
+
+Feature 027's per-session overrides (T-0375) are the first keys per session in
+this pipeline. For each configured order-entry session (each entry of
+`market.firms[].sessions[]` and `market.sessions.list[]` other than a
+`DROP_COPY` or `MARKET_DATA` session), whether or not it has a `rate-limit`
+block, there is one key per runtime-adjustable field: `enabled`, `capacity`,
+`refill-per-second`, `action`, `queue.max-messages`, `queue.max-wait-millis`,
+`disconnect.enabled`, `disconnect.max-throttled`, `disconnect.window-seconds`
+and `warning-threshold-pct`.
+
+- **Name:** `rate-limit.sessions.<sender>:<target>.<field>`. The sender is the
+  entry's `sender-comp-id`, or `market.sessions.acceptor-comp-id` (default
+  `MARKET`) when it has none. Each CompID is escaped: any character other than
+  a letter, a digit, `.`, `_` or `-` becomes `~` and two uppercase hexadecimal
+  digits, so that the name is safe in the admin REST path
+  `/admin/config/{key}`, which cannot carry `/`. Example:
+  `rate-limit.sessions.MARKET:HFT_CLIENT.capacity`.
+- **Type:** `String`, because the typed-config pipeline carries no null value.
+  The value is the field's value as text, or `inherit` for the venue default.
+- **Default** (what RESET restores): the session's boot override as text, or
+  `inherit` when it has none.
+- **Validation:** each key refuses a value outside its field's range.
+
+A change bumps the generation of the field's concern on that session's
+override only (Feature 027 design, "Effective Settings").
 
 ### The settings-holder + generation pattern
 
@@ -112,12 +148,14 @@ The reusable mechanism (implemented for rate-limit caps):
 
 1. A module-local mutable holder (`RateLimitSettings`) owns the live values as
    `volatile` fields plus a monotonic **generation** counter; every setter
-   bumps the generation.
+   bumps the generation. (Since T-0375 `RateLimitSettings` keeps one
+   generation per concern, so that a change resets only its own state.)
 2. The consuming object reads the value live on its hot path. When its own
    captured state must re-initialise on a change (token buckets hold a
    `tokens` balance), it records the generation it last observed and, on
-   seeing a newer one, re-initialises (refills to the new capacity) before
-   applying normal logic. This gives **immediate enforcement on already-active
+   seeing a newer one, re-initialises before applying normal logic. (T-0159's
+   bucket refilled to the new capacity; since T-0375 it keeps its tokens,
+   capped at the new capacity.) This gives **immediate enforcement on already-active
    sessions** (not just sessions created after the change) and a
    **deterministic post-change state**.
 3. A reloader (`RateLimitConfigReloader`) subscribes a `ConfigChangeListener`
@@ -146,7 +184,8 @@ warning threshold, future fractional caps): add a `TypeTag.DOUBLE` (mirroring
 in `CommandLogSystemConfigService.encodeEntry` and the tailer decode. Until
 then, the `Double` rate-limit keys are functional **in-process (Topology A)**
 but must not be pushed cross-process. The proving slice avoids the gap entirely
-by typing the session/firm caps as `Integer`.
+by typing the session/firm caps as `Integer`. (The `DOUBLE` tag was added in
+T-0161.)
 
 ### Wire-level reset for multi-process reset (`resetAll`)
 
@@ -172,7 +211,7 @@ Retire profiles incrementally; each step keeps the suite green and removes one
 boot per run (compounding on T-0158's "one boot per config"):
 
 1. **`topology-a-ratelimit` → shared `topology-a` (DONE, T-0159).** Session/firm
-   caps via `RateLimitKeys`; `RateLimitSystemTest` reconfigures at runtime;
+   caps (the firm caps removed in T-0375) via `RateLimitKeys`; `RateLimitSystemTest` reconfigures at runtime;
    `TestResetService` reverts between tests. Proving slice.
 2. **OTR / warning (`topology-a-otr-reject`).** Add `DOUBLE` wire tag; make
    `RateLimitChecker` read `otr.max-ratio` / `otr.action` / warning live from

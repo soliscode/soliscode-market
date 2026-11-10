@@ -82,8 +82,7 @@ class ArtioFixTranslatorNewOrderTest {
                 msm, tc, sessionRegistry,
                 new KillSwitchRegistry(),
                 membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
 
         commandFactory = new StubMatchingCommandFactory();
@@ -112,6 +111,35 @@ class ArtioFixTranslatorNewOrderTest {
         assertThat(cmd.side()).isEqualTo(0);
         assertThat(cmd.quantity()).isEqualTo(100L);
         assertThat(cmd.instrumentId()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("AC-RL-51: an order released from the throttle's queue was received when it arrived")
+    void releasedOrderKeepsItsArrivalAsItsTimeOfReceipt() {
+        NewOrderSingleEncoder nos = buildNos("C-REL", "AAPL", '1', '2', 100L, "10");
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
+        SessionRateLimitContext rl = RateLimitTestContexts.withTokens(1.0, 0.0);
+        long arrival = System.nanoTime() - 5_000_000_000L;
+        rl.beginRelease(f.length(), arrival);
+        Objects.requireNonNull(translator.translateNewOrder(f.buffer(), f.offset(), f.length(),
+                1, 9L, 0, "CLIENT1", 0, rl, rejectCallback()));
+        rl.endRelease();
+        assertThat(rejections).as("passes step 11 without a token").isEmpty();
+        assertThat(Objects.requireNonNull(orderContextStore.get(9L)).receiptTimestampNs()).isEqualTo(arrival);
+    }
+
+    @Test
+    @DisplayName("a throttled order is not answered by the translator, and leaves no order context")
+    void throttledOrderIsLeftToTheSessionLayer() {
+        NewOrderSingleEncoder nos = buildNos("C-THR", "AAPL", '1', '2', 100L, "10");
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
+        SessionRateLimitContext rl = RateLimitTestContexts.withTokens(1.0, 0.0);
+        rl.beginMessage(f.length());
+        assertThat(translator.translateNewOrder(f.buffer(), f.offset(), f.length(),
+                1, 10L, 0, "CLIENT1", 0, rl, rejectCallback())).isNull();
+        assertThat(rejections).isEmpty();
+        assertThat(rl.outcome()).isEqualTo(SessionRateLimitContext.Outcome.REJECTED);
+        assertThat(orderContextStore.isClOrdIdUsed("C-THR")).isFalse();
     }
 
     @Test

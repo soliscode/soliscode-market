@@ -907,20 +907,9 @@
       "defaultValue": 1000
     },
     {
-      "name": "market.rate-limit.firm.allow-lazy-buckets",
-      "defaultValue": false
-    },
-    {
-      "name": "market.rate-limit.firm.capacity",
-      "defaultValue": 100
-    },
-    {
-      "name": "market.rate-limit.firm.enabled",
-      "defaultValue": false
-    },
-    {
-      "name": "market.rate-limit.firm.refill-per-second",
-      "defaultValue": 50
+      "name": "market.rate-limit.enabled",
+      "defaultValue": false,
+      "description": "master switch of the message-rate throttle (Feature 027 Rule RL-11), read on each message and adjustable at runtime; the throttle is wired whatever its boot value."
     },
     {
       "name": "market.rate-limit.otr.action",
@@ -936,8 +925,48 @@
       "description": "monitoring window, in seconds; 0 or less means the default, 60, whether or not other market.rate-limit.otr settings are given."
     },
     {
+      "name": "market.rate-limit.session.action",
+      "defaultValue": "REJECT",
+      "description": "what happens to an over-limit message: REJECT, DROP (discarded without reply) or QUEUE (held until the bucket has tokens)."
+    },
+    {
       "name": "market.rate-limit.session.capacity",
       "defaultValue": 100
+    },
+    {
+      "name": "market.rate-limit.session.disconnect.enabled",
+      "defaultValue": false,
+      "description": "log a session out when more than disconnect.max-throttled of its messages are throttled within disconnect.window-seconds."
+    },
+    {
+      "name": "market.rate-limit.session.disconnect.max-throttled",
+      "defaultValue": 100,
+      "description": "throttled messages allowed in the rolling window before the session is logged out."
+    },
+    {
+      "name": "market.rate-limit.session.disconnect.window-seconds",
+      "defaultValue": 10,
+      "description": "the rolling window of the disconnection count, in seconds."
+    },
+    {
+      "name": "market.rate-limit.session.extension.enabled",
+      "defaultValue": false,
+      "description": "the FIX 5.0 SP2 throttle extension, on FIX 5.0 SP2 sessions only; no dialect supports it yet (T-0182), so it has no effect. Read at boot only."
+    },
+    {
+      "name": "market.rate-limit.session.extension.notify-on-logon",
+      "defaultValue": true,
+      "description": "with the throttle extension, announce the session's limits in a UserNotification after its logon. Read at boot only."
+    },
+    {
+      "name": "market.rate-limit.session.queue.max-messages",
+      "defaultValue": 100,
+      "description": "the most messages a session's queue holds (action QUEUE); an arrival that would be queued when it is full is rejected."
+    },
+    {
+      "name": "market.rate-limit.session.queue.max-wait-millis",
+      "defaultValue": 1000,
+      "description": "the longest a message waits in the queue before it is rejected as expired."
     },
     {
       "name": "market.rate-limit.session.refill-per-second",
@@ -946,42 +975,47 @@
     {
       "name": "market.rate-limit.warning-threshold-pct",
       "defaultValue": 0.0,
-      "description": "warning threshold percentage; 0 means no warning."
+      "description": "warning threshold, percent of capacity: 0, or greater than 0 and less than 100; 0 means no warning."
     },
     {
       "name": "market.rate-limit.weights.cancel",
-      "defaultValue": 1.0,
-      "description": "cancel weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "defaultValue": 0.0,
+      "description": "OrderCancelRequest (35=F) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.cancel-replace",
       "defaultValue": 1.0,
-      "description": "cancel-replace weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "description": "OrderCancelReplaceRequest (35=G) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
+    },
+    {
+      "name": "market.rate-limit.weights.mass-cancel",
+      "defaultValue": 0.0,
+      "description": "OrderMassCancelRequest (35=q) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.new-order",
       "defaultValue": 1.0,
-      "description": "new order weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "description": "NewOrderSingle (35=D) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote",
       "defaultValue": 1.0,
-      "description": "quote weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "description": "Quote (35=S) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote-cancel",
-      "defaultValue": 1.0,
-      "description": "quote cancel weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "defaultValue": 0.0,
+      "description": "QuoteCancel (35=Z) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote-request",
       "defaultValue": 1.0,
-      "description": "quote request weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "description": "QuoteRequest (35=R) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rate-limit.weights.quote-response",
       "defaultValue": 1.0,
-      "description": "quote response weight. A weight left out is 1, whether or not the other weights are set; 0 makes that message type cost nothing."
+      "description": "QuoteResponse (35=AJ) weight. A weight left out takes its type's default, whether or not the other weights are set: 0 for the cancel types (cancel, mass-cancel, quote-cancel), 1 for the others; 0 makes that message type cost nothing."
     },
     {
       "name": "market.rfq.anonymization.strategy",

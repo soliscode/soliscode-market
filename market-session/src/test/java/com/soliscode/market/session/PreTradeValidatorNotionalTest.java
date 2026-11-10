@@ -209,8 +209,7 @@ class PreTradeValidatorNotionalTest {
         PreTradeValidator v = new PreTradeValidator(
                 instrumentService, lastTrade, bestPrices, msm, states, sessions, new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(), new FirmTokenBucketRegistry(), false,
-                        null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 new PositionStore(), dailyVolumeStore, new OpenOrderTrackers(-1),
                 new FirmOpenOrderTracker(Map.of(FIRM, -1L)), new LimitResolver(config),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);

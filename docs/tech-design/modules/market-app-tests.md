@@ -310,7 +310,7 @@ Integration tests use Spring Boot's `@SpringBootTest` with `webEnvironment = NON
 | `should_apply_flyway_migrations_on_startup` | Fresh H2 DB, JDBC config source | Schema tables created by Flyway before load |
 | `should_fail_when_market_config_properties_table_missing` | Flyway migrations not run | Meaningful `DataAccessException` or startup failure |
 | `should_load_cancelOnDisconnect_default_true` | Session row with `cancel_on_disconnect=NULL` | Default value `true` applied |
-| `should_load_firm_config_from_market_firm_config_table` | Firm config rows present | Firm rate limits and notional caps loaded into `FirmRegistry` |
+| `should_load_firm_config_from_market_firm_config_table` | Firm config rows present | Firm exposure and notional caps loaded into `FirmRegistry` (firm rate limits removed, T-0375) |
 | `should_load_all_four_tables_in_single_load_call` | All tables seeded | All properties, instruments, sessions, session-instruments loaded in one call to `load()` |
 | `should_fail_gracefully_when_jdbc_connection_fails` | H2 not available | Meaningful exception; startup does not hang |
 

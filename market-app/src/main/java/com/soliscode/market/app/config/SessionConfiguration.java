@@ -87,6 +87,7 @@ import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.PreTradeValidator;
 import com.soliscode.market.session.PresetRejectCodeMapper;
 import com.soliscode.market.session.RateLimitKeys;
+import com.soliscode.market.session.RateLimitSettings;
 import com.soliscode.market.session.ReferencePriceStore;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
@@ -1032,6 +1033,7 @@ public class SessionConfiguration {
     /// @param featureCatalogKeys feature-catalog config keys (nullable)
     /// @param openOrderTrackers the per-session exposure trackers (T-0260)
     /// @param restingOrderCounts the resting-order counts (T-0260)
+    /// @param rateLimitSettings the throttle's venue settings (T-0375; nullable)
     /// @return the test reset service
     @Bean
     @ConditionalOnProperty(
@@ -1057,7 +1059,8 @@ public class SessionConfiguration {
             final @Autowired(required = false) AdminBroadcastChannel venueResetBroadcast,
             final @Autowired(required = false) FeatureCatalogKeys featureCatalogKeys,
             final OpenOrderTrackers openOrderTrackers,
-            final RestingOrderCounts restingOrderCounts) {
+            final RestingOrderCounts restingOrderCounts,
+            final @Autowired(required = false) RateLimitSettings rateLimitSettings) {
         TestResetService service = new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
@@ -1075,6 +1078,7 @@ public class SessionConfiguration {
                 collarKeys,
                 venueResetBroadcast,
                 featureCatalogKeys);
+        service.setRateLimitSettings(rateLimitSettings);
         // T-0260: the orders of earlier tests no longer count toward a session's, a firm's or the
         // venue's open orders.
         service.setOpenOrderReset(() -> {

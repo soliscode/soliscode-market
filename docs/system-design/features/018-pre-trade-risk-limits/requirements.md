@@ -58,7 +58,6 @@ A `participantId` is distinct from a session identity. A single participant may 
 | `firmName` | string | Human-readable firm name for logging and admin responses |
 | `memberParticipantIds` | set of integers | All `participantId` values belonging to this firm |
 | `maxFirmOpenExposure` | long | Per-firm aggregate open exposure limit; zero = no limit for this firm |
-| `maxOrdersPerSecond` | integer | Per-firm rate limit; zero = no limit for this firm |
 | `maxOrderNotional` | long | Per-firm per-order notional cap, in currency × 10,000 (Rule NV-1); zero = no limit for this firm |
 | `maxNetLongPosition` | long | Per-firm aggregate net long position limit; zero = not configured |
 | `maxNetShortPosition` | long | Per-firm aggregate net short position limit; zero = not configured |
@@ -68,7 +67,7 @@ A `participantId` is distinct from a session identity. A single participant may 
 
 When a session's `SenderCompID` maps to a participant with a non-zero `firmId`, firm-level accumulators (`FirmOpenOrderTracker`, `FirmPositionStore`, `FirmDailyVolumeStore`) are also maintained for that firm. Sessions with no `firmId` (zero) are not subject to firm-level checks.
 
-`FirmRegistry` is instantiated if any of the following is configured: `market.pre-trade.max-firm-open-exposure > 0`, `market.pre-trade.firm-level-smp=true`, `market.rate-limit.firm.enabled=true`, or any per-firm configuration entry exists. If none of those conditions hold, `FirmRegistry` is not instantiated and all firm-level checks are skipped as no-ops.
+`FirmRegistry` is instantiated if any of the following is configured: `market.pre-trade.max-firm-open-exposure > 0`, `market.pre-trade.firm-level-smp=true`, or any per-firm configuration entry exists. If none of those conditions hold, `FirmRegistry` is not instantiated and all firm-level checks are skipped as no-ops.
 
 ### Rule PI-3 — Account-Level Scoping
 
@@ -447,6 +446,6 @@ Metrics are updated on the session thread after each fill notification or order 
 | [010 — Observability](../010-observability/requirements.md) | Risk metrics exposed via standard observability pipeline |
 | [020 — Kill Switch](../020-kill-switch/requirements.md) | Kill switch blocking is enforced in Feature 004 before any accumulator check; Feature 018 accumulators are unaffected by kill switch activation |
 | [021 — Operator Admin API](../021-operator-admin-api/requirements.md) | `RELOAD_RISK_CONFIG`, position reset, and daily volume reset admin commands are routed to the session process via the admin API |
-| [027 — Rate Limiting](../027-rate-limiting/requirements.md) | Feature 027 defines message rate throttling; Feature 018 does not duplicate those rules. Both use `FirmRegistry` for firm identity. |
+| [027 — Rate Limiting](../027-rate-limiting/requirements.md) | Feature 027 defines message rate throttling; Feature 018 does not duplicate those rules. Feature 027's throttle is keyed by FIX session only; its firm bucket was removed in T-0375. |
 | [028 — Order Audit Trail](../028-order-audit-trail/requirements.md) | Async persistence writes use the same off-path write mechanism as the audit trail |
 | [029 — Trade Bust / Correction](../029-trade-bust-correction/requirements.md) | A busted trade triggers a position and daily volume adjustment via the administrative reset path (Rule RL-ADMIN-2, RL-ADMIN-3) |

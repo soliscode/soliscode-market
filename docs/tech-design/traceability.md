@@ -153,7 +153,7 @@
 | 024 | Minimum Quantity Orders | `docs/system-design/features/024-minimum-quantity-orders/` | TBD | `market-matching` (`ClobMatchingEngine` min quantity check) | Partial |
 | 025 | Peg Orders | `docs/system-design/features/025-peg-orders/` | TBD | TBD | Missing |
 | 026 | Incremental Market Data | `docs/system-design/features/026-incremental-market-data/` | TBD | `market-marketdata` | Missing |
-| 027 | Rate Limiting | `docs/system-design/features/027-rate-limiting/` | TBD | `market-session` | Missing |
+| 027 | Rate Limiting | `docs/system-design/features/027-rate-limiting/` | T-0375 | `market-session`, `market-app` | Partial (throttle extension #376, OTR gaps #377) |
 | 028 | Order Audit Trail | `docs/system-design/features/028-order-audit-trail/` | TBD | `market-audit` | Missing |
 | 029 | End of Day Processing | `docs/system-design/features/029-end-of-day-processing/` | TBD | `market-app` (`TradingScheduler`) | Missing |
 
@@ -215,10 +215,19 @@
 
 | Req ID | Requirement Summary | Tech Task / Class | Status |
 |--------|--------------------|--------------------|--------|
-| RL-2 | Cancel/quote-cancel exempt by default (weight=0) | `MessageWeightTable` with `weight.cancel=0`, `weight.quote-cancel=0` defaults | Covered |
-| RL-9 | Rate limit metrics (6 counters/gauges) | Agrona counter slots in `MetricsReporter`; formal catalogue in tech-design | Covered |
-| RL-10 | Interaction with Feature 004 R-1 | Feature 027 supersedes R-1 when enabled; R-2 unchanged | Covered |
-| OTR-1 | OTR window survives reconnect | `OrderToTradeMonitor` keyed by participantId, stored in `FirmTokenBucketRegistry` | Covered |
+| RL-1 | Every order-entry type reaches the throttle; the session is its only key | `RateLimitChecker`, `ArtioThrottle`, step 11 per type (T-0375) | Covered |
+| RL-2 | Cancel, mass cancel and quote cancel exempt by default (weight=0) | `MessageWeightTable` with `weights.cancel`, `weights.mass-cancel`, `weights.quote-cancel` defaulting to 0 | Covered |
+| RL-3 | Per-session overrides, field by field | `SessionRateLimitOverride`, `SessionThrottleSettings`, `RateLimitSettingsValidator` | Covered |
+| RL-4, RL-5 | Firm bucket removed; `market.rate-limit.firm.*` refused at boot | `RateLimitSettingsValidator` (T-0375) | Covered |
+| RL-8 | Warning `TradingSessionStatus` 101 | `SessionRateLimitContext.checkWarning`, `ArtioThrottle` | Covered |
+| RL-9 | Rate limit metrics | `RateLimitMetrics`, `MicrometerRateLimitMetrics` (tagged `session`) | Covered |
+| RL-10 | Interaction with Feature 004 R-1 | Feature 027 supersedes R-1; R-2 unchanged | Covered |
+| RL-11 | Master switch read on each message, runtime-adjustable | `RateLimitSettings`, `SessionRateLimitContext.sync` | Covered |
+| RL-12 to RL-18 | Reject, drop, queue, arrival order, release, logouts, disconnection | `RateLimitChecker`, `ThrottleQueue`, `BreachCounter`, `ArtioThrottle` | Covered |
+| RL-19 | Runtime adjustment, venue and per session | `RateLimitKeys`, `RateLimitConfigReloader`, per-concern generations | Covered |
+| TX-1 to TX-8 | FIX 5.0 SP2 throttle extension | Not built (#376, after T-0182) | Missing |
+| OTR-1 | OTR window per participant, survives reconnect; counts D, F, G | `OrderToTradeMonitor`, one per session context, counting 35=D only (#377) | Partial |
+| OTR-3 | Market-maker exemption | Not built (#377); cancels are never OTR-rejected | Partial |
 
 #### Feature 009: Persistence and Crash Recovery
 

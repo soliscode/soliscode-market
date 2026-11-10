@@ -21,7 +21,7 @@
 | `PreTradeValidatorTimeTest` | `com.soliscode.market.session` | unit | 10 | T-1 staleness, T-2 future skew, T-3 trading hours, T-4 GTD expiry |
 | `PreTradeValidatorInstrumentStateTest` | `com.soliscode.market.session` | unit | 14 | I-1 trading states, I-2 order type compatibility per phase; TM-1 mode check |
 | `PreTradeValidatorParticipantTest` | `com.soliscode.market.session` | unit | 10 | A-1 suspension, A-2 symbol allowlist, cancel exemption from suspension |
-| `PreTradeValidatorRateLimitTest` | `com.soliscode.market.session` | unit | 8 | Step 11 integration with RateLimitChecker; delegates correctly |
+| `PreTradeValidatorRateLimitTest` | `com.soliscode.market.session` | unit | 6 | Step 11 integration with RateLimitChecker; a cancel consumes no token at its default weight; max resting orders |
 | `ExecutionReportBuilderTest` | `com.soliscode.market.session` | unit | 22 | SBE-to-FIX ExecType mapping, OrdStatus derivation, fill tracking, AvgPx computation, duplicate filter, pendingReplace clearing |
 | `TradeCaptureReportBuilderTest` | `com.soliscode.market.session` | unit | 10 | MsgType=AE construction, NoSides group, TradeReportID, TransType mapping, both-side field population |
 | `OrderContextStoreTest` | `com.soliscode.market.session` | unit | 12 | put/get/lookupByClOrdId, updateClOrdId atomicity, isClOrdIdUsed retention, countNonTerminal, index pruning |
@@ -34,11 +34,14 @@
 | `ParticipantSuspensionRegistryTest` | `com.soliscode.market.session` | unit | 8 | suspend/unsuspend, isSuspended, snapshot, thread-safety contract |
 | `PendingCancelAllRegistryTest` | `com.soliscode.market.session` | unit | 10 | register, decrementAndClearIfZero, contains (blocks Logon), containsSessionId (blocks allocation) |
 | `CancelOnDisconnectHandlerTest` | `com.soliscode.market.session` | unit | 10 | CoD=true: CancelAll dispatched, PendingCancelAll registered, SPSC routing removed; CoD=false: no dispatch; zero non-terminal orders: no dispatch |
-| `WeightedTokenBucketTest` | `com.soliscode.market.session` | unit | 14 | tryConsume pass/fail, refund, capacity burst, refill over time, utilizationPct, warningFiredThisCycle reset, fractional weights |
-| `FirmTokenBucketTest` | `com.soliscode.market.session` | unit | 8 | tryConsume/refund thread-safety, sequential session draining, refill across sessions |
-| `OrderToTradeMonitorTest` | `com.soliscode.market.session` | unit | 12 | recordOrder/recordTrade, currentRatio, zero-trade infinity, rolling window eviction, circular buffer wrap |
-| `RateLimitCheckerTest` | `com.soliscode.market.session` | unit | 18 | session bucket pass/fail, firm bucket pass/fail, session refund on firm rejection, warning threshold fire/reset, OTR pass/reject/monitor, null ctx disabled |
-| `MessageWeightTableTest` | `com.soliscode.market.session` | unit | 6 | weightFor known types, default 0 for unknown, loaded from config |
+| `WeightedTokenBucketTest` | `com.soliscode.market.session` | unit | 3 | Consume by weight, continuous refill, a runtime change keeps the tokens capped (T-0375) |
+| `OrderToTradeMonitorTest` | `com.soliscode.market.session` | unit | 8 | recordOrder/recordTrade, currentRatio, zero-trade infinity, slot accumulation, single-slot window |
+| `RateLimitCheckerTest` | `com.soliscode.market.session` | unit | 13 | Step 11 and the arrival gate: burst, rejection consumes nothing, cancel weights, switch off, DROP, QUEUE and its bounds, arrival order, release without deduction, disconnection, OTR, warning (T-0375) |
+| `MessageWeightTableTest` | `com.soliscode.market.session` | unit | 3 | Configured weights, defaults (0 for 35=F, q, Z), counted types |
+| `ArtioThrottleTest` | `com.soliscode.market.session` | unit | 9 | The acceptor's throttle runner with a recording host: release order, expiry, switch-off release, action change, disconnection sequence, logouts, DROP, warning (T-0375) |
+| `ThrottleQueueTest`, `BreachCounterTest` | `com.soliscode.market.session` | unit | 2, 3 | The queue's ring and the disconnection window (T-0375) |
+| `RateLimitSettingsTest`, `SessionRateLimitContextFactoryTest`, `SessionRateLimitContextTest` | `com.soliscode.market.session` | unit | 2, 4, 3 | Defaults and per-concern generations; field-by-field overrides; switch-on and test reset (T-0375) |
+| `RateLimitKeysTest`, `RateLimitConfigReloaderTest` | `com.soliscode.market.session` | unit | 4, 4 | Venue and per-session runtime keys, ranges, inherit and RESET (T-0375) |
 | `AccountRegistryTest` | `com.soliscode.market.session` | unit | 6 | register, lookup, null/empty returns 0 |
 | `InstrumentRegistryTest` | `com.soliscode.market.session` | unit | 6 | lookup by symbol, configFor, -1 for unknown symbol |
 | `DropCopyDispatcherTest` | `com.soliscode.market.session` | unit | 14 | register/unregister sessions, fanOut single firm, fanOut cross-firm, fanOut self-trade dedup, queue-full drop, offer non-blocking |
@@ -486,43 +489,9 @@
 | `should_setCorrectSessionIdOnCancelAllCommand` | sessionId=42 | CancelAll.sessionId == 42 |
 | `should_broadcastCancelAll_to_allShards_via_sessionDispatcher` | 2 shards | dispatcher called with broadcast command |
 
-### `WeightedTokenBucketTest`
+### Rate-limit tests (Feature 027)
 
-**Tests:** `WeightedTokenBucket`
-**Mocks:** `FakeClockSource`
-
-| Method | Scenario | Validates |
-|--------|----------|-----------|
-| `should_acceptMessage_when_sufficientTokens` | bucket=100, weight=1.0 | tryConsume returns true |
-| `should_rejectMessage_when_insufficientTokens` | bucket=0.5, weight=1.0 | tryConsume returns false |
-| `should_consumeFractionalWeight_correctly` | weight=0.5; bucket=0.7 | tryConsume returns true; remaining=0.2 |
-| `should_refillTokens_over_time` | refillPerSecond=10; advance 1s | 10 tokens added |
-| `should_notExceedCapacity_when_refilling` | capacity=50; tokens=49; advance 10s | tokens capped at 50 |
-| `should_refundTokens_when_callsRefund` | consume weight=1.0; refund 1.0 | tokens restored |
-| `should_reportUtilizationPct_correctly` | capacity=100; tokens=75 | utilizationPct() = 75.0 |
-| `should_fireWarning_when_belowThreshold` | threshold=20%; tokens=15 | shouldFireWarning(20.0) = true |
-| `should_notFireWarning_again_until_recovered` | fire; refill to 25%; fire again | second call returns false; only fires once per cycle |
-| `should_startFull_when_constructed` | new bucket | tokens == capacity |
-| `should_rejectAtExactlyZeroTokens` | tokens=0.0 | tryConsume(0.01) returns false |
-| `should_acceptAtExactlyRequiredTokens` | tokens=1.0; weight=1.0 | tryConsume returns true |
-| `should_computeRefill_correctly_for_partialSecond` | advance 0.5s; refill=10/s | tokens += 5 |
-| `should_trackWarningFiredFlagReset_when_bucketRecoveries` | fire warning; advance 2s | warningFiredThisCycle reset |
-
-### `FirmTokenBucketTest`
-
-**Tests:** `FirmTokenBucket`
-**Mocks:** none (synchronization test uses actual threads)
-
-| Method | Scenario | Validates |
-|--------|----------|-----------|
-| `should_consumeFromFirmBucket_when_sufficientTokens` | single session call | true returned; tokens decremented |
-| `should_rejectFromFirmBucket_when_exhausted` | fill up bucket then tryConsume | false returned |
-| `should_refundToFirmBucket_when_refundCalled` | consume then refund | tokens restored |
-| `shouldAllowConcurrentConsumptionsSafely` | 4 threads each consume 1 token; capacity=3 | exactly 3 succeed; 1 fails |
-| `should_maintainCorrectTokenCount_under_concurrent_load` | 10 threads; random consume/refund | final token count matches expected |
-| `should_consumeShared_across_multiple_sessions` | 2 sessions each consume 5; capacity=8 | total deducted = 8; last call fails |
-| `should_respectCapacityCap_when_refilling_over_time` | refill beyond capacity | capped at capacity |
-| `should_notLeakTokens_when_synchronized_block_exits` | verify no tokens leak on exception path | tokens unchanged after failed consume |
+`WeightedTokenBucketTest`, `RateLimitCheckerTest`, `ArtioThrottleTest` and the other rate-limit classes above are described, with their acceptance-criteria coverage, in [027-rate-limiting-tests.md](../features/027-rate-limiting-tests.md). `FirmTokenBucketTest` was removed with the firm bucket (T-0375).
 
 ### `OrderToTradeMonitorTest`
 
@@ -543,32 +512,6 @@
 | `should_sumAll_windowSlots_for_ratio` | activity spread across multiple seconds | all active slots summed |
 | `shouldHandleSingleSlotWindow` | windowSeconds=1 | oldest data evicted after 1 second |
 | `should_preserveInitialStateAsInfinity` | fresh monitor | infinity ratio |
-
-### `RateLimitCheckerTest`
-
-**Tests:** `RateLimitChecker.check()`
-**Mocks:** `MessageWeightTable`, `FirmTokenBucketRegistry`, `FirmTokenBucket`
-
-| Method | Scenario | Validates |
-|--------|----------|-----------|
-| `should_passCheck_when_sessionBucketHasSufficientTokens` | session has tokens | null returned |
-| `should_rejectWithSessionText_when_sessionBucketExhausted` | session exhausted | "Session message rate limit exceeded" |
-| `should_passCheck_when_firmBucketEnabled_and_bothHaveTokens` | both pass | null returned |
-| `should_rejectWithFirmText_when_firmBucketExhausted` | session ok; firm exhausted | "Firm message rate limit exceeded" |
-| `should_refundSessionTokens_when_firmBucketRejects` | firm rejects after session consumes | session bucket refund called |
-| `should_notRefundSession_when_sessionBucketRejects` | session rejects first | no refund call |
-| `should_fireWarningNotification_when_belowThreshold` | warning threshold 20%; session at 15% | warning sent |
-| `should_notFireWarning_when_thresholdNotConfigured` | null warningThresholdPct | no notification |
-| `should_returnNull_when_rateLimitingDisabled` | null sessionCtx | null (pass) |
-| `should_rejectInOtrRejectMode_when_ratioExceeded` | OTR REJECT; ratio > max | rejection text |
-| `should_logWarningInOtrMonitorMode_when_ratioExceeded` | OTR MONITOR; ratio > max | null returned; metric incremented |
-| `should_acceptCancel_in_otrRejectMode` | F message; ratio exceeded | null (cancel exempt) |
-| `should_exemptMarketMaker_from_otrEnforcement` | market maker session; ratio exceeded | null returned |
-| `should_consumeWeightedTokens_per_messageType` | NewOrderSingle=2.0 weight | 2.0 tokens consumed |
-| `should_notConsumeTokens_when_weightIsZero` | weight=0.0 | no tokens consumed |
-| `should_checkFirmBucketOnly_when_sessionBucketNotConfigured` | null session bucket | firm bucket checked |
-| `should_returnNull_when_bothBucketsDisabled` | no session; no firm config | null |
-| `should_handleNullFirmId_when_firmBucketNotApplicable` | firmId=0; firm bucket disabled | firm bucket not checked |
 
 ### `DropCopyDispatcherTest`
 
@@ -732,7 +675,7 @@
 
 ### `WeightedTokenBucketBenchmark`
 
-**Target:** `WeightedTokenBucket.tryConsume()` and `refund()`
+**Target:** `WeightedTokenBucket.tryConsume()`
 **Metric:** throughput (ops/sec)
 **Baseline:** >10M ops/sec (allocation-free after construction; runs on session thread at >100K msgs/sec)
 
@@ -740,12 +683,6 @@
 @Benchmark
 public boolean benchmarkTryConsume(TokenBucketState state) {
     return state.bucket.tryConsume(1.0);
-}
-
-@Benchmark
-public void benchmarkConsumeAndRefund(TokenBucketState state) {
-    state.bucket.tryConsume(1.0);
-    state.bucket.refund(1.0);
 }
 ```
 
@@ -777,7 +714,7 @@ public double benchmarkCurrentRatio(OtrMonitorState state) {
 @Benchmark
 public String benchmarkValidateNewOrder(ValidatorState state) {
     return state.validator.validate(
-        state.ctx, state.instrumentId, state.rateLimitCtx, "D", state.firmId
+        state.ctx, state.instrumentId, state.rateLimitCtx, "D"
     );
 }
 ```
@@ -817,28 +754,7 @@ public String benchmarkValidateNewOrder(ValidatorState state) {
 | AC-KS-17 | `KillSwitchRegistryTest` | `should_beIdempotent_when_blockingAlreadyBlockedTarget` | |
 | AC-KS-18 | `KillSwitchRegistryTest` | `should_maintainIndependence_when_firmAndSessionBlockedSeparately` | |
 | AC-KS-24 | `PreTradeValidatorKillSwitchTest` | `shouldCheckKillSwitchBeforeInstrumentStateWhenBothFail` | |
-| AC-RL-01 | `WeightedTokenBucketTest`, `RateLimitCheckerTest` | `should_acceptMessage_when_sufficientTokens` | |
-| AC-RL-02 | `RateLimitCheckerTest` | `should_rejectWithSessionText_when_sessionBucketExhausted` | |
-| AC-RL-03 | `WeightedTokenBucketTest` | `should_refillTokens_over_time` | |
-| AC-RL-04 | `WeightedTokenBucketTest` | `should_acceptAtExactlyRequiredTokens`, then reject | |
-| AC-RL-05 | `RateLimitCheckerTest` | `should_consumeWeightedTokens_per_messageType` | |
-| AC-RL-06 | `RateLimitCheckerTest` | `should_consumeWeightedTokens_per_messageType` with cancel weight | |
-| AC-RL-07 | `RateLimitCheckerTest` | `should_notConsumeTokens_when_weightIsZero` | |
-| AC-RL-10 | `RateLimitCheckerTest` | `should_passCheck_when_firmBucketEnabled_and_bothHaveTokens` | |
-| AC-RL-11 | `RateLimitCheckerTest` | `should_rejectWithFirmText_when_firmBucketExhausted` | |
-| AC-RL-12 | `RateLimitCheckerTest` | `should_rejectWithSessionText_when_sessionBucketExhausted` | |
-| AC-RL-13 | `FirmTokenBucketTest` | `should_consumeShared_across_multiple_sessions` | |
-| AC-RL-15 | `WeightedTokenBucketTest` | `should_refundTokens_when_callsRefund` | Rejection does not consume; refund restores |
-| AC-RL-16 | `RateLimitCheckerTest` | `should_fireWarningNotification_when_belowThreshold` | |
-| AC-RL-17 | `RateLimitCheckerTest` | `should_notFireWarning_again_until_recovered` | |
-| AC-RL-19 | `RateLimitCheckerTest` | `should_logWarningInOtrMonitorMode_when_ratioExceeded` | |
-| AC-RL-20 | `RateLimitCheckerTest` | `should_rejectInOtrRejectMode_when_ratioExceeded` | |
-| AC-RL-21 | `RateLimitCheckerTest` | `should_acceptCancel_in_otrRejectMode` | |
-| AC-RL-22 | `RateLimitCheckerTest` | `should_exemptMarketMaker_from_otrEnforcement` | |
-| AC-RL-23 | `OrderToTradeMonitorTest` | `should_returnInfinity_when_tradeCountIsZero` | |
-| AC-RL-24 | `OrderToTradeMonitorTest` | `should_evictOldOrders_when_windowExpires` | |
-| AC-RL-29 | `RateLimitCheckerTest` | `should_returnNull_when_rateLimitingDisabled` | |
-| AC-RL-30 | `FirmTokenBucketTest` | `shouldAllowConcurrentConsumptionsSafely` | Concurrency category |
+| AC-RL-* | See [027-rate-limiting-tests.md](../features/027-rate-limiting-tests.md) | | Feature 027's coverage, as built in T-0375 |
 | DC-01 | `DropCopyIntegrationTest` | `should_rejectOrderEntryFromDcSession` | AC ID = DC-01 per spec |
 | DC-05 | `DropCopyIntegrationTest` | `should_deliverTradeCaptureReport_when_fillOccurs_and_dcSessionConnected` | |
 | DC-06 | `TradeCaptureReportBuilderTest` | `should_buildNoSidesGroup_with_twoEntries` | Both sides in each report |
@@ -928,7 +844,7 @@ market:
 - `@Tag("unit")` — fast; no I/O; no Spring context; no QFJ socket
 - `@Tag("integration")` — embedded QFJ acceptor; in-process transport; ephemeral ports
 - `@Tag("perf")` — JMH benchmarks; run after `mvn package`
-- `@Tag("concurrency")` — multi-threaded tests (e.g., `FirmTokenBucketTest`, `DropCopyDispatcherTest` concurrent path)
+- `@Tag("concurrency")` — multi-threaded tests (e.g., `DropCopyDispatcherTest` concurrent path)
 
 ```xml
 <!-- pom.xml — surefire to separate unit from integration -->

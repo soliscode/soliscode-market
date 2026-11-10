@@ -1,9 +1,13 @@
 package com.soliscode.market.systemtest;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -14,185 +18,315 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.session.KillSwitchRegistry;
+import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.RateLimitAction;
 import com.soliscode.market.session.RateLimitKeys;
+import com.soliscode.market.session.SessionOverrideField;
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Phase B.2 system tests for rate limiting (Feature 027), TopologyA flavour.
+/// Feature 027 system tests for the message-rate throttle, Topology A (T-0375).
 ///
-/// T-0159 (Fix B): migrated off the retired boot-time `topology-a-ratelimit`
-/// profile. The test now runs against the **shared `topology-a` context** —
-/// rate limiting is enabled venue-wide with effectively-unlimited caps
-/// (transparent to every other topology-a test) — and tightens the
-/// session/firm caps to the test values (session capacity=10 refill=5/s,
-/// firm capacity=20 refill=10/s) **at runtime** through the admin
-/// typed-config path (Feature 039) in `@BeforeEach`. `TestResetService
-/// .resetAll()` (run by the superclass `@BeforeEach`, which executes first)
-/// reverts the overrides to the booted caps and hands every token bucket a
-/// pristine fill, so each test method starts deterministically.
-///
-/// T-0131 — transport migrated to Artio. T-0135 fixed the concurrent
-/// `Session.trySend` IOOB that was the original blocker for migrating
-/// this reject-heavy test.
+/// The shared `topology-a` context boots with the throttle off (Rule RL-11) and effectively
+/// unlimited caps, so it is transparent to every other test. Each test here switches it on and
+/// tightens it at runtime through the typed-config path (Feature 039, Rule RL-19): the venue
+/// defaults, and the per-session overrides of `ARTIOCLIENT2` (Firm Beta). `TestResetService
+/// .resetAll()`, run by the superclass `@BeforeEach`, reverts every key and resets each session's
+/// throttle state.
 @Tag("system")
 class RateLimitSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration NO_REPLY = Duration.ofMillis(1500);
+    private static final String OTHER = "ARTIOCLIENT2";
+    private static final int BETA = 2;
     private static final Principal ADMIN =
             new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:ratelimit");
 
-    /// Tightens the rate-limit caps for this test method. Runs AFTER the
-    /// superclass `@BeforeEach` (`ensureClients`, which calls
-    /// `resetAll()` and reverts any prior override), so the venue starts
-    /// each method at the unlimited boot caps and we narrow them here.
+    @Autowired
+    private SystemConfigService config;
+    @Autowired
+    private RateLimitKeys keys;
+    @Autowired
+    private KillSwitchRegistry killSwitch;
+    @Autowired
+    private OrderContextStore orderContexts;
+
+    /// AC-RL-64: the venue booted with the switch off; every test switches it on at runtime, with
+    /// a bucket of 10 refilling at 5 a second.
     @BeforeEach
-    void tightenRateLimits(final @Autowired SystemConfigService systemConfigService,
-                           final @Autowired RateLimitKeys rateLimitKeys) throws Exception {
-        setCap(systemConfigService, rateLimitKeys.sessionCapacity(), 10);
-        setCap(systemConfigService, rateLimitKeys.sessionRefillPerSecond(), 5);
-        setCap(systemConfigService, rateLimitKeys.firmCapacity(), 20);
-        setCap(systemConfigService, rateLimitKeys.firmRefillPerSecond(), 10);
+    void switchOnAndTighten() throws Exception {
+        set(keys.enabled(), true);
+        set(keys.sessionCapacity(), 10);
+        set(keys.sessionRefillPerSecond(), 5);
     }
 
-    private static void setCap(final SystemConfigService svc,
-                               final ConfigKey<Integer> key, final int value) throws Exception {
-        svc.set(key, value, ADMIN, "RateLimitSystemTest tighten " + key.name())
-                .get(5, TimeUnit.SECONDS);
-    }
-
-    /// AC-RL-01: message rate limit rejects when exceeded.
     @Test
-    @DisplayName("message rate limit rejects when exceeded")
-    void messageRateLimitRejectsWhenExceeded() {
-        int burst = 20;
-        java.util.List<String> ids = new java.util.ArrayList<>(burst);
-        for (int i = 0; i < burst; i++) {
-            String id = uniqueId();
-            ids.add(id);
-            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(id).symbol("AAPL").side('1').orderType('2')
-                    .quantity("1").price("100").build(), id);
-        }
-        int ackCount = 0;
-        int rejectCount = 0;
+    @DisplayName("AC-RL-02/67: a burst over capacity is rejected with ExecutionReports, no throttle extension field")
+    void burstIsRejected() {
+        List<String> ids = burst(artioOrderEntryClient, 20, "100");
+        int acks = 0;
+        int rejects = 0;
         for (final String id : ids) {
             FixView msg = artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
             char execType = msg.getChar(FixTags.EXEC_TYPE);
             if (execType == '0') {
-                ackCount++;
+                acks++;
             } else if (execType == '8') {
-                rejectCount++;
-                assertThat(msg.getString(FixTags.TEXT))
-                        .as("rejection text should mention rate limit")
-                        .containsIgnoringCase("rate");
+                rejects++;
+                assertThat(msg.msgType()).isEqualTo("8");
+                assertThat(msg.getString(FixTags.TEXT)).isEqualTo("Rate limit exceeded: session message rate");
+                assertThat(msg.isSetField(1609)).as("no ThrottleStatus on a FIX 4.4 session").isFalse();
             }
         }
-        assertThat(ackCount).as("acknowledged orders").isGreaterThanOrEqualTo(1);
-        assertThat(rejectCount).as("rate-limited rejections").isGreaterThanOrEqualTo(1);
+        assertThat(acks).isGreaterThanOrEqualTo(10);
+        assertThat(rejects).isGreaterThanOrEqualTo(1);
     }
 
-    /// AC-RL-02: OTR monitor is wired and recording orders.
     @Test
-    @DisplayName("order to trade ratio monitor is wired")
-    void orderToTradeRatioMonitorIsWired() {
-        String id = uniqueId();
-        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
-                .clOrdId(id).symbol("AAPL").side('1').orderType('2')
-                .quantity("1").price("100").build(), id);
-        FixView ack = artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
-        assertThat(ack.getChar(FixTags.EXEC_TYPE))
-                .as("order should be acknowledged (OTR=MONITOR)")
-                .isEqualTo('0');
-    }
-
-    /// AC-RL-03: rate limit window rolls (tokens refill over time).
-    @Test
-    void rateLimitWindowRolls() {
-        java.util.List<String> fillerIds = new java.util.ArrayList<>(10);
-        for (int i = 0; i < 10; i++) {
-            String id = uniqueId();
-            fillerIds.add(id);
-            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(id).symbol("AAPL").side('1').orderType('2')
-                    .quantity("1").price("100").build(), id);
-        }
-        String overflowId = uniqueId();
-        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
-                .clOrdId(overflowId).symbol("AAPL").side('1').orderType('2')
-                .quantity("1").price("100").build(), overflowId);
-
-        for (final String id : fillerIds) {
+    @DisplayName("AC-RL-03: the bucket refills and a rejected session can send again")
+    void refills() {
+        for (final String id : burst(artioOrderEntryClient, 11, "100")) {
             artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
         }
-        FixView overflowMsg = artioOrderEntryClient.awaitExecReport(overflowId, TIMEOUT);
-        assertThat(overflowMsg.getChar(FixTags.EXEC_TYPE))
-                .as("11th order should be rejected (bucket empty)")
-                .isEqualTo('8');
-
-        // Wait for tokens to refill (capacity=10, refill=5/s → ~2s for full refill)
-        long deadline = System.currentTimeMillis() + 3_000;
-        while (System.currentTimeMillis() < deadline) {
-            java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
-        }
-
-        // Place a sell that fills one of the resting buys.
-        String sellId = uniqueId();
-        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
-                .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
-                .quantity("1").price("100").build(), sellId);
-        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
-
-        String afterRefillId = uniqueId();
-        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
-                .clOrdId(afterRefillId).symbol("AAPL").side('1').orderType('2')
-                .quantity("1").price("100").build(), afterRefillId);
-        FixView msg = artioOrderEntryClient.awaitExecReport(afterRefillId, TIMEOUT);
-        assertThat(msg.getChar(FixTags.EXEC_TYPE))
-                .as("order after token refill should be acknowledged")
-                .isEqualTo('0');
+        pause(Duration.ofMillis(600));
+        String id = send(artioOrderEntryClient, "100");
+        assertThat(artioOrderEntryClient.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
     }
 
-    /// AC-RL-04: firm rate limit independent of session. Two order-entry
-    /// sessions on Firm Beta share the firm-level token bucket.
     @Test
-    @DisplayName("firm rate limit independent of session")
-    void firmRateLimitIndependentOfSession() {
-        ArtioFixTestClient client1 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
-        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2B");
-        int burst = 20;
-        java.util.List<String> ids1 = new java.util.ArrayList<>(burst);
-        java.util.List<String> ids2 = new java.util.ArrayList<>(burst);
-        for (int i = 0; i < burst; i++) {
-            String id1 = uniqueId();
-            ids1.add(id1);
-            client1.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
-                    .quantity("1").price("100").build(), id1);
+    @DisplayName("AC-RL-39/64: switched off at runtime, a burst far beyond capacity is accepted; on again, it is not")
+    void switchOff() throws Exception {
+        set(keys.sessionCapacity(), 1);
+        set(keys.enabled(), false);
+        for (final String id : burst(artioOrderEntryClient, 8, "100")) {
+            assertThat(artioOrderEntryClient.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        }
+        set(keys.enabled(), true);
+        List<String> ids = burst(artioOrderEntryClient, 3, "100");
+        assertThat(artioOrderEntryClient.awaitExecReport(ids.get(0), TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .as("a full bucket at the switch from off to on").isEqualTo('0');
+        assertThat(artioOrderEntryClient.awaitExecReport(ids.get(2), TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .isEqualTo('8');
+    }
 
-            String id2 = uniqueId();
-            ids2.add(id2);
-            client2.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                    .quantity("1").price("100").build(), id2);
+    @Test
+    @DisplayName("AC-RL-45: action DROP sends nothing, and the session carries on without a sequence gap")
+    void drop() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        override(SessionOverrideField.CAPACITY, "1");
+        override(SessionOverrideField.REFILL_PER_SECOND, "1");
+        override(SessionOverrideField.ACTION, RateLimitAction.DROP.name());
+        String first = send(other, "100");
+        String dropped = send(other, "100");
+        assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        assertNoReport(other, dropped);
+        pause(Duration.ofMillis(1200));
+        String after = send(other, "100");
+        assertThat(other.awaitExecReport(after, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        assertThat(orderContexts.isClOrdIdUsed(dropped)).as("never reached the order store").isFalse();
+        assertThat(other.capturedMessages()).noneMatch(m -> "3".equals(m.msgType()) || "2".equals(m.msgType()));
+    }
+
+    @Test
+    @DisplayName("AC-RL-46/49: action QUEUE: an order queued, a cancel for it behind it; both answered in order")
+    void queueKeepsArrivalOrder() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        override(SessionOverrideField.CAPACITY, "1");
+        override(SessionOverrideField.REFILL_PER_SECOND, "2");
+        override(SessionOverrideField.ACTION, RateLimitAction.QUEUE.name());
+        String first = send(other, "90");
+        String queued = send(other, "90");
+        String cancelId = uniqueId();
+        other.send(ArtioOrderCancelRequestBuilder.create().origClOrdId(queued).clOrdId(cancelId).symbol("AAPL")
+                .side('1').build(), cancelId);
+        assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        // Both are released together when the bucket refills: the order is acknowledged, then
+        // cancelled. As for any cancel sent before its order's acknowledgement, the acknowledgement
+        // carries the cancel's ClOrdID (#378), so both reports are correlated on it.
+        List<FixView> reports = other.awaitReports(cancelId, 2, TIMEOUT);
+        assertThat(reports).allMatch(r -> "8".equals(r.msgType()), "not a cancel of an unknown order (35=9)");
+        assertThat(reports.get(0).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        assertThat(reports.get(1).getChar(FixTags.EXEC_TYPE)).isEqualTo('4');
+    }
+
+    @Test
+    @DisplayName("AC-RL-49: action QUEUE: a replace of a queued order waits behind it, and replaces it")
+    void queuedReplaceFollowsItsOrder() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        override(SessionOverrideField.CAPACITY, "1");
+        override(SessionOverrideField.REFILL_PER_SECOND, "2");
+        override(SessionOverrideField.ACTION, RateLimitAction.QUEUE.name());
+        // the replace waits about a second (two tokens at 2 a second): past the default bound of 1 s
+        override(SessionOverrideField.QUEUE_MAX_WAIT_MILLIS, "10000");
+        String first = send(other, "90");
+        String queued = send(other, "90");
+        String replaceId = uniqueId();
+        other.send(ArtioOrderCancelReplaceRequestBuilder.create().origClOrdId(queued).clOrdId(replaceId)
+                .symbol("AAPL").side('1').orderType('2').quantity(new BigDecimal("2")).price(new BigDecimal("89"))
+                .build(), replaceId);
+        assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        // Released one after the other as the bucket refills (the replace weighs 1). The order's
+        // acknowledgement may carry the replace's ClOrdID if the two are close (#378), so the test
+        // waits for the replace's own report, and refuses an OrderCancelReject on the way.
+        FixView replaced = other.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        assertThat(replaced.msgType()).isEqualTo("8");
+        assertThat(other.capturedMessages()).noneMatch(m -> "9".equals(m.msgType()));
+    }
+
+    @Test
+    @DisplayName("AC-RL-51: a queued order is checked again at release: a kill switch engaged meanwhile rejects it")
+    void releasedOrderIsCheckedAgain() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        override(SessionOverrideField.CAPACITY, "1");
+        override(SessionOverrideField.REFILL_PER_SECOND, "1");
+        override(SessionOverrideField.ACTION, RateLimitAction.QUEUE.name());
+        override(SessionOverrideField.QUEUE_MAX_WAIT_MILLIS, "10000");
+        String first = send(other, "90");
+        String queued = send(other, "90");
+        assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        killSwitch.blockFirm(BETA);
+        FixView released = other.awaitExecReport(queued, TIMEOUT);
+        assertThat(released.getChar(FixTags.EXEC_TYPE)).isEqualTo('8');
+        assertThat(released.getString(FixTags.TEXT)).isEqualTo("Kill switch active: order entry blocked");
+        killSwitch.unblockFirm(BETA);
+
+        // Two orders with one ClOrdID, both queued: the second is found a duplicate at its release.
+        String a = send(other, "90");
+        other.send(ArtioNewOrderSingleBuilder.create().clOrdId(a).symbol("AAPL").side('1').orderType('2')
+                .quantity("1").price("90").build(), a);
+        List<FixView> both = other.awaitReports(a, 2, TIMEOUT);
+        assertThat(both.get(0).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        assertThat(both.get(1).getString(FixTags.TEXT)).startsWith("Duplicate ClOrdID");
+    }
+
+    @Test
+    @DisplayName("AC-RL-54/58/25: past the disconnection limit the session is told and logged out; its orders are "
+            + "cancelled; it logs on again at once with a fresh bucket")
+    void disconnection() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        String resting = send(other, "80");
+        assertThat(other.awaitExecReport(resting, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        override(SessionOverrideField.CAPACITY, "1");
+        override(SessionOverrideField.REFILL_PER_SECOND, "1");
+        override(SessionOverrideField.DISCONNECT_ENABLED, "true");
+        override(SessionOverrideField.DISCONNECT_MAX_THROTTLED, "2");
+        // The first order's acknowledgement comes back from matching; the rejects and the Logout are
+        // sent at once, so the burst follows the acknowledgement.
+        String acked = send(other, "80");
+        assertThat(other.awaitExecReport(acked, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        List<String> ids = new ArrayList<>(List.of(acked));
+        artioMarketDataClient.subscribe("AAPL");
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+        ids.addAll(burst(other, 3, "80"));
+        assertThat(other.awaitExecReport(ids.get(1), TIMEOUT).getString(FixTags.TEXT))
+                .isEqualTo("Rate limit exceeded: session message rate");
+        assertThat(other.awaitExecReport(ids.get(2), TIMEOUT).getString(FixTags.TEXT))
+                .isEqualTo("Rate limit exceeded: session message rate");
+        assertThat(other.awaitExecReport(ids.get(3), TIMEOUT).getString(FixTags.TEXT))
+                .isEqualTo("Rate limit exceeded: session message rate; session will be disconnected");
+        FixView logout = other.awaitMessage("5", TIMEOUT);
+        assertThat(logout.getString(FixTags.TEXT)).isEqualTo("Message rate limit exceeded: session disconnected");
+        assertThat(artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT))
+                .as("cancel-on-disconnect cancels the session's resting orders").isNotNull();
+
+        other.stop();
+        ArtioFixTestClient again = additionalArtioOrderEntryClient(OTHER);
+        String fresh = send(again, "80");
+        assertThat(again.awaitExecReport(fresh, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+    }
+
+    @Test
+    @DisplayName("AC-RL-53: queued messages are discarded without reply when the client logs out")
+    void clientLogoutDiscardsQueue() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        override(SessionOverrideField.CAPACITY, "1");
+        override(SessionOverrideField.REFILL_PER_SECOND, "1");
+        override(SessionOverrideField.ACTION, RateLimitAction.QUEUE.name());
+        override(SessionOverrideField.QUEUE_MAX_WAIT_MILLIS, "10000");
+        String first = send(other, "70");
+        String queued = send(other, "70");
+        assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        other.stop();
+        pause(Duration.ofMillis(1500));
+        assertThat(orderContexts.isClOrdIdUsed(queued)).as("never reached matching").isFalse();
+    }
+
+    @Test
+    @DisplayName("AC-RL-60/61: runtime venue capacity and a session override; inherit, then RESET")
+    void runtimeOverrides() throws Exception {
+        ArtioFixTestClient other = additionalArtioOrderEntryClient(OTHER);
+        set(keys.sessionCapacity(), 2);
+        set(keys.sessionRefillPerSecond(), 1);
+        override(SessionOverrideField.CAPACITY, "1");
+        List<String> ids = burst(other, 2, "60");
+        assertThat(other.awaitExecReport(ids.get(1), TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .as("its override of 1").isEqualTo('8');
+        override(SessionOverrideField.CAPACITY, SessionOverrideField.INHERIT);
+        pause(Duration.ofMillis(2100));
+        ids = burst(other, 3, "60");
+        assertThat(other.awaitExecReport(ids.get(1), TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .as("the venue's 2 once it inherits").isEqualTo('0');
+        assertThat(other.awaitExecReport(ids.get(2), TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('8');
+        assertThat(config.reset(sessionKey(SessionOverrideField.CAPACITY), ADMIN, "reset")
+                .thenApply(v -> config.get(sessionKey(SessionOverrideField.CAPACITY))).get(5, TimeUnit.SECONDS))
+                .isEqualTo(SessionOverrideField.INHERIT);
+        assertThat(config.set(sessionKey(SessionOverrideField.CAPACITY), "0", ADMIN, "out of range")
+                .handle((v, e) -> e != null).get(5, TimeUnit.SECONDS)).as("refused").isTrue();
+    }
+
+    private static void assertNoReport(final ArtioFixTestClient client, final String clOrdId) {
+        boolean replied;
+        try {
+            client.awaitExecReport(clOrdId, NO_REPLY);
+            replied = true;
+        } catch (final RuntimeException e) {
+            replied = false;
         }
-        int totalRejects = 0;
-        for (final String id : ids1) {
-            if (client1.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
-                totalRejects++;
-            }
+        assertThat(replied).as("no reply for " + clOrdId).isFalse();
+    }
+
+    private ConfigKey<String> sessionKey(final SessionOverrideField field) {
+        String name = RateLimitKeys.sessionKeyName("MARKET", OTHER, field);
+        return keys.sessionKeys().stream().filter(k -> k.key().name().equals(name)).findFirst().orElseThrow().key();
+    }
+
+    private void override(final SessionOverrideField field, final String value) throws Exception {
+        set(sessionKey(field), value);
+    }
+
+    private <T> void set(final ConfigKey<T> key, final T value) throws Exception {
+        config.set(key, value, ADMIN, "RateLimitSystemTest " + key.name()).get(5, TimeUnit.SECONDS);
+    }
+
+    private static List<String> burst(final ArtioFixTestClient client, final int n, final String price) {
+        List<String> ids = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            ids.add(send(client, price));
         }
-        for (final String id : ids2) {
-            if (client2.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
-                totalRejects++;
-            }
+        return ids;
+    }
+
+    private static String send(final ArtioFixTestClient client, final String price) {
+        String id = uniqueId();
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(id).symbol("AAPL").side('1').orderType('2')
+                .quantity("1").price(price).build(), id);
+        return id;
+    }
+
+    private static void pause(final Duration d) {
+        long deadline = System.nanoTime() + d.toNanos();
+        while (System.nanoTime() < deadline) {
+            LockSupport.parkNanos(10_000_000L);
         }
-        assertThat(totalRejects).as("total rejections across both sessions")
-                .isGreaterThanOrEqualTo(1);
     }
 
     private static String uniqueId() {

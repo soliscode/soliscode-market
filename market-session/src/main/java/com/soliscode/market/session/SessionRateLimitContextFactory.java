@@ -1,101 +1,115 @@
 package com.soliscode.market.session;
 
-/// Creates per-session `SessionRateLimitContext` instances at logon time.
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Creates each session's [SessionRateLimitContext] at logon (Feature 027): its effective
+/// settings from the venue defaults and its override, a full bucket, an empty queue and breach
+/// count, whatever the master switch says (Rule RL-11), and an order-to-trade monitor when OTR
+/// monitoring is on (`otr.max-ratio` set).
 ///
-/// Each context holds a fresh `WeightedTokenBucket` (per-session rate
-/// limit) and an `OrderToTradeMonitor` (per-session OTR tracking). The
-/// firm-level `FirmTokenBucket` is shared across all sessions of the same
-/// firm via the `FirmTokenBucketRegistry`.
-///
-/// Firm buckets are pre-created eagerly at construction time for every firm
-/// known to the `FirmRegistry`. When `allowLazyFirmBuckets` is
-/// `true`, a logon from an unknown firm id creates a new bucket on the
-/// fly; when `false`, an unknown firm id results in a context with no
-/// firm bucket (firm-level rate limiting is silently disabled for that
-/// session).
-///
-/// Phase B.2 of `docs/implementation-gap-plan.md`.
-///
-/// T-0159: the session- and firm-level caps now come from the shared,
-/// mutable [RateLimitSettings] holder rather than fixed constructor
-/// arguments, so a runtime reconfig is visible to every bucket this
-/// factory has handed out (and every one it creates afterwards) without a
-/// venue restart.
-///
-/// Thread safety: `.create(int, int)` is called from the QFJ acceptor
-/// thread (single-threaded per session). The underlying
-/// `FirmTokenBucketRegistry` uses [java.util.concurrent.ConcurrentHashMap]
-/// and is safe for concurrent access if multiple sessions log on simultaneously.
+/// Thread safety: [#create] is called on the session layer's poller thread; the shared state it
+/// reads is thread-safe.
 public final class SessionRateLimitContextFactory {
 
+    private static final Logger LOG = LoggerFactory.getLogger(SessionRateLimitContextFactory.class);
+
     private final RateLimitSettings settings;
+    private final RateLimitChecker checker;
+    private final SessionRateLimitOverrides overrides;
+    private final MessageWeightTable weights;
     private final int otrWindowSeconds;
     private final boolean otrEnabled;
-    private final FirmTokenBucketRegistry firmBucketRegistry;
-    private final boolean firmEnabled;
-    private final boolean allowLazyFirmBuckets;
+    private final boolean extensionEnabledDefault;
+    private final boolean extensionNotifyOnLogonDefault;
 
-    /// Creates a factory bound to the shared runtime rate-limit settings.
+    /// Creates a factory.
     ///
-    /// @param settingsArg shared mutable session/firm caps
-    /// @param otrWindowSecondsArg OTR rolling window in seconds
-    /// @param otrEnabledArg true to enable OTR monitoring
-    /// @param firmBucketRegistryArg shared firm bucket registry
-    /// @param firmEnabledArg true to enable firm-level limiting
-    /// @param allowLazyFirmBucketsArg true to create firm buckets
-    ///        on demand at logon
-    public SessionRateLimitContextFactory(
-            final RateLimitSettings settingsArg,
-            final int otrWindowSecondsArg,
-            final boolean otrEnabledArg,
-            final FirmTokenBucketRegistry firmBucketRegistryArg,
-            final boolean firmEnabledArg,
-            final boolean allowLazyFirmBucketsArg) {
+    /// @param settingsArg the venue settings
+    /// @param checkerArg the throttle's decisions (its weights are the sessions')
+    /// @param overridesArg the configured sessions' overrides
+    /// @param otrWindowSecondsArg the OTR rolling window, seconds
+    /// @param otrEnabledArg whether OTR monitoring is on
+    /// @param extension the venue defaults of the extension's settings
+    public SessionRateLimitContextFactory(final RateLimitSettings settingsArg,
+                                          final RateLimitChecker checkerArg,
+                                          final SessionRateLimitOverrides overridesArg,
+                                          final int otrWindowSecondsArg,
+                                          final boolean otrEnabledArg,
+                                          final ExtensionDefaults extension) {
         this.settings = settingsArg;
+        this.checker = checkerArg;
+        this.overrides = overridesArg;
+        this.weights = checkerArg.weightTable();
         this.otrWindowSeconds = otrWindowSecondsArg;
         this.otrEnabled = otrEnabledArg;
-        this.firmBucketRegistry = firmBucketRegistryArg;
-        this.firmEnabled = firmEnabledArg;
-        this.allowLazyFirmBuckets = allowLazyFirmBucketsArg;
+        this.extensionEnabledDefault = extension.enabled();
+        this.extensionNotifyOnLogonDefault = extension.notifyOnLogon();
     }
 
-    /// Creates a fresh `SessionRateLimitContext` for the given session.
+    /// Returns the venue settings.
     ///
-    /// @param sessionId integer session id (unused by the context itself but
-    ///                  available for future per-session overrides)
-    /// @param firmId firm id for firm-level bucket lookup; 0 = no firm
+    /// @return the settings
+    public RateLimitSettings settings() {
+        return settings;
+    }
+
+    /// Returns the throttle's decisions.
     ///
-    /// @return a fully populated context; never null
-    public SessionRateLimitContext create(final int sessionId, final int firmId) {
-        WeightedTokenBucket sessionBucket = new WeightedTokenBucket(
-                settings::sessionCapacity,
-                settings::sessionRefillPerSecond,
-                settings::generation);
+    /// @return the checker
+    public RateLimitChecker checker() {
+        return checker;
+    }
 
-        OrderToTradeMonitor otrMonitor = otrEnabled
-                ? new OrderToTradeMonitor(otrWindowSeconds, settings::generation)
-                : null;
+    /// Returns the configured sessions' overrides.
+    ///
+    /// @return the overrides
+    public SessionRateLimitOverrides overrides() {
+        return overrides;
+    }
 
-        // Ensure the firm bucket exists in the registry.
-        if (firmEnabled && firmId > 0) {
-            FirmTokenBucket existing = firmBucketRegistry.bucketFor(firmId);
-            if (existing == null && allowLazyFirmBuckets) {
-                firmBucketRegistry.register(firmId, newFirmBucket());
+    /// Creates the state of a session that has just logged on.
+    ///
+    /// @param senderCompId the venue's CompID on the session
+    /// @param targetCompId the client's CompID
+    /// @param sessionKey the session's key, for logs and metrics
+    /// @return the state
+    public SessionRateLimitContext create(final String senderCompId, final String targetCompId,
+                                          final String sessionKey) {
+        SessionRateLimitOverride override = overrides.find(senderCompId, targetCompId);
+        SessionThrottleSettings effective = new SessionThrottleSettings(settings,
+                override != null ? override : SessionRateLimitOverride.inheritAll(),
+                extensionEnabledDefault, extensionNotifyOnLogonDefault);
+        OrderToTradeMonitor otr = otrEnabled ? new OrderToTradeMonitor(otrWindowSeconds) : null;
+        return new SessionRateLimitContext(sessionKey, effective, otr);
+    }
+
+    /// Logs a WARN for the venue default, and each configured session, whose effective capacity is
+    /// below the largest message weight: such a message can never be accepted (Feature 027,
+    /// "Edge Cases"). Called at boot and after each runtime change of a capacity.
+    public void warnIfCapacityBelowWeights() {
+        double maxWeight = weights.maxWeight();
+        if (settings.sessionCapacity() < maxWeight) {
+            LOG.warn("market.rate-limit.session.capacity {} is below the largest message weight {}: "
+                    + "such a message is never accepted", settings.sessionCapacity(), maxWeight);
+        }
+        for (final SessionRateLimitOverrides.Entry e : overrides.entries()) {
+            @Nullable Integer capacity = e.override().capacity();
+            if (capacity != null && capacity < maxWeight) {
+                LOG.warn("Session {}->{} rate-limit capacity {} is below the largest message weight {}: "
+                        + "such a message is never accepted", e.senderCompId(), e.targetCompId(), capacity,
+                        maxWeight);
             }
         }
-
-        return new SessionRateLimitContext(sessionBucket, otrMonitor);
     }
 
-    /// Creates a firm bucket bound to the shared settings. Exposed so the
-    /// eager firm-bucket population in `RateLimitConfiguration` builds
-    /// buckets that observe the same live caps as the lazily-created ones.
+    /// The venue defaults of the throttle extension's settings (Rule TX-1, TX-2).
     ///
-    /// @return a fresh firm bucket reading the live firm caps
-    public FirmTokenBucket newFirmBucket() {
-        return new FirmTokenBucket(
-                settings::firmCapacity,
-                settings::firmRefillPerSecond,
-                settings::generation);
+    /// @param enabled `market.rate-limit.session.extension.enabled`
+    /// @param notifyOnLogon `market.rate-limit.session.extension.notify-on-logon`
+    public record ExtensionDefaults(boolean enabled, boolean notifyOnLogon) {
+        /// The documented defaults: off, and announced at logon.
+        public static final ExtensionDefaults STANDARD = new ExtensionDefaults(false, true);
     }
 }

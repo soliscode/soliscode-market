@@ -77,8 +77,7 @@ class ArtioFixTranslatorExactValuesTest {
         PreTradeValidator preTradeValidator = new PreTradeValidator(
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 msm, tc, sessionRegistry, new KillSwitchRegistry(), membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
         translator = new ArtioFixTranslator(instrumentService, membershipService, sessionRegistry,
                 new OrderContextStore(), preTradeValidator, new PriceCapturingFactory());
@@ -195,7 +194,7 @@ class ArtioFixTranslatorExactValuesTest {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
 
         assertThat(translator.translateQuoteRequest(f.buffer(), f.offset(), f.length(), 1, 0, "CLIENT1",
-                callback())).isNull();
+                null, callback())).isNull();
         assertThat(rejections).containsExactly("ORDER:OrderQty 10.5 is not a whole number");
     }
 
@@ -288,7 +287,7 @@ class ArtioFixTranslatorExactValuesTest {
         group.orderQtyData().orderQty(10L, 0);
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         assertThat(translator.translateQuoteRequest(f.buffer(), f.offset(), f.length(), 1, 0, "CLIENT1",
-                callback())).isNotNull();
+                null, callback())).isNotNull();
     }
 
     private static QuoteEncoder quoteMsg(final String quoteId) {
@@ -302,7 +301,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quote(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 2, 0, callback());
+        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 2, 0, null, callback());
     }
 
     private static QuoteResponseEncoder quoteResponse(final String quoteId) {
@@ -316,7 +315,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quoteResponse(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 1, 0, callback());
+        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 1, 0, null, callback());
     }
 
     private ArtioFixTranslator.RejectionCallback callback() {

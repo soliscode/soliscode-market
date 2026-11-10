@@ -389,6 +389,17 @@ public final class PreTradeValidator implements VenueClockAware {
         }
     }
 
+    /// Step 11 alone (Feature 027): the message-rate throttle, and for orders the order-to-trade
+    /// ratio check. The cancel and RFQ translations call it at their own checks, before anything
+    /// they change; [#validate] calls it for orders.
+    ///
+    /// @param msgType the FIX `MsgType`
+    /// @param rateLimitCtx the session's rate-limit state; `null` passes
+    /// @return `null` if the message passes, else its rejection's `Text` (see [RateLimitChecker#check])
+    public @Nullable String rateLimitStep(final String msgType, final @Nullable SessionRateLimitContext rateLimitCtx) {
+        return rateLimitChecker != null ? rateLimitChecker.check(msgType, rateLimitCtx) : null;
+    }
+
     /// Validates an order against all pre-trade rules.
     ///
     /// @param ctx the order context with session-level fields
@@ -641,12 +652,11 @@ public final class PreTradeValidator implements VenueClockAware {
 
         // Step 10: Duplicate ClOrdID checked by FIXTranslator before calling validator
 
-        // Step 11: Message rate limit
-        if (!isCancel && rateLimitChecker != null) {
-            String rateLimitRejection = rateLimitChecker.check(msgType, rateLimitCtx, firmId);
-            if (rateLimitRejection != null) {
-                return rateLimitRejection;
-            }
+        // Step 11: Message rate limit (Feature 027). A throttled message's outcome is on
+        // rateLimitCtx (RateLimitChecker.throttled), and its caller sends nothing for it.
+        String rateLimitRejection = rateLimitStep(msgType, rateLimitCtx);
+        if (rateLimitRejection != null) {
+            return rateLimitRejection;
         }
 
         // Step 12: Max concurrent resting orders (Rule R-2). T-0260: counted last, in step 30,

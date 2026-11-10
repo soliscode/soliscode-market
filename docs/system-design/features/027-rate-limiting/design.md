@@ -104,7 +104,7 @@ class WeightedTokenBucket:
         lastRefillNanos = now
 ```
 
-`tryConsume` is called only from the session's own thread, so the bucket needs no synchronization. **Changed:** the built bucket (T-0159) refills to capacity on every generation change; it now keeps its tokens, and reads only the bucket generation, so no other change touches it (Rule RL-19). A switch from off to on resets it to full through the switch generation (see "Effective Settings").
+`tryConsume` is called only from the session's own thread, so the bucket needs no synchronization. **Changed (T-0375):** the T-0159 bucket refilled to capacity on every generation change; it now keeps its tokens, and reads only the bucket generation, so no other change touches it (Rule RL-19). A switch from off to on resets it to full through the switch generation (see "Effective Settings").
 
 ### Effective Settings
 
@@ -132,17 +132,17 @@ class SessionThrottleSettings:
     warningGeneration()  // warning-threshold-pct
 ```
 
-A setter bumps only its own concern's generation. A component reads only the generations it depends on: the bucket reads `bucketGeneration`, the queue `queueGeneration`, the breach counter `breachGeneration`, the warning flag `warningGeneration`, and the session context `switchGeneration`. The `OrderToTradeMonitor` reads none: its window is boot-only, and no runtime change clears it (Rule RL-19). **Changed:** today `RateLimitSettings` has one generation, and both the bucket and the OTR monitor reset on any change of it.
+A setter bumps only its own concern's generation. A component reads only the generations it depends on: the bucket reads `bucketGeneration`, the queue `queueGeneration`, the breach counter `breachGeneration`, the warning flag `warningGeneration`, and the session context `switchGeneration`. The `OrderToTradeMonitor` reads none: its window is boot-only, and no runtime change clears it (Rule RL-19). **Changed (T-0375):** `RateLimitSettings` had one generation, and both the bucket and the OTR monitor reset on any change of it.
 
 A venue-default change bumps the venue's generation for that concern; a session whose override sets that field sees the bumped generation, re-reads the field, finds its effective value unchanged, and keeps its state. The components compare the effective value, not only the generation, before resetting anything.
 
-`RateLimitSettings` (built, T-0159) gains the switch, action, queue, disconnection, and warning fields and the per-concern generations, and loses the firm fields. `SessionRateLimitOverride` is new: one instance per entry in `market.sessions.list`, seeded from the entry's `rate-limit` block at boot, held in a registry keyed by the session's CompID pair, and handed to the session's context at logon. A session that logs on without an entry gets an override with every field "inherit".
+`RateLimitSettings` (built, T-0159) gains the switch, action, queue, disconnection, and warning fields and the per-concern generations, and loses the firm fields. `SessionRateLimitOverride` is new: one instance per configured order-entry session (each entry of `market.sessions.list` and `market.firms[].sessions` that is not a drop-copy or market-data session), seeded from the entry's `rate-limit` block at boot, held in a registry keyed by the session's CompID pair, and handed to the session's context at logon. A session that logs on without an entry gets an override with every field "inherit".
 
 The extension's two settings are resolved the same way, once, at logon, and are not runtime-mutable.
 
 #### Test reset
 
-Because a change no longer refills a bucket or clears an OTR window, resetting the runtime keys no longer restores a session's throttle state, and `TestResetService` (step 16) cannot rely on it as it does today. `RateLimitSettings.bumpGeneration`, which exists for that reset, is replaced by `requestTestReset()`, which bumps a separate test-reset generation (an atomic field of the settings) and returns. `TestResetService` calls it first, before it clears the order contexts and the books (its step 3), so that no queued message is released into the cleared books; it resets the keys (venue and per-session) at step 16 as today. It never touches a session's state itself, because that state belongs to the session's thread.
+Because a change no longer refills a bucket or clears an OTR window, resetting the runtime keys no longer restores a session's throttle state, and `TestResetService` (step 16) cannot rely on it as it did before T-0375. `RateLimitSettings.bumpGeneration`, which existed for that reset, is replaced by `requestTestReset()`, which bumps a separate test-reset generation (an atomic field of the settings) and returns. `TestResetService` calls it first, before it clears the order contexts and the books (its step 3), so that no queued message is released into the cleared books; at step 16 it resets only the rate-limit keys (venue and per-session) whose value differs from their boot default, since each RESET is broadcast and there are ten keys per configured session. It never touches a session's state itself, because that state belongs to the session's thread.
 
 Each `SessionRateLimitContext` compares the test-reset generation on its own thread, at its next message or duty cycle, before anything else, and on a change resets itself there: full bucket, empty breach count, warning flag cleared, and the OTR window cleared. A queue that is not empty is discarded, counted, as at a client logout (Rule RL-17), not released, so that no message from one test reaches matching after the reset has cleared the books. The test-reset generation is read by nothing else, and nothing in the venue's own operation bumps it.
 
@@ -150,7 +150,7 @@ Each `SessionRateLimitContext` compares the test-reset generation on its own thr
 
 `RateLimitConfiguration` (`market-app`) is no longer conditional on `market.rate-limit.enabled`: the settings holder, the runtime keys, the weight table, and the `RateLimitChecker` always exist, and every session gets a `SessionRateLimitContext` at logon. The switch is a field of the settings, read on each message. With it off, a session's cost is one boolean read per message and an empty queue's emptiness check per duty cycle.
 
-Order-to-trade monitoring is wired whatever the switch says, and runs when `otr.max-ratio` is set (Rule RL-11). **Changed:** today both need the switch on.
+Order-to-trade monitoring is wired whatever the switch says, and runs when `otr.max-ratio` is set (Rule RL-11). **Changed (T-0375):** both needed the switch on.
 
 Feature 039 classified `rate-limit.enabled` as structural (class (c), "gate whole-subsystem bean creation"). This revision moves it to class (b), a live key, and removes `rate-limit.firm.enabled` (see Feature 039 design, the profile table).
 
@@ -166,13 +166,21 @@ The venue-default keys extend `RateLimitKeys` (T-0159):
 | `rate-limit.session.queue.max-messages`, `rate-limit.session.queue.max-wait-millis` | integer |
 | `rate-limit.session.disconnect.enabled` | boolean |
 | `rate-limit.session.disconnect.max-throttled`, `rate-limit.session.disconnect.window-seconds` | integer |
-| `rate-limit.warning-threshold-pct` | decimal (planned in Feature 039, needs its `DOUBLE` wire tag) |
+| `rate-limit.warning-threshold-pct` | decimal: `0`, or greater than 0 and less than 100 |
+| `rate-limit.otr.max-ratio` | decimal (built) |
+| `rate-limit.otr.action` | `MONITOR`, `REJECT` (built) |
 
 The firm keys (`rate-limit.firm.capacity`, `rate-limit.firm.refill-per-second`) are removed.
 
-The per-session keys are new: for each entry in `market.sessions.list`, one key per overridable field, named `rate-limit.sessions.<sender-comp-id>/<target-comp-id>.<field>` (for example `rate-limit.sessions.MARKET/HFT_CLIENT.capacity`). Each key's value is nullable, with null meaning "inherit"; its default value is the boot override, or null, so RESET restores the boot configuration as T-0159's keys do. All keys are `LIVE` + `IMMEDIATE` and require `VENUE_OPERATOR`. Each key validates its value against the field's range, and refuses a value outside it.
+The per-session keys are new. For each configured order-entry session (each entry of `market.sessions.list` and `market.firms[].sessions` that is not a drop-copy or market-data session), whether or not it has a `rate-limit` block, there is one key per runtime-adjustable field: `enabled`, `capacity`, `refill-per-second`, `action`, `queue.max-messages`, `queue.max-wait-millis`, `disconnect.enabled`, `disconnect.max-throttled`, `disconnect.window-seconds`, and `warning-threshold-pct`. The key is named:
 
-This is the first use of keys per session in the Feature 039 pipeline. It needs two things the pipeline may not have today: a nullable value, and key names that contain CompIDs. If the pipeline's key grammar does not allow `/` or the characters a CompID may contain, the key name uses an escaped form; the implementing task decides which, and records it in Feature 039's design.
+```
+rate-limit.sessions.<sender>:<target>.<field>
+```
+
+`<sender>` is the entry's `sender-comp-id`, or `market.sessions.acceptor-comp-id` (default `MARKET`) when it has none; `<target>` is its `target-comp-id`. Each CompID is escaped: any character other than a letter, a digit, `.`, `_`, or `-` becomes `~` followed by its two uppercase hexadecimal digits, so that the name is safe in the admin API's path `/admin/config/{key}`, which cannot carry `/`. For example: `rate-limit.sessions.MARKET:HFT_CLIENT.capacity`.
+
+The Feature 039 pipeline carries no null value, so the per-session keys are typed as text: the value is the field's value written as text, or `inherit` for the venue default. A key's default, which RESET restores, is the session's boot override as text, or `inherit` when it has none. All keys are `LIVE` + `IMMEDIATE` and require `VENUE_OPERATOR`. Each key validates its value against the field's range, and refuses a value outside it. Feature 039's design records the same grammar.
 
 A change to a per-session key bumps that override's generation for the key's concern, so the change reaches the session through the same per-concern check the venue keys use.
 
@@ -207,7 +215,7 @@ overLimit(message, session, weight):
         QUEUE:  return enqueue(message, session)
 ```
 
-The gate reads only the raw message: its `MsgType`, its `ClOrdID` (or its type's identifier) for a rejection's reply, and on an extension session its `ThrottleInst`. It reads them in the acceptor's existing pre-scan of the raw bytes, which already reads `ClOrdID`, not through the dialect's views, which come only from a full decode.
+The gate reads only the raw message: its `MsgType`, its `ClOrdID` (or its type's identifier) for a rejection's reply, and on an extension session its `ThrottleInst`. It reads them in the acceptor's pre-scan of the raw bytes, which reads `ClOrdID`, `QuoteReqID`, `QuoteID`, and `MassCancelRequestType`, not through the dialect's views, which come only from a full decode.
 
 #### Step 11
 
@@ -242,7 +250,7 @@ throttled(message, session, cause):
     return REJECT(cause)
 ```
 
-The `!isCancel` bypass in `PreTradeValidator` (step 11 is skipped for cancels today) is removed, so a cancel weight above 0 applies (Rule RL-2). The RFQ messages (`QuoteRequest`, `Quote`, `QuoteResponse`, `QuoteCancel`) go through the same gate and step-11 check, from the RFQ validation path; today they skip it.
+The `!isCancel` bypass in `PreTradeValidator`, which skipped step 11 for cancels, is removed, so a cancel weight above 0 applies (Rule RL-2). Every order-entry type goes through the same gate and step-11 check. `NewOrderSingle` and `OrderCancelReplaceRequest` reach step 11 in `PreTradeValidator`; `OrderCancelRequest` reaches it in the cancel's translation, after its order lookups and checks and before the request changes the order's context; the RFQ messages (`QuoteRequest`, `Quote`, `QuoteResponse`, `QuoteCancel`) reach it in their translation, after their own checks and before any RFQ identifier is registered; `OrderMassCancelRequest` reaches it once decoded, before its orders are enumerated.
 
 A message that reaches step 11 with the queue empty and finds the bucket short is enqueued from there; it has been translated, but nothing has been forwarded or stored, so the queue keeps its raw bytes and the translation is discarded and redone at release.
 
@@ -260,7 +268,7 @@ The ring is touched only from the session's thread.
 
 ### Queue Release
 
-The session's queue is checked on each duty cycle of the session layer's poll loop, the thread that already handles the session's inbound messages, and also when each new inbound message from the session arrives, in the arrival gate:
+The session's queue is checked on each duty cycle of the order-entry library's poll loop (after each poll), the thread that already handles the session's inbound messages, and also when each new inbound message from the session arrives, in the arrival gate:
 
 ```
 drain(session):
@@ -330,7 +338,7 @@ checkWarningThreshold(session):
         session.warningFiredThisCycle = false  // eligible to fire again
 ```
 
-The `warningFiredThisCycle` flag is reset when the bucket recovers above the threshold, ensuring at most one warning per depletion cycle. The built `WeightedTokenBucket.shouldFireWarning` holds this logic but its result is discarded today; the session layer must send the message it decides on.
+The `warningFiredThisCycle` flag is reset when the bucket recovers above the threshold, ensuring at most one warning per depletion cycle. In `Text`, `{remaining}` is floored, and `{capacity}` and `{pct}` are rounded to integers.
 
 ### Throttle Extension
 
@@ -352,7 +360,7 @@ The RFQ messages are not behind the order-entry SPI (Feature 040 design §3.1). 
 
 `UserRequest` handling sits in the session layer next to the other administrative paths and does not pass through the arrival gate or `PreTradeValidator`, so it is never rate-limited. "The session's own user" is the client's CompID (its `SenderCompID`); a `UserRequest` naming another `Username` is answered with `UserStatus=3`, and one of a type other than 4 or 5 with `UserStatus=6` (Rule TX-3).
 
-This part is built after T-0182, the FIX 5.0 SP2 order-entry dialect.
+This part is built after T-0182, the FIX 5.0 SP2 order-entry dialect (#376). Until then the extension settings bind and resolve per session, and have no effect.
 
 ### Order-to-Trade Ratio Monitor
 
@@ -402,7 +410,7 @@ class OrderToTradeMonitor:
         lastSlotEpochSecond = nowSecond
 ```
 
-As built, the monitor is one per session context, and it is reset with the bucket on a settings generation change. The per-concern generations end that reset; the keying per `participantId` is unchanged by this revision (see requirements.md, "What is built").
+As built, the monitor is one per session context, not per `participantId` (#377), and no settings change resets it; it is cleared only by the test reset (see requirements.md, "What is built").
 
 #### OTR Check
 
@@ -437,7 +445,7 @@ For a released message, the OTR check runs in its second pass, when step 11 is r
 
 #### OTR Counter Updates
 
-- `recordOrder()` is called when a `NewOrderSingle`, `OrderCancelRequest`, or `OrderCancelReplaceRequest` **passes** every pre-trade check and is forwarded to the sequencer. Rejected messages (by any pre-trade check, not just rate limiting) are not counted. A queued message is counted when it is released and forwarded. As built, only `NewOrderSingle` calls it.
+- `recordOrder()` is called when a `NewOrderSingle`, `OrderCancelRequest`, or `OrderCancelReplaceRequest` **passes** every pre-trade check and is forwarded to the sequencer. Rejected messages (by any pre-trade check, not just rate limiting) are not counted. A queued message is counted when it is released and forwarded. As built, only `NewOrderSingle` calls it (#377).
 - `recordTrade()` is called when the session layer processes a `MatchingEvent` with `ExecType=Fill` or `ExecType=PartialFill` for this session.
 
 Both calls are dispatched from the session thread and are `synchronized` on the shared `OrderToTradeMonitor` instance. Because all sessions for a firm must reside in the same session-layer process (see same-process constraint in architecture.md §5.6), contention is bounded by the number of sessions per firm and is acceptable. The `synchronized` block is narrowly scoped to `advanceSlots()` + a single slot increment — contention duration is sub-microsecond.
@@ -478,11 +486,9 @@ At boot, and at each runtime change of a session's capacity, the session layer l
 
 ### Removing the Firm Bucket
 
-`FirmTokenBucket`, `FirmTokenBucketRegistry`, the firm fields of `RateLimitSettings` and `RateLimitKeys`, `RateLimitProperties.Firm`, the firm branch of `SessionRateLimitContextFactory` and `RateLimitChecker`, the `rate-limit.firm.rejected` metric, and their tests are removed. The refund of session tokens on a firm rejection goes with it.
+Done in T-0375. `FirmTokenBucket`, `FirmTokenBucketRegistry`, the firm fields of `RateLimitSettings` and `RateLimitKeys`, `RateLimitProperties.Firm`, the firm branch of `SessionRateLimitContextFactory` and `RateLimitChecker`, the `rate-limit.firm.rejected` metric, and their tests are removed. The refund of session tokens on a firm rejection went with them.
 
-`MarketConfigValidator` refuses to start when the environment contains any `market.rate-limit.firm.*` property, naming the key, as it does for the other retired keys (`validateSettlementModes`'s `RETIRED_KEYS` pattern). It runs whatever `market.rate-limit.enabled` says. A check on the raw property source is needed, because Spring's record binding ignores a property with no field.
-
-The implementing task also updates what still describes the firm bucket: the system-test profiles that set firm keys, the settings catalog (`docs/tech-design/reference/settings.md`), `docs/tech-design/features/027-rate-limiting.md` and `027-rate-limiting-tests.md`, `docs/tech-design/traceability.md` (the OTR-1 row), `docs/tech-design/system-tests-scenarios.md` (the Feature 027 row), `docs/tech-design/integration-tests.md` (the firm-rate test), and Feature 039's requirements (AC-039 rows naming `rate-limit.firm.*`) and design (the remaining `rate-limit.firm.*` key rows).
+`MarketConfigValidator` refuses to start when the environment contains any `market.rate-limit.firm.*` property (`enabled`, `capacity`, `refill-per-second`, `allow-lazy-buckets`, or any other name with that prefix in an enumerable property source, relaxed forms included), naming the key. It runs whatever `market.rate-limit.enabled` says. The check reads the raw property sources, because Spring's record binding ignores a property with no field. The same boot check refuses a venue default, weight, or per-session override out of range, a per-session one naming `session <sender>-><target> rate-limit.<field>`.
 
 ### Integration with Feature 004
 
@@ -575,7 +581,7 @@ sequenceDiagram
 
 ## Open Questions
 
-None. The name grammar of the per-session runtime keys is left to the implementing task, within the constraints of "Runtime Keys".
+None. The name grammar of the per-session runtime keys, left open by the design, was decided by T-0375 (see "Runtime Keys").
 
 ## Class Summary
 
@@ -586,14 +592,15 @@ None. The name grammar of the per-session runtime keys is left to the implementi
 | `RateLimitSettings` | `market-session` | Venue defaults, runtime-mutable, with one generation per concern (built; gains the switch, action, queue, disconnection, and warning fields, loses the firm fields) |
 | `SessionRateLimitOverride` | `market-session` | One session's overrides, runtime-mutable, any field "inherit" (new) |
 | `SessionThrottleSettings` | `market-session` | A session's effective settings, resolved field by field (new) |
-| `ThrottleGate` | `market-session` | The arrival gate, called by the acceptor before translation (new) |
+| `ArtioThrottle` | `market-session` | Runs the arrival gate in the acceptor before translation, acts on its outcome, drains and releases the queue, and carries out disconnections and venue logouts on the poller thread (new) |
+| `SessionRateLimitContext` | `market-session` | One session's throttle state: bucket, queue, breach counter, warning, OTR monitor (built; extended) |
 | `ThrottleQueue` | `market-session` | A session's ring of queued message copies (new) |
 | `BreachCounter` | `market-session` | Rolling count of throttled messages for disconnection (new) |
 | `OrderToTradeMonitor` | `market-session` | Rolling-window order-to-trade ratio tracker (built; no longer reset by settings changes) |
-| `RateLimitChecker` | `market-session` | Orchestrates the bucket, the action, the queue, disconnection, warning threshold, and OTR checks; called from `PreTradeValidator` at step 11 (built; extended) |
+| `RateLimitChecker` | `market-session` | The arrival gate's decision, the step-11 check (bucket, action, queue, disconnection, warning threshold, OTR), and queue expiry (built; extended) |
 | `RateLimitKeys` | `market-session` | Runtime keys for the venue defaults and the per-session overrides (built; extended) |
-| `ThrottleDescription` | `market-api` (`fixoe.spi`) | Dialect-independent description of a session's limits for the extension (new) |
-| `MarketConfigValidator` | `market-app` | Refuses the retired `market.rate-limit.firm.*` keys (built; extended) |
+| `ThrottleDescription` | `market-api` (`fixoe.spi`) | Dialect-independent description of a session's limits for the extension (designed, #376) |
+| `MarketConfigValidator`, `RateLimitSettingsValidator` | `market-app` | Refuse the retired `market.rate-limit.firm.*` keys and out-of-range settings at boot (built; extended, and new) |
 | `RateLimitConfiguration` | `market-app` | Wires the throttle unconditionally (built; no longer conditional on the switch) |
 | `FirmTokenBucket`, `FirmTokenBucketRegistry` | `market-session` | Removed |
 

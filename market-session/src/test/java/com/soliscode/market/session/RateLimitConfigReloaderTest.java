@@ -1,166 +1,138 @@
 package com.soliscode.market.session;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.api.ChangeSource;
-import com.soliscode.market.api.ConfigChangeListener;
-import com.soliscode.market.api.ConfigKey;
-import com.soliscode.market.api.ConfigKeyCatalog;
-import com.soliscode.market.api.ConfigSnapshot;
-import com.soliscode.market.api.ConfigUpdate;
 import com.soliscode.market.api.Principal;
-import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Unit tests for [RateLimitConfigReloader] (T-0164): wires a real
-/// `InMemorySystemConfigService` to a [RateLimitSettings] holder via the
-/// [RateLimitKeys] and verifies UPDATE / RESET propagation plus the
-/// null-newValue fallback in `watchInt`.
+/// Rule RL-19: runtime changes of the venue defaults and the per-session overrides (T-0375).
 @Tag("unit")
 class RateLimitConfigReloaderTest {
 
-    private static RateLimitKeys keys() {
-        return new RateLimitKeys(100, 50, 200, 80, 4.0,
-                RateLimitChecker.OtrAction.MONITOR, 90.0);
+    private final InMemorySystemConfigService svc = new InMemorySystemConfigService();
+    private final RateLimitSettings.Defaults boot = RateLimitSettings.Defaults.standard(true);
+    private final SessionRateLimitOverrides overrides = new SessionRateLimitOverrides(List.of(
+            SessionRateLimitOverrides.Entry.of("MARKET", "HFT", new SessionRateLimitOverride.Values(null, 500, null,
+                    null, null, null, null, null, null, null, null, null)),
+            SessionRateLimitOverrides.Entry.of("MARKET", "PLAIN", SessionRateLimitOverride.Values.NONE)));
+    private final RateLimitKeys keys = new RateLimitKeys(boot, overrides);
+    private final RateLimitSettings settings = new RateLimitSettings(boot);
+    private final AtomicInteger capacityChanges = new AtomicInteger();
+
+    RateLimitConfigReloaderTest() {
+        new RateLimitConfigReloader(svc, keys, settings, capacityChanges::incrementAndGet).register();
     }
 
-    private static RateLimitSettings settings() {
-        return new RateLimitSettings(100, 50, 200, 80, 4.0,
-                RateLimitChecker.OtrAction.MONITOR, 90.0);
+    private SessionThrottleSettings session(final String target) {
+        SessionRateLimitOverride o = overrides.find("MARKET", target);
+        return new SessionThrottleSettings(settings, o != null ? o : SessionRateLimitOverride.inheritAll(),
+                false, true);
     }
 
-    @Test
-    @DisplayName("update session capacity reflects in holder and bumps generation")
-    void updateSessionCapacityReflectsInHolderAndBumpsGeneration() {
-        var svc = new InMemorySystemConfigService();
-        var keys = keys();
-        var settings = settings();
-        new RateLimitConfigReloader(svc, keys, settings).register();
-
-        long genBefore = settings.generation();
-        svc.set(keys.sessionCapacity(), 250, Principal.SYSTEM, "operator bump");
-
-        assertThat(settings.sessionCapacity()).isEqualTo(250.0);
-        assertThat(settings.generation()).isGreaterThan(genBefore);
-    }
-
-    @Test
-    @DisplayName("update then reset restores booted default")
-    void updateThenResetRestoresBootedDefault() {
-        var svc = new InMemorySystemConfigService();
-        var keys = keys();
-        var settings = settings();
-        new RateLimitConfigReloader(svc, keys, settings).register();
-
-        svc.set(keys.sessionCapacity(), 250, Principal.SYSTEM, "operator bump");
-        assertThat(settings.sessionCapacity()).isEqualTo(250.0);
-
-        svc.reset(keys.sessionCapacity(), Principal.SYSTEM, "revert");
-
-        // RESET fires with ConfigKey.defaultValue() == the booted 100.
-        assertThat(settings.sessionCapacity()).isEqualTo(100.0);
+    private RateLimitKeys.SessionKey key(final String target, final SessionOverrideField field) {
+        String name = RateLimitKeys.sessionKeyName("MARKET", target, field);
+        return keys.sessionKeys().stream().filter(k -> k.key().name().equals(name)).findFirst().orElseThrow();
     }
 
     @Test
-    @DisplayName("update otr and warning propagate to holder")
-    void updateOtrAndWarningPropagateToHolder() {
-        var svc = new InMemorySystemConfigService();
-        var keys = keys();
-        var settings = settings();
-        new RateLimitConfigReloader(svc, keys, settings).register();
+    @DisplayName("AC-RL-60: a venue capacity change reaches sessions without an override, keeping their tokens")
+    void venueCapacityChange() {
+        SessionRateLimitContext plain = new SessionRateLimitContext("PLAIN", session("PLAIN"),
+                new OrderToTradeMonitor(60));
+        SessionRateLimitContext hft = new SessionRateLimitContext("HFT", session("HFT"), new OrderToTradeMonitor(60));
+        plain.otrMonitor().recordOrder();
+        hft.tokenBucket().tryConsume(499);
 
-        svc.set(keys.otrMaxRatio(), 9.0, Principal.SYSTEM, "raise otr");
-        svc.set(keys.otrAction(), RateLimitChecker.OtrAction.REJECT, Principal.SYSTEM, "enforce");
-        svc.set(keys.warningThresholdPct(), 70.0, Principal.SYSTEM, "warn earlier");
+        svc.set(keys.sessionCapacity(), 40, Principal.SYSTEM, "lower");
 
-        assertThat(settings.otrMaxRatio()).isEqualTo(9.0);
+        assertThat(plain.tokenBucket().capacity()).isEqualTo(40.0);
+        assertThat(plain.tokenBucket().tokens()).as("kept, capped at the new capacity").isEqualTo(40.0);
+        assertThat(hft.tokenBucket().capacity()).as("an override is not touched").isEqualTo(500.0);
+        assertThat(hft.tokenBucket().tokens()).as("nor its tokens").isLessThan(2.0);
+        assertThat(plain.otrMonitor().currentRatio()).as("nor an OTR window").isInfinite();
+        assertThat(capacityChanges).hasValue(1);
+
+        svc.set(keys.queueMaxWaitMillis(), 5, Principal.SYSTEM, "shorter");
+        svc.set(keys.disconnectMaxThrottled(), 5, Principal.SYSTEM, "tighter");
+        assertThat(hft.tokenBucket().tokens()).as("no bucket is refilled").isLessThan(2.0);
+        assertThat(plain.otrMonitor().currentRatio()).isInfinite();
+    }
+
+    @Test
+    @DisplayName("AC-RL-61: a session override, then inherit, then RESET restores the boot value")
+    void sessionOverrideInheritReset() {
+        SessionThrottleSettings plain = session("PLAIN");
+        svc.set(key("PLAIN", SessionOverrideField.CAPACITY).key(), "7", Principal.SYSTEM, "override");
+        assertThat(plain.capacity()).isEqualTo(7.0);
+        svc.set(key("PLAIN", SessionOverrideField.CAPACITY).key(), "inherit", Principal.SYSTEM, "back");
+        assertThat(plain.capacity()).isEqualTo(100.0);
+
+        SessionThrottleSettings hft = session("HFT");
+        svc.set(key("HFT", SessionOverrideField.CAPACITY).key(), "inherit", Principal.SYSTEM, "inherit");
+        assertThat(hft.capacity()).isEqualTo(100.0);
+        svc.reset(key("HFT", SessionOverrideField.CAPACITY).key(), Principal.SYSTEM, "reset");
+        assertThat(hft.capacity()).as("RESET restores the boot override").isEqualTo(500.0);
+    }
+
+    @Test
+    @DisplayName("each override field reaches its session only")
+    void everyField() {
+        SessionThrottleSettings plain = session("PLAIN");
+        SessionThrottleSettings hft = session("HFT");
+        svc.set(key("PLAIN", SessionOverrideField.ENABLED).key(), "false", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.ACTION).key(), "drop", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.QUEUE_MAX_MESSAGES).key(), "3", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.QUEUE_MAX_WAIT_MILLIS).key(), "4", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.DISCONNECT_ENABLED).key(), "true", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.DISCONNECT_MAX_THROTTLED).key(), "5", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.DISCONNECT_WINDOW_SECONDS).key(), "6", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.WARNING_THRESHOLD_PCT).key(), "12.5", Principal.SYSTEM, "x");
+        svc.set(key("PLAIN", SessionOverrideField.REFILL_PER_SECOND).key(), "9", Principal.SYSTEM, "x");
+        assertThat(plain.enabled()).isFalse();
+        assertThat(plain.action()).isEqualTo(RateLimitAction.DROP);
+        assertThat(plain.queueMaxMessages()).isEqualTo(3);
+        assertThat(plain.queueMaxWaitNanos()).isEqualTo(4_000_000L);
+        assertThat(plain.disconnectEnabled()).isTrue();
+        assertThat(plain.disconnectMaxThrottled()).isEqualTo(5);
+        assertThat(plain.disconnectWindowSeconds()).isEqualTo(6);
+        assertThat(plain.warningThresholdPct()).isEqualTo(12.5);
+        assertThat(plain.refillPerSecond()).isEqualTo(9.0);
+        assertThat(hft.enabled()).isTrue();
+        assertThat(hft.action()).isEqualTo(RateLimitAction.REJECT);
+        assertThat(hft.queueMaxMessages()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("each venue key reaches the settings, and RESET restores the boot value")
+    void venueKeys() {
+        svc.set(keys.enabled(), false, Principal.SYSTEM, "x");
+        svc.set(keys.action(), RateLimitAction.QUEUE, Principal.SYSTEM, "x");
+        svc.set(keys.queueMaxMessages(), 9, Principal.SYSTEM, "x");
+        svc.set(keys.disconnectEnabled(), true, Principal.SYSTEM, "x");
+        svc.set(keys.disconnectWindowSeconds(), 3, Principal.SYSTEM, "x");
+        svc.set(keys.warningThresholdPct(), 30.0, Principal.SYSTEM, "x");
+        svc.set(keys.sessionRefillPerSecond(), 8, Principal.SYSTEM, "x");
+        svc.set(keys.otrMaxRatio(), 2.0, Principal.SYSTEM, "x");
+        svc.set(keys.otrAction(), RateLimitChecker.OtrAction.REJECT, Principal.SYSTEM, "x");
+        assertThat(settings.enabled()).isFalse();
+        assertThat(settings.action()).isEqualTo(RateLimitAction.QUEUE);
+        assertThat(settings.queueMaxMessages()).isEqualTo(9);
+        assertThat(settings.disconnectEnabled()).isTrue();
+        assertThat(settings.disconnectWindowSeconds()).isEqualTo(3);
+        assertThat(settings.warningThresholdPct()).isEqualTo(30.0);
+        assertThat(settings.sessionRefillPerSecond()).isEqualTo(8.0);
+        assertThat(settings.otrMaxRatio()).isEqualTo(2.0);
         assertThat(settings.otrAction()).isEqualTo(RateLimitChecker.OtrAction.REJECT);
-        assertThat(settings.warningThresholdPct()).isEqualTo(70.0);
-    }
-
-    @Test
-    @DisplayName("watch int null new value falls back to key default")
-    void watchIntNullNewValueFallsBackToKeyDefault() {
-        var keys = keys();
-        var settings = settings();
-        var capturing = new CapturingConfigService();
-        new RateLimitConfigReloader(capturing, keys, settings).register();
-
-        // Mutate the holder away from the default so the fallback is observable.
-        settings.setSessionCapacity(999.0);
-        long genBefore = settings.generation();
-
-        // Fire the registered listener with a null newValue (REPLAY of a removed
-        // overlay can deliver null) — reloader must fall back to key default 100.
-        capturing.fire(keys.sessionCapacity(), null);
-
-        assertThat(settings.sessionCapacity())
-                .isEqualTo((double) keys.sessionCapacity().defaultValue());
-        assertThat(settings.generation()).isEqualTo(genBefore + 1);
-    }
-
-    /// Minimal `SystemConfigService` that records the per-key listener so a
-    /// test can fire it directly — including with a null `newValue`, which the
-    /// real in-memory service never delivers (RESET fires with the default).
-    private static final class CapturingConfigService implements SystemConfigService {
-        private final Map<ConfigKey<?>, ConfigChangeListener<?>> listeners = new HashMap<>();
-
-        @Override
-        public <T> T get(final ConfigKey<T> key) {
-            return key.defaultValue();
-        }
-
-        @Override
-        public <T> CompletableFuture<Void> set(final ConfigKey<T> key, final T value,
-                                               final Principal principal, final String reason) {
-            return CompletableFuture.completedFuture(null);
-        }
-
-        @Override
-        public <T> CompletableFuture<Void> reset(final ConfigKey<T> key,
-                                                 final Principal principal, final String reason) {
-            return CompletableFuture.completedFuture(null);
-        }
-
-        @Override
-        public CompletableFuture<Void> applyAll(final List<ConfigUpdate<?>> updates,
-                                                final Principal principal, final String reason) {
-            return CompletableFuture.completedFuture(null);
-        }
-
-        @Override
-        public <T> void onChange(final ConfigKey<T> key, final ConfigChangeListener<T> listener) {
-            listeners.put(key, listener);
-        }
-
-        @Override
-        public ConfigSnapshot snapshot() {
-            return new ConfigSnapshot() {
-                @Override
-                public <T> T get(final ConfigKey<T> key) {
-                    return key.defaultValue();
-                }
-            };
-        }
-
-        @Override
-        public ConfigKeyCatalog catalog() {
-            throw new UnsupportedOperationException("not needed for this test");
-        }
-
-        @SuppressWarnings("unchecked")
-        <T> void fire(final ConfigKey<T> key, final T newValue) {
-            ConfigChangeListener<T> listener = (ConfigChangeListener<T>) listeners.get(key);
-            listener.onChange(key, key.defaultValue(), newValue, ChangeSource.REPLAY);
-        }
+        svc.reset(keys.enabled(), Principal.SYSTEM, "x");
+        svc.reset(keys.action(), Principal.SYSTEM, "x");
+        assertThat(settings.enabled()).isTrue();
+        assertThat(settings.action()).isEqualTo(RateLimitAction.REJECT);
     }
 }

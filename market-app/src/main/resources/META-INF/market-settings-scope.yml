@@ -268,7 +268,9 @@ scopes:
 
   # --- market.rate-limit, readiness, rfq, risk ----------------------------------------------------------------
   - prefix: market.rate-limit
-    applies: "Every topology's session-active, rfq-active, rfq-standby, admin-active and admin-standby roles; read only when market.rate-limit.enabled=true."
+    applies: "Every topology's session-active, rfq-active, rfq-standby, admin-active and admin-standby roles, whatever market.rate-limit.enabled says."
+  - prefix: market.rate-limit.session.extension
+    applies: "Bound in the session-active role, but no session uses the extension until the FIX 5.0 SP2 order-entry dialect (T-0182); FIX 4.2 and 4.4 sessions never do."
   - prefix: market.readiness-file
     applies: "Every topology and process role of the main venue process (a matching-member process writes it itself)."
   - prefix: market.readiness-timeout-seconds

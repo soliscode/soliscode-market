@@ -15,10 +15,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConfigKeysRegistrarTest {
 
     @Test
-    @DisplayName("rate limit registrar exposes all seven rate limit keys")
-    void rateLimitRegistrarExposesAllSevenRateLimitKeys() {
-        RateLimitKeys keys = new RateLimitKeys(100, 50, 200, 80, 4.0,
-                RateLimitChecker.OtrAction.MONITOR, 90.0);
+    @DisplayName("rate limit registrar exposes every rate limit key")
+    void rateLimitRegistrarExposesEveryRateLimitKey() {
+        RateLimitKeys keys = new RateLimitKeys(RateLimitSettings.Defaults.standard(true),
+                SessionRateLimitOverrides.none());
         var registrar = new RateLimitKeysRegistrar(keys);
 
         assertThat(registrar.keys()).containsExactlyElementsOf(keys.all());

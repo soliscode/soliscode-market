@@ -148,6 +148,8 @@ public record SessionsProperties(
     ///        `DEALER` or `BOTH`; null = `BOTH`
     /// @param rfqCancelOnDisconnect T-0303 (Feature 011 Rule DC-2): whether the session's RFQ quotes are
     ///        withdrawn when it disconnects; null = `true`
+    /// @param rateLimit T-0375 (Feature 027 Rule RL-3): the session's overrides of the throttle's venue
+    ///        defaults; null = none
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
@@ -158,12 +160,35 @@ public record SessionsProperties(
             @Nullable Long conflationIntervalMillis,
             @Nullable Integer marketDataSlot,
             @Nullable RfqRole rfqRole,
-            @Nullable Boolean rfqCancelOnDisconnect
+            @Nullable Boolean rfqCancelOnDisconnect,
+            @Nullable SessionRateLimitProperties rateLimit
     ) {
         /// Canonical constructor — `@ConstructorBinding` is required because the record has a
         /// convenience constructor (see `PropertiesBindingTest`).
         @ConstructorBinding
         public SessionConfig { }
+
+        /// Pre-T-0375 convenience constructor (no throttle override).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        /// @param conflationIntervalMillisArg the session's conflation interval, or null
+        /// @param marketDataSlotArg the session's market-data slot, or null
+        /// @param rfqRoleArg the session's RFQ role, or null
+        /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn on disconnect, or null
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg,
+                final @Nullable Long conflationIntervalMillisArg, final @Nullable Integer marketDataSlotArg,
+                final @Nullable RfqRole rfqRoleArg, final @Nullable Boolean rfqCancelOnDisconnectArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, marketDataSlotArg, rfqRoleArg,
+                    rfqCancelOnDisconnectArg, null);
+        }
 
         /// Pre-T-0259 convenience constructor (no conflation setting).
         ///

@@ -233,7 +233,8 @@ code in `market-app` constructs a per-session
    and an `OrderToTradeMonitor`. Firms share an `FirmTokenBucket`
    keyed on firm id (so the firm-level rate limit is global across
    all sessions of that firm — already validated by the existing
-   `FirmTokenBucketTest`).
+   `FirmTokenBucketTest`). (Retired by T-0375: the firm bucket and
+   its test are removed; the FIX session is the only throttle key.)
 2. Inject the factory into `MarketAcceptor` via constructor. Replace
    `SessionRateLimitContext rateLimitCtx = null` with
    `factory.create(intSessionId, info.firmId())`.

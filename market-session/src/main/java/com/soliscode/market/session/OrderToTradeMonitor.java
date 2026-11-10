@@ -1,7 +1,6 @@
 package com.soliscode.market.session;
 
 import java.util.Arrays;
-import java.util.function.LongSupplier;
 
 import com.soliscode.market.api.RealTime;
 
@@ -13,49 +12,37 @@ import com.soliscode.market.api.RealTime;
 ///
 /// Created at session Logon; no per-message allocation on the hot path.
 ///
-/// T-0161: the monitor observes the shared [RateLimitSettings] generation
-/// and clears its window the first time it sees a newer one, so a runtime
-/// rate-limit reconfiguration (and `TestResetService.resetAll()`) hands the
-/// next measurement a clean slate. The window size itself stays fixed at
-/// construction (it sizes the preallocated arrays). The legacy
-/// `(windowSeconds)` constructor binds a constant generation, so its
-/// behaviour is unchanged for unit tests.
+/// T-0375: no runtime change of the rate-limit settings clears the window (Feature 027 Rule
+/// RL-19); only a test reset does, through [#clear].
 public final class OrderToTradeMonitor {
 
     private final int windowSeconds;
     private final long[] orderSlots;
     private final long[] tradeSlots;
-    private final LongSupplier generationFn;
     private int currentSlotIndex;
     private long lastSlotEpochSecond;
-    private long seenGeneration;
 
-    /// Creates a monitor with the given rolling window size and no
-    /// generation-driven reset (constant generation).
+    /// Creates a monitor with the given rolling window size.
     ///
     /// @param windowSecondsArg rolling window duration in seconds;
     ///        must be at least 1
     public OrderToTradeMonitor(final int windowSecondsArg) {
-        this(windowSecondsArg, () -> 0L);
-    }
-
-    /// Creates a monitor that clears its window when the supplied
-    /// reconfiguration generation advances.
-    ///
-    /// @param windowSecondsArg rolling window duration in seconds;
-    ///        must be at least 1
-    /// @param generationFnArg supplies the current reconfig generation
-    public OrderToTradeMonitor(final int windowSecondsArg, final LongSupplier generationFnArg) {
         if (windowSecondsArg < 1) {
             throw new IllegalArgumentException("windowSeconds must be >= 1");
         }
         this.windowSeconds = windowSecondsArg;
         this.orderSlots = new long[windowSecondsArg];
         this.tradeSlots = new long[windowSecondsArg];
-        this.generationFn = generationFnArg;
         this.lastSlotEpochSecond = RealTime.millis() / 1000L;
         this.currentSlotIndex = 0;
-        this.seenGeneration = generationFnArg.getAsLong();
+    }
+
+    /// Clears the window (a test reset).
+    public void clear() {
+        Arrays.fill(orderSlots, 0L);
+        Arrays.fill(tradeSlots, 0L);
+        currentSlotIndex = 0;
+        lastSlotEpochSecond = RealTime.millis() / 1000L;
     }
 
     /// Called when an order passes all pre-trade checks and is forwarded to the matching layer.
@@ -90,18 +77,7 @@ public final class OrderToTradeMonitor {
     }
 
     /// Advances the circular buffer to the current second, zeroing expired slots.
-    /// Also clears the whole window when the reconfiguration generation has
-    /// advanced since this monitor last looked (T-0161).
     private void advanceSlots() {
-        long gen = generationFn.getAsLong();
-        if (gen != seenGeneration) {
-            Arrays.fill(orderSlots, 0L);
-            Arrays.fill(tradeSlots, 0L);
-            currentSlotIndex = 0;
-            lastSlotEpochSecond = RealTime.millis() / 1000L;
-            seenGeneration = gen;
-            return;
-        }
         long nowSecond = RealTime.millis() / 1000L;
         long delta = nowSecond - lastSlotEpochSecond;
         if (delta <= 0) {

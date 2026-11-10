@@ -60,8 +60,7 @@ class PreTradeValidatorStepOrderTest {
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 marketStateManager, tradingStateCache, sessionRegistry,
                 killSwitchRegistry, membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 60_000L, 5_000L, 10_000);
     }
 
@@ -147,9 +146,7 @@ class PreTradeValidatorStepOrderTest {
     @Test
     @DisplayName("should evaluate rate limit before price checks")
     void shouldEvaluateRateLimitBeforePriceChecks() {
-        WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
-        bucket.tryConsume(1.0);
-        SessionRateLimitContext rlCtx = new SessionRateLimitContext(bucket, null);
+        SessionRateLimitContext rlCtx = RateLimitTestContexts.withTokens(1.0, 0.0);
         String result = validator.validate(
                 new OrderContext((1L << 48) | 1L, "ORD-001", 1, 1,
                         0, 0, 0, -1L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0),

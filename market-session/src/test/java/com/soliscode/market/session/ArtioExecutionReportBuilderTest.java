@@ -280,7 +280,8 @@ class ArtioExecutionReportBuilderTest {
     @DisplayName("should record trade on otr monitor when fill")
     void shouldRecordTradeOnOtrMonitorWhenFill() {
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
-        builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
+        builder.setSessionRateLimitCtx(new SessionRateLimitContext("S",
+                SessionThrottleSettings.ofVenue(RateLimitSettings.withDefaults(true)), otr));
         builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 22), makeCtx(), 0);
         assertThat(otr.currentRatio()).isLessThan(Double.POSITIVE_INFINITY);
     }
@@ -289,7 +290,8 @@ class ArtioExecutionReportBuilderTest {
     @DisplayName("should not record trade when new event")
     void shouldNotRecordTradeWhenNewEvent() {
         OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
-        builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
+        builder.setSessionRateLimitCtx(new SessionRateLimitContext("S",
+                SessionThrottleSettings.ofVenue(RateLimitSettings.withDefaults(true)), otr));
         builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 23), makeCtx(), 0);
         assertThat(otr.currentRatio()).isEqualTo(0.0);
     }

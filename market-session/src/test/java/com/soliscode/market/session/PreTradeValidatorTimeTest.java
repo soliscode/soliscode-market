@@ -58,8 +58,7 @@ class PreTradeValidatorTimeTest {
                 marketStateManager, tradingStateCache, sessionRegistry,
                 new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 5_000L, 5_000L, 10_000);
 
         validatorNoStaleness = new PreTradeValidator(
@@ -67,8 +66,7 @@ class PreTradeValidatorTimeTest {
                 marketStateManager, tradingStateCache, sessionRegistry,
                 new KillSwitchRegistry(),
                 new InMemoryMembershipService(),
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, 10_000);
     }
 

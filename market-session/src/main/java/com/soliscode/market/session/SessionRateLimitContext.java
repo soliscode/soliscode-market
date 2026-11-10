@@ -2,44 +2,322 @@ package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
 
-/// Per-session holder for rate-limit state (Feature 027).
+/// One session's rate-limit state (Feature 027): its effective settings, bucket, queue, breach
+/// counter, warning state and order-to-trade monitor, and the outcome of the throttle for the
+/// message being processed.
 ///
-/// Created at Logon via `SessionHandler.onLogon()` using per-session override config
-/// or global config. If neither is configured, both fields are `null` and
-/// `RateLimitChecker` returns `null` immediately (rate limiting disabled for this
-/// session). Discarded at Logout.
+/// Created at logon whatever the master switch says (Rule RL-11), discarded at logout. Each
+/// component applies the runtime changes of its own concern on its next use (Rule RL-19); the
+/// switch and the test reset are applied by [#sync], at each message and duty cycle.
 ///
-/// Thread safety: single-session-thread (T1) — no synchronization needed.
+/// Thread safety: the session layer's poller thread only.
 public final class SessionRateLimitContext {
 
-    private final @Nullable WeightedTokenBucket tokenBucket;
+    private final String sessionKey;
+    private final SessionThrottleSettings settings;
+    private final WeightedTokenBucket bucket;
+    private final ThrottleQueue queue;
+    private final BreachCounter breach;
     private final @Nullable OrderToTradeMonitor otrMonitor;
 
-    /// Creates a rate-limit context for a single session.
+    private long seenSwitchGeneration;
+    private boolean lastEnabled;
+    private long seenTestResetGeneration;
+    private long seenWarningGeneration;
+    private double lastWarningPct;
+    private boolean warningFired;
+    private @Nullable String warningDue;
+
+    private boolean releasing;
+    private long releaseArrivalNanos;
+    private int currentLength;
+    private Outcome outcome = Outcome.NONE;
+    private ThrottleCause cause = ThrottleCause.OVER_LIMIT;
+    private boolean disconnecting;
+    /// Published by the session thread for the gauges, which other threads read.
+    private volatile double publishedUtilizationPct = 100.0;
+    private volatile double publishedOtrRatio;
+
+    /// Creates the state of a session at logon: a full bucket, an empty queue and breach count.
     ///
-    /// @param tokenBucketArg per-session token bucket; `null` if
-    ///        session rate limiting disabled
-    /// @param otrMonitorArg per-session OTR tracker; `null` if OTR
-    ///        check disabled
-    public SessionRateLimitContext(final @Nullable WeightedTokenBucket tokenBucketArg,
+    /// @param sessionKeyArg the session's key, for logs and metrics
+    /// @param settingsArg its effective settings
+    /// @param otrMonitorArg its order-to-trade monitor, or `null` when OTR monitoring is off
+    public SessionRateLimitContext(final String sessionKeyArg, final SessionThrottleSettings settingsArg,
                                    final @Nullable OrderToTradeMonitor otrMonitorArg) {
-        this.tokenBucket = tokenBucketArg;
+        this.sessionKey = sessionKeyArg;
+        this.settings = settingsArg;
+        this.bucket = new WeightedTokenBucket(settingsArg::capacity, settingsArg::refillPerSecond,
+                settingsArg::bucketGeneration, settingsArg::bucketChangedNanos);
+        this.queue = new ThrottleQueue(settingsArg.queueMaxMessages());
+        this.breach = new BreachCounter(settingsArg.disconnectWindowSeconds());
         this.otrMonitor = otrMonitorArg;
+        this.seenSwitchGeneration = settingsArg.switchGeneration();
+        this.lastEnabled = settingsArg.enabled();
+        this.seenTestResetGeneration = settingsArg.venue().testResetGeneration();
+        this.seenWarningGeneration = settingsArg.warningGeneration();
+        this.lastWarningPct = settingsArg.warningThresholdPct();
     }
 
-    /// Returns the session token bucket, or `null` if session rate
-    /// limiting is disabled.
+    /// Returns the session's key.
     ///
-    /// @return the token bucket, or `null`
-    public @Nullable WeightedTokenBucket tokenBucket() {
-        return tokenBucket;
+    /// @return the key
+    public String sessionKey() {
+        return sessionKey;
     }
 
-    /// Returns the OTR monitor, or `null` if OTR checking is
-    /// disabled.
+    /// Returns the session's effective settings.
+    ///
+    /// @return the settings
+    public SessionThrottleSettings settings() {
+        return settings;
+    }
+
+    /// Returns the session's token bucket.
+    ///
+    /// @return the bucket
+    public WeightedTokenBucket tokenBucket() {
+        return bucket;
+    }
+
+    /// Returns the session's queue.
+    ///
+    /// @return the queue
+    public ThrottleQueue queue() {
+        return queue;
+    }
+
+    /// Returns the session's breach counter.
+    ///
+    /// @return the counter
+    public BreachCounter breachCounter() {
+        return breach;
+    }
+
+    /// Returns the OTR monitor, or `null` when OTR monitoring is off.
     ///
     /// @return the OTR monitor, or `null`
     public @Nullable OrderToTradeMonitor otrMonitor() {
         return otrMonitor;
+    }
+
+    /// Applies a test reset and a change of the switch, if either happened since the last call.
+    /// A test reset fills the bucket, empties the breach count, clears the warning and the OTR
+    /// window, and empties the queue, returning how many messages it discarded. A switch from off
+    /// to on fills the bucket and empties the breach count.
+    ///
+    /// @return the queued messages a test reset discarded, else 0
+    public int sync() {
+        int discarded = 0;
+        long reset = settings.venue().testResetGeneration();
+        if (reset != seenTestResetGeneration) {
+            seenTestResetGeneration = reset;
+            discarded = queue.size();
+            queue.clear();
+            bucket.reset();
+            breach.clear();
+            warningFired = false;
+            warningDue = null;
+            if (otrMonitor != null) {
+                otrMonitor.clear();
+            }
+        }
+        long sw = settings.switchGeneration();
+        if (sw != seenSwitchGeneration) {
+            seenSwitchGeneration = sw;
+            boolean now = settings.enabled();
+            if (now && !lastEnabled) {
+                bucket.reset();
+                breach.clear();
+            }
+            lastEnabled = now;
+        }
+        if (queue.slotCount() < settings.queueMaxMessages()) {
+            queue.ensureCapacity(settings.queueMaxMessages());
+        }
+        return discarded;
+    }
+
+    /// Checks the warning threshold after a bucket check (Rule RL-8): a warning is due when the
+    /// bucket has fallen below the threshold and none has been sent in this cycle; the cycle ends
+    /// when the bucket is back at or above it, or the threshold changes.
+    public void checkWarning() {
+        double pct = settings.warningThresholdPct();
+        long gen = settings.warningGeneration();
+        if (gen != seenWarningGeneration) {
+            seenWarningGeneration = gen;
+            if (pct != lastWarningPct) {
+                warningFired = false;
+                lastWarningPct = pct;
+            }
+        }
+        if (pct <= 0.0) {
+            return;
+        }
+        double utilization = bucket.utilizationPct();
+        if (utilization >= pct) {
+            warningFired = false;
+            return;
+        }
+        if (!warningFired) {
+            warningFired = true;
+            warningDue = String.format("Rate limit warning: %d/%d tokens remaining (%d%%)",
+                    (long) Math.floor(bucket.tokens()), Math.round(bucket.capacity()), Math.round(utilization));
+        }
+    }
+
+    /// Returns the warning due, clearing it, or `null` if none is.
+    ///
+    /// @return the warning's `Text`, or `null`
+    public @Nullable String takeWarning() {
+        String w = warningDue;
+        warningDue = null;
+        return w;
+    }
+
+    /// Starts processing an arriving message.
+    ///
+    /// @param length its length in bytes
+    public void beginMessage(final int length) {
+        currentLength = length;
+        outcome = Outcome.NONE;
+    }
+
+    /// Starts processing a message released from the queue (Rule RL-16): its rate-limit step
+    /// passes without a second deduction, and its time of receipt is its arrival.
+    ///
+    /// @param length its length in bytes
+    /// @param arrivalNanos its arrival on `System.nanoTime()`
+    public void beginRelease(final int length, final long arrivalNanos) {
+        beginMessage(length);
+        releasing = true;
+        releaseArrivalNanos = arrivalNanos;
+    }
+
+    /// Ends the processing of a released message.
+    public void endRelease() {
+        releasing = false;
+    }
+
+    /// Returns whether the message being processed was released from the queue.
+    ///
+    /// @return whether it was
+    public boolean releasing() {
+        return releasing;
+    }
+
+    /// Returns the arrival on `System.nanoTime()` of the message being released.
+    ///
+    /// @return the time
+    public long releaseArrivalNanos() {
+        return releaseArrivalNanos;
+    }
+
+    /// Returns the length of the message being processed.
+    ///
+    /// @return the length in bytes
+    public int currentLength() {
+        return currentLength;
+    }
+
+    /// Records the throttle's outcome for the message being processed.
+    ///
+    /// @param outcomeArg the outcome
+    /// @param causeArg its cause, for a rejection
+    public void outcome(final Outcome outcomeArg, final ThrottleCause causeArg) {
+        this.outcome = outcomeArg;
+        this.cause = causeArg;
+    }
+
+    /// Returns the throttle's outcome for the message being processed.
+    ///
+    /// @return the outcome
+    public Outcome outcome() {
+        return outcome;
+    }
+
+    /// Returns the cause of the throttle's rejection of the message being processed.
+    ///
+    /// @return the cause
+    public ThrottleCause cause() {
+        return cause;
+    }
+
+    /// Returns the throttle's outcome for the message being processed, and clears it.
+    ///
+    /// @return the outcome
+    public Outcome takeOutcome() {
+        Outcome o = outcome;
+        outcome = Outcome.NONE;
+        return o;
+    }
+
+    /// Returns whether the venue is logging the session out under Rule RL-18 or Rule RL-17.
+    ///
+    /// @return whether it is
+    public boolean disconnecting() {
+        return disconnecting;
+    }
+
+    /// Marks the session as being logged out by the venue.
+    public void markDisconnecting() {
+        disconnecting = true;
+    }
+
+    /// Publishes the bucket fill and the OTR ratio for the gauges (Rule RL-9).
+    ///
+    /// @param utilizationPct the bucket fill, percent of capacity
+    void publishUtilization(final double utilizationPct) {
+        this.publishedUtilizationPct = utilizationPct;
+    }
+
+    /// Publishes the OTR ratio for the gauges (Rule RL-9).
+    ///
+    /// @param ratio the ratio
+    void publishOtrRatio(final double ratio) {
+        this.publishedOtrRatio = ratio;
+    }
+
+    /// Returns the bucket fill last published, percent of capacity; safe from any thread.
+    ///
+    /// @return the fill
+    public double publishedUtilizationPct() {
+        return publishedUtilizationPct;
+    }
+
+    /// Returns the OTR ratio last published; safe from any thread.
+    ///
+    /// @return the ratio
+    public double publishedOtrRatio() {
+        return publishedOtrRatio;
+    }
+
+    /// Returns the number of messages queued; read by the gauges from another thread, so the value
+    /// may be a moment old.
+    ///
+    /// @return the count
+    public int queueDepth() {
+        return queue.publishedSize();
+    }
+
+    /// What the throttle did with a message.
+    public enum Outcome {
+        /// Nothing: the message goes on.
+        NONE,
+        /// It is to be queued; nothing is sent now.
+        HELD,
+        /// It is discarded without reply.
+        DROPPED,
+        /// It is rejected.
+        REJECTED,
+        /// It is rejected, and the session then logged out (Rule RL-18).
+        DISCONNECT;
+
+        /// Returns whether the throttle stopped the message.
+        ///
+        /// @return whether it did
+        public boolean throttled() {
+            return this != NONE;
+        }
     }
 }

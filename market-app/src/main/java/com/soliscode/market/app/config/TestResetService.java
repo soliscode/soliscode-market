@@ -34,6 +34,7 @@ import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PendingCancelAllRegistry;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RateLimitKeys;
+import com.soliscode.market.session.RateLimitSettings;
 import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -80,6 +81,8 @@ public class TestResetService implements VenueClockAware {
             LoggerFactory.getLogger(TestResetService.class);
 
     private volatile @Nullable EndOfDayRun endOfDayRun;
+    /// T-0375: asks each session to reset its throttle state on its own thread.
+    private volatile @Nullable RateLimitSettings rateLimitSettings;
     private volatile @Nullable Runnable settlementReset;
     /// T-0307: further settlement sources' resets (the RFQ trades').
     private final List<Runnable> moreSettlementResets = new CopyOnWriteArrayList<>();
@@ -121,13 +124,12 @@ public class TestResetService implements VenueClockAware {
     /// suspension flag is reverted.
     private final MembershipService membershipService;
     /// T-0159: the typed-config service used to revert runtime rate-limit
-    /// overrides between tests. Null when rate limiting is disabled (no
-    /// keys to reset). Resetting a key clears its overlay and fires the
-    /// `RateLimitConfigReloader`, restoring the booted caps and handing
-    /// every bucket a pristine fill via the settings generation bump.
+    /// overrides between tests; null in non-matching JVMs. Resetting a key clears its
+    /// overlay and fires the `RateLimitConfigReloader`, restoring the booted settings
+    /// (T-0375: the sessions' throttle state is reset by the test-reset generation).
     private final @Nullable SystemConfigService systemConfigService;
-    /// T-0159: the runtime-adjustable rate-limit caps. Null when rate
-    /// limiting is disabled.
+    /// T-0159: the throttle's runtime keys. Null where no session layer is wired (T-0375: they
+    /// exist whatever `market.rate-limit.enabled` says).
     private final @Nullable RateLimitKeys rateLimitKeys;
     /// T-0161: the runtime-adjustable market-order collar keys. Reset
     /// alongside the rate-limit keys so a shared context does not leak one
@@ -180,8 +182,8 @@ public class TestResetService implements VenueClockAware {
     ///     the poller bean is not wired
     /// @param systemConfigServiceArg runtime system-config service; null in
     ///     non-matching JVMs
-    /// @param rateLimitKeysArg runtime rate-limit config keys; null when
-    ///     rate limiting is disabled
+    /// @param rateLimitKeysArg runtime rate-limit config keys; null where no
+    ///     session layer is wired
     /// @param collarKeysArg runtime market-order collar keys; null in
     ///     non-matching JVMs
     /// @param venueResetBroadcastArg primary-side admin broadcast channel;
@@ -276,8 +278,24 @@ public class TestResetService implements VenueClockAware {
         this.openOrderReset = openOrderResetArg;
     }
 
+    /// T-0375: sets the throttle's venue settings, whose test-reset generation [#resetAll] bumps.
+    ///
+    /// @param rateLimitSettingsArg the settings, or `null` where there is no throttle
+    public void setRateLimitSettings(final @Nullable RateLimitSettings rateLimitSettingsArg) {
+        this.rateLimitSettings = rateLimitSettingsArg;
+    }
+
     /// Resets all system state to initial.
     public void resetAll() {
+        // T-0375 (Feature 027): first, before the order contexts and books are cleared, every session
+        // resets its throttle state on its own thread at its next message or duty cycle: full bucket,
+        // empty breach count, warning and OTR window cleared, and its queue discarded, so that no
+        // queued message of one test reaches matching after the books are cleared. A runtime change of
+        // the rate-limit keys no longer refills a bucket (Rule RL-19), so step 16 alone would not.
+        RateLimitSettings rl = rateLimitSettings;
+        if (rl != null) {
+            rl.requestTestReset();
+        }
         // T-0238: end of day starts afresh. Tests move the venue clock across business dates in
         // both directions, and a date completed by one test must not hold back the next.
         EndOfDayRun endOfDayToReset = endOfDayRun;
@@ -435,19 +453,21 @@ public class TestResetService implements VenueClockAware {
             }
         }
 
-        // 16. T-0159: revert runtime rate-limit overrides to the booted
-        //     config. Resetting each key clears its overlay (so the next
-        //     test sees the venue's boot caps, not the prior test's tight
-        //     ones) and fires the RateLimitConfigReloader, which bumps the
-        //     RateLimitSettings generation — every session/firm bucket then
-        //     refills to its boot capacity on next use, giving each test a
-        //     pristine bucket without enumerating live sessions. This is
-        //     the typed-config reset step the class-level note promised
-        //     once the RESET_CONFIG_TYPED path landed.
+        // 16. T-0159: revert runtime rate-limit overrides (the venue defaults and the per-session
+        //     keys) to the booted config. T-0375: the sessions' throttle state was reset at the start.
         if (systemConfigService != null && rateLimitKeys != null) {
+            // T-0375: only the keys changed from their boot value; there is one per field of each
+            // configured session, and each RESET is broadcast.
             for (final ConfigKey<?> key : rateLimitKeys.all()) {
-                resetKey(key);
+                resetKeyIfChanged(key);
             }
+        }
+        // T-0375: once more, now that the booted settings are back: a session that applied the first
+        // reset on its own thread meanwhile (one with messages queued, on its duty cycle) did so under
+        // the previous test's settings, and would keep that bucket under the booted ones.
+        RateLimitSettings rlAgain = rateLimitSettings;
+        if (rlAgain != null) {
+            rlAgain.requestTestReset();
         }
         if (systemConfigService != null && collarKeys != null) {
             for (final ConfigKey<?> key : collarKeys.all()) {
@@ -512,6 +532,17 @@ public class TestResetService implements VenueClockAware {
             channel.publish(scratch, 0, len);
         } catch (final RuntimeException e) {
             LOG.warn("test-reset.venue-reset-broadcast-failed", e);
+        }
+    }
+
+    /// T-0375: resets a key ([#resetKey]) only if its value is not its default (boot) value.
+    ///
+    /// @param key the key to reset
+    /// @param <T> the key value type
+    private <T> void resetKeyIfChanged(final ConfigKey<T> key) {
+        SystemConfigService svc = systemConfigService;
+        if (svc != null && !java.util.Objects.equals(svc.get(key), key.defaultValue())) {
+            resetKey(key);
         }
     }
 

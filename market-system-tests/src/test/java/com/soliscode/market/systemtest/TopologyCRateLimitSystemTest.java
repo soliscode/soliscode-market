@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0015 phase 2 third batch tier 3: Topology-C port of `RateLimitSystemTest`.
 /// Activates the `topology-c-ratelimit` overlay profile which sets
-/// session capacity=10, refill=5/s, and firm capacity=20, refill=10/s.
+/// session capacity=10, refill=5/s (T-0375: the firm bucket is retired).
 ///
 /// T-0131 — transport migrated to Artio.
 /// T-0135 — unblocked once `Session.trySend` was serialised across the
@@ -122,44 +122,43 @@ class TopologyCRateLimitSystemTest extends TopologyCRelaySystemTest {
                 .as("order after token refill should be acknowledged").isEqualTo('0');
     }
 
-    /// AC-RL-04: two sessions from the same firm (CCLIENT2 + CCLIENT3, both
-    /// Firm Beta) share the firm bucket (capacity=20). Send a burst from
-    /// each that exceeds the combined firm bucket and produces rejections.
+    /// T-0375 (Feature 027 Rule RL-1): the FIX session is the only key of the throttle. Two
+    /// sessions of one firm (CCLIENT2 + CCLIENT3, both Firm Beta) each have their own bucket of 10:
+    /// ten orders from each are all acknowledged, and an eleventh from one of them is rejected.
     @Test
-    @DisplayName("firm rate limit independent of session")
-    void firmRateLimitIndependentOfSession() {
+    @DisplayName("two sessions of one firm have their own buckets")
+    void sessionsOfOneFirmHaveTheirOwnBuckets() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
-
-        int burst = 20;
-        java.util.List<String> ids2 = new java.util.ArrayList<>(burst);
-        java.util.List<String> ids3 = new java.util.ArrayList<>(burst);
-        for (int i = 0; i < burst; i++) {
-            String id2 = uniqueId();
-            ids2.add(id2);
-            client2.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                    .quantity("1").price("100").build(), id2);
-
-            String id3 = uniqueId();
-            ids3.add(id3);
-            client3.send(ArtioNewOrderSingleBuilder.create()
-                    .clOrdId(id3).symbol("AAPL").side('1').orderType('2')
-                    .quantity("1").price("100").build(), id3);
+        java.util.List<String> ids2 = new java.util.ArrayList<>();
+        java.util.List<String> ids3 = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ids2.add(sendOrder(client2));
+            ids3.add(sendOrder(client3));
         }
-        int totalRejects = 0;
+        java.util.List<String> more = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            more.add(sendOrder(client2));
+        }
         for (final String id : ids2) {
-            if (client2.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
-                totalRejects++;
-            }
+            assertThat(client2.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
         }
         for (final String id : ids3) {
-            if (client3.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
-                totalRejects++;
-            }
+            assertThat(client3.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("not limited by the other session's use").isEqualTo('0');
         }
-        assertThat(totalRejects).as("total rejections across both Firm Beta sessions")
-                .isGreaterThanOrEqualTo(1);
+        boolean rejected = false;
+        for (final String id : more) {
+            rejected |= client2.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8';
+        }
+        assertThat(rejected).as("its own bucket runs out").isTrue();
+    }
+
+    private static String sendOrder(final ArtioFixTestClient client) {
+        String id = uniqueId();
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(id).symbol("AAPL").side('1').orderType('2')
+                .quantity("1").price("100").build(), id);
+        return id;
     }
 
     private static String uniqueId() {

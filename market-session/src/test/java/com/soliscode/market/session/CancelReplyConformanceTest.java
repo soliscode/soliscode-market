@@ -80,8 +80,7 @@ class CancelReplyConformanceTest {
         PreTradeValidator preTradeValidator = new PreTradeValidator(
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 marketState, tc, sessionRegistry, new KillSwitchRegistry(), membershipService,
-                new RateLimitChecker(MessageWeightTable.allOnes(),
-                        new FirmTokenBucketRegistry(), false, null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
         translator = new ArtioFixTranslator(instrumentService, membershipService, sessionRegistry,
                 orderContextStore, preTradeValidator, new ArtioStubMatchingCommandFactory());

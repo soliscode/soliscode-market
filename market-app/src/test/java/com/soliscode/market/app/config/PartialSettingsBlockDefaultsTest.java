@@ -110,16 +110,18 @@ class PartialSettingsBlockDefaultsTest {
     }
 
     @Test
-    @DisplayName("weights left out are 1 when one weight is given")
-    void weightsLeftOutAre1WhenOneWeightIsGiven() {
+    @DisplayName("weights left out take their type's default when one weight is given")
+    void weightsLeftOutTakeTheirDefaultWhenOneWeightIsGiven() {
         try (ConfigurableApplicationContext ctx = boot("--market.rate-limit.weights.cancel=2",
                 "--market.rate-limit.weights.quote=0")) {
             RateLimitProperties.Weights w = ctx.getBean(RateLimitProperties.class).weights();
             assertThat(w).isNotNull();
             assertThat(w.cancel()).isEqualTo(2.0);
             assertThat(w.quote()).as("0 stays 0: that message type is free").isEqualTo(0.0);
-            assertThat(List.of(w.newOrder(), w.cancelReplace(), w.quoteRequest(), w.quoteResponse(), w.quoteCancel()))
+            assertThat(List.of(w.newOrder(), w.cancelReplace(), w.quoteRequest(), w.quoteResponse()))
                     .containsOnly(RateLimitProperties.Weights.DEFAULT_WEIGHT);
+            assertThat(List.of(w.massCancel(), w.quoteCancel())).as("T-0375: the cancel types default to 0")
+                    .containsOnly(RateLimitProperties.Weights.DEFAULT_CANCEL_WEIGHT);
         }
     }
 

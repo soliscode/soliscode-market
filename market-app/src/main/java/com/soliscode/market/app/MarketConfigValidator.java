@@ -57,6 +57,7 @@ import com.soliscode.market.app.config.MatchingProperties;
 import com.soliscode.market.app.config.PersistenceProperties;
 import com.soliscode.market.app.config.PreTradeProperties;
 import com.soliscode.market.app.config.QuiescenceProperties;
+import com.soliscode.market.app.config.RateLimitProperties;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionStoreProperties;
 import com.soliscode.market.app.config.SessionsProperties;
@@ -105,6 +106,8 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private final @Nullable Environment environment;
     /// T-0304: the RFQ settings' checks (Feature 011), when wired.
     private @Nullable RfqSettingsValidator rfqSettings;
+    /// T-0375: the throttle settings' checks (Feature 027), when wired.
+    private @Nullable RateLimitSettingsValidator rateLimitSettings;
 
     /// Creates a config validator over the per-subsystem properties roots.
     /// Feature 031 Phase 2: `systemConfigService` supplies the catalog +
@@ -191,6 +194,18 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                 firms.getIfAvailable(), environment);
     }
 
+    /// T-0375: wires Feature 027's start-up checks of the throttle's settings
+    /// ([RateLimitSettingsValidator]), whose refusals are reported with the others.
+    ///
+    /// @param rateLimit the rate-limit settings
+    /// @param firms the configured firms, when bound
+    @Autowired(required = false)
+    public void setRateLimitSettings(final RateLimitProperties rateLimit,
+                                     final ObjectProvider<FirmsProperties> firms) {
+        this.rateLimitSettings = new RateLimitSettingsValidator(rateLimit, sessions, firms.getIfAvailable(),
+                environment);
+    }
+
     @Override
     public void afterSingletonsInstantiated() {
         List<String> errors = new ArrayList<>();
@@ -230,6 +245,9 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         detectLegacyAliasContradictions(errors);
         if (rfqSettings != null) {
             rfqSettings.validate(errors);
+        }
+        if (rateLimitSettings != null) {
+            rateLimitSettings.validate(errors);
         }
 
         // Warning-only checks

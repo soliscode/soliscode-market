@@ -221,6 +221,21 @@ public final class SessionOutboundWriter {
         }
     }
 
+    /// T-0375: serialized `Session.logoutAndDisconnect` with the Logout's `Text (58)`.
+    ///
+    /// @param session the Artio session
+    /// @param text the Logout's text
+    /// @return the Aeron position; negative on backpressure/failure
+    public static long logoutAndDisconnect(final Session session, final String text) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
+            return session.logoutAndDisconnect(text.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /// T-0255: serialized `Session.requestDisconnect` (it writes a disconnect request to the
     /// engine through the same publication).
     ///

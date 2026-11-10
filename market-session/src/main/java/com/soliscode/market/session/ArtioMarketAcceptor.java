@@ -36,8 +36,6 @@ import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
-import com.soliscode.market.api.fixoe.spi.OeExecType;
-import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
@@ -45,16 +43,13 @@ import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDe
 import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
-import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
-import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.dictionary.LongDictionary;
-import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
 import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionAcquiredInfo;
@@ -62,12 +57,9 @@ import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.messages.MessageStatus;
 import uk.co.real_logic.artio.messages.SessionState;
-import uk.co.real_logic.artio.otf.MessageControl;
-import uk.co.real_logic.artio.otf.OtfMessageAcceptor;
 import uk.co.real_logic.artio.otf.OtfParser;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
-import uk.co.real_logic.artio.util.AsciiBuffer;
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
 /// Artio sibling of the QFJ {@code MarketAcceptor}. T-0129 Slice 3 — implements
@@ -126,8 +118,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     // FIX MsgType single-char packed forms (Artio passes `messageType`
     // as a long-encoded little-endian char form on `onMessage`).
-    private static final int BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE = 3;
-    private static final int BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING = 5;
+    /// T-0375 (Feature 027 Rule RL-6): an RFQ message rejected by the throttle.
+    private static final int BUSINESS_REJECT_APPLICATION_NOT_AVAILABLE = 4;
+    /// T-0375 (Feature 027 Rule RL-8): the vendor-defined TradSesStatus of the rate-limit warning.
+    private static final int TRAD_SES_STATUS_RATE_WARNING = 101;
     /// T-0288: `QuoteStatus (297)` of a refused quote.
 
     private static final long MSG_TYPE_NEW_ORDER_SINGLE      = 'D';
@@ -195,6 +189,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private final Transport<MatchingCommand, MatchingEvent> defaultTransport;
     @SuppressWarnings("UnusedVariable")
     private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
+    /// T-0375 (Feature 027): runs the message-rate throttle; `null` when no rate-limit factory is wired.
+    private final @Nullable ArtioThrottle throttle;
     private final Map<String, Integer> dealerCompIdToId;
 
     /// T-0131 — venue-wide allocator that resolves a stable
@@ -321,6 +317,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// F-040: encodes (through the order-entry dialect plugin), frames and sends the
     /// ExecutionReport / OrderCancelReject / BusinessMessageReject messages this class emits.
     private final OeOutboundSender oeSender;
+    /// The rejects the acceptor sends (moved out of it, T-0375).
+    private final OeRejectSender rejects;
 
     /// Reusable view for the order-status reports of a mass status request (library poll thread).
     private final MutableOeExecReportView statusReportView = new MutableOeExecReportView();
@@ -382,6 +380,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final @Nullable ParticipantIdAllocator participantIdAllocatorArg,
             final OeOutboundSender oeSenderArg) {
         this.oeSender = oeSenderArg;
+        this.rejects = new OeRejectSender(oeSenderArg);
         this.sessionRegistry = sessionRegistryArg;
         this.instrumentService = instrumentServiceArg;
         this.orderContextStore = orderContextStoreArg;
@@ -398,6 +397,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.perSessionTransports = perSessionTransportsArg;
         this.defaultTransport = defaultTransportArg;
         this.rateLimitContextFactory = rateLimitContextFactoryArg;
+        this.throttle = rateLimitContextFactoryArg == null ? null
+                : new ArtioThrottle(rateLimitContextFactoryArg.checker(), new ThrottleHost());
         this.dealerCompIdToId = dealerCompIdToIdArg;
         this.recoveryComplete = new AtomicBoolean(topologyA);
         this.massCancelSemantics = massCancelSemanticsArg;
@@ -572,7 +573,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // re-logon displacement.
         removedSessions.add(compositeKey);
         LOG.info("Disconnecting session {} reason='{}'", compositeKey, reason);
-        SessionOutboundWriter.logoutAndDisconnect(session);
+        // T-0375 (Feature 027 Rule RL-17): its queued messages are rejected first, on the poller thread.
+        Integer intId = intSessionIdByCompositeKey.get(compositeKey);
+        if (throttle == null || intId == null
+                || !throttle.requestVenueLogout(intId, () -> SessionOutboundWriter.logoutAndDisconnect(session))) {
+            SessionOutboundWriter.logoutAndDisconnect(session);
+        }
         return true;
     }
 
@@ -740,6 +746,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 if (takenOverDealer != null) {
                     sessionByIntId.put(takenOverDealer, session);
                 }
+                if (throttle != null) {
+                    throttle.rebind(intId, session);
+                }
                 LOG.info("Session taken over offline is logged on: {}", compositeKey);
             }
             // T-0303: a dealer's session registered while it was away (Artio reattaches the same
@@ -780,9 +789,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // create(intSessionId, firmId)`. Without this the translator's
         // OTR / token-bucket checks see a null rateLimitCtx and never reject
         // breach orders.
-        if (rateLimitContextFactory != null) {
-            rateLimitCtxByIntSessionId.put(intSessionId,
-                    rateLimitContextFactory.create(intSessionId, info.firmId()));
+        if (rateLimitContextFactory != null && throttle != null) {
+            SessionRateLimitContext rlCtx = rateLimitContextFactory.create(senderCompId, targetCompId, compositeKey);
+            rateLimitCtxByIntSessionId.put(intSessionId, rlCtx);
+            throttle.register(intSessionId, session, rlCtx);
         }
 
         // Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
@@ -909,6 +919,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (intSessionId != null) {
             sessionByIntId.remove(intSessionId);
             rateLimitCtxByIntSessionId.remove(intSessionId);
+            if (throttle != null) {
+                throttle.unregister(intSessionId);
+            }
             participantIdByIntSessionId.remove(intSessionId);
             sessionRegistry.unbindSessionId(intSessionId);
 
@@ -1008,7 +1021,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         CompositeKey dcCk = session.compositeKey();
         String dcCompositeKey = "FIX.4.4:" + dcCk.localCompId() + "->" + dcCk.remoteCompId();
         if (dropCopySessions.containsKey(dcCompositeKey)) {
-            sendBusinessMessageReject(session, messageType,
+            rejects.sendBusinessMessageReject(session, messageType,
                     "Order-entry messages not accepted on drop-copy session");
             return Action.CONTINUE;
         }
@@ -1034,11 +1047,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             return Action.CONTINUE;
         }
 
+        // T-0375 (Feature 027): what the session's queue releases goes ahead of this message.
+        final ArtioThrottle.Entry throttled = throttle != null ? throttle.entry(intSessionId) : null;
+        if (throttle != null && throttled != null) {
+            throttle.beforeArrival(throttled);
+        }
+
         CompositeKey ck = session.compositeKey();
-        String senderCompId = ck.localCompId();
         String participantCompId = ck.remoteCompId();
-        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, participantCompId);
-        int firmId = info != null ? info.firmId() : 0;
 
         // T-0129 slice 4c2d — pre-scan the inbound for ClOrdID / OrigClOrdID /
         // Symbol / Side so the rejection callback can echo them on a proper
@@ -1064,9 +1080,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                             : "", msgTypeToString(messageType), inboundContext.clOrdId);
             return Action.CONTINUE;
         }
-        ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
-        SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
-
         try {
             // Feature-034 catalog gate (parity with QFJ SessionHandler): an
             // inbound MsgType the venue catalog tracks but does not enable is
@@ -1076,95 +1089,221 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final String msgTypeStr = msgTypeToString(messageType);
             final CatalogValue gated = SessionMsgTypeFeatureMap.lookup(msgTypeStr);
             if (gated != null && !featureSet.supports(gated)) {
-                sendBusinessMessageReject(session, msgTypeStr, FeatureRejectText.forValue(gated));
+                rejects.sendBusinessMessageReject(session, msgTypeStr, FeatureRejectText.forValue(gated));
                 return Action.CONTINUE;
             }
-            if (inboundContext.possDup && isOrderRequest(messageType)
-                    && takenOverResend(messageType, buffer, offset, length, intSessionId, firmId, participantCompId,
-                            rateLimitCtx, rejectCallback, compositeKey)) {
-                return Action.CONTINUE;
-            }
-            if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
-                // T-0129 slice 4c2c — orderId must encode sessionId in the
-                // upper 16 bits so the outbound `ArtioOutboundEventPoller`
-                // (mirrors the QFJ SessionResponsePoller fallback) can
-                // recover sessionId from the event via
-                // `(int)(orderId >>> 48)`. Without the encoding the poller
-                // sees sessionId=0 and the ER never routes back to the
-                // originating session.
-                long counter = orderIdSource.next();
-                long orderId = ((long) intSessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
-                MatchingCommand cmd = artioFixTranslator.translateNewOrder(
-                        buffer, offset, length, intSessionId, orderId, firmId,
-                        participantCompId, /* restingOrderCount */ 0,
-                        rateLimitCtx, rejectCallback);
-                dispatchMatching(cmd, rejectCallback);
-            } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
-                MatchingCommand cmd = artioFixTranslator.translateCancel(
-                        buffer, offset, length, intSessionId, rejectCallback);
-                dispatchMatching(cmd, rejectCallback);
-            } else if (messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
-                MatchingCommand cmd = artioFixTranslator.translateCancelReplace(
-                        buffer, offset, length, intSessionId, firmId,
-                        participantCompId, /* restingOrderCount */ 0,
-                        rateLimitCtx, rejectCallback);
-                dispatchMatching(cmd, rejectCallback);
-            } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
-                RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
-                        buffer, offset, length, intSessionId, firmId, participantCompId, rejectCallback);
-                // T-0304: the requester's own dealer id, so that it is never invited to its RFQ.
-                Integer requesterDealerId = dealerCompIdToId.get(participantCompId);
-                if (cmd instanceof MutableRfqCommand request && requesterDealerId != null) {
-                    request.dealerId(requesterDealerId);
+            // T-0375 (Feature 027 Rule RL-15): while the session has messages queued, this one waits too.
+            final ArtioThrottle t = throttle;
+            if (t != null && throttled != null && t.counts(msgTypeStr)) {
+                if (!t.gate(throttled, buffer, offset, length, messageType, msgTypeStr)) {
+                    dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
+                    t.afterMessage(throttled, buffer, offset, length, messageType, msgTypeStr);
                 }
-                dispatchRfq(cmd, session, "R");
-            } else if (messageType == MSG_TYPE_QUOTE) {
-                int quotingDealer = rfqDealerId(participantCompId, intSessionId);
-                RfqCommand cmd = artioFixTranslator.translateQuote(
-                        buffer, offset, length, intSessionId, quotingDealer, firmId, rejectCallback);
-                if (cmd != null) {
-                    quoted(quotingDealer);
-                }
-                dispatchRfq(cmd, session, "S");
-            } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
-                RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
-                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                        rejectCallback);
-                dispatchRfq(cmd, session, "Z");
-            } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
-                RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
-                        buffer, offset, length, intSessionId, firmId, rejectCallback);
-                dispatchRfq(cmd, session, "AJ");
-            } else if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
-                RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(
-                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                        rejectCallback);
-                dispatchRfq(cmd, session, "AG");
-            } else if (messageType == MSG_TYPE_QUOTE_STATUS_REQUEST) {
-                RfqCommand cmd = artioFixTranslator.translateQuoteStatusRequest(
-                        buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                        rejectCallback);
-                dispatchRfq(cmd, session, "a");
-            } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
-                handleSecurityStatusRequest(buffer, offset, length, compositeKey);
-            } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
-                handleMassCancel(buffer, offset, length, intSessionId, session, rejectCallback);
-            } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
-                handleMassStatus(buffer, offset, length, intSessionId, session);
-            } else if ((messageType == MSG_TYPE_SECURITY_LIST_REQ || messageType == MSG_TYPE_SECURITY_DEFINITION_REQ)
-                    && instrumentDiscovery != null) {
-                handleInstrumentDiscovery(messageType, buffer, offset, length, session);
             } else {
-                // T-0261: an application message the venue does not handle is refused, as FIX asks
-                // (BusinessMessageReject, BusinessRejectReason 3), not passed over in silence.
-                LOG.warn("Unsupported MsgType={} on session {}: rejected (35=j)", msgTypeStr, compositeKey);
-                sendBusinessMessageReject(session, msgTypeStr, "Unsupported message type");
+                dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
             }
         } catch (final RuntimeException e) {
             LOG.error("onMessage failure on session {} msgType={}",
                     compositeKey, Long.toHexString(messageType), e);
         }
         return Action.CONTINUE;
+    }
+
+    /// The translation and dispatch of an application message that has passed the session's
+    /// gates, for one that has just arrived and one released from the throttle's queue (T-0375).
+    private void dispatchApplication(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final long messageType, final int intSessionId, final String compositeKey) {
+        CompositeKey ck = session.compositeKey();
+        String senderCompId = ck.localCompId();
+        String participantCompId = ck.remoteCompId();
+        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, participantCompId);
+        int firmId = info != null ? info.firmId() : 0;
+        ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
+        SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
+        final String msgTypeStr = msgTypeToString(messageType);
+        if (inboundContext.possDup && isOrderRequest(messageType)
+                && takenOverResend(messageType, buffer, offset, length, intSessionId, firmId, participantCompId,
+                        rejectCallback, compositeKey)) {
+            return;
+        }
+        if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
+            // T-0129 slice 4c2c — orderId must encode sessionId in the
+            // upper 16 bits so the outbound `ArtioOutboundEventPoller`
+            // (mirrors the QFJ SessionResponsePoller fallback) can
+            // recover sessionId from the event via
+            // `(int)(orderId >>> 48)`. Without the encoding the poller
+            // sees sessionId=0 and the ER never routes back to the
+            // originating session.
+            long counter = orderIdSource.next();
+            long orderId = ((long) intSessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
+            MatchingCommand cmd = artioFixTranslator.translateNewOrder(
+                    buffer, offset, length, intSessionId, orderId, firmId,
+                    participantCompId, /* restingOrderCount */ 0,
+                    rateLimitCtx, rejectCallback);
+            dispatchMatching(cmd, rejectCallback);
+        } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
+            MatchingCommand cmd = artioFixTranslator.translateCancel(
+                    buffer, offset, length, intSessionId, rateLimitCtx, rejectCallback);
+            dispatchMatching(cmd, rejectCallback);
+        } else if (messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
+            MatchingCommand cmd = artioFixTranslator.translateCancelReplace(
+                    buffer, offset, length, intSessionId, firmId,
+                    participantCompId, /* restingOrderCount */ 0,
+                    rateLimitCtx, rejectCallback);
+            dispatchMatching(cmd, rejectCallback);
+        } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
+            RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
+                    buffer, offset, length, intSessionId, firmId, participantCompId, rateLimitCtx, rejectCallback);
+            // T-0304: the requester's own dealer id, so that it is never invited to its RFQ.
+            Integer requesterDealerId = dealerCompIdToId.get(participantCompId);
+            if (cmd instanceof MutableRfqCommand request && requesterDealerId != null) {
+                request.dealerId(requesterDealerId);
+            }
+            dispatchRfq(cmd, session, "R");
+        } else if (messageType == MSG_TYPE_QUOTE) {
+            int quotingDealer = rfqDealerId(participantCompId, intSessionId);
+            RfqCommand cmd = artioFixTranslator.translateQuote(
+                    buffer, offset, length, intSessionId, quotingDealer, firmId, rateLimitCtx, rejectCallback);
+            if (cmd != null) {
+                quoted(quotingDealer);
+            }
+            dispatchRfq(cmd, session, "S");
+        } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
+            RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
+                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                    rateLimitCtx, rejectCallback);
+            dispatchRfq(cmd, session, "Z");
+        } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
+            RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
+                    buffer, offset, length, intSessionId, firmId, rateLimitCtx, rejectCallback);
+            dispatchRfq(cmd, session, "AJ");
+        } else if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
+            RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(
+                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                    rejectCallback);
+            dispatchRfq(cmd, session, "AG");
+        } else if (messageType == MSG_TYPE_QUOTE_STATUS_REQUEST) {
+            RfqCommand cmd = artioFixTranslator.translateQuoteStatusRequest(
+                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
+                    rejectCallback);
+            dispatchRfq(cmd, session, "a");
+        } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
+            handleSecurityStatusRequest(buffer, offset, length, compositeKey);
+        } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
+            handleMassCancel(buffer, offset, length, intSessionId, session, rejectCallback);
+        } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
+            handleMassStatus(buffer, offset, length, intSessionId, session);
+        } else if ((messageType == MSG_TYPE_SECURITY_LIST_REQ || messageType == MSG_TYPE_SECURITY_DEFINITION_REQ)
+                && instrumentDiscovery != null) {
+            handleInstrumentDiscovery(messageType, buffer, offset, length, session);
+        } else {
+            // T-0261: an application message the venue does not handle is refused, as FIX asks
+            // (BusinessMessageReject, BusinessRejectReason 3), not passed over in silence.
+            LOG.warn("Unsupported MsgType={} on session {}: rejected (35=j)", msgTypeStr, compositeKey);
+            rejects.sendBusinessMessageReject(session, msgTypeStr, "Unsupported message type");
+        }
+    }
+
+    /// T-0375 (Feature 027): one duty cycle of the message-rate throttle, run by the order-entry
+    /// library's poller after each poll: queued messages are released or expire, and the venue's
+    /// logouts asked from other threads are made.
+    ///
+    /// @return the work done
+    public int throttleDutyCycle() {
+        ArtioThrottle t = throttle;
+        return t != null ? t.dutyCycle() : 0;
+    }
+
+    /// The acceptor's side of the throttle ([ArtioThrottle]): it processes released messages and
+    /// sends the throttle's replies, on the library's poller thread.
+    private final class ThrottleHost implements ArtioThrottle.Host {
+        @Override
+        public void process(final Session session, final int intSessionId, final DirectBuffer buffer,
+                            final int offset, final int length, final long messageType) {
+            String compositeKey = compositeKeyByArtioId.get(session.id());
+            if (compositeKey == null) {
+                return;
+            }
+            scan(session, buffer, offset, length);
+            try {
+                dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
+            } catch (final RuntimeException e) {
+                LOG.error("Released message failed on session {} msgType={}", compositeKey,
+                        msgTypeToString(messageType), e);
+            }
+        }
+
+        @Override
+        public void reject(final Session session, final int intSessionId, final DirectBuffer buffer,
+                           final int offset, final int length, final long messageType, final String text) {
+            scan(session, buffer, offset, length);
+            String msgType = msgTypeToString(messageType);
+            LOG.warn("Rate limit: {} 35={} id={} rejected: {}", compositeKey(session), msgType, refId(messageType),
+                    text);
+            if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
+                long orderId = ((long) intSessionId << 48) | (orderIdSource.next() & 0x0000_FFFF_FFFF_FFFFL);
+                rejects.sendOrderReject(session, orderId, 0, text, inboundContext);
+            } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST || messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
+                // the order the request names, when it is known, so the reject carries its id and status
+                String orig = inboundContext.origClOrdId;
+                long orderId = orig != null ? orderContextStore.getOrderIdByClOrdId(orig) : -1L;
+                rejects.sendCancelReject(session, messageType, OeCodes.CXL_REJ_OTHER,
+                        orderId >= 0 ? orderContextStore.get(orderId) : null, text, inboundContext);
+            } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
+                OrderMassCancelReportEncoder enc = new OrderMassCancelReportEncoder();
+                enc.orderID("NONE");
+                enc.clOrdID(inboundContext.clOrdId != null ? inboundContext.clOrdId : "NONE");
+                enc.massCancelRequestType(inboundContext.massCancelRequestType != 0
+                        ? inboundContext.massCancelRequestType : '7');
+                enc.massCancelResponse('0'); // cancel request rejected
+                enc.massCancelRejectReason("99");
+                enc.text(text);
+                enc.transactTime(currentUtcTimestamp().getBytes(StandardCharsets.US_ASCII));
+                SessionOutboundWriter.send(session, enc);
+            } else {
+                MutableOeRejectView reject = new MutableOeRejectView();
+                reject.set(msgType, BUSINESS_REJECT_APPLICATION_NOT_AVAILABLE, refId(messageType), text);
+                oeSender.sendBusinessReject(session, reject);
+            }
+        }
+
+        @Override
+        public void dropped(final Session session, final DirectBuffer buffer, final int offset, final int length,
+                            final long messageType) {
+            scan(session, buffer, offset, length);
+            LOG.warn("Rate limit: {} 35={} id={} dropped without reply", compositeKey(session),
+                    msgTypeToString(messageType), refId(messageType));
+        }
+
+        @Override
+        public void warn(final Session session, final String text) {
+            SessionOutboundWriter.send(session, ArtioKillSwitchNotifier.buildMessage(TRAD_SES_STATUS_RATE_WARNING,
+                    text));
+        }
+
+        @Override
+        public long logout(final Session session, final String text) {
+            return SessionOutboundWriter.logoutAndDisconnect(session, text);
+        }
+
+        private void scan(final Session session, final DirectBuffer buffer, final int offset, final int length) {
+            inboundContext.reset();
+            inboundContext.expectedSender = session.compositeKey().remoteCompId();
+            try {
+                inboundContextParser.onMessage(buffer, offset, length);
+            } catch (final RuntimeException e) {
+                LOG.debug("Inbound context scan failed on session {}", compositeKey(session), e);
+            }
+        }
+
+        /// The message's id a throttle reject names: `ClOrdID` (or `QuoteRespID`), `QuoteReqID`
+        /// for a `QuoteRequest`, `QuoteID` for a `Quote` or `QuoteCancel`.
+        private String refId(final long messageType) {
+            String id = messageType == MSG_TYPE_QUOTE_REQUEST ? inboundContext.quoteReqId
+                    : messageType == MSG_TYPE_QUOTE || messageType == MSG_TYPE_QUOTE_CANCEL ? inboundContext.quoteId
+                    : inboundContext.clOrdId;
+            return id != null ? id : "";
+        }
     }
 
     // --- private helpers ---
@@ -1184,7 +1323,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @return whether the request was dealt with (and must not be dispatched)
     private boolean takenOverResend(final long messageType, final DirectBuffer buffer, final int offset,
             final int length, final int intSessionId, final int firmId, final String participantCompId,
-            final @Nullable SessionRateLimitContext rateLimitCtx,
             final ArtioFixTranslator.RejectionCallback rejectCallback, final String compositeKey) {
         final String clOrdId = inboundContext.clOrdId;
         if (clOrdId == null) {
@@ -1202,8 +1340,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (orderId < 0L) {
             return false;
         }
+        // T-0375: taking an order of the replaced process over from its resend is not order entry: the
+        // order is live in matching already, so it is not throttled, queued or counted for OTR.
         MatchingCommand cmd = artioFixTranslator.translateNewOrder(buffer, offset, length, intSessionId, orderId,
-                firmId, participantCompId, /* restingOrderCount */ 0, rateLimitCtx, rejectCallback);
+                firmId, participantCompId, /* restingOrderCount */ 0, null, rejectCallback);
         if (cmd == null) {
             LOG.error("Order {} ClOrdID={} of the replaced process could not be taken from its resend", orderId,
                     clOrdId);
@@ -1275,6 +1415,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         var descriptor = artioFixTranslator.translateMassCancelRequest(
                 buffer, offset, length, rejectCallback);
         if (descriptor == null) {
+            return;
+        }
+        // T-0375 (Feature 027 Rule RL-1): step 11 for a mass cancel; its outcome is the throttle's to act on.
+        if (throttle != null && throttle.step11(throttle.entry(intSessionId), "q")) {
             return;
         }
         char scope = descriptor.massCancelRequestType();
@@ -1576,7 +1720,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             // BusinessMessageReject referencing the inbound MsgType.
             LOG.error("RFQ dispatch FAILED (queue full): msgType={} sessionId={}",
                     msgTypeStr, cmd.sessionId());
-            sendBusinessMessageReject(session, msgTypeStr,
+            rejects.sendBusinessMessageReject(session, msgTypeStr,
                     MatchingDispatchFailureHandler.VENUE_BUSY_TEXT);
         }
     }
@@ -1596,7 +1740,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             public void rejectOrder(final long orderId, final String reason) {
                 LOG.warn("Order rejected session={} orderId={} reason={}",
                         compositeKey, orderId, reason);
-                sendOrderReject(session, orderId, 0, reason, inboundContext);
+                rejects.sendOrderReject(session, orderId, 0, reason, inboundContext);
             }
 
             @Override
@@ -1604,7 +1748,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                                final String reason) {
                 LOG.warn("Order rejected session={} orderId={} ordRejReason={} reason={}",
                         compositeKey, orderId, ordRejReason, reason);
-                sendOrderReject(session, orderId, ordRejReason, reason, inboundContext);
+                rejects.sendOrderReject(session, orderId, ordRejReason, reason, inboundContext);
             }
 
             @Override
@@ -1612,7 +1756,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                     final String reason) {
                 LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} status={} reason={}",
                         compositeKey, quoteReqId, quoteId, quoteStatus, reason);
-                sendQuoteReject(session, quoteReqId, quoteId, inboundContext.symbol, quoteStatus, reason);
+                rejects.sendQuoteReject(session, quoteReqId, quoteId, inboundContext.symbol, quoteStatus, reason);
             }
 
             @Override
@@ -1665,51 +1809,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                      final String reason) {
                 LOG.warn("Cancel rejected session={} cxlRejReason={} reason={}",
                         compositeKey, cxlRejReason, reason);
-                sendCancelReject(session, messageType, cxlRejReason, order, reason, inboundContext);
+                rejects.sendCancelReject(session, messageType, cxlRejReason, order, reason, inboundContext);
             }
         };
-    }
-
-    /// Builds + sends `ExecutionReport ExecType=8 (Rejected)` echoing the inbound order's identifying
-    /// fields (a QuoteResponse's QuoteRespID as ClOrdID, T-0308). Allocates a new encoder per call
-    /// (reject path is off the hot path; allocation cost is acceptable).
-    private void sendOrderReject(final Session session, final long orderId,
-                                 final int ordRejReason, final String reason,
-                                 final InboundOrderContext ctx) {
-        try {
-            // A fresh view per reject: rejects come from more than one thread and are off the
-            // hot path (the pre-plugin code allocated an encoder here).
-            MutableOeExecReportView er = new MutableOeExecReportView();
-            er.orderId(orderId);
-            er.execId("0");
-            er.execType(OeExecType.REJECTED);
-            er.ordStatus(OeOrdStatus.REJECTED);
-            if (ctx.clOrdId != null) {
-                er.clOrdId(ctx.clOrdId);
-            }
-            if (ctx.symbol != null) {
-                er.symbol(ctx.symbol);
-            }
-            // Side is required on an ExecutionReport: echo the request's side when it is a
-            // side digit, else default to Buy so a reject for a side-less inbound (e.g. a
-            // QuoteRequest mis-sent to the order-entry port) still reaches the participant.
-            er.side(ctx.side >= '1' && ctx.side <= '9' ? ctx.side - '0' : OeCodes.SIDE_BUY);
-            if (reason != null && !reason.isEmpty()) {
-                er.text(reason);
-            }
-            // OrdRejReason (103) is always emitted on a reject ER: 0 is the FIX "Broker /
-            // Exchange option" generic reason, the correct code when the session-side check
-            // carries only a Text reason.
-            er.ordRejReason(ordRejReason);
-            final long pos = oeSender.sendExecutionReport(session, er);
-            if (pos < 0L) {
-                LOG.warn("Artio backpressure on reject ER rc={} session={}",
-                        pos, session.compositeKey());
-            }
-        } catch (final RuntimeException e) {
-            LOG.error("Failed to send order reject session={} orderId={}",
-                    session.compositeKey(), orderId, e);
-        }
     }
 
     /// T-0304: the dealer has quoted.
@@ -1724,63 +1826,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private int rfqDealerId(final String participantCompId, final int intSessionId) {
         Integer dealerId = dealerCompIdToId.get(participantCompId);
         return dealerId != null ? dealerId : intSessionId;
-    }
-
-    /// T-0288: sends `QuoteStatusReport (35=AI)` for a refused `Quote (35=S)` or `QuoteCancel`
-    /// ([RfqStatusRefusals#quoteRefused]).
-    private void sendQuoteReject(final Session session, final String quoteReqId, final @Nullable String quoteId,
-                                 final @Nullable String symbol, final int quoteStatus, final String reason) {
-        try {
-            final long pos = SessionOutboundWriter.send(session,
-                    RfqStatusRefusals.quoteRefused(quoteReqId, quoteId, symbol, quoteStatus, reason));
-            if (pos < 0L) {
-                LOG.warn("Artio backpressure on quote reject rc={} session={}", pos, session.compositeKey());
-            }
-        } catch (final RuntimeException e) {
-            LOG.error("Failed to send quote reject session={} quoteReqId={}", session.compositeKey(), quoteReqId, e);
-        }
-    }
-
-    /// Builds + sends `OrderCancelReject (35=9)` for a rejected cancel or cancel/replace
-    /// request (T-0214): `CxlRejResponseTo` from the rejected message's type, the translator's
-    /// reason code, and the targeted order's id and status when it was resolved
-    /// ([CancelRejects]).
-    ///
-    /// `ClOrdID` and `OrigClOrdID` are both required on a 35=9. A cancel or cancel/replace
-    /// request that lacks either is answered with a `BusinessMessageReject (35=j)`,
-    /// `BusinessRejectReason = 5` (conditionally required field missing), naming the missing
-    /// field. For any other message type rejected through this path (mass cancel, RFQ) with
-    /// an id missing, nothing is sent, as before.
-    private void sendCancelReject(final Session session, final long messageType, final int cxlRejReason,
-                                  final @Nullable MutableOrderContext order, final String reason,
-                                  final InboundOrderContext ctx) {
-        try {
-            final boolean cancelReplace = messageType == MSG_TYPE_ORDER_CANCEL_REPLACE;
-            final String clOrdId = ctx.clOrdId;
-            final String origClOrdId = ctx.origClOrdId;
-            final String missing = CancelRejects.missingId(clOrdId, origClOrdId);
-            if (missing != null || clOrdId == null || origClOrdId == null) {
-                if (cancelReplace || messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
-                    sendBusinessMessageReject(session, msgTypeToString(messageType),
-                            BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING,
-                            missing + " is required; request rejected: " + reason);
-                } else {
-                    LOG.error("Cannot send cancel reject without ClOrdID and OrigClOrdID session={} reason={}",
-                            session.compositeKey(), reason);
-                }
-                return;
-            }
-            // A fresh view per reject: rejects come from more than one thread, off the hot path.
-            MutableOeCancelRejectView ocr = new MutableOeCancelRejectView();
-            CancelRejects.fill(ocr, cancelReplace, cxlRejReason, order, clOrdId, origClOrdId, reason);
-            final long pos = oeSender.sendOrderCancelReject(session, ocr);
-            if (pos < 0L) {
-                LOG.warn("Artio backpressure on cancel reject rc={} session={}",
-                        pos, session.compositeKey());
-            }
-        } catch (final RuntimeException e) {
-            LOG.error("Failed to send cancel reject session={}", session.compositeKey(), e);
-        }
     }
 
     /// T-0219 — Supplies the exposure tracker hook, so a cancel/replace that cannot be queued
@@ -1824,138 +1869,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
     }
 
-    /// Reusable [OtfMessageAcceptor] that snapshots the inbound order
-    /// message's ClOrdID / OrigClOrdID / Symbol / Side. Used by
-    /// [#rejectingCallback] to echo these on the synthesized reject ER /
-    /// OrderCancelReject. Single-threaded (library poll thread).
-    private static final class InboundOrderContext implements OtfMessageAcceptor {
-        static final int TAG_CL_ORD_ID = 11;
-        static final int TAG_ORIG_CL_ORD_ID = 41;
-        static final int TAG_SIDE = 54;
-        static final int TAG_SYMBOL = 55;
-        static final int TAG_POSS_DUP_FLAG = 43;
-        static final int TAG_SENDER_COMP_ID = 49;
-
-        @Nullable String clOrdId;
-        /// T-0325: the participant the message should come from, and whether its SenderCompID is
-        /// another (compared in place, without a copy).
-        @Nullable String expectedSender;
-        boolean senderMismatch;
-        boolean possDup;
-        @Nullable String origClOrdId;
-        @Nullable String symbol;
-        int side;
-
-        void reset() {
-            clOrdId = null;
-            origClOrdId = null;
-            symbol = null;
-            side = 0;
-            possDup = false;
-            expectedSender = null;
-            senderMismatch = false;
-        }
-
-        @Override
-        public MessageControl onNext() { return MessageControl.CONTINUE; }
-
-        @Override
-        public MessageControl onComplete() { return MessageControl.CONTINUE; }
-
-        @Override
-        public boolean onError(final ValidationError error, final long messageType,
-                                final int tagNumber, final AsciiFieldFlyweight field) {
-            return false;
-        }
-
-        @Override
-        public MessageControl onGroupHeader(final int tag, final int numInGroup) {
-            return MessageControl.CONTINUE;
-        }
-
-        @Override
-        public MessageControl onGroupBegin(final int tag, final int numInGroup, final int index) {
-            return MessageControl.CONTINUE;
-        }
-
-        @Override
-        public MessageControl onGroupEnd(final int tag, final int numInGroup, final int index) {
-            return MessageControl.CONTINUE;
-        }
-
-        @Override
-        public MessageControl onField(final int tag, final AsciiBuffer buffer,
-                                       final int offset, final int length) {
-            switch (tag) {
-                case TAG_CL_ORD_ID, ArtioFixDecoders.TAG_QUOTE_RESP_ID -> clOrdId = readString(buffer, offset, length);
-                case TAG_ORIG_CL_ORD_ID -> origClOrdId = readString(buffer, offset, length);
-                case TAG_SYMBOL -> symbol = readString(buffer, offset, length);
-                case TAG_POSS_DUP_FLAG -> possDup = length > 0 && buffer.getByte(offset) == 'Y';
-                case TAG_SENDER_COMP_ID -> senderMismatch = !isExpectedSender(buffer, offset, length);
-                case TAG_SIDE -> {
-                    if (length > 0) {
-                        side = buffer.getByte(offset);
-                    }
-                }
-                default -> { /* ignored */ }
-            }
-            return MessageControl.CONTINUE;
-        }
-
-        private boolean isExpectedSender(final AsciiBuffer buf, final int offset, final int length) {
-            String expected = expectedSender;
-            if (expected == null) {
-                return true;
-            }
-            if (expected.length() != length) {
-                return false;
-            }
-            for (int i = 0; i < length; i++) {
-                if (buf.getByte(offset + i) != expected.charAt(i)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private static String readString(final AsciiBuffer buf, final int offset, final int length) {
-            byte[] copy = new byte[length];
-            buf.getBytes(copy, offset, length);
-            return new String(copy, StandardCharsets.US_ASCII);
-        }
-    }
-
-    /// Sends a `BusinessMessageReject (35=j)` on the given session.
-    /// T-0129 slice 4c2g — used when an application message arrives on
-    /// a drop-copy session. RefMsgType (372) carries the rejected
-    /// message type (single ASCII char form, e.g. "D" for
-    /// NewOrderSingle); BusinessRejectReason (380) = 3
-    /// (UNSUPPORTED_MESSAGE_TYPE).
-    private void sendBusinessMessageReject(final Session session, final long messageType,
-                                            final String reason) {
-        sendBusinessMessageReject(session, msgTypeToString(messageType), reason);
-    }
-
-    /// Sends a `BusinessMessageReject (35=j)` echoing `refMsgType` (372)
-    /// with `BusinessRejectReason (380) = 3 (UnsupportedMessageType)`.
-    private void sendBusinessMessageReject(final Session session, final String refMsgType,
-                                            final String reason) {
-        sendBusinessMessageReject(session, refMsgType, BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE, reason);
-    }
-
-    /// Sends a `BusinessMessageReject (35=j)` echoing `refMsgType` (372) with the given
-    /// `BusinessRejectReason (380)`.
-    private void sendBusinessMessageReject(final Session session, final String refMsgType,
-                                            final int businessRejectReason, final String reason) {
-        MutableOeRejectView reject = new MutableOeRejectView();
-        reject.set(refMsgType, businessRejectReason, reason);
-        final long pos = oeSender.sendBusinessReject(session, reject);
-        if (pos < 0L) {
-            LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
-                    pos, session.compositeKey());
-        }
-    }
-
     /// T-0261: whether `messageType` is a FIX session-level message (Heartbeat, TestRequest,
     /// ResendRequest, Reject, SequenceReset, Logout, Logon), which Artio handles.
     ///
@@ -1971,7 +1884,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// Reconstructs the FIX `MsgType` string from the long-encoded form
     /// Artio passes through: single-byte types (`'D'`) round-trip via the
     /// low byte, two-byte types (`'AF'` = `'A' | ('F' << 8)`) via both.
-    private static String msgTypeToString(final long messageType) {
+    static String msgTypeToString(final long messageType) {
         char first = (char) (messageType & 0xFF);
         if (messageType <= 0xFFL) {
             return String.valueOf(first);

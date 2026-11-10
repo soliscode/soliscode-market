@@ -109,11 +109,6 @@ market:
     session:
       capacity: 1000000000
       refill-per-second: 1000000000
-    firm:
-      enabled: true
-      capacity: 1000000000
-      refill-per-second: 1000000000
-      allow-lazy-buckets: false
     otr:
       window-seconds: 60
       max-ratio: 1000000000.0

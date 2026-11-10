@@ -3,8 +3,9 @@ spring:
     import: classpath:application-features-full.yml
 
 # Overlay profile for rate-limit system tests on Topology C.
-# Active alongside topology-c-primary. Enables rate limiting with tight limits;
-# sessions/firms/instruments inherited from application-topology-c-primary.yml.
+# Active alongside topology-c-primary. Enables rate limiting with tight limits (T-0375: per session
+# only; the firm bucket is retired); sessions/firms/instruments inherited from
+# application-topology-c-primary.yml.
 
 market:
   # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
@@ -15,11 +16,6 @@ market:
     session:
       capacity: 10
       refill-per-second: 5
-    firm:
-      enabled: true
-      capacity: 20
-      refill-per-second: 10
-      allow-lazy-buckets: false
     weights:
       new-order: 1.0
       cancel: 0.5

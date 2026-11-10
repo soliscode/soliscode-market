@@ -307,8 +307,7 @@ class ReplaceUpdatesOrderContextTest {
         PreTradeValidator validator = new PreTradeValidator(
                 instruments, new LastTradePriceCache(16), new BestPriceCache(16),
                 market, tradingStates, sessions, new KillSwitchRegistry(), membership,
-                new RateLimitChecker(MessageWeightTable.allOnes(), new FirmTokenBucketRegistry(), false,
-                        null, null, null),
+                new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
         return new ArtioFixTranslator(instruments, membership, sessions, contexts, validator,
                 new StubMatchingCommandFactory());

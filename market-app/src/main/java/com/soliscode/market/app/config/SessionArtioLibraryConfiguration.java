@@ -335,19 +335,22 @@ public class SessionArtioLibraryConfiguration {
         return connectLibrary("oe", engine, acquireHandler, tempArtifacts, guard);
     }
 
-    /// Background poll thread driving the OE library.
+    /// Background poll thread driving the OE library. T-0375: after each poll it runs the
+    /// message-rate throttle's duty cycle (Feature 027): queued messages are released or expire.
     ///
     /// @param library OE library
     /// @param properties properties tree (idle-park duration source)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @param acceptor OE acceptor (the throttle's duty cycle)
     /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MdArtioLibraryConfiguration.LibraryPoller artioOeLibraryPoller(
             @Qualifier("artioOeLibrary") final FixLibrary library,
             final ArtioProperties properties,
-            final AeronClientTerminationGuard guard) {
-        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs())
-                .guardedBy(guard, "oe-library");
+            final AeronClientTerminationGuard guard,
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
+        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs(),
+                acceptor::throttleDutyCycle).guardedBy(guard, "oe-library");
     }
 
     /// T-0155: binds the OE engine's acceptor port once the OE library is

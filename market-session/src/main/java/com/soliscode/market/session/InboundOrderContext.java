@@ -1,0 +1,129 @@
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+
+import org.jspecify.annotations.Nullable;
+
+import uk.co.real_logic.artio.ValidationError;
+import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
+import uk.co.real_logic.artio.otf.MessageControl;
+import uk.co.real_logic.artio.otf.OtfMessageAcceptor;
+import uk.co.real_logic.artio.util.AsciiBuffer;
+
+/// Reusable [OtfMessageAcceptor] that snapshots the inbound order
+/// message's ClOrdID / OrigClOrdID / Symbol / Side (and, since T-0375, the RFQ ids and a mass
+/// cancel's scope). Used by [ArtioMarketAcceptor] to echo these on the synthesized reject ER /
+/// OrderCancelReject. Single-threaded (library poll thread). Moved out of the acceptor (T-0375).
+final class InboundOrderContext implements OtfMessageAcceptor {
+    static final int TAG_CL_ORD_ID = 11;
+    static final int TAG_ORIG_CL_ORD_ID = 41;
+    static final int TAG_SIDE = 54;
+    static final int TAG_SYMBOL = 55;
+    static final int TAG_POSS_DUP_FLAG = 43;
+    static final int TAG_SENDER_COMP_ID = 49;
+    static final int TAG_QUOTE_REQ_ID = 131;
+    static final int TAG_QUOTE_ID = 117;
+    static final int TAG_MASS_CANCEL_REQUEST_TYPE = 530;
+
+    @Nullable String clOrdId;
+    /// T-0325: the participant the message should come from, and whether its SenderCompID is
+    /// another (compared in place, without a copy).
+    @Nullable String expectedSender;
+    boolean senderMismatch;
+    boolean possDup;
+    @Nullable String origClOrdId;
+    @Nullable String symbol;
+    /// T-0375: the RFQ ids a throttle reject names (BusinessRejectRefID).
+    @Nullable String quoteReqId;
+    @Nullable String quoteId;
+    char massCancelRequestType;
+    int side;
+
+    void reset() {
+        clOrdId = null;
+        origClOrdId = null;
+        symbol = null;
+        quoteReqId = null;
+        quoteId = null;
+        massCancelRequestType = 0;
+        side = 0;
+        possDup = false;
+        expectedSender = null;
+        senderMismatch = false;
+    }
+
+    @Override
+    public MessageControl onNext() { return MessageControl.CONTINUE; }
+
+    @Override
+    public MessageControl onComplete() { return MessageControl.CONTINUE; }
+
+    @Override
+    public boolean onError(final ValidationError error, final long messageType,
+                            final int tagNumber, final AsciiFieldFlyweight field) {
+        return false;
+    }
+
+    @Override
+    public MessageControl onGroupHeader(final int tag, final int numInGroup) {
+        return MessageControl.CONTINUE;
+    }
+
+    @Override
+    public MessageControl onGroupBegin(final int tag, final int numInGroup, final int index) {
+        return MessageControl.CONTINUE;
+    }
+
+    @Override
+    public MessageControl onGroupEnd(final int tag, final int numInGroup, final int index) {
+        return MessageControl.CONTINUE;
+    }
+
+    @Override
+    public MessageControl onField(final int tag, final AsciiBuffer buffer,
+                                   final int offset, final int length) {
+        switch (tag) {
+            case TAG_CL_ORD_ID, ArtioFixDecoders.TAG_QUOTE_RESP_ID -> clOrdId = readString(buffer, offset, length);
+            case TAG_ORIG_CL_ORD_ID -> origClOrdId = readString(buffer, offset, length);
+            case TAG_SYMBOL -> symbol = readString(buffer, offset, length);
+            case TAG_QUOTE_REQ_ID -> quoteReqId = readString(buffer, offset, length);
+            case TAG_QUOTE_ID -> quoteId = readString(buffer, offset, length);
+            case TAG_MASS_CANCEL_REQUEST_TYPE -> {
+                if (length > 0) {
+                    massCancelRequestType = (char) buffer.getByte(offset);
+                }
+            }
+            case TAG_POSS_DUP_FLAG -> possDup = length > 0 && buffer.getByte(offset) == 'Y';
+            case TAG_SENDER_COMP_ID -> senderMismatch = !isExpectedSender(buffer, offset, length);
+            case TAG_SIDE -> {
+                if (length > 0) {
+                    side = buffer.getByte(offset);
+                }
+            }
+            default -> { /* ignored */ }
+        }
+        return MessageControl.CONTINUE;
+    }
+
+    private boolean isExpectedSender(final AsciiBuffer buf, final int offset, final int length) {
+        String expected = expectedSender;
+        if (expected == null) {
+            return true;
+        }
+        if (expected.length() != length) {
+            return false;
+        }
+        for (int i = 0; i < length; i++) {
+            if (buf.getByte(offset + i) != expected.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String readString(final AsciiBuffer buf, final int offset, final int length) {
+        byte[] copy = new byte[length];
+        buf.getBytes(copy, offset, length);
+        return new String(copy, StandardCharsets.US_ASCII);
+    }
+}

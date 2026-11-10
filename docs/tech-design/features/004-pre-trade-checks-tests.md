@@ -31,7 +31,6 @@ All test classes live in `com.soliscode.market.session` (mirroring the productio
 | `PreTradeValidatorPegOrderTest` | Unit | Peg-specific checks (steps 9a/9b/14a/1a, Rules P-PEG-1 through P-PEG-4) |
 | `PreTradeValidatorDuplicateClOrdIdTest` | Unit | Duplicate ClOrdID detection (step 10, Rule D-1) |
 | `PreTradeValidatorRateLimitTest` | Unit | Per-session token bucket (step 11, Rule R-1) |
-| `PreTradeValidatorFirmRateLimitTest` | Unit | Per-firm aggregate rate limit (step 11a, Rule R-1F) |
 | `PreTradeValidatorRestingOrdersTest` | Unit | Maximum concurrent resting orders (step 12, Rule R-2) |
 | `PreTradeValidatorPriceTest` | Unit | Positive price guard (step 13, Rule P-4), tick-size conformance (step 14, Rule P-1), absolute price bounds (step 15, Rule P-2), price band (step 16, Rule P-3), aggressiveness (step 16a, Rule P-AGG-1) |
 | `PreTradeValidatorStopPriceTest` | Unit | Stop price sanity (step 17, Rule C-1): direction, stop-limit relationship |
@@ -48,7 +47,6 @@ All test classes live in `com.soliscode.market.session` (mirroring the productio
 | `PreTradeValidatorOrderingTest` | Unit | Validation order: earlier steps preempt later steps; correct step for each rejection |
 | `PreTradeValidatorUnconfiguredTest` | Unit | No pre-trade limits configured: all optional rules pass |
 | `RateLimiterTest` | Unit | `RateLimiter` token bucket: refill at second boundary, burst, exhaustion |
-| `FirmRateLimiterTest` | Unit | `FirmRateLimiter` token bucket: per-firm isolation, override resolution |
 | `PreTradeCheckSystemTest` | System (`market-system-tests`) | End-to-end FIX wire coverage of validator rejections. Existing methods cover tick-size, price band, duplicate ClOrdID, min/max qty. Phase 1.5 added: `unknownSymbolRejected`, `handlInstNonAutomatedRejected`, `unsupportedTimeInForceRejected`, `rejectionTextPresentInTag58` (verifies tag 58 carries human-readable reason for AC-PT-141). Covers AC-PT-138..141. |
 | `OpenOrderTrackerTest` | Unit | `OpenOrderTracker`: add, remove, replace, count, exposure sum |
 | `FirmOpenOrderTrackerTest` | Unit | `FirmOpenOrderTracker`: cross-session aggregation, override resolution |
@@ -271,17 +269,9 @@ Tests Rule R-1 (step 11). Uses `FixedClock` to control second boundaries.
 | `should_allow_burst_above_perSecondLimit` | Burst tokens consumed first, then per-second cap applies | — |
 | `shouldSkipRateLimitCheckWhenNotConfigured` | `orders-per-second` absent → check skipped | — |
 
-### `PreTradeValidatorFirmRateLimitTest`
+### `PreTradeValidatorFirmRateLimitTest` — removed
 
-Tests Rule R-1F (step 11a).
-
-| Method | Validates | AC |
-|--------|-----------|----|
-| `should_reject_when_firmRateLimitExceeded_acrossTwoSessions` | Two sessions same firm; second order exceeds firm cap → rejected | AC-PT-124 |
-| `should_apply_perFirmOverride_not_globalDefault` | Per-firm override above global; within per-firm limit → not rejected | AC-PT-125 |
-| `should_skip_firmRateLimit_when_perFirmOverrideIsZero` | Per-firm value=0; global configured → R-1F skipped | AC-PT-126 |
-| `should_skip_firmRateLimit_when_sessionHasNoFirmId` | No `firm-id` on session → R-1F skipped | AC-PT-127 |
-| `should_apply_sessionRateLimit_before_firmRateLimit` | Session limit hit → rejected before R-1F evaluated | — |
+Rule R-1F was removed in T-0375 (Feature 027 keys the throttle by FIX session only); its tests go with it.
 
 ### `PreTradeValidatorRestingOrdersTest`
 
@@ -503,15 +493,6 @@ Tests that validation steps fire in the correct order (earlier step rejects befo
 | `should_refill_tokens_when_second_advances` | New second → full refill |
 | `should_not_exceed_burst_on_refill` | Burst cap respected |
 | `should_be_deterministic_with_fixedClock` | FixedClock controls second boundary |
-
-### `FirmRateLimiterTest`
-
-| Method | Validates |
-|--------|-----------|
-| `should_track_each_firm_independently` | Firm A exhausted, Firm B not affected |
-| `should_apply_perFirmOverride_above_global` | Per-firm config overrides global |
-| `should_return_false_for_unknownFirmId_when_globalApplies` | Unknown firm gets global limit |
-| `should_be_thread_safe_on_sameTokenBucket` | Multiple threads calling `tryConsume()` on shared bucket; total consumptions == capacity |
 
 ### `OpenOrderTrackerTest`
 
@@ -769,10 +750,10 @@ Measures hot-path throughput and latency of the full 29-step validation pipeline
 | AC-PT-121 | P-PEG-4 | `PreTradeValidatorTifTest` | `should_reject_when_pegOrder_hasFokTif` |
 | AC-PT-122 | I-2 | `PreTradeValidatorMarketPhaseTest` | `should_reject_pegOrder_when_phaseIsPreOpen` |
 | AC-PT-123 | P-PEG-1..4 | `PreTradeValidatorPegOrderTest` | `should_accept_pegOrder_when_allPegChecksPass` |
-| AC-PT-124 | R-1F | `PreTradeValidatorFirmRateLimitTest` | `should_reject_when_firmRateLimitExceeded_acrossTwoSessions` |
-| AC-PT-125 | R-1F | `PreTradeValidatorFirmRateLimitTest` | `should_apply_perFirmOverride_not_globalDefault` |
-| AC-PT-126 | R-1F | `PreTradeValidatorFirmRateLimitTest` | `should_skip_firmRateLimit_when_perFirmOverrideIsZero` |
-| AC-PT-127 | R-1F | `PreTradeValidatorFirmRateLimitTest` | `should_skip_firmRateLimit_when_sessionHasNoFirmId` |
+| AC-PT-124 | R-1F | Removed (T-0375) | — |
+| AC-PT-125 | R-1F | Removed (T-0375) | — |
+| AC-PT-126 | R-1F | Removed (T-0375) | — |
+| AC-PT-127 | R-1F | Removed (T-0375) | — |
 | AC-PT-128 | RF-N-1D | `PreTradeValidatorRfqTest` | `should_reject_dealerQuote_when_notionalExceedsCap` |
 | AC-PT-129 | RF-N-1D | `PreTradeValidatorRfqTest` | `should_accept_dealerQuote_when_notionalWithinCap` |
 | AC-PT-130 | RF-N-1D | `PreTradeValidatorRfqTest` | `should_reject_twoSidedDealerQuote_when_askSideExceedsNotionalCap` |
@@ -871,7 +852,6 @@ This convention is consistent with the domain model and prevents confusion in te
 | `SessionTradingStateCache` | `StubSessionTradingStateCache` (pre-populated map) | Straightforward |
 | `OrderContextStore` | `StubOrderContextStore` | Only `clOrdIdExists()` method is called from `PreTradeValidator`; stub is simpler |
 | `RateLimiter` | Real implementation with `FixedClock` | Rate-limit tests need precise second-boundary control |
-| `FirmRateLimiter` | Real implementation | Shared-bucket concurrency tested with real threads |
 | `OpenOrderTracker` | Real implementation | State accumulation tests need real behaviour |
 | `SessionDispatcher` | Mockito mock in unit tests; real transport in integration tests | Integration tests verify actual `Cancel` command delivery |
 | `PositionStore` | Real implementation | Thread-safety tests require real `synchronized` blocks |
@@ -900,7 +880,7 @@ This convention is consistent with the domain model and prevents confusion in te
 
 2. **`synchronized` contention in `PositionStore` and `DailyVolumeStore`:** The per-record `synchronized` approach is acceptable for v1 (session layer is not the hot path). If future profiling identifies contention, the migration path to `LongAdder`-based sharding (documented in requirements) will change the concurrency contract and require test updates. Thread-safety tests should be written to assert the final state rather than relying on execution ordering.
 
-3. **`FirmRateLimiter` `synchronized` contention test:** The concurrent correctness test for `FirmRateLimiter.tryConsume()` (`should_be_thread_safe_on_sameTokenBucket`) uses multiple threads and a `CountDownLatch`. This test is inherently non-deterministic without additional synchronization scaffolding. The assertion should check that total consumptions never exceed capacity, not that a specific number of consumptions succeeded — only exhaustion-guarantee tests are deterministic in a concurrent setting.
+3. **`FirmRateLimiter` `synchronized` contention test:** Removed with Rule R-1F (T-0375).
 
 4. **Price band formula precision:** The price band formula `|price - reference| <= reference × (width-bps / 10000)` involves integer fixed-point arithmetic. Edge-case tests should verify correct behaviour at exactly the boundary value (neither rounding up nor rounding down to an incorrect accept/reject decision). The formula should use integer arithmetic throughout — no floating-point conversion.
 
