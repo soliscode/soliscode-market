@@ -53,6 +53,8 @@ final class RfqEngineTestSupport {
         int firmId;
         int accountId;
         int[] namedDealers = new int[0];
+        /// T-0379: a line's place in the request, 0 for its index + 1.
+        int lineNumber;
         /// T-0355: an RFQ list's lines (or a pass's), each as a QuoteRequest of its own.
         List<TestRfqCommand> lines = new ArrayList<>();
 
@@ -86,6 +88,10 @@ final class RfqEngineTestSupport {
         @Override public int  lineQuoteType(final int line) { return lines.get(line).quoteType; }
         @Override public int  lineAccountId(final int line) { return lines.get(line).accountId; }
         @Override public int  lineNamedDealerCount(final int line) { return lines.get(line).namedDealers.length; }
+        @Override public int  lineNumber(final int line) {
+            int number = lines.get(line).lineNumber;
+            return number == 0 ? line + 1 : number;
+        }
         @Override public int  lineNamedDealer(final int line, final int index) {
             return lines.get(line).namedDealers[index];
         }

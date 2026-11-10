@@ -231,7 +231,9 @@
       <field name="lineAccountId"    id="29" type="int32" offset="28"/>
       <field name="lineSide"         id="30" type="uint8" offset="32"/>
       <field name="lineQuoteType"    id="31" type="uint8" offset="33"/>
-      <!-- 6 bytes padding to 40 -->
+      <!-- T-0379: the line's place in the request, counted from 1; 0 (an entry written before) is its index + 1 -->
+      <field name="lineNumber"       id="34" type="uint16" offset="34"/>
+      <!-- 4 bytes padding to 40 -->
       <group name="lineDealers" id="32" dimensionType="groupSizeEncoding" blockLength="4">
         <field name="lineDealerFirmId" id="33" type="int32" offset="0"/>
       </group>

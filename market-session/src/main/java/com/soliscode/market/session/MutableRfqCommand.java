@@ -68,6 +68,7 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public long lineExpireTimeMs(final int line) { return line(line).expireTimeMs; }
     @Override public int lineQuoteType(final int line) { return line(line).quoteType; }
     @Override public int lineAccountId(final int line) { return line(line).accountId; }
+    @Override public int lineNumber(final int line) { return line(line).number; }
     @Override public int lineNamedDealerCount(final int line) { return line(line).namedDealers.length; }
     @Override public int lineNamedDealer(final int line, final int index) {
         return line(line).namedDealers[index];
@@ -94,6 +95,25 @@ public final class MutableRfqCommand implements RfqCommand {
     public MutableRfqCommand addLine(final long rfqIdArg, final int instrumentIdArg, final int sideArg,
                                      final long quantityArg, final long expireTimeMsArg, final int quoteTypeArg,
                                      final int accountIdArg, final int[] namedDealersArg) {
+        return addLine(rfqIdArg, instrumentIdArg, sideArg, quantityArg, expireTimeMsArg, quoteTypeArg,
+            accountIdArg, namedDealersArg, lineCount + 1);
+    }
+
+    /// T-0379: adds a line of an RFQ list, after those added before, with its place in the request.
+    ///
+    /// @param rfqIdArg the line's RFQ id
+    /// @param instrumentIdArg its instrument
+    /// @param sideArg the requester's side (0 buy, 1 sell, 2 two-way)
+    /// @param quantityArg its quantity
+    /// @param expireTimeMsArg the requester's ExpireTime, epoch ms, 0 when none
+    /// @param quoteTypeArg the QuoteType asked for, 0xFF when not given
+    /// @param accountIdArg the requester's account, 0 when none
+    /// @param namedDealersArg the dealer firms the line names, each once; kept, not copied
+    /// @param numberArg the line's place in the request, counted from 1
+    /// @return this instance for chaining
+    public MutableRfqCommand addLine(final long rfqIdArg, final int instrumentIdArg, final int sideArg,
+                                     final long quantityArg, final long expireTimeMsArg, final int quoteTypeArg,
+                                     final int accountIdArg, final int[] namedDealersArg, final int numberArg) {
         if (lineCount == lines.length) {
             lines = java.util.Arrays.copyOf(lines, Math.max(4, lines.length * 2));
         }
@@ -110,6 +130,7 @@ public final class MutableRfqCommand implements RfqCommand {
         line.quoteType = quoteTypeArg;
         line.accountId = accountIdArg;
         line.namedDealers = namedDealersArg;
+        line.number = numberArg;
         lineCount++;
         return this;
     }
@@ -132,6 +153,7 @@ public final class MutableRfqCommand implements RfqCommand {
         private int quoteType = 0xFF;
         private int accountId;
         private int[] namedDealers = NONE;
+        private int number;
     }
 
     // --- Fluent mutators ---

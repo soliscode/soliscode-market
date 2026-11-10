@@ -955,7 +955,7 @@ dealer-side RFQ hubs do (Feature 011 design, "Lists").
 | → 537 | QuoteType | N | As in 1, for the line. |
 | → 126 | ExpireTime | N | When the line's quoting closes, as in 1. Absent: `market.rfq.list.quote-window-seconds` after the request where that is set, else the instrument's window. |
 | → 1 | Account | N | The line's account, as in 1. |
-| → 453 | NoPartyIDs | N | Named dealers for the line, as in 1 (#379 is named dealers for the list as a whole). |
+| → 453 | NoPartyIDs | N | Named dealers, as in 1: PartyID (448) the dealer's firm id, PartyIDSource (447) `D`, PartyRole (452) 35. Every line names the same firms (in any order, a firm named twice counting once) or none; see "Named dealers on a list". |
 | → 60 | TransactTime | N | The requester's time. |
 | 58 | Text | N | Free text, not passed on. |
 
@@ -984,12 +984,39 @@ naming none), when:
 | More lines than `max-lines` | 3 | "List of *n* lines: the most is *m*" |
 | An instrument on two lines | 99 | "Instrument *s* is on lines *j* and *k*" |
 | NoRelatedSym (146) not the number of entries read | 99 | "NoRelatedSym (146) is *n* but *m* entries were read; each begins with Symbol (55)" |
+| Lines naming different dealer firms, or some firms and others none (lines with malformed Parties left out) | 99 | "Lines *j* and *k* name different dealers" |
+| More distinct firms named than `market.rfq.max-dealers` | 8 | "More dealers named (*n*) than the venue's maximum (*m*)" |
 | Under `reject-mode: WHOLE_LIST`, any line refused | that line's | "Line *k*: " and that line's Text (*k* counted from 1) |
 
 A list the session layer refuses reserves nothing: its QuoteReqID may be sent again. A list sent to
 the engine has used its QuoteReqID, whatever the engine answers, and so has one refused for a full
 queue, as a single request's has. Under the throttle's QUEUE action a list longer than its
 2,048-byte slot (about ten lines) is refused as too large to queue, as any message is.
+
+**Named dealers on a list** (T-0379). A client names the dealers for the list as a whole, as on the
+D2C platforms: every line carries the same PartyRole 35 firms in its Parties (453), and the list
+invites those firms' dealers to every line, as a single request naming them does (1). A list whose
+lines name no PartyRole 35 entry asks all, each line its own instrument's eligible dealers. Lines
+that disagree refuse the list (above). The list's firms count once:
+- refused for the list as a whole, whatever `reject-mode` says, when it follows from the named
+  firms alone, with "Line *k*: " and the single request's Text, *k* the first line, in line order,
+  refused so: a named firm that is no dealer firm, the requester's own or outside the requester
+  firm's relationships (658=6, "Dealer firm *f* may not be asked"); more firms named than a line's
+  instrument's maximum (8); fewer named than a line's instrument's minimum (8, "Fewer dealers than
+  this instrument's minimum (*m*): *n* can be asked", *n* the firms named); more than one named on
+  a line under a FIRST_RESPONSE window (99, Rule W-4). Every line's bounds apply; the refusal gives
+  the first failing line's;
+- refused for the line only (an invalid line, by `reject-mode`), when it depends on the line's
+  instrument or on who is logged on: a named firm with no dealer on that line's instrument's dealer
+  list (6, "Dealer firm *f* may not be asked"); no named firm with a listed dealer logged on (8, "No
+  eligible dealers for this instrument") or too few (8, the minimum's Text, *n* those that can be
+  asked); and every refusal that is not about dealers (the instrument closed, limits, capacity, no
+  dealer list).
+
+This refusal is the engine's, after the session layer's checks: its QuoteRequestReject names the
+lines that reached the engine (NoRelatedSym those lines), and *k* is the line's place in the request
+as sent. Under `INVALID_LINES` the lines the session layer refused have had their own
+QuoteRequestReject before it, so such a list is answered by several messages, each line once.
 
 **Invitations** (`market.rfq.list.invitation`):
 - **`PER_LINE`** (default): each line is sent to its dealers as a single request's invitation (2):
@@ -1116,7 +1143,11 @@ venue runs applies to the next RFQ. Of those dealers:
   (a firm with a session whose RFQ role lets it quote), not the requester's own, with a dealer on
   the instrument's list when it has one, and one the requester firm's relationships
   (`market.firms[*].rfq-dealer-firms`) allow; the first that isn't is refused, 658 = 6, "Dealer
-  firm *f* may not be asked", the one Text for every reason.
+  firm *f* may not be asked", the one Text for every reason. The checks run in this order (T-0379):
+  the maximum; each firm against the requester (dealer firm, own firm, relationships); fewer firms
+  named than the instrument's minimum (658 = 8, "Fewer dealers than this instrument's minimum
+  (*m*): *n* can be asked", *n* the firms named); more than one named under a FIRST_RESPONSE window
+  (658 = 99, Rule W-4); each firm against the instrument's list; then the dealers logged on (below).
 - **A request that names none** reaches every listed dealer but the requester's own firm's, and,
   where the requester firm has relationships, only the firms they name. The maximum doesn't apply.
 - **Only dealers logged on when the RFQ opens are invited**, a dealer that logged on after the

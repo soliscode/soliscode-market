@@ -193,8 +193,8 @@ class ChronicleRfqStoresTest {
         RfqCommandCodec.Logged single = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
                 10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2), 0);
         List<RfqCommandCodec.Line> lines = List.of(
-                new RfqCommandCodec.Line(3L, 1, 0, 10L, 0L, 1, 0, List.of(2, 5)),
-                new RfqCommandCodec.Line(4L, 2, 1, 20L, 0L, 1, 9, List.of()));
+                new RfqCommandCodec.Line(3L, 1, 0, 10L, 0L, 1, 0, List.of(2, 5), 1),
+                new RfqCommandCodec.Line(4L, 2, 1, 20L, 0L, 1, 9, List.of(), 2));
         RfqCommandCodec.Logged list = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 2L, 0L, 0, 0L, 0L, 0L, 0L,
                 0L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(), 0, lines);
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands-list"))) {

@@ -93,6 +93,8 @@ public class RfqProcessor {
     private int requesterParticipantId;
     private int refusalReason;
     private String refusalText = "";
+    /// T-0379: whether [#prepare]'s refusal is the list's, for a line of a list naming dealers.
+    private boolean refusalIsTheLists;
     /// T-0355: the list the RFQ is a line of; 0 for a single request.
     private long listId;
 
@@ -274,6 +276,7 @@ public class RfqProcessor {
         this.requesterParticipantId = command.participantId();
         this.refusalReason = 0;
         this.refusalText = "";
+        this.refusalIsTheLists = false;
         invitedCount = 0;
         invitedFirmCount = 0;
         int[] resolved = dealerRouter.resolveEligibleDealers(instrumentId);
@@ -285,15 +288,35 @@ public class RfqProcessor {
         int[] dealers = listed ? resolved : everyDealer;
         int requesterFirm = command.firmId();
         int named = command.namedDealerCount();
-        if (named > 0) {
+        // T-0379 (design "Lists", "Named dealers on a list"): on a line of a list naming dealers, a
+        // refusal that follows from the named firms alone is the list's, checked first; one that
+        // depends on the instrument's list or on who is logged on is the line's.
+        boolean names = named > 0;
+        if (names) {
             int max = policy.maxDealers(instrumentId);
             if (named > max) {
-                return fail(RfqEventPublisher.REJECT_NO_MARKET,
+                return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
                     "More dealers named (" + named + ") than this instrument's maximum (" + max + ")");
             }
             for (int i = 0; i < named; i++) {
                 int firm = command.namedDealer(i);
-                if (!mayBeNamed(firm, requesterFirm, listed, dealers, policy)) {
+                if (!mayAsk(firm, requesterFirm, policy)) {
+                    return failForTheList(RfqEventPublisher.REJECT_NOT_AUTHORIZED,
+                        "Dealer firm " + firm + " may not be asked");
+                }
+            }
+            int namedMin = policy.minDealers(instrumentId);
+            if (named < namedMin) {
+                return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
+                    "Fewer dealers than this instrument's minimum (" + namedMin + "): " + named + " can be asked");
+            }
+            if (named > 1 && policy.singleDealerWindow(instrumentId)) {
+                return failForTheList(RfqEventPublisher.REJECT_OTHER,
+                    "FIRST_RESPONSE window type requires a single-dealer RFQ");
+            }
+            for (int i = 0; i < named; i++) {
+                int firm = command.namedDealer(i);
+                if (listed && !hasListedDealer(firm, dealers, policy)) {
                     return fail(RfqEventPublisher.REJECT_NOT_AUTHORIZED, "Dealer firm " + firm + " may not be asked");
                 }
             }
@@ -376,6 +399,16 @@ public class RfqProcessor {
         return refusalText;
     }
 
+    /// T-0379 (design "Lists", "Named dealers on a list"): whether the refusal [#prepare] made is the
+    /// list's rather than the line's: on a request naming dealers, one that follows from the named
+    /// firms alone (a firm the requester may not ask; more named than the instrument's maximum, fewer
+    /// than its minimum, more than one under Rule W-4). Only a line of a list acts on it.
+    ///
+    /// @return `true` when the refusal refuses the line's list as a whole
+    public boolean refusalIsTheLists() {
+        return refusalIsTheLists;
+    }
+
     /// T-0355: the number of dealers invited, after [#prepare].
     ///
     /// @return the count
@@ -418,6 +451,12 @@ public class RfqProcessor {
         this.listId = listIdArg;
     }
 
+    private boolean failForTheList(final int reason, final String text) {
+        fail(reason, text);
+        this.refusalIsTheLists = true;
+        return false;
+    }
+
     private boolean fail(final int reason, final String text) {
         invitedCount = 0;
         this.refusalReason = reason;
@@ -431,17 +470,15 @@ public class RfqProcessor {
         publisher.publishRequestRejected(requesterSessionId, rfqId, instrumentId, reason, text);
     }
 
-    /// T-0311: whether a request may name the firm: a dealer firm, not the requester's own, with a
-    /// dealer on the instrument's list when it has one, and allowed by the requester's relationships.
-    private static boolean mayBeNamed(final int firm, final int requesterFirm, final boolean listed,
-                                      final int[] dealers, final DealerPolicy policy) {
-        if (firm == DealerPolicy.NO_FIRM || firm == requesterFirm || !policy.isDealerFirm(firm)
-                || !policy.mayAsk(requesterFirm, firm)) {
-            return false;
-        }
-        if (!listed) {
-            return true;
-        }
+    /// T-0311: whether the requester may name the firm: a dealer firm, not the requester's own, and
+    /// allowed by the requester's relationships.
+    private static boolean mayAsk(final int firm, final int requesterFirm, final DealerPolicy policy) {
+        return firm != DealerPolicy.NO_FIRM && firm != requesterFirm && policy.isDealerFirm(firm)
+            && policy.mayAsk(requesterFirm, firm);
+    }
+
+    /// T-0311: whether the firm has a dealer on the instrument's list.
+    private static boolean hasListedDealer(final int firm, final int[] dealers, final DealerPolicy policy) {
         for (final int dealer : dealers) {
             if (policy.firmOf(dealer) == firm) {
                 return true;
@@ -1325,6 +1362,7 @@ public class RfqProcessor {
         this.requestedExpireTimeMs = 0;
         this.requesterParticipantId = 0;
         this.refusalReason = 0;
+        this.refusalIsTheLists = false;
         this.refusalText = "";
         this.listId = 0;
         this.quoteCollector.reset();

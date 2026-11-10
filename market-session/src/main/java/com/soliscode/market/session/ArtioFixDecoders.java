@@ -684,6 +684,30 @@ final class ArtioFixDecoders {
             return namedCount + distinctOverflow;
         }
 
+        /// T-0379: whether these entries name the same dealer firms as `other`'s, in any order; firms
+        /// beyond the most kept count by number alone.
+        ///
+        /// @param other another line's entries
+        /// @return `true` when both name the same firms, or both none
+        boolean namesTheSameAs(final PartiesReader other) {
+            if (distinctNamed() != other.distinctNamed()) {
+                return false;
+            }
+            for (int i = 0; i < namedCount; i++) {
+                boolean found = false;
+                for (int j = 0; j < other.namedCount; j++) {
+                    if (other.named[j] == named[i]) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         /// The dealer firms named, each once, in the order first named.
         ///
         /// @return a copy of the firm ids

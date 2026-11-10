@@ -979,7 +979,7 @@ All hot-path counters use Agrona `CountersManager` off-heap slots. The `MetricsR
 
 The SBE XML schema lives at `market-transport/src/main/resources/sbe/market.xml`. The `sbe-tool` Maven plugin generates Java flyweight classes during the `generate-sources` phase. Generated sources are written to `market-transport/target/generated-sources/java/`.
 
-**RFQ messages at schema version 12 (T-0355).** `RfqCommand` (template 5) carries an RFQ list's lines as a `lines` group after `namedDealers` (each line its RFQ id, quantity, expiry, instrument, account, side, QuoteType, and its named firms as a nested `lineDealers` group), written only for a list or a pass of several lines; `RfqCommandCodec.decode` reads it only when the entry goes on past the named dealers, so a version 10 or 11 entry reads as no lines. `RfqEvent` (template 6) carries `groupIndex` and `groupSize` in its former padding (offsets 100 and 102); `RfqEventCodec` reads them as 0 for an entry of version 11 or before.
+**RFQ messages at schema version 12 (T-0355).** `RfqCommand` (template 5) carries an RFQ list's lines as a `lines` group after `namedDealers` (each line its RFQ id, quantity, expiry, instrument, account, side, QuoteType, its place in the request, `lineNumber` at offset 34 (T-0379; 0 reads as index + 1), and its named firms as a nested `lineDealers` group), written only for a list or a pass of several lines; `RfqCommandCodec.decode` reads it only when the entry goes on past the named dealers, so a version 10 or 11 entry reads as no lines. `RfqEvent` (template 6) carries `groupIndex` and `groupSize` in its former padding (offsets 100 and 102); `RfqEventCodec` reads them as 0 for an entry of version 11 or before.
 
 ### SBE Schema Structure
 

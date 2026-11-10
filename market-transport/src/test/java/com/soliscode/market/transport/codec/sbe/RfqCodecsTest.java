@@ -117,9 +117,9 @@ class RfqCodecsTest {
     void aListCommandRoundTripsWithEveryLineAndEachLinesNamedFirms() {
         RfqCommandCodec codec = new RfqCommandCodec();
         List<RfqCommandCodec.Line> lines = List.of(
-                new RfqCommandCodec.Line(11L, 9, 0, 1_000L, 1_700_000_000_500L, 1, 31, List.of(2, 5)),
-                new RfqCommandCodec.Line(12L, 10, 1, 2_000L, 0L, 0xFF, 0, List.of()),
-                new RfqCommandCodec.Line(13L, 12, 2, 3_000L, 0L, 0, 32, List.of(7)));
+                new RfqCommandCodec.Line(11L, 9, 0, 1_000L, 1_700_000_000_500L, 1, 31, List.of(2, 5), 1),
+                new RfqCommandCodec.Line(12L, 10, 1, 2_000L, 0L, 0xFF, 0, List.of(), 3),
+                new RfqCommandCodec.Line(13L, 12, 2, 3_000L, 0L, 0, 32, List.of(7), 4));
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 10L, 0L, 0, 0L, 0L, 0L, 0L,
                 0L, 0L, 0x10000004, 0L, 12, 0L, 0L, 7, List.of(), 0, lines);
 
@@ -137,6 +137,7 @@ class RfqCodecsTest {
         assertThat(out.lineExpireTimeMs(0)).isEqualTo(1_700_000_000_500L);
         assertThat(out.lineQuoteType(1)).isEqualTo(0xFF);
         assertThat(out.lineAccountId(2)).isEqualTo(32);
+        assertThat(out.lineNumber(1)).as("T-0379: the line's place in the request").isEqualTo(3);
         assertThat(out.lineNamedDealerCount(0)).isEqualTo(2);
         assertThat(out.lineNamedDealer(0, 1)).isEqualTo(5);
         assertThat(out.dealerId()).isEqualTo(0x10000004);
@@ -149,8 +150,8 @@ class RfqCodecsTest {
     void aPassOfSeveralLinesRoundTripsWithTheLinesIds() {
         RfqCommandCodec codec = new RfqCommandCodec();
         List<RfqCommandCodec.Line> lines = List.of(
-                new RfqCommandCodec.Line(11L, 0, 0, 0L, 0L, 0, 0, List.of()),
-                new RfqCommandCodec.Line(13L, 0, 0, 0L, 0L, 0, 0, List.of()));
+                new RfqCommandCodec.Line(11L, 0, 0, 0L, 0L, 0, 0, List.of(), 1),
+                new RfqCommandCodec.Line(13L, 0, 0, 0L, 0L, 0, 0, List.of(), 0));
         RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(6, 0x10000001, 0, 0, 0, 10L, 0L, 0, 0L, 0L, 0L, 0L,
                 0L, 0L, 0, 0L, 3, 0L, 0L, 0, List.of(), 0, lines);
 
@@ -158,6 +159,8 @@ class RfqCodecsTest {
 
         assertThat(codec.decode(buffer, 0, length).lines()).extracting(RfqCommandCodec.Line::rfqId)
                 .containsExactly(11L, 13L);
+        assertThat(codec.decode(buffer, 0, length).lineNumber(1)).as("T-0379: 0 written reads as index + 1")
+                .isEqualTo(2);
     }
 
     /// T-0355: a single request's entry carries no lines group, as version 11 wrote it, and reads as

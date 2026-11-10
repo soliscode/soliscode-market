@@ -98,7 +98,9 @@ class ArtioFixTranslatorRfqListTest {
     @DisplayName("a list is one command, its lines each an rfq id of their own, the list logged")
     void aListIsOneCommandItsLinesEachAnRfqIdOfTheirOwnTheListLogged() {
         QuoteRequestEncoder enc = list("L-1", "AAPL", "MSFT", "IBM");
-        namedDealer(enc, 3, 1, "1");
+        for (int line = 0; line < 3; line++) {
+            namedDealer(enc, 3, line, "1");
+        }
         RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(REQUESTER, enc));
 
         assertThat(rejections).isEmpty();
@@ -114,9 +116,9 @@ class ArtioFixTranslatorRfqListTest {
             assertThat(Objects.requireNonNull(translator.rfqIds().rfq(cmd.lineRfqId(i))).listId())
                     .isEqualTo(cmd.rfqId());
         }
-        assertThat(cmd.lineNamedDealerCount(0)).isZero();
         assertThat(cmd.lineNamedDealerCount(1)).isEqualTo(1);
         assertThat(cmd.lineNamedDealer(1, 0)).isEqualTo(1);
+        assertThat(cmd.lineNumber(2)).isEqualTo(3);
         assertThat(logged).singleElement().extracting(RfqIds.RfqList::listId).isEqualTo(cmd.rfqId());
         assertThat(translator.rfqIds().requesterList(REQUESTER, "L-1")).isNotNull();
     }
@@ -222,6 +224,83 @@ class ArtioFixTranslatorRfqListTest {
         assertThat(rejections).containsExactly("LIST:1:[AAPL, XYZ, MSFT]:Line 2: Unknown symbol: XYZ");
         assertThat(translator.rfqIds().isQuoteReqIdUsed(REQUESTER, "W-1")).isFalse();
         assertThat(logged).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- named dealers (T-0379)
+
+    @Test
+    @DisplayName("lines naming the same firms in another order or twice are one list naming them")
+    void linesNamingTheSameFirmsInAnotherOrderOrTwiceAreOneListNamingThem() {
+        QuoteRequestEncoder enc = list("ND-1", "AAPL", "MSFT", "IBM");
+        name(enc, 3, 0, 2, 3);
+        name(enc, 3, 1, 3, 2, 3);
+        name(enc, 3, 2, 2, 3);
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(REQUESTER, enc));
+
+        assertThat(rejections).isEmpty();
+        for (int i = 0; i < 3; i++) {
+            assertThat(cmd.lineNamedDealerCount(i)).as("line %d", i + 1).isEqualTo(2);
+        }
+        assertThat(cmd.lineNamedDealer(1, 0)).isEqualTo(3);
+        assertThat(cmd.lineNamedDealer(1, 1)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("lines naming different firms or some none refuse the list and reserve nothing")
+    void linesNamingDifferentFirmsOrSomeNoneRefuseTheListAndReserveNothing() {
+        QuoteRequestEncoder different = list("ND-2", "AAPL", "MSFT", "IBM");
+        name(different, 3, 0, 2, 3);
+        name(different, 3, 1, 2, 3);
+        name(different, 3, 2, 2, 4);
+        assertThat(callQuoteRequest(REQUESTER, different)).isNull();
+        assertThat(rejections).containsExactly("LIST:99:[AAPL, MSFT, IBM]:Lines 1 and 3 name different dealers");
+        rejections.clear();
+
+        QuoteRequestEncoder someNone = list("ND-3", "AAPL", "MSFT");
+        name(someNone, 2, 1, 2);
+        assertThat(callQuoteRequest(REQUESTER, someNone)).isNull();
+        assertThat(rejections).containsExactly("LIST:99:[AAPL, MSFT]:Lines 1 and 2 name different dealers");
+
+        assertThat(logged).isEmpty();
+        assertThat(translator.rfqIds().isQuoteReqIdUsed(REQUESTER, "ND-2")).isFalse();
+        assertThat(translator.rfqIds().isQuoteReqIdUsed(REQUESTER, "ND-3")).isFalse();
+    }
+
+    @Test
+    @DisplayName("a line with malformed parties is refused alone and takes no part in the comparison")
+    void aLineWithMalformedPartiesIsRefusedAloneAndTakesNoPartInTheComparison() {
+        QuoteRequestEncoder enc = list("ND-4", "AAPL", "MSFT", "IBM");
+        QuoteRequestEncoder.RelatedSymGroupEncoder g = enc.relatedSymGroup(3);
+        g.parties().partyIDsGroup(1).partyID("4").partyIDSource('C').partyRole(35);
+        name(enc, 3, 1, 2);
+        name(enc, 3, 2, 2);
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(REQUESTER, enc));
+
+        assertThat(cmd.lineCount()).isEqualTo(2);
+        assertThat(cmd.lineNumber(0)).as("the request's line 2").isEqualTo(2);
+        assertThat(cmd.lineNumber(1)).isEqualTo(3);
+        translator.rfqLists().afterDispatch(true, rejectCallback());
+        assertThat(rejections).containsExactly(
+                "AG:AAPL:99:PartyIDSource (447) of a named dealer must be D (the venue's firm id)");
+    }
+
+    @Test
+    @DisplayName("the venues maximum is counted once for the list")
+    void theVenuesMaximumIsCountedOnceForTheList() {
+        translator.setMaxNamedDealers(2);
+        QuoteRequestEncoder two = list("ND-5", "AAPL", "MSFT", "IBM");
+        for (int line = 0; line < 3; line++) {
+            name(two, 3, line, 2, 3);
+        }
+        assertThat(callQuoteRequest(REQUESTER, two)).as("two firms on three lines are two").isNotNull();
+        assertThat(rejections).isEmpty();
+
+        QuoteRequestEncoder three = list("ND-6", "AAPL", "MSFT");
+        name(three, 2, 0, 2, 3, 4);
+        name(three, 2, 1, 4, 3, 2);
+        assertThat(callQuoteRequest(REQUESTER, three)).isNull();
+        assertThat(rejections).containsExactly(
+                "LIST:8:[AAPL, MSFT]:More dealers named (3) than the venue's maximum (2)");
     }
 
     // ---------------------------------------------------------------- the dealer, by the list's id
@@ -423,6 +502,21 @@ class ArtioFixTranslatorRfqListTest {
         party.partyID(firm);
         party.partyIDSource('D');
         party.partyRole(35);
+    }
+
+    /// T-0379: line `line` (from 0) of a list of `lines` names `firms` (PartyRole 35, PartyIDSource D).
+    private static void name(final QuoteRequestEncoder enc, final int lines, final int line, final int... firms) {
+        QuoteRequestEncoder.RelatedSymGroupEncoder g = enc.relatedSymGroup(lines);
+        for (int i = 0; i < line; i++) {
+            g = g.next();
+        }
+        PartiesEncoder.PartyIDsGroupEncoder party = g.parties().partyIDsGroup(firms.length);
+        for (int i = 0; i < firms.length; i++) {
+            party.partyID(Integer.toString(firms[i])).partyIDSource('D').partyRole(35);
+            if (i + 1 < firms.length) {
+                party = party.next();
+            }
+        }
     }
 
     private static QuoteEncoder quote(final String quoteReqId, final String quoteId, final String symbol) {

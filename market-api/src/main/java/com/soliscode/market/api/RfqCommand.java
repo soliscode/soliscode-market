@@ -202,6 +202,19 @@ public interface RfqCommand {
         throw new IndexOutOfBoundsException("No line " + line);
     }
 
+    /// T-0379: line `line`'s place in the requester's QuoteRequest, counted from 1. A line the session
+    /// layer refused is not in the command, so a line's number may be above its index + 1.
+    ///
+    /// @param line the line's index
+    /// @return the line's number in the request
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default int lineNumber(final int line) {
+        if (line < 0 || line >= lineCount()) {
+            throw new IndexOutOfBoundsException("No line " + line);
+        }
+        return line + 1;
+    }
+
     /// T-0355: the account of line `line`, as [#accountId].
     ///
     /// @param line the line's index

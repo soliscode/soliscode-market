@@ -93,7 +93,8 @@ public final class RfqCommandCodec {
                         .lineInstrumentId(command.lineInstrumentId(i))
                         .lineAccountId(command.lineAccountId(i))
                         .lineSide((short) command.lineSide(i))
-                        .lineQuoteType((short) (command.lineQuoteType(i) & 0xFF));
+                        .lineQuoteType((short) (command.lineQuoteType(i) & 0xFF))
+                        .lineNumber(command.lineNumber(i));
                 int lineNamed = command.lineNamedDealerCount(i);
                 RfqCommandEncoder.LinesEncoder.LineDealersEncoder lineDealers = lines.lineDealersCount(lineNamed);
                 for (int d = 0; d < lineNamed; d++) {
@@ -173,13 +174,14 @@ public final class RfqCommandCodec {
                 int lineAccount = line.lineAccountId();
                 int side = line.lineSide();
                 int quoteType = line.lineQuoteType();
+                int number = line.lineNumber();
                 RfqCommandDecoder.LinesDecoder.LineDealersDecoder lineDealers = line.lineDealers();
                 Integer[] lineNamed = new Integer[lineDealers.count()];
                 for (int d = 0; d < lineNamed.length; d++) {
                     lineNamed[d] = lineDealers.next().lineDealerFirmId();
                 }
                 read[i] = new Line(rfqId, instrumentId, side, quantity, expireTimeMs, quoteType, lineAccount,
-                        List.of(lineNamed));
+                        List.of(lineNamed), number == 0 ? i + 1 : number);
             }
             lines = List.of(read);
         }
@@ -196,8 +198,9 @@ public final class RfqCommandCodec {
     /// @param quoteType the QuoteType asked for, 0xFF when not given
     /// @param accountId the requester's account, 0 when none
     /// @param namedDealers the dealer firms the line names; empty when it asks all
+    /// @param number the line's place in the request, counted from 1 (T-0379)
     public record Line(long rfqId, int instrumentId, int side, long quantity, long expireTimeMs, int quoteType,
-                       int accountId, List<Integer> namedDealers) {
+                       int accountId, List<Integer> namedDealers, int number) {
 
         /// Keeps an unmodifiable copy of the named firms.
         public Line {
@@ -324,6 +327,11 @@ public final class RfqCommandCodec {
         @Override
         public int lineNamedDealerCount(final int line) {
             return lines.get(line).namedDealers().size();
+        }
+
+        @Override
+        public int lineNumber(final int line) {
+            return lines.get(line).number();
         }
 
         @Override

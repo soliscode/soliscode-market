@@ -326,7 +326,8 @@ reserved (refused with QuoteRequestReject; nothing is reserved):
 | More distinct firms named than `market.rfq.max-dealers` | 8 | "More dealers named (*n*) than the venue's maximum (*m*)" |
 
 A firm named twice counts once. The named firms and the requesting session's firm go on the
-command.
+command. On an RFQ list every line names the same firms, or none, and the list's firms count once
+("Lists", "Named dealers on a list", T-0379).
 
 ### Who is invited
 
@@ -343,7 +344,15 @@ concurrent-RFQ limit, capacity). Each step's refusal is a QuoteRequestReject.
       instrument's list (when the instrument has one), and allowed by the requester firm's
       relationships. The first that isn't is refused: 658 = 6 (Not Authorized to Request Quote),
       "Dealer firm *f* may not be asked". The one Text covers every reason, so a requester learns
-      nothing about firms it may not ask.
+      nothing about firms it may not ask. The order of these checks is given below.
+
+   Since T-0379 the order is: the maximum (1); every named firm against the requester (dealer
+   firm, own firm, relationships); fewer firms named than the instrument's minimum (658 = 8,
+   "Fewer dealers than this instrument's minimum (*m*): *n* can be asked", *n* the firms named);
+   more than one named under a FIRST_RESPONSE window (Rule W-4, 658 = 99, as in 5); then every
+   named firm against the instrument's list (2.2's remaining case); then 3 to 5. The checks
+   before the instrument's list follow from the named firms alone, which on a list makes them the
+   list's ("Lists", "Named dealers on a list").
    3. The candidates are the listed dealer sessions of the named firms.
 3. **A request that asks all:** the candidates are the listed dealer sessions, less those of the
    requester's own firm, and less those of firms the requester firm's relationships don't allow.
@@ -520,8 +529,8 @@ So:
   `market.rfq.list.per-line-list-id`.
 - **An invalid line** refuses only itself (`INVALID_LINES`, the default) or the whole list
   (`WHOLE_LIST`), by `market.rfq.list.reject-mode`.
-- **Each line is an RFQ**, so everything built for a single request applies to it unchanged: its
-  dealers, quotes, presentation, acceptance, AUTO_BEST, expiry, done-away, risk, the trade and its
+- **Each line is an RFQ**, so everything built for a single request applies to it unchanged, but
+  that a list names its dealers as a whole ("Named dealers on a list"): its dealers, quotes, presentation, acceptance, AUTO_BEST, expiry, done-away, risk, the trade and its
   reports downstream, the best-execution record, disconnects, the close and a restart. Under
   AUTO_BEST each line's fill carries the requester's QuoteReqID as ClOrdID, as a single request's
   does, so every line of a list has the same ClOrdID; OrderID (`R<n>-1`, the line's id) and Symbol
@@ -529,8 +538,8 @@ So:
 
 Not here, filed: a partial fill of a line (RQ-28, #322); telling dealers how many are in competition
 (MarketAxess 5219); a list's name and comment (5634, 5632); FXall-style batches of separate
-requests; a reject mode chosen per request (MarketAxess's is a custom tag, and FIX 4.4 has none), all #380;
-named dealers on a list as a whole (#379).
+requests; a reject mode chosen per request (MarketAxess's is a custom tag, and FIX 4.4 has none), all #380.
+Named dealers on a list are in "Named dealers on a list" below (T-0379).
 
 ### Terms
 
@@ -549,9 +558,8 @@ named dealers on a list as a whole (#379).
 | 146 | NoRelatedSym | The lines, 2 to `market.rfq.list.max-lines`. |
 | Inside each entry | Instrument (55 / 48, 22), Side (54), OrderQty (38), QuoteType (537), ExpireTime (126), Account (1), Parties (453), TransactTime (60) | The line's own, as a single request's. Lines may differ in any of them. Each entry begins with Symbol (55), FIX's delimiter of the group, so a line of a list is named by Symbol, with SecurityID too if the client likes (a single request may still name its instrument by SecurityID alone, Feature 041). |
 
-An instrument appears on one line only. Parties apply to their own line, as a single request's, so
-each line's dealers are chosen as a single request's are (`dealers-per-request`, relationships,
-the own-firm rule, Rule W-4). #379 changes that for a list as a whole.
+An instrument appears on one line only. Every line names the same dealer firms, or none: a list
+names its dealers as a whole ("Named dealers on a list" below).
 
 ### The answers
 
@@ -589,6 +597,8 @@ lines sent, each its Instrument as sent, `[N/A]` for a line with none), in these
 | More lines than `max-lines` | 3 | "List of *n* lines: the most is *m*" |
 | An instrument on two lines | 99 | "Instrument *s* is on lines *j* and *k*" |
 | NoRelatedSym (146) not the number of entries read (an entry not beginning with Symbol runs into the one before it) | 99 | "NoRelatedSym (146) is *n* but *m* entries were read; each begins with Symbol (55)" |
+| Lines whose well-formed Parties name different dealer firms, or some firms and others none (T-0379) | 99 | "Lines *j* and *k* name different dealers" |
+| More distinct firms named than `market.rfq.max-dealers` (T-0379) | 8 | "More dealers named (*n*) than the venue's maximum (*m*)" |
 | `reject-mode: WHOLE_LIST` and a line that is refused | that line's | "Line *k*: " and that line's Text |
 | `reject-mode: INVALID_LINES` and every line refused | — | not refused as a whole: each line gets its own QuoteRequestReject |
 
@@ -637,7 +647,8 @@ field for the list's id, which is what a dealer needs to see the lines belong to
 ### Each line on its own
 
 Each line is an RFQ, decided by the engine as a single request is (its trading mode, the close, the
-concurrent-RFQ cap, the pool, the dealer list, the dealers per request, Rule W-4). So:
+concurrent-RFQ cap, the pool, the dealer list, the dealers per request, Rule W-4), but that a
+refusal following from a named list's firms refuses the list ("Named dealers on a list"). So:
 - a dealer quotes any lines it likes, one Quote a line;
 - a requester accepts a line's quote by its QuoteID (35=AJ), as for a single request. A QuoteResponse
   naming the list's QuoteReqID must carry a QuoteID: one without is refused (BusinessMessageReject
@@ -650,6 +661,108 @@ concurrent-RFQ cap, the pool, the dealer list, the dealers per request, Rule W-4
 - each line's trade is reported, printed, settled, audited and fed as a single request's;
 - a requester's disconnect, the instrument's close and a restart end each open line as a single
   request.
+
+### Named dealers on a list (T-0379)
+
+Decided on #379, after the dealer-to-client platforms (Tradeweb, Bloomberg, MarketAxess): a client
+chooses the dealers for a list as a whole, and every line goes to the same dealers.
+
+**On the wire.** In FIX 4.4 Parties (453) sits inside each NoRelatedSym entry, so a list of *n*
+lines carries *n* Parties groups. Each is read as a single request's ("Dealer selection", "On the
+wire"): PartyID (448) the dealer's firm id, PartyIDSource (447) `D`, PartyRole (452) 35; entries
+of another PartyRole are ignored. A line's **named firms** are the distinct PartyRole 35 firms of
+its Parties, in any order, a firm named twice counting once.
+
+- **Every line names the same firms.** The list invites those firms' dealers to every line, as
+  T-0311 does for a single request. A list whose lines name no PartyRole 35 entry asks all, each
+  line its own instrument's eligible dealers, as a single request does.
+- **Lines that disagree** (different firms, or some lines naming firms and others none) refuse
+  the list as a whole, one QuoteRequestReject naming every line: 658 = 99, "Lines *j* and *k* name
+  different dealers", *j* the first line whose Parties are well formed and *k* the first such line
+  whose named firms differ from *j*'s. Inviting the union, or a different set per line, were the
+  alternatives; neither is what a client of those platforms asks for, and a disagreement is more
+  likely a client's mistake than an intent.
+- A line whose Parties are malformed (the four 99 cases of "Dealer selection") is an invalid line,
+  as before (#355's rule: itself under `INVALID_LINES`, the list under `WHOLE_LIST`), and takes no
+  part in the comparison. A line refused for anything else (an unknown Symbol, its ExpireTime, its
+  QuoteType, the session layer's RFQ checks) does take part: its Parties were read.
+- **The venue's maximum** (`market.rfq.max-dealers`) is checked once for the list, after the
+  comparison, on the agreed firms: naming more refuses the list as a whole, 658 = 8, "More dealers
+  named (*n*) than the venue's maximum (*m*)". It replaces, for a list, the per-line check a
+  single request makes.
+
+Both are request-level checks of the session layer, made after "An instrument on two lines" and
+the duplicate QuoteReqID, in that order, before any line's own checks.
+
+**The list counts once.** The firms a named list asks are the list's, not each line's, so a
+refusal that follows from the named firms alone refuses the list, whatever `reject-mode` says. The
+engine makes each line's checks as for a single request ("Who is invited"), and on a line naming
+dealers it makes these first, in this order, each the list's:
+
+| Refusal (T-0311's Text) | 658 | Follows from the named firms because |
+|-------------------------|-----|--------------------------------------|
+| "More dealers named (*n*) than this instrument's maximum (*m*)" | 8 | *n* is the number of named firms |
+| "Dealer firm *f* may not be asked", for a firm that is no dealer firm, is the requester's own, or the requester firm's relationships don't allow | 6 | None of these depends on the line |
+| "Fewer dealers than this instrument's minimum (*m*): *n* can be asked", *n* the named firms | 8 | Fewer firms are named than the line's instrument needs |
+| "FIRST_RESPONSE window type requires a single-dealer RFQ" (Rule W-4) | 99 | More than one firm is named on a FIRST_RESPONSE line |
+
+Every line's bounds apply to the list, so the list must satisfy the strictest of them. The refusal
+names the first line, in line order, whose bound the named firms fail, with that line's bound, so a
+client that fixes it may meet a stricter line's refusal next.
+
+The list's refusal is #355's whole-list refusal by the engine: every processor the list claimed
+released unopened, and every line of the command refused as one group of REQUEST_REJECTED with the
+refusal's reason and "Line *k*: " and its Text, *k* the first line refused this way (under
+`reject-mode: WHOLE_LIST`, the first line refused at all, as before). *k* is the line's place in the
+request as sent, which the command carries for each line (`lineNumber`), since under
+`INVALID_LINES` the lines the session layer refused are not in the command. Those lines have had
+their own QuoteRequestReject, so the group's QuoteRequestReject names only the lines that reached
+the engine. The firm counts are those of a single request (distinct firms, a firm with several
+sessions counting once); counting them once for the list means no line's count is added to
+another's.
+
+What stays the line's (#355's rule for an invalid line: itself under `INVALID_LINES`, the list
+under `WHOLE_LIST`), because it depends on the line's instrument or on who is logged on, not on the
+named firms alone:
+- "Dealer firm *f* may not be asked" for a named firm with no dealer on that line's instrument's
+  list. Since the Text is one for every reason, the requester learns from the difference only that
+  the firm may be asked elsewhere, which a single request to another instrument already tells it;
+- "No eligible dealers for this instrument", and "Fewer dealers than this instrument's minimum"
+  when enough firms are named but too few have a listed dealer logged on. A firm's dealer that is
+  logged off refuses only the lines it would have been invited to;
+- every refusal that is the instrument's or the venue's, not the dealers': the instrument closed,
+  the concurrent-RFQ limit, capacity, and "No dealer list for this instrument".
+
+The order is the same for a single request naming dealers: the four checks above, then each firm
+against the instrument's list, then the dealers logged on. Before T-0379 a single request checked
+each firm against the requester and the list together, and its minimum and Rule W-4 only on the
+dealers invited, so a request failing two checks may now be told the other one (RELEASES).
+
+On an ask-all list each line's eligible firms are its own instrument's, so the minimum, Rule W-4
+and "No eligible dealers" stay the line's, as #355 built.
+
+**Where it runs.** The comparison and the venue's maximum are the list translator's
+(`ArtioRfqListTranslator`), on the named firms `PartiesReader` keeps for each line. A line's command
+entry carries its named firms as before, and its place in the request: RfqCommand schema 12's
+`lines` entry gains `lineNumber` (uint16) in its padding (offset 34). Schema 12 is unreleased (T-0355,
+RELEASES "Unreleased"), so no version changes; an entry with 0 there reads as its index + 1. The
+engine (`RfqEngine.onQuoteList`) asks each line's processor, after `prepare`, whether its refusal is
+the list's (`RfqProcessor.refusalIsTheLists`), which `prepare` sets for the four checks above.
+Nothing allocates beyond what deciding a list does today.
+
+**Tests.**
+- Unit: the translator (the same firms in another order and named twice taken; different firms,
+  some lines naming none, refused as a whole; a malformed line left out of the comparison; the
+  venue's maximum once; each line's number in the command); the engine (a relationship refusal,
+  a line's maximum, minimum and W-4 refusing the list under `INVALID_LINES`, "Line *k*" the
+  request's number; a firm not on one line's instrument's list, and a named firm's dealer logged
+  off, refusing that line only; an ask-all list still deciding by line); the codec (`lineNumber`).
+- System: `RfqListDealerSelectionSystemTest` (profile `topology-a-rfq-dealer-selection`, encoded
+  with the standard FIX 4.4 dictionary): a list of three lines naming two of three dealer firms
+  invites and is quoted by those two only; lines naming different firms refused as a whole; a firm
+  outside the relationships, a line's maximum and W-4 refusing the list, numbered by the request
+  after a line the session layer refused; a firm not on one line's instrument's list refusing that
+  line alone.
 
 ### Timing and limits
 

@@ -143,6 +143,11 @@ final class ArtioRfqListTranslator {
             rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "Duplicate QuoteReqID: " + quoteReqId);
             return null;
         }
+        LineRefusal dealersRefusal = namedDealersRefusal(a, count);
+        if (dealersRefusal != null) {
+            rejectCallback.rejectQuoteList(quoteReqId, sent, dealersRefusal.reason(), dealersRefusal.text());
+            return null;
+        }
 
         // 2. Each line's own checks, collected.
         LineRefusal[] refusals = new LineRefusal[count];
@@ -204,7 +209,7 @@ final class ArtioRfqListTranslator {
             int named = line.parties.distinctNamed();
             cmd.addLine(list.lineRfqId(n), instruments[i], lineSides[n], line.orderQtySet ? line.orderQty : 0L,
                     expiries[i], line.requestQuoteType(), translator.accountIdOf(line.account()),
-                    named > 0 ? line.parties.named() : NO_NAMED_DEALERS);
+                    named > 0 ? line.parties.named() : NO_NAMED_DEALERS, i + 1);
             n++;
         }
         return cmd;
@@ -272,16 +277,45 @@ final class ArtioRfqListTranslator {
             return new LineRefusal(symbol, QRR_OTHER,
                     "QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): " + line.quoteType());
         }
-        line.parties.end();
+        // The named firms' agreement and number were checked for the list ([#namedDealersRefusal]).
         String partiesProblem = line.parties.problem();
         if (partiesProblem != null) {
             return new LineRefusal(symbol, QRR_OTHER, partiesProblem);
         }
-        int namedFirms = line.parties.distinctNamed();
+        return null;
+    }
+
+    /// T-0379 (design "Lists", "Named dealers on a list"): a list names its dealers as a whole. The
+    /// lines whose Parties are well formed must name the same dealer firms (in any order, each once),
+    /// or none; and the venue's maximum is counted once for the list. A line with malformed Parties
+    /// takes no part: it is an invalid line of its own.
+    ///
+    /// @param a the request as read
+    /// @param count the lines
+    /// @return the list's refusal (no symbol: it names every line), or `null`
+    private @Nullable LineRefusal namedDealersRefusal(final QuoteRequestAcceptor a, final int count) {
+        int first = -1;
+        for (int i = 0; i < count; i++) {
+            ArtioFixDecoders.PartiesReader parties = a.line(i).parties;
+            parties.end();
+            if (parties.problem() != null) {
+                continue;
+            }
+            if (first < 0) {
+                first = i;
+            } else if (!parties.namesTheSameAs(a.line(first).parties)) {
+                return new LineRefusal("", QRR_OTHER, "Lines " + (first + 1) + " and " + (i + 1)
+                        + " name different dealers");
+            }
+        }
+        if (first < 0) {
+            return null;
+        }
+        int named = a.line(first).parties.distinctNamed();
         int maxNamed = translator.maxNamedDealers();
-        if (namedFirms > maxNamed) {
-            return new LineRefusal(symbol, QRR_NO_MARKET,
-                    "More dealers named (" + namedFirms + ") than the venue's maximum (" + maxNamed + ")");
+        if (named > maxNamed) {
+            return new LineRefusal("", QRR_NO_MARKET,
+                    "More dealers named (" + named + ") than the venue's maximum (" + maxNamed + ")");
         }
         return null;
     }

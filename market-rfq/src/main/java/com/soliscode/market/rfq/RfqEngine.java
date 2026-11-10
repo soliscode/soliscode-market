@@ -757,21 +757,36 @@ public class RfqEngine {
     /// not is refused, in line order; under `WHOLE_LIST` a line that did not pass refuses every line,
     /// as one group of refusals, and no processor is kept. Under `invitation: WHOLE_LIST` the lines
     /// open without invitations, which follow as one group a dealer, in line order.
+    ///
+    /// T-0379 (design "Lists", "Named dealers on a list"): on a list naming dealers, a line refused
+    /// for want of its dealers ([RfqProcessor#refusalIsTheLists]) refuses the list as a whole, whatever
+    /// the reject mode.
     private void onQuoteList(final RfqCommand command) {
         int lines = command.lineCount();
         ensureListScratch(lines);
         int firstFailure = -1;
+        int firstListFailure = -1;
         for (int i = 0; i < lines; i++) {
             latestRfqId = Math.max(latestRfqId, command.lineRfqId(i));
             listProcessors[i] = null;
             listReasons[i] = 0;
             listTexts[i] = "";
-            if (!prepareLine(command, i) && firstFailure < 0) {
-                firstFailure = i;
+            if (!prepareLine(command, i)) {
+                if (firstFailure < 0) {
+                    firstFailure = i;
+                }
+                RfqProcessor processor = listProcessors[i];
+                if (firstListFailure < 0 && processor != null && processor.refusalIsTheLists()) {
+                    firstListFailure = i;
+                }
             }
         }
         if (firstFailure >= 0 && listSettings.rejectWholeList()) {
             refuseList(command, lines, firstFailure);
+            return;
+        }
+        if (firstListFailure >= 0) {
+            refuseList(command, lines, firstListFailure);
             return;
         }
         boolean inviteNow = !listSettings.wholeListInvitation();
@@ -854,7 +869,8 @@ public class RfqEngine {
             }
         }
         int reason = listReasons[firstFailure];
-        String text = "Line " + (firstFailure + 1) + ": " + listTexts[firstFailure];
+        // T-0379: the line's number in the request, past its index when the session layer refused lines.
+        String text = "Line " + command.lineNumber(firstFailure) + ": " + listTexts[firstFailure];
         for (int i = 0; i < lines; i++) {
             eventPublisher.publishRequestRejected(command.sessionId(), command.lineRfqId(i),
                 command.lineInstrumentId(i), reason, text, i, lines);

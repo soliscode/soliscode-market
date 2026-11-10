@@ -112,7 +112,8 @@ Who may act on a given RFQ is checked as well:
 
 A `QuoteRequest` whose `NoRelatedSym` (146) has two or more entries is a **list**: each entry is a
 line, an RFQ of its own, quoted, accepted, passed on and expired on its own, so one list may trade
-with several dealers. Every rule of this feature applies to each line as to a single request.
+with several dealers. Every rule of this feature applies to each line as to a single request, but
+that a list names its dealers as a whole (LS-6).
 Design: "Lists"; wire: api-contracts "RFQ over FIX 4.4", "Lists".
 
 - **LS-1. Lines.** A list has at most `market.rfq.list.max-lines` lines (658=3 otherwise). An
@@ -121,7 +122,8 @@ Design: "Lists"; wire: api-contracts "RFQ over FIX 4.4", "Lists".
 - **LS-2. Answers.** Each line is answered on its own: QuoteStatusReport 297=0 (QuoteID the line's
   RFQ id) or QuoteRequestReject naming the line. A refusal of the whole request is one
   QuoteRequestReject naming every line: the session's role, a duplicate QuoteReqID, too many lines,
-  an instrument on two lines, a NoRelatedSym that is not the entries read, and, under
+  an instrument on two lines, a NoRelatedSym that is not the entries read, lines naming different
+  dealers and too many dealers named (LS-6), and, under
   `market.rfq.list.reject-mode: WHOLE_LIST`, any line refused ("Line *k*: " and its reason). Under
   `INVALID_LINES` (the default) a refused line refuses only itself. Every check is made before any
   answer, so that a request-level refusal, the throttle or a full queue answers the request alone.
@@ -136,6 +138,17 @@ Design: "Lists"; wire: api-contracts "RFQ over FIX 4.4", "Lists".
 - **LS-5. The list's QuoteReqID** is used, as a single request's (Rule RF-D-1), once the list is
   sent to the engine; a list the session layer refuses reserves nothing. A QuoteResponse naming it
   must carry a QuoteID (BusinessMessageReject 380=5).
+- **LS-6. Named dealers (T-0379).** A list names its dealers as a whole: every line names the same
+  PartyRole 35 firms (in any order, a firm twice counting once), which are invited to every line,
+  or none, when each line asks all. Lines that disagree refuse the list (658=99, "Lines *j* and *k*
+  name different dealers"); more firms than `market.rfq.max-dealers` refuse it (658=8). The list's
+  firms count once: what follows from the named firms alone refuses the list as a whole ("Line *k*: "
+  and the single request's Text, *k* the first line so refused, as sent), whatever `reject-mode`
+  says: a named firm the requester may not ask (no dealer firm, its own, outside its
+  relationships), more firms named than a line's instrument's maximum, fewer than its minimum, or
+  more than one under its FIRST_RESPONSE window (Rule W-4). What depends on the line's instrument or
+  on who is logged on refuses that line as an invalid line (LS-2): a named firm with no dealer on
+  the line's instrument's list, and too few of the named firms with a listed dealer logged on.
 
 ### Rule RF-D-1 — Duplicate QuoteRequest Rejection
 
@@ -258,6 +271,8 @@ Applicable only when the `QuoteRequest` targets exactly one dealer. The window c
 W-4 is only valid when the `QuoteRequest` targets a single dealer (one entry in `NoRelatedSym` dealer list or a single-dealer RFQ). A `QuoteRequest` with W-4 that targets multiple dealers is rejected at the session layer with `QuoteRequestReject` (35=AG), `QuoteReqRejReason=99`, `Text="FIRST_RESPONSE window type requires a single-dealer RFQ"`.
 
 **As implemented (T-0311).** The engine checks it when the RFQ opens, on the dealer firms it would invite: exactly one firm, named or because the instrument's list has one, is taken (its sessions all invited); more than one is refused as above. An ask-all request on a FIRST_RESPONSE instrument whose list spans several firms, or that has none, is therefore refused; start-up warns of such an instrument. A FIRST_RESPONSE instrument with a `dealers-per-request` minimum above 1 is refused at start-up and on every runtime change.
+
+**As implemented (T-0379).** A request that names dealers is checked on the firms it names, before the dealers logged on: naming more than one firm is refused as above, whoever is logged on. An ask-all request is still checked on the firms it would invite. On a list, a line naming more than one firm refuses the list (Rule LS-6).
 
 **W-4 + PASS simultaneous event:** If a PASS command from the sole dealer arrives at the exact moment the W-4 window-close condition is met (i.e., the same Quote that would trigger W-4 close is PASS'd), the Eager EXPIRED rule applies: zero `ACTIVE_TRADEABLE` quotes remain after the PASS, so both the window-close and the PASS are collapsed into a single `EXPIRED` transition. The RFQ moves directly from `OPEN` to `EXPIRED` without passing through `QUOTES_PRESENTED`. No duplicate EXPIRED event is produced.
 
@@ -914,6 +929,8 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | AC-RFQ-139 | T-0355: each line's quotes are accepted, passed on and expired independently; two lines of one list trade with two different dealers, losing dealers told done away line by line; each line's trade is on market data and ExecutionReports as a single request's, and an open list ends at the close | System: `RfqListSystemTest` |
 | AC-RFQ-140 | T-0355 (Rule LS-4): the list's quote window and selection timeout, and its most lines, are settings (`market.rfq.list.*`), in the settings metadata with their defaults, refused at start-up out of range | System: `RfqListSystemTest`; Unit: `RfqSettingsValidatorTest`, `RfqEngineListTest` |
 | AC-RFQ-141 | T-0355: a list command is kept in the RFQ command log (schema 12) and an older entry still reads; an event's group fields round-trip and an older entry reads them as 0; deciding a list allocates nothing beyond what opening each line as a single request does (no copy of the command a line) | Unit: `RfqCodecsTest`, `ChronicleRfqStoresTest`, `RfqEngineListTest` |
+| AC-RFQ-142 | T-0379 (Rule LS-6): a list whose lines name the same two of three dealer firms, encoded with the standard FIX 4.4 dictionary, invites only those firms' dealers to every line, and they quote; a list naming none asks all; lines naming different firms, or some none, refuse the list (99); a firm named twice or in another order counts once | System: `RfqListDealerSelectionSystemTest`; Unit: `ArtioFixTranslatorRfqListTest` |
+| AC-RFQ-143 | T-0379 (Rule LS-6): the list's firms count once: the venue's maximum, a firm outside the relationships or the requester's own, a line's instrument's maximum, minimum and Rule W-4 refuse the list as a whole under `INVALID_LINES`; a firm not on one line's instrument's list refuses that line only; an ask-all list decides by line | System: `RfqListDealerSelectionSystemTest`; Unit: `RfqEngineListTest`, `ArtioFixTranslatorRfqListTest` |
 
 **Verification (T-0305, RQ-5).** Each criterion observable over FIX names the system test that checks it. A criterion written before ADR 047 is restated as api-contracts "RFQ over FIX 4.4" gives it ("was: …" keeps the old wording). A criterion whose behaviour no task has built yet names the roadmap item that builds it; "Unit" alone means the behaviour is internal to the engine. The six end-to-end scenarios once deferred (Phase 9: happy path, anonymization, timeout with no responses, cancellation by the initiator, min-dealer window, done-away) are `RfqSystemTest` and `TopologyCRfqSystemTest` (through `RfqScenarios`) and `RfqMinDealerWindowSystemTest`, each checking message content; none is disabled.
 
