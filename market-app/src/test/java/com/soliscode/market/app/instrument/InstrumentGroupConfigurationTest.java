@@ -19,6 +19,7 @@ import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.RfqProperties;
@@ -183,6 +184,60 @@ class InstrumentGroupConfigurationTest {
         assertThatThrownBy(() -> cfg.rfqDealerBoundsCheck(instSvc, groupSvc, resolver, disabledRfq(), noBootstrap()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Instrument 1 (A): rfq dealers-per-request min 5 is above its max 4");
+    }
+
+    /// T-0313: a group's disclosure model and anonymous minimum seed from its settings; the venue's are
+    /// `market.rfq.anonymization.strategy` and `.min-dealers`, ANONYMOUS and 1 when left out.
+    @Test
+    @DisplayName("resolver resolves disclosure model and anonymous minimum from group settings and venue")
+    void resolverResolvesDisclosureModelAndAnonymousMinimumFromGroupSettingsAndVenue() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InstrumentGroupsProperties props = propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
+                "OPEN", "Open", null, null, null, null, null, null, null, null, null, null, null,
+                RfqDisclosure.FULL_DISCLOSURE, 4));
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc, props);
+        InstrumentGroup open = groupSvc.findGroup("OPEN").orElseThrow();
+        assertThat(open.rfqDisclosure()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+        assertThat(open.rfqAnonymousMinDealers()).isEqualTo(4);
+        instSvc.applyInstrumentCreated(new Instrument(1, "IN", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "OPEN", 0L, 0L), Principal.SYSTEM);
+        instSvc.applyInstrumentCreated(new Instrument(2, "OUT", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+
+        InstrumentEffectiveConfigResolver defaults =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
+        assertThat(defaults.effective(1).rfqDisclosure()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+        assertThat(defaults.effective(1).rfqAnonymousMinDealers()).isEqualTo(4);
+        assertThat(defaults.effective(2).rfqDisclosure()).isEqualTo(RfqDisclosure.ANONYMOUS);
+        assertThat(defaults.effective(2).rfqAnonymousMinDealers()).isEqualTo(1);
+
+        RfqProperties venue = new RfqProperties(false, 0, 0, null, null, null,
+                new RfqProperties.Anonymization(RfqDisclosure.POST_TRADE, 3), null, 0, false);
+        InstrumentEffectiveConfigResolver set = cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, venue, 1,
+                null);
+        assertThat(set.effective(2).rfqDisclosure()).isEqualTo(RfqDisclosure.POST_TRADE);
+        assertThat(set.effective(2).rfqAnonymousMinDealers()).isEqualTo(3);
+        assertThat(set.effective(1).rfqDisclosure()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+    }
+
+    /// T-0313: an instrument restored outside the anonymous minimum's range fails start-up too.
+    @Test
+    @DisplayName("rfq dealer bounds check fails start up on an anonymous minimum above max dealers")
+    void rfqDealerBoundsCheckFailsStartUpOnAnAnonymousMinimumAboveMaxDealers() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig(
+                        "G", "G", null, null, null, null, null, null, null, null, null, null, null, null, 65)));
+        InstrumentEffectiveConfigResolver resolver =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
+        instSvc.applyInstrumentCreated(new Instrument(1, "A", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "G", 0L, 0L), Principal.SYSTEM);
+
+        assertThatThrownBy(() -> cfg.rfqDealerBoundsCheck(instSvc, groupSvc, resolver, disabledRfq(), noBootstrap()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RFQ dealers-per-request and anonymization: ")
+                .hasMessageContaining("Instrument 1 (A): rfq anonymization min-dealers 65 is above "
+                        + "market.rfq.max-dealers (64)");
     }
 
     private static ObjectProvider<InstrumentConfiguration.InstrumentBootstrap> noBootstrap() {

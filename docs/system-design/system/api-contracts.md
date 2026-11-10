@@ -576,7 +576,7 @@ the venue is wrong. Every message and value below is in the FIX 4.4 dictionary a
 extension tags are used. A client encoding with the standard FIX 4.4 dictionary (QuickFIX/J's
 `FIX44.xml`) can send and read all of it (T-0351, checked by `RfqStandardFix44SystemTest`).
 
-**As built (T-0302 RQ-2, T-0303 RQ-3, T-0342, T-0311 RQ-11).** The messages of the flow are the ones below: the
+**As built (T-0302 RQ-2, T-0303 RQ-3, T-0342, T-0311 RQ-11, T-0313 RQ-13).** The messages of the flow are the ones below: the
 invitation (35=R), the acknowledgement and every status (35=AI), the presented quotes (35=S, under
 the venue's QuoteIDs, which are the only ones a requester can accept by), QuoteRequestReject
 (35=AG) for a refused request and for a dealer's pass, QuoteResponse (35=AJ) for what a dealer is
@@ -584,8 +584,8 @@ told, QuoteStatusRequest (35=a), and fills with OrdType `D`. The lifecycle of 3,
 `LIVE` and `SEALED` presentation, revisions, withdrawals, passes, ValidUntilTime, ExpireTime, the
 selection timeout, the requester-closed window, AUTO_BEST, disconnects and the instrument's close.
 Where the venue still differs:
-- Only a QuoteRequest names firms (NoPartyIDs, the dealers it asks, T-0311); the venue's messages
-  name none until disclosure (RQ-13).
+- The venue's messages name the other side of an RFQ only as its disclosure model says ("Who is
+  named", T-0313); under `ANONYMOUS`, the default, none do.
 - A dealer that has passed, withdrawn or let its quote expire is not told the RFQ's end again (it
   had its answer); the table in 7 lists it among "each invited dealer without one".
 - Under `SEALED`, a requester-closed window (W-3) closes only at its safety bound,
@@ -705,7 +705,7 @@ The venue answers with one of:
 | 38 | OrderQty | The quantity; absent where the instrument hides size from dealers [RQ-12]. |
 | 537 | QuoteType | What the requester asked for: 1 or 0 (T-0342). |
 | 126 | ExpireTime | When quoting closes. |
-| 453 | NoPartyIDs | The requester: PartyID its firm id, PartyIDSource `D`, PartyRole 13 (Order Origination Firm). Absent where the requester is anonymous [RQ-13]. |
+| 453 | NoPartyIDs | Inside the NoRelatedSym entry. The requester under `FULL_DISCLOSURE`: PartyID its firm id (the CompID of a session with no firm), PartyIDSource `D`, PartyRole 13 (Order Origination Firm). Absent under `POST_TRADE` and `ANONYMOUS` ("Who is named", T-0313). |
 | 60 | TransactTime | When the venue sent it. |
 
 **3. Quote** (dealer → venue: Quote 35=S) [RQ-2, RQ-3]
@@ -736,7 +736,7 @@ The venue answers with one of:
 | 537 | QuoteType | As the dealer sent it. |
 | 132 / 133 / 134 / 135 | BidPx / OfferPx / BidSize / OfferSize | As the dealer sent them. |
 | 62 | ValidUntilTime | The quote's expiry: its own, or the RFQ's. |
-| 453 | NoPartyIDs | The dealer: PartyID its firm id, PartyIDSource `D`, PartyRole 35 (Liquidity Provider). Absent where dealers are anonymous [RQ-13]. |
+| 453 | NoPartyIDs | The dealer under `FULL_DISCLOSURE`: PartyID its firm id (the CompID of a session with no firm), PartyIDSource `D`, PartyRole 35 (Liquidity Provider), the role a request names a dealer by. Absent under `POST_TRADE` and `ANONYMOUS` ("Who is named", T-0313). |
 | 60 | TransactTime | When the venue received the dealer's quote. |
 
 - **When.** With `quote-presentation: LIVE` (the default) each quote is sent as it arrives and can be accepted at once. With `SEALED` all live quotes are sent together when quoting closes, and none can be accepted before. Set per instrument, group or venue (`market.rfq.quote-presentation`) [RQ-3].
@@ -781,7 +781,7 @@ Whichever of an acceptance and a withdrawal or expiry reaches the venue first de
 | 14 / 151 / 6 | CumQty / LeavesQty / AvgPx | The quantity, 0, the price | The same |
 | 60 / 75 | TransactTime / TradeDate | The time the trade executed: the venue time logged with the RFQ command that executed it, the same on both reports, on a resend and on a report held for an offline session (T-0307). The trading date of that time (T-0291). A trade journaled before T-0307 has no time; its report takes the clock when it is built | The same |
 | 1 | Account | The account named by Account (1) on the requester's QuoteRequest (inside NoRelatedSym) (T-0307). Absent when it named none, or one the venue does not know | The account named by Account (1) on the dealer's Quote; likewise |
-| 453 | NoPartyIDs | The dealer as PartyRole 17 (Contra Firm), where disclosure allows | The requester as PartyRole 17, where disclosure allows |
+| 453 | NoPartyIDs | The dealer, PartyRole 35 (Liquidity Provider), under `FULL_DISCLOSURE` and `POST_TRADE` (T-0313) | The requester, PartyRole 17 (Contra Firm), under `FULL_DISCLOSURE` and `POST_TRADE` |
 
 RFQ trades also go to drop copy (TradeCaptureReport 35=AE, TrdType 0, TrdSubType the RFQ value,
 TrdMatchID and SecondaryExecID the trade id; see "TradeCaptureReport" below), the trade print
@@ -876,8 +876,8 @@ The answer is one QuoteStatusReport (35=AI) per matching item, each echoing the 
 | Item | QuoteReqID (131) | QuoteID (117) | QuoteStatus (297) | Other fields |
 |------|------------------|---------------|-------------------|--------------|
 | An open RFQ the session requested | its own | the RFQ's id | 0 | ExpireTime (126): when quoting closes, while it is open |
-| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize |
-| An open RFQ it was invited to as a dealer | the RFQ's id | the RFQ's id | 0, or 11 (Pass) if it passed | ExpireTime while quoting is open |
+| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize; under `FULL_DISCLOSURE` the dealer in Parties (453), PartyRole 35 (T-0313) |
+| An open RFQ it was invited to as a dealer | the RFQ's id | the RFQ's id | 0, or 11 (Pass) if it passed | ExpireTime while quoting is open; under `FULL_DISCLOSURE` the requester in Parties (453), PartyRole 13 (T-0313) |
 | Its live quote on one | the RFQ's id | its own QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize |
 | An RFQ it requested that its disconnect ended (Rule DC-1) | its own | the RFQ's id | 6 (Removed from Market) | Text "Requester disconnected" |
 | A quote of its that its disconnect withdrew (`rfq-cancel-on-disconnect` on, Rule DC-2) | the RFQ's id | its own QuoteID | 6 (Removed from Market) | Text "Quote withdrawn: the dealer disconnected", the quote's prices |
@@ -893,6 +893,40 @@ quote of this session's found": its QuoteID is the one the request named, else `
 one the request named, else `[N/A]` (T-0351). A QuoteID the venue does not know at all, and an
 unknown instrument, are answered the same way, with the reason in Text. FIX 4.4 has no count or
 last-report flag on QuoteStatusReport, so the answer carries none.
+
+**Who is named** (T-0313) [RQ-13]
+
+Each RFQ is under one disclosure model, its instrument's `anonymization.strategy` (resolved from the
+instrument, its group, then the venue when the RFQ opens, and kept for its life):
+
+| Model | While quoting | On the fill |
+|-------|---------------|-------------|
+| `FULL_DISCLOSURE` | Each side is named to the other | Each side is named to the other |
+| `POST_TRADE` | Neither side is named | Each side is named to the other |
+| `ANONYMOUS` (the default) | Neither side is named | Neither side is named |
+
+A side is named in Parties (453), one entry: PartyID (448) its firm id (`market.firms[*].id`, the id
+a request names a dealer by), or the CompID of a session with no firm; PartyIDSource (447) `D`.
+
+| Message | To | Where, PartyRole (452) | `FULL_DISCLOSURE` | `POST_TRADE` | `ANONYMOUS` |
+|---------|----|------------------------|:-:|:-:|:-:|
+| QuoteRequest (35=R), the invitation | dealer | each NoRelatedSym entry, 13 (Order Origination Firm) | the requester | no one | no one |
+| QuoteStatusReport (35=AI) answering a QuoteStatusRequest about an open RFQ it was invited to | dealer | body, 13 | the requester | no one | no one |
+| Quote (35=S), a quote shown | requester | body, 35 (Liquidity Provider) | the dealer | no one | no one |
+| QuoteStatusReport (35=AI) answering a QuoteStatusRequest, naming a quote | requester | body, 35 | the dealer | no one | no one |
+| ExecutionReport (35=8), the fill | requester | body, 35 | the dealer | the dealer | no one |
+| ExecutionReport (35=8), the fill | dealer | body, 17 (Contra Firm) | the requester | the requester | no one |
+| TradeCaptureReport (35=AE), drop copy | each firm's drop-copy sessions | the other side's Account (1) and ClOrdID (11) | sent | sent | left out |
+
+No other RFQ message names anyone under any model: acknowledgements, a quote's status, refusals,
+the notices to dealers (a counter, done away, expired) and a dealer's answers about its own quote.
+Losing dealers are not told the winner [RQ-14]. A fill held for an offline session, resent, or read
+back after a restart names what it named when it was made. Under `ANONYMOUS` a request must reach
+`anonymization.min-dealers` dealer firms, counted as the instrument's minimum counts them ("Who is
+invited"), else it is refused (658 = 8, "Too few dealers for an anonymous request: *k* can be asked,
+at least *m* are needed"). A list has one model: one whose lines' instruments resolve to different
+models is refused as a whole (658 = 99, "Line *k*: lines *j* and *k* have different disclosure
+models", numbered as sent), since a line naming the requester would name it on every line.
 
 **10. Disconnects, the close and restarts** [RQ-3]
 
@@ -1004,13 +1038,15 @@ that disagree refuse the list (above). The list's firms count once:
   firm's relationships (658=6, "Dealer firm *f* may not be asked"); more firms named than a line's
   instrument's maximum (8); fewer named than a line's instrument's minimum (8, "Fewer dealers than
   this instrument's minimum (*m*): *n* can be asked", *n* the firms named); more than one named on
-  a line under a FIRST_RESPONSE window (99, Rule W-4). Every line's bounds apply; the refusal gives
-  the first failing line's;
+  a line under a FIRST_RESPONSE window (99, Rule W-4); under `ANONYMOUS`, fewer named than a line's
+  instrument's anonymous minimum (8, "Too few dealers for an anonymous request: *n* can be asked, at
+  least *m* are needed", T-0313). Every line's bounds apply; the refusal gives the first failing
+  line's;
 - refused for the line only (an invalid line, by `reject-mode`), when it depends on the line's
   instrument or on who is logged on: a named firm with no dealer on that line's instrument's dealer
   list (6, "Dealer firm *f* may not be asked"); no named firm with a listed dealer logged on (8, "No
-  eligible dealers for this instrument") or too few (8, the minimum's Text, *n* those that can be
-  asked); and every refusal that is not about dealers (the instrument closed, limits, capacity, no
+  eligible dealers for this instrument") or too few (8, the minimum's Text, or under `ANONYMOUS` the
+  anonymous minimum's, *n* those that can be asked); and every refusal that is not about dealers (the instrument closed, limits, capacity, no
   dealer list).
 
 This refusal is the engine's, after the session layer's checks: its QuoteRequestReject names the
@@ -1071,6 +1107,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | A list (T-0355): more lines than `market.rfq.list.max-lines` ("List of *n* lines: the most is *m*") | QuoteRequestReject naming every line | 658 = 3 |
 | A list: an instrument on two lines ("Instrument *s* is on lines *j* and *k*"), NoRelatedSym not the entries read ("NoRelatedSym (146) is *n* but *m* entries were read; each begins with Symbol (55)"), or under `reject-mode: WHOLE_LIST` a line refused ("Line *k*: " and its Text, with its code) | QuoteRequestReject naming every line | 658 = 99, or the line's |
 | A list's line, under `reject-mode: INVALID_LINES`: as a single request | QuoteRequestReject naming the line | as a single request |
+| A list whose lines' instruments have different disclosure models ("Line *k*: lines *j* and *k* have different disclosure models", T-0313) | QuoteRequestReject naming every line that reached the engine | 658 = 99 |
 | Quote on a `WHOLE_LIST` list: an instrument not on the list ("Instrument *s* is not on list *L*"), or a line the dealer was not invited to ("Not invited to quote on this RFQ") | QuoteStatusReport | 297 = 5 (Rejected) |
 | Dealer's pass on a `WHOLE_LIST` list naming an instrument not on it ("Instrument *s* is not on list *L*"); no line is passed | BusinessMessageReject | 380 = 0 (Other) |
 | QuoteRequest: instrument not in an RFQ mode, or not in continuous trading (closed, in a break, halted, suspended) | QuoteRequestReject | 658 = 2 (Exchange Closed) |
@@ -1082,7 +1119,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session, or matching nothing of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID and the QuoteID named echoed |
 | QuoteStatusRequest with SubscriptionRequestType (263) 2 ("SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change") or a value other than 0, 1, 2 ("SubscriptionRequestType (263) must be 0, 1 or 2") | QuoteStatusReport | 297 = 5 (Rejected), QuoteStatusReqID echoed (T-0363) |
 | QuoteRequest: the session is not a requester, or names a dealer firm it may not ask: not a dealer firm, its own, without a dealer on the instrument's list, or outside its firm's relationships, all "Dealer firm *f* may not be asked" (T-0311) | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
-| QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); more dealer firms named than the instrument's maximum ("More dealers named (*n*) than this instrument's maximum (*m*)") or the venue's `max-dealers` ("More dealers named (*n*) than the venue's maximum (*m*)"); fewer dealer firms to ask than the instrument's minimum ("Fewer dealers than this instrument's minimum (*m*): *k* can be asked") (T-0311) | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
+| QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); more dealer firms named than the instrument's maximum ("More dealers named (*n*) than this instrument's maximum (*m*)") or the venue's `max-dealers` ("More dealers named (*n*) than the venue's maximum (*m*)"); fewer dealer firms to ask than the instrument's minimum ("Fewer dealers than this instrument's minimum (*m*): *k* can be asked") (T-0311); under `ANONYMOUS`, fewer than the instrument's anonymous minimum, named or reached ("Too few dealers for an anonymous request: *k* can be asked, at least *m* are needed", T-0313) | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
 | QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, a malformed Parties entry ("PartyID (448) must begin each Parties entry", "PartyRole (452) is required on each Parties entry", "PartyIDSource (447) of a named dealer must be D (the venue's firm id)", "PartyID (448) of a named dealer must be a firm id: *x*"), more than one dealer firm under a FIRST_RESPONSE window ("FIRST_RESPONSE window type requires a single-dealer RFQ", Rule W-4, T-0311), any other | QuoteRequestReject | 658 = 99 (Other) |
 | Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, an indicative quote on a request for tradeable quotes ("Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)", T-0342), a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
@@ -1109,7 +1146,8 @@ The reason is always in Text (58), in the words of Feature 011.
 | Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | as `no-dealer-list` says | Which dealers are invited (below) |
 | `market.rfq.no-dealer-list` | `EVERYONE`, `REJECT` | `EVERYONE` | What a request on an instrument that names no dealer list gets: every dealer logged on, or a refusal (658 = 8, "No dealer list for this instrument") (T-0352) |
 | `market.rfq.restart.open-rfqs` | `END`, `REBUILD` | `END` | What a restart does with an RFQ that was open: ends it, "Venue restarted" (above). `REBUILD` is refused at start-up until RQ-10 (#310). No effect in Topology A (T-0306) |
-| `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Whether the Parties of the requester and the dealers are sent: always, never, or on the fills only [RQ-13] |
+| `anonymization.strategy` (venue `market.rfq.anonymization.strategy`, group `market.instrument-groups.groups[*].rfq-anonymization-strategy`, instrument `market.instruments[*].rfq.anonymization-strategy`; an instrument's changeable through `POST` and `PATCH /admin/instruments/{id}` `rfqAnonymizationStrategy`) | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Who is named, and where ("Who is named", T-0313) |
+| `anonymization.min-dealers` (venue `market.rfq.anonymization.min-dealers`, group `rfq-anonymization-min-dealers`, instrument `rfq.anonymization-min-dealers`; admin `rfqAnonymizationMinDealers`) | 1 to `max-dealers` | 1 | The fewest dealer firms an `ANONYMOUS` request must reach (T-0313) |
 | `market.rfq.quantity-matching` | `EXACT`, `DEALER_QUANTITY`, `MINIMUM` | `EXACT` | Whether a quote of another size than the request's is taken, and what trades: the requested quantity, the quote's, or the smaller (TE-4). A fill's `OrderQty`, `LastQty` and `CumQty` are the traded quantity |
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | Whether a dealer may revise its quote |
 | `market.rfq.risk.dealer-limit-refusal` | `KEEP_QUOTE`, `WITHDRAW_QUOTE` | `KEEP_QUOTE` | What an acceptance refused for the dealer's risk limits does to its quote: leaves it live, or withdraws it (297 = 6 to the dealer) (T-0308) |
@@ -1301,7 +1339,11 @@ Sent to drop copy sessions (port C) for every fill of the order book and every R
 An RFQ trade's report (T-0307) is one per trade, the requester's side as the aggressor: TransactTime
 (60) is the time the trade executed (the venue time logged with the executing RFQ command), and each
 side's Account (1) the one its QuoteRequest or Quote named. It goes to both firms' drop-copy
-sessions, as a fill's does.
+sessions, as a fill's does. Under the RFQ's `ANONYMOUS` disclosure model (T-0313, "Who is named")
+each firm's copy leaves out the other side's ClOrdID (11) and Account (1); its OrderID and Side stay.
+A drop-copy session with no firm (firm 0, shared by every session outside `market.firms`) gets
+neither side's.
+A trade journaled before T-0313 is copied that way too, since its legs name no one.
 
 **Sessions not logged on (T-0307, Feature 017 Rule DC-7).** Every configured drop-copy session has
 a held subscription from start-up. Reports for it queue until its logon, which binds the

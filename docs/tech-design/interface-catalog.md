@@ -14,7 +14,7 @@
 | `LeaseManager` | market-api | market-matching, market-rfq, market-marketdata | Active-passive lease acquisition and heartbeat for Topology B/C |
 | `QuoteWindowStrategy` | market-api | market-rfq | Determines when an RFQ quote collection window closes |
 | `QuoteSelectionStrategy` | market-api | market-rfq | Ranks collected quotes for presentation to the requester |
-| `AnonymizationStrategy` | market-api | market-rfq | Controls dealer identity visibility during the RFQ lifecycle |
+| `RfqDisclosure` | market-api | market-rfq, market-app | Enum: an RFQ's disclosure model, which messages name the other side (T-0313) |
 | `PreTradeValidator` | market-session | market-session | Business-rule pre-trade checks applied before command encoding |
 | `ReferencePriceStore` | market-session | market-session | Persistence interface for last-trade reference prices across restarts |
 | `MarketConfigLoader` | market-app | market-app | Loads the per-subsystem `*Properties` records (T-0145) from YAML or JDBC at startup |
@@ -173,26 +173,31 @@
 
 ---
 
-### AnonymizationStrategy
+### RfqDisclosure and the DealerPolicy disclosure methods
 
 | Attribute | Value |
 |-----------|-------|
-| **Providing module** | market-api |
-| **Consuming module(s)** | market-rfq (`AnonymizationFilter`) |
-| **Package** | `com.soliscode.market.api` |
-| **Threading** | Called on the RFQ consumer thread -- single-threaded access |
+| **Providing module** | market-api (`RfqDisclosure`), market-rfq (`DealerPolicy`) |
+| **Consuming module(s)** | market-rfq (`RfqProcessor`, `RfqEngine`); market-app implements `DealerPolicy` (`RfqDealerPolicy`) |
+| **Package** | `com.soliscode.market.api`, `com.soliscode.market.rfq` |
+| **Threading** | Read on the RFQ engine thread when an RFQ opens (`prepare`) |
+
+`RfqDisclosure` is an enum: `FULL_DISCLOSURE`, `ANONYMOUS` (the default), `POST_TRADE` (T-0313, RQ-13).
 
 #### Methods
 
 | Method | Parameters | Returns | Throws | Description |
 |--------|-----------|---------|--------|-------------|
-| *(strategy-specific)* | *(strategy-specific)* | *(strategy-specific)* | none | Controls how dealer identities are presented to the requester. The `AnonymizationFilter` maintains a `quoteId` to `dealerSessionId` mapping for post-trade disclosure. |
+| `RfqDisclosure.namesWhileQuoting()` | none | `boolean` | none | `true` under `FULL_DISCLOSURE`: the invitation, the quotes shown and the status answers restating them name the other side |
+| `RfqDisclosure.namesOnTheFill()` | none | `boolean` | none | `true` under `FULL_DISCLOSURE` and `POST_TRADE`: the fills name the other side |
+| `DealerPolicy.disclosure(instrumentId)` | `int instrumentId` | `RfqDisclosure` | none | The instrument's model, resolved from the instrument, its group, then the venue. Default `ANONYMOUS`. |
+| `DealerPolicy.anonymousMinDealers(instrumentId)` | `int instrumentId` | `int` | none | The fewest dealer firms an anonymous request must reach, resolved the same way. Default 1. |
 
 #### Contract Rules
 
-- Configured at startup
-- Three implementations: `FullDisclosureStrategy`, `AnonymousStrategy`, `PostTradeDisclosureStrategy`
-- `AnonymizationFilter` uses `LongHashMap` (Agrona) for the `quoteId` to `dealerSessionId` map to avoid boxed `Long` keys
+- The RFQ keeps its model and minimum from `prepare` for its life. A change applies to the next RFQ.
+- The engine decides who is named; `RfqEvent.counterpartyId()` carries the other side's participant id when the model names it, else 0. The session layer turns it into Parties (453).
+- No per-RFQ allocation: the model is one enum read, the counterparty one int on the event.
 
 ---
 
@@ -351,12 +356,12 @@
 
 | Module | Provides | Consumes |
 |--------|----------|----------|
-| market-api | `Transport<C,E>`, `Codec<C,E>`, `MatchingEngine`, `LeaseManager`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `AnonymizationStrategy`, `MatchingCommand`, `MatchingEvent`, `RfqCommand`, `RfqEvent`, `BookChanged`, `PriceReference`, `OrderContext`, `Side`, `OrderType`, `ExecType`, `SortedLongKeyMap` | (none) |
+| market-api | `Transport<C,E>`, `Codec<C,E>`, `MatchingEngine`, `LeaseManager`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `RfqDisclosure`, `MatchingCommand`, `MatchingEvent`, `RfqCommand`, `RfqEvent`, `BookChanged`, `PriceReference`, `OrderContext`, `Side`, `OrderType`, `ExecType`, `SortedLongKeyMap` | (none) |
 | market-transport | `InProcessTransport`, `SocketTransport`, `HighPerfTransport`, `DurableTransport`, `SequencerLogTransport`, `BookChangedLogTransport`, `SbeCodec`, `TextCodec` | `Transport<C,E>`, `Codec<C,E>` |
 | market-session | `PreTradeValidator`, `ReferencePriceStore`, `OrderContextStore`, `ExecutionReportBuilder`, `SessionDispatcher` | `Transport<C,E>`, `MatchingCommand`, `MatchingEvent`, `PriceReference`, `OrderContext` |
 | market-sequencer | `SequencerProcessor`, `SequencerLogWriter` | `Transport<C,E>`, `MatchingCommand` |
 | market-matching | `ClobMatchingEngine`, `OrderManager`, `StopList`, `LeaseHolder` | `MatchingEngine`, `LeaseManager`, `SequencerLogTransport`, `MatchingCommand`, `MatchingEvent`, `BookChanged`, `PriceReference` |
-| market-rfq | `RfqEngine`, `RfqProcessor`, `QuoteCollector`, `QuoteSelector`, `AnonymizationFilter` | `Transport<C,E>`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `AnonymizationStrategy`, `LeaseManager`, `RfqCommand`, `RfqEvent` |
+| market-rfq | `RfqEngine`, `RfqProcessor`, `QuoteCollector`, `QuoteSelector`, `DealerPolicy` | `Transport<C,E>`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `RfqDisclosure`, `LeaseManager`, `RfqCommand`, `RfqEvent` |
 | market-marketdata | `DepthCache`, `SnapshotPublisher`, `TimeSeriesSink` | `LeaseManager`, `BookChanged`, `BookChangedLogTransport` |
 | market-audit | `AuditEventConsumer`, `TradeRecordWriter` | `MatchingEvent` |
 | market-app | `MarketConfigLoader`, `TopologyAConfiguration`, `TopologyBCConfiguration`, `MarketProperties` | All interfaces (wires everything via DI) |

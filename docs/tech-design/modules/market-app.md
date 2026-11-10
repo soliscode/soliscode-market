@@ -29,7 +29,7 @@
 | `TopologyBCConfiguration` | `@Configuration` `@Profile({"topology-b", "topology-c"})` | `market.topology = MULTI_PROCESS_LOCAL` or `MULTI_MACHINE` | Wires `SocketTransport`/`HighPerfTransport`, `SbeCodec`/`TextCodec`, `DurableTransport`, `SequencerLogTransport`; persistence beans |
 | `SessionConfiguration` | `@Configuration` | Always | Wires `MarketAcceptor`, `SessionHandler`, `FIXTranslator`, `OrderContextStore`, `SessionDispatcher`, `ExecutionReportBuilder`, `GtdExpiryMonitor`. Note: `PreTradeValidator` is provided by `PreTradeConfiguration`; `PasswordAuthenticator`, `CertificateCompIdValidator`, `AuthFailureThrottler` are provided by `SecurityConfiguration` — not duplicated here |
 | `MatchingConfiguration` | `@Configuration` | Always | Wires `MatchingThreadPool`, `MdSbeInstrumentRouter`, `InstrumentProcessor` instances (one per shard), `OrderManager`, `ClobMatchingEngine`, `AdminCommandProcessor` (handles sequenced admin commands and direct admin queries) |
-| `RfqConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")` | RFQ enabled | Wires `RfqEngine`, `RfqRegistry`, `RfqCommandConsumer`, `RfqEventPublisher`, `QuoteWindowManager`, `QuoteSelector`, `AnonymizationFilter`, `DealerRouter`, `RfqTradeReporter`, `PerQuoteExpiryMonitor`, `RfqTimerCommandPublisher` |
+| `RfqConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")` | RFQ enabled | Wires `RfqEngine`, `RfqRegistry`, `RfqCommandConsumer`, `RfqEventPublisher`, `QuoteWindowManager`, `QuoteSelector`, `DealerRouter`, `RfqDealerPolicy` (the dealer bounds and, T-0313, the disclosure model and anonymous minimum per instrument), `RfqTradeReporter`, `PerQuoteExpiryMonitor`, `RfqTimerCommandPublisher` |
 | `MarketDataConfiguration` | `@Configuration` | Always | Wires `BookChangeConsumer`, `DepthCacheStore`, `MarketDataAcceptor`, `SubscriptionRegistry`, `SnapshotPublisher`, `SnapshotEncoder`, `MarketDataQueryHandler` (handles admin queries for market data process); creates `fillEventQueue` (`SpscArrayQueue<FillEvent>` or `MpscArrayQueue<FillEvent>`) when `LAST_TRADE` or `SESSION_STATS` field group is enabled |
 | `AuditConfiguration` | `@Configuration` `@Profile({"audit", "session-active"})` `@ConditionalOnProperty(name = "market.audit.record", havingValue = "true", matchIfMissing = true)` | A process that records (T-0307) | Wires `AuditTradeRecorder` with its sources (`MatchingJournalSource` over matching's event log or, orchestrated, `ChronicleTransportEventReader`; `RfqJournalSource`; else `AuditFeed`, offered by the outbound poller's execution listener and the RFQ poller's trade listener) and its store (`JdbcAuditStore` with persistence and a `DataSource`, else `FileAuditStore`, CSV); runs it on `audit-consumer` (`SmartLifecycle`). See market-audit.md §4 |
 | `MetricsConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.metrics.enabled", havingValue = "true")` | Metrics enabled | Allocates Agrona `CountersManager`; creates `MetricsReporter` bridge bean |
@@ -318,12 +318,9 @@ public record MarketProperties(
         }
 
         public record Anonymization(
-            AnonymizationStrategy strategy
-        ) {
-            public enum AnonymizationStrategy {
-                FULL_DISCLOSURE, ANONYMOUS, POST_TRADE
-            }
-        }
+            RfqDisclosure strategy,            // market-api enum; default ANONYMOUS (T-0313)
+            int minDealers                     // default 1 (T-0313)
+        ) { }
     }
 
     public record Lease(
@@ -1202,16 +1199,10 @@ public class RfqConfiguration {
         return new QuoteSelector(strategy);
     }
 
-    @Bean
-    public AnonymizationFilter anonymizationFilter(MarketProperties props) {
-        AnonymizationStrategy strategy = switch (
-                props.rfq().anonymization().strategy()) {
-            case FULL_DISCLOSURE -> new FullDisclosureStrategy();
-            case ANONYMOUS -> new AnonymousStrategy();
-            case POST_TRADE -> new PostTradeDisclosureStrategy();
-        };
-        return new AnonymizationFilter(strategy);
-    }
+    // T-0313: the disclosure model has no bean of its own. RfqDealerPolicy reads
+    // GroupableField RFQ_DISCLOSURE and RFQ_ANONYMOUS_MIN_DEALERS from each instrument's
+    // resolved config (instrument, group, venue) and answers DealerPolicy.disclosure and
+    // anonymousMinDealers. The engine's constructor takes no strategy.
 
     /**
      * Wires RfqTradeReporter as a fill-event producer.

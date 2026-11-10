@@ -22,6 +22,7 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentsProperties;
@@ -191,13 +192,17 @@ public class InstrumentConfiguration {
                 // T-0311: so are the dealers-per-request bounds.
                 Integer perRequestMin = cfg.rfq() != null ? cfg.rfq().dealersPerRequestMin() : null;
                 Integer perRequestMax = cfg.rfq() != null ? cfg.rfq().dealersPerRequestMax() : null;
+                // T-0313: and the disclosure model and anonymous minimum.
+                RfqDisclosure disclosure = cfg.rfq() != null ? cfg.rfq().anonymizationStrategy() : null;
+                Integer anonymousMin = cfg.rfq() != null ? cfg.rfq().anonymizationMinDealers() : null;
                 InstrumentConfigOverrides overrides =
                         rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
                                 || presentation != null || rfqDealers != null || rfqWindowType != null
                                 || perRequestMin != null || perRequestMax != null
+                                || disclosure != null || anonymousMin != null
                         ? new InstrumentConfigOverrides(null, rfqWindow, rfqDealers, null, null, null,
                                 rfqWindowType, null, cfg.priceBasis(), cfg.contractMultiplier(), presentation,
-                                perRequestMin, perRequestMax)
+                                perRequestMin, perRequestMax, disclosure, anonymousMin)
                         : InstrumentConfigOverrides.NONE;
 
                 Instrument instrument = new Instrument(

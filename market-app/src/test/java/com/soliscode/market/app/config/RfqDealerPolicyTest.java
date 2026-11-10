@@ -1,15 +1,22 @@
 package com.soliscode.market.app.config;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.DealerPolicy;
 import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.SessionRegistry;
@@ -31,7 +38,8 @@ class RfqDealerPolicyTest {
     }
 
     private RfqDealerPolicy policy(final RfqDealerRelationships relationships) {
-        return new RfqDealerPolicy(registry, dealerIds, relationships, null, 2, 5, RfqWindowType.TIMER);
+        return new RfqDealerPolicy(registry, dealerIds, relationships, null, 2, 5, RfqWindowType.TIMER,
+                RfqDisclosure.POST_TRADE, 3);
     }
 
     @Test
@@ -84,7 +92,50 @@ class RfqDealerPolicyTest {
         assertThat(policy.maxDealers(1)).isEqualTo(5);
         assertThat(policy.singleDealerWindow(1)).isFalse();
         assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
-                RfqWindowType.FIRST_RESPONSE).singleDealerWindow(1)).isTrue();
+                RfqWindowType.FIRST_RESPONSE, RfqDisclosure.ANONYMOUS, 1).singleDealerWindow(1)).isTrue();
+    }
+
+    /// T-0313: without the resolver the venue's model and anonymous minimum apply.
+    @Test
+    @DisplayName("without the resolver the venues disclosure model and anonymous minimum apply")
+    void withoutTheResolverTheVenuesDisclosureModelAndAnonymousMinimumApply() {
+        RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
+
+        assertThat(policy.disclosure(1)).isEqualTo(RfqDisclosure.POST_TRADE);
+        assertThat(policy.anonymousMinDealers(1)).isEqualTo(3);
+    }
+
+    /// T-0313: with the resolver each instrument's resolved model and anonymous minimum apply, read
+    /// at each call so a change applies to the next RFQ.
+    @Test
+    @DisplayName("with the resolver each instruments resolved disclosure model and anonymous minimum apply")
+    void withTheResolverEachInstrumentsResolvedDisclosureModelAndAnonymousMinimumApply() {
+        InstrumentEffectiveConfigResolver resolver = new InstrumentEffectiveConfigResolver(
+                id -> id == 1 ? new InstrumentEffectiveConfigResolver.InstrumentOverrides("DEFAULT", null, null,
+                        null, null, null, null, null, null, null, null, null, null, null,
+                        RfqDisclosure.FULL_DISCLOSURE, 4) : null,
+                new InMemoryInstrumentGroupService().catalog(), venue());
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+                1, 5, RfqWindowType.TIMER, RfqDisclosure.FULL_DISCLOSURE, 9);
+
+        assertThat(policy.disclosure(1)).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+        assertThat(policy.anonymousMinDealers(1)).isEqualTo(4);
+        assertThat(policy.disclosure(2)).as("the resolver's venue tier").isEqualTo(RfqDisclosure.ANONYMOUS);
+        assertThat(policy.anonymousMinDealers(2)).isEqualTo(2);
+    }
+
+    private static InstrumentEffectiveConfigResolver.VenueDefaultsLookup venue() {
+        return new InstrumentEffectiveConfigResolver.VenueDefaultsLookup() {
+            @Override public @Nullable String tradingScheduleJson() { return null; }
+            @Override public Duration rfqQuoteWindow() { return Duration.ofSeconds(15); }
+            @Override public Set<String> rfqDealers() { return Set.of(); }
+            @Override public @Nullable String priceBandJson() { return null; }
+            @Override public RiskLimitsConfig riskLimits() { return RiskLimitsConfig.EMPTY; }
+            @Override public Set<TradingMode> sessionTypeEligibility() { return Set.of(TradingMode.values()); }
+            @Override public RfqWindowType rfqQuoteWindowType() { return RfqWindowType.TIMER; }
+            @Override public int rfqMinDealers() { return 1; }
+            @Override public int rfqAnonymousMinDealers() { return 2; }
+        };
     }
 
     @Test

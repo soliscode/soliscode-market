@@ -163,4 +163,54 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
 
         assertThat(report).contains("|828=0|").doesNotContain("|880=", "|829=");
     }
+
+    /// T-0313 (RQ-13): an anonymous RFQ trade's copy for each firm leaves out the other side's
+    /// ClOrdID and Account and keeps its OrderID and Side; a disclosed one keeps both sides whole.
+    @Test
+    @DisplayName("an anonymous rfq trades copy leaves out the other sides clordid and account")
+    void anAnonymousRfqTradesCopyLeavesOutTheOtherSidesClOrdIdAndAccount() {
+        DropCopyTradeRecord.DropCopySideSnapshot requester = side(0, 0L, "QR-RESP", "REQ-ACC", ExecInstFlags.NONE);
+        DropCopyTradeRecord.DropCopySideSnapshot dealer = side(1, 0L, "DLR-Q", "DLR-ACC", ExecInstFlags.NONE);
+        DropCopyTradeRecord anonymous = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
+                "AAPL", requester, dealer, DropCopyTradeRecord.RFQ, 77L, 77L, true);
+
+        TradeCaptureReportDecoder toRequester = decodeFrom(builder.build(anonymous, 1));
+        SidesGroupDecoder own = toRequester.sidesGroup();
+        assertThat(asString(own.clOrdID(), own.clOrdIDLength())).isEqualTo("QR-RESP");
+        assertThat(asString(own.account(), own.accountLength())).isEqualTo("REQ-ACC");
+        SidesGroupDecoder other = own.next();
+        assertThat(other.side()).isEqualTo('2');
+        assertThat(other.hasClOrdID()).isFalse();
+        assertThat(other.hasAccount()).isFalse();
+
+        TradeCaptureReportDecoder toDealer = decodeFrom(builder.build(anonymous, 2));
+        SidesGroupDecoder theRequester = toDealer.sidesGroup();
+        assertThat(theRequester.hasClOrdID()).isFalse();
+        assertThat(theRequester.hasAccount()).isFalse();
+        SidesGroupDecoder theDealer = theRequester.next();
+        assertThat(asString(theDealer.account(), theDealer.accountLength())).isEqualTo("DLR-ACC");
+
+        DropCopyTradeRecord disclosed = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
+                "AAPL", requester, dealer, DropCopyTradeRecord.RFQ, 77L, 77L);
+        SidesGroupDecoder named = decodeFrom(builder.build(disclosed, 1)).sidesGroup().next();
+        assertThat(asString(named.account(), named.accountLength())).isEqualTo("DLR-ACC");
+        assertThat(asString(named.clOrdID(), named.clOrdIDLength())).isEqualTo("DLR-Q");
+    }
+
+    /// MR review: sessions with no firm all share firm 0, so a firm-0 drop-copy session's copy of an
+    /// anonymous trade between two of them shows neither side's ClOrdID and Account.
+    @Test
+    @DisplayName("a firm zero copy of an anonymous trade shows neither side")
+    void aFirmZeroCopyOfAnAnonymousTradeShowsNeitherSide() {
+        DropCopyTradeRecord anonymous = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 0, 0,
+                "AAPL", side(0, 0L, "QR-RESP", "REQ-ACC", ExecInstFlags.NONE),
+                side(1, 0L, "DLR-Q", "DLR-ACC", ExecInstFlags.NONE), DropCopyTradeRecord.RFQ, 77L, 77L, true);
+
+        SidesGroupDecoder first = decodeFrom(builder.build(anonymous, 0)).sidesGroup();
+        assertThat(first.hasClOrdID()).isFalse();
+        assertThat(first.hasAccount()).isFalse();
+        SidesGroupDecoder second = first.next();
+        assertThat(second.hasClOrdID()).isFalse();
+        assertThat(second.hasAccount()).isFalse();
+    }
 }

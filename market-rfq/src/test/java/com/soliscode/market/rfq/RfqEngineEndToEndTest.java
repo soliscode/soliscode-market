@@ -12,7 +12,6 @@ import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
 import com.soliscode.market.rfq.RfqEngineTestSupport.NoopTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
 
@@ -56,7 +55,6 @@ class RfqEngineEndToEndTest {
         // without needing a timer thread.
         FirstResponseStrategy windowStrategy = new FirstResponseStrategy(/* maxTimerSeconds */ 60);
         var selectionStrategy = new BestPriceStrategy();
-        var anonymizationStrategy = new AnonymousStrategy();
 
         // Single dealer, allowed for INSTRUMENT.
         DealerRouter dealerRouter = new DealerRouter(
@@ -78,7 +76,6 @@ class RfqEngineEndToEndTest {
                 publisher,
                 windowStrategy,
                 selectionStrategy,
-                anonymizationStrategy,
                 dealerRouter,
                 tradeReporter,
                 /* leaseHolder */ null, // never read by RfqEngine itself
@@ -366,7 +363,6 @@ class RfqEngineEndToEndTest {
                 publisher,
                 new FirstResponseStrategy(60),
                 new BestPriceStrategy(),
-                new AnonymousStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[]{DEALER_SESSION}),
                         new int[]{DEALER_SESSION}),
                 RfqTradeReporter.none(),
@@ -445,7 +441,6 @@ class RfqEngineEndToEndTest {
                 autoBestPublisher,
                 new FirstResponseStrategy(60),
                 new BestPriceStrategy(),
-                new AnonymousStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[]{DEALER_SESSION}),
                         new int[]{DEALER_SESSION}),
                 RfqTradeReporter.none(),

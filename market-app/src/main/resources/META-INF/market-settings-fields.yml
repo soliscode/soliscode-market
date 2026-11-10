@@ -84,6 +84,11 @@ lists:
         description: "The fewest dealer firms an RFQ on the instrument must reach, 1 or more (T-0311, RQ-11); a request that reaches fewer is refused (658=8). Left out: the group's rfq-dealers-per-request-min, else market.rfq.dealers-per-request.min. Start-up and every change refuse a minimum above the instrument's maximum, and one above 1 under a FIRST_RESPONSE window (Rule W-4). POST and PATCH /admin/instruments rfqDealersPerRequestMin change it at runtime."
       - key: rfq.dealers-per-request-max
         description: "The most dealer firms an RFQ on the instrument may name, from its minimum to market.rfq.max-dealers (T-0311, RQ-11); a request naming more is refused (658=8). An ask-all request is bounded only by market.rfq.max-dealers. Left out: the group's rfq-dealers-per-request-max, else market.rfq.dealers-per-request.max. POST and PATCH /admin/instruments rfqDealersPerRequestMax change it at runtime."
+      - key: rfq.anonymization-strategy
+        values: [FULL_DISCLOSURE, ANONYMOUS, POST_TRADE]
+        description: "Which messages of the instrument's RFQs name the other side (T-0313, RQ-13): FULL_DISCLOSURE each side to the other while quoting and on the fill, POST_TRADE each on the fill only, ANONYMOUS neither. Left out: the group's rfq-anonymization-strategy, else market.rfq.anonymization.strategy. Each RFQ keeps the model it opened under. POST and PATCH /admin/instruments rfqAnonymizationStrategy change it at runtime."
+      - key: rfq.anonymization-min-dealers
+        description: "The fewest dealer firms an ANONYMOUS request on the instrument must reach, from 1 to market.rfq.max-dealers (T-0313, RQ-13); a request reaching fewer is refused (658=8). It applies under ANONYMOUS only. Left out: the group's rfq-anonymization-min-dealers, else market.rfq.anonymization.min-dealers. Start-up and every change refuse a minimum below 1 or above market.rfq.max-dealers, and one above 1 for an ANONYMOUS instrument under a FIRST_RESPONSE window (Rule W-4). POST and PATCH /admin/instruments rfqAnonymizationMinDealers change it at runtime."
       - key: schedule-mode
         values: [DAILY, CONTINUOUS]
         description: "DAILY or CONTINUOUS, matched in any case (T-0256); start-up refuses any other value. Left out: market.trading-schedule.mode."

@@ -138,6 +138,15 @@ public class RfqEventPublisher {
         this.participantOf = participantOfArg;
     }
 
+    /// T-0313: a target's participant id, as the engine knows it: for a dealer, the one kept for its
+    /// dealer id, which outlives its disconnect; 0 when not known.
+    ///
+    /// @param target a session or dealer id
+    /// @return its participant id, or 0
+    public int participantOf(final int target) {
+        return participantOf.applyAsInt(target);
+    }
+
     /// The requester's QuoteRequest is taken: QuoteStatusReport, QuoteStatus 0, with when quoting
     /// closes. T-0309: it carries the command's time (`transactTimeMs`), the RFQ's open time, so that a
     /// restart's partial best-execution record has it.
@@ -196,8 +205,28 @@ public class RfqEventPublisher {
     public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
             final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
             final int groupSize) {
+        publishInvitation(dealer, rfqId, instrumentId, side, quantity, expireTimeMs, quoteType, groupIndex,
+                groupSize, 0);
+    }
+
+    /// T-0313: as [#publishInvitation(int, long, int, int, long, long, int, int, int)], naming the
+    /// requester when the RFQ's disclosure model names it while quoting.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the line's RFQ id
+    /// @param instrumentId the instrument
+    /// @param side the requester's side
+    /// @param quantity the requested quantity
+    /// @param expireTimeMs when quoting closes
+    /// @param quoteType what the requester asked for
+    /// @param groupIndex the event's place in the group, from 0; 0 when not grouped
+    /// @param groupSize the group's size; 0 when not grouped
+    /// @param counterparty the requester's participant id, or 0 to name no one
+    public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
+            final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
+            final int groupSize, final int counterparty) {
         publish(new Event(RfqEvent.INVITATION, dealer, 0, rfqId, 0, instrumentId, side, 0, quantity,
-                0, 0, 0, expireTimeMs, quoteType, "", 0L, 0, 0L, 0, 0L, groupIndex, groupSize));
+                0, 0, 0, expireTimeMs, quoteType, "", 0L, 0, 0L, 0, 0L, groupIndex, groupSize, counterparty));
     }
 
     /// The invitation to a dealer: QuoteRequest, with the QuoteType the requester asked for
@@ -252,8 +281,28 @@ public class RfqEventPublisher {
     public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
             final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
             final long validUntilMs) {
+        publishQuotePresented(requester, rfqId, quoteId, instrumentId, bid, offer, size, quoteType, validUntilMs, 0);
+    }
+
+    /// T-0313: as [#publishQuotePresented(int, long, long, int, long, long, long, int, long)], naming
+    /// the dealer when the RFQ's disclosure model names it while quoting.
+    ///
+    /// @param requester the requester's session
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's quote id
+    /// @param instrumentId the instrument
+    /// @param bid the bid, or 0
+    /// @param offer the offer, or 0
+    /// @param size the quoted size, at both sides
+    /// @param quoteType the QuoteType (0 indicative, 1 tradeable)
+    /// @param validUntilMs the quote's own expiry, or 0
+    /// @param counterparty the dealer's participant id, or 0 to name no one
+    public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
+            final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
+            final long validUntilMs, final int counterparty) {
         publish(new Event(RfqEvent.QUOTE_PRESENTED, requester, 0, rfqId, quoteId, instrumentId, 0, bid, size,
-                offer, bid > 0 ? size : 0, offer > 0 ? size : 0, validUntilMs, quoteType, "", 0L, 0, 0L, 0, 0L));
+                offer, bid > 0 ? size : 0, offer > 0 ? size : 0, validUntilMs, quoteType, "", 0L, 0, 0L, 0, 0L, 0, 0,
+                counterparty));
     }
 
     /// A fill: ExecutionReport.
@@ -286,8 +335,29 @@ public class RfqEventPublisher {
     public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
             final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
             final long tradeId, final int accountId) {
+        publishTradeExecuted(targetSessionId, rfqId, quoteId, instrumentId, side, price, quantity, responseRef,
+                tradeId, accountId, 0);
+    }
+
+    /// T-0313: as [#publishTradeExecuted(int, long, long, int, int, long, long, long, long, int)],
+    /// naming the other side when the RFQ's disclosure model names it on the fill.
+    ///
+    /// @param targetSessionId the requester or the dealer
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's id of the quote traded
+    /// @param instrumentId the instrument
+    /// @param side the target's side (0 buy, 1 sell)
+    /// @param price the price
+    /// @param quantity the quantity
+    /// @param responseRef the session layer's reference of the acceptance, or 0
+    /// @param tradeId the trade's id, the same on both legs
+    /// @param accountId the target's account, 0 when none
+    /// @param counterparty the other side's participant id, or 0 to name no one
+    public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
+            final long tradeId, final int accountId, final int counterparty) {
         publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, rfqId, quoteId, instrumentId, side, price,
-                quantity, 0, 0, 0, 0, -1, "", responseRef, 0, tradeId, accountId, commandTimeMs));
+                quantity, 0, 0, 0, 0, -1, "", responseRef, 0, tradeId, accountId, commandTimeMs, 0, 0, counterparty));
     }
 
     /// T-0307 (ADR 049): a lone leg's partner, journaled at start-up from what the command log holds;
@@ -299,9 +369,12 @@ public class RfqEventPublisher {
     /// @param accountId the dealer's account
     public void publishRepairedLeg(final int targetSessionId, final int participantId, final RfqEvent lone,
             final int accountId) {
+        // T-0313: the requester's leg names the dealer only when the RFQ disclosed at the trade; the
+        // dealer's leg then names the requester, the lone leg's participant.
+        int counterparty = lone.counterpartyId() != 0 ? lone.participantId() : 0;
         publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, lone.rfqId(), lone.quoteId(),
                 lone.instrumentId(), lone.side() == 0 ? 1 : 0, lone.price(), lone.quantity(), 0, 0, 0, 0, -1, "", 0L,
-                participantId, lone.tradeId(), accountId, lone.transactTimeMs()));
+                participantId, lone.tradeId(), accountId, lone.transactTimeMs(), 0, 0, counterparty));
     }
 
     /// T-0307 (ADR 049): the end of a business date, journal-only: settlement dates RFQ trades by it.
@@ -436,9 +509,32 @@ public class RfqEventPublisher {
     public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
             final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
             final long expireTimeMs, final String text, final long requestRef) {
+        publishStatusReport(targetSessionId, rfqId, quoteId, instrumentId, quoteStatus, bid, offer, size,
+                expireTimeMs, text, requestRef, 0);
+    }
+
+    /// T-0313: as [#publishStatusReport(int, long, long, int, int, long, long, long, long, String, long)],
+    /// naming the other side when the answer restates what the RFQ's disclosure model names while
+    /// quoting: a dealer's quote to the requester, the request to a dealer.
+    ///
+    /// @param targetSessionId the session that asked (as requester or dealer)
+    /// @param rfqId the RFQ, or 0
+    /// @param quoteId the quote, or 0 for a report about the whole RFQ
+    /// @param instrumentId the instrument, or 0
+    /// @param quoteStatus the QuoteStatus (297)
+    /// @param bid the quote's bid, or 0
+    /// @param offer the quote's offer, or 0
+    /// @param size the quote's size, or 0
+    /// @param expireTimeMs when quoting closes (epoch ms, venue clock), or 0
+    /// @param text the reason, or empty
+    /// @param requestRef the session layer's reference of the request
+    /// @param counterparty the other side's participant id, or 0 to name no one
+    public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
+            final long expireTimeMs, final String text, final long requestRef, final int counterparty) {
         publish(new Event(RfqEvent.STATUS_REPORT, targetSessionId, quoteStatus, rfqId, quoteId, instrumentId, 0,
                 bid, size, offer, bid > 0 ? size : 0, offer > 0 ? size : 0, expireTimeMs, -1, text, requestRef, 0, 0L,
-                0, 0L));
+                0, 0L, 0, 0, counterparty));
     }
 
     /// T-0303: the requester's acceptance of a quote is refused: ExecutionReport, ExecType 8.
@@ -545,6 +641,7 @@ public class RfqEventPublisher {
     /// @param transactTimeMs the venue time of a fill's command, or 0 (T-0307)
     /// @param groupIndex the event's place in its group (T-0355), 0 when not grouped
     /// @param groupSize its group's size (T-0355), 0 when not grouped
+    /// @param counterpartyId the counterparty the message names (T-0313), 0 when none
     record Event(
             int eventType,
             int targetSessionId,
@@ -567,7 +664,21 @@ public class RfqEventPublisher {
             int accountId,
             long transactTimeMs,
             int groupIndex,
-            int groupSize) implements RfqEvent {
+            int groupSize,
+            int counterpartyId) implements RfqEvent {
+
+        /// An event naming no counterparty (T-0313).
+        Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
+              final long quoteIdArg, final int instrumentIdArg, final int sideArg, final long priceArg,
+              final long quantityArg, final long offerPriceArg, final long bidSizeArg, final long offerSizeArg,
+              final long expireTimeMsArg, final int quoteTypeArg, final String textArg, final long requestRefArg,
+              final int participantIdArg, final long tradeIdArg, final int accountIdArg,
+              final long transactTimeMsArg, final int groupIndexArg, final int groupSizeArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
+                    textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg,
+                    groupIndexArg, groupSizeArg, 0);
+        }
 
         /// An event of no group (T-0355).
         Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
@@ -578,13 +689,13 @@ public class RfqEventPublisher {
               final long transactTimeMsArg) {
             this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
                     priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
-                    textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg, 0, 0);
+                    textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg, 0, 0, 0);
         }
 
         Event withParticipant(final int participant) {
             return new Event(eventType, targetSessionId, status, rfqId, quoteId, instrumentId, side, price, quantity,
                     offerPrice, bidSize, offerSize, expireTimeMs, quoteType, text, requestRef, participant, tradeId,
-                    accountId, transactTimeMs, groupIndex, groupSize);
+                    accountId, transactTimeMs, groupIndex, groupSize, counterpartyId);
         }
     }
 }

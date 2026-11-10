@@ -533,6 +533,7 @@ Each auto-configuration class uses `@ConditionalOnProperty(name = "market.metric
 | `market.rfq.quote-type.default-value` | `INDICATIVE`, `TRADEABLE` |
 | `market.rfq.quote-selection.strategy` | `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
 | `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` |
+| `market.rfq.anonymization.min-dealers` | Integer 1 to `market.rfq.max-dealers`; default 1 (applies under `ANONYMOUS` only) |
 | `market.session.reference-price.store-type` | `NONE`, `FILE`, `JDBC` |
 | `market.rfq.execution-mode` | `EXPLICIT`, `AUTO_BEST` |
 | `market.rfq.selection-timeout-seconds` | Integer ≥ 0; `0` = disabled (no selection timeout in QUOTES_PRESENTED) |

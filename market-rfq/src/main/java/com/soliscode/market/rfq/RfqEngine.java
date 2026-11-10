@@ -17,7 +17,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.api.AnonymizationStrategy;
 import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
@@ -26,6 +25,7 @@ import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandLog;
 import com.soliscode.market.api.RfqCommandType;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.RfqRiskCheck;
@@ -123,7 +123,6 @@ public class RfqEngine {
     private final SelectionTimeoutMonitor selectionTimeoutMonitor;
     private final NegotiationTimeoutMonitor negotiationTimeoutMonitor;
     private final QuoteSelector quoteSelector;
-    private final AnonymizationFilter anonymizationFilter;
     private final DealerRouter dealerRouter;
     @SuppressWarnings({ "UnusedVariable", "unused" }) // Feature 029 quote-type enforcement, not yet wired
     private final QuoteTypeEnforcer quoteTypeEnforcer;
@@ -216,7 +215,6 @@ public class RfqEngine {
     /// @param eventPublisherArg outbound event publisher
     /// @param windowStrategy quote window strategy
     /// @param selectionStrategy quote selection/ranking strategy
-    /// @param anonymizationStrategy dealer identity strategy
     /// @param dealerRouterArg resolves eligible dealers per instrument
     /// @param tradeReporterArg trade fill reporter
     /// @param leaseHolderArg HA lease holder for primary/standby
@@ -237,7 +235,6 @@ public class RfqEngine {
             final RfqEventPublisher eventPublisherArg,
             final QuoteWindowStrategy windowStrategy,
             final QuoteSelectionStrategy selectionStrategy,
-            final AnonymizationStrategy anonymizationStrategy,
             final DealerRouter dealerRouterArg,
             final RfqTradeReporter tradeReporterArg,
             final RfqLeaseHolder leaseHolderArg,
@@ -253,7 +250,7 @@ public class RfqEngine {
             final int negotiationTimeoutSeconds,
             final long maxTimerSeconds) {
         this(processorPoolArg, commandConsumerArg, eventPublisherArg, windowStrategy, selectionStrategy,
-                anonymizationStrategy, dealerRouterArg, tradeReporterArg, leaseHolderArg, timerCommandPublisherArg,
+                dealerRouterArg, tradeReporterArg, leaseHolderArg, timerCommandPublisherArg,
                 quoteTypeEnforcerArg, maxConcurrentRfqs, allowDealerQuoteUpdateArg, allowNegotiationArg,
                 doneAwayNotificationArg, quantityMatchingPolicyArg, executionModeArg, selectionTimeoutSeconds,
                 negotiationTimeoutSeconds, maxTimerSeconds, VenueClock.SYSTEM);
@@ -266,7 +263,6 @@ public class RfqEngine {
     /// @param eventPublisherArg see the constructor without a clock
     /// @param windowStrategy see the constructor without a clock
     /// @param selectionStrategy see the constructor without a clock
-    /// @param anonymizationStrategy see the constructor without a clock
     /// @param dealerRouterArg see the constructor without a clock
     /// @param tradeReporterArg see the constructor without a clock
     /// @param leaseHolderArg see the constructor without a clock
@@ -288,7 +284,6 @@ public class RfqEngine {
             final RfqEventPublisher eventPublisherArg,
             final QuoteWindowStrategy windowStrategy,
             final QuoteSelectionStrategy selectionStrategy,
-            final AnonymizationStrategy anonymizationStrategy,
             final DealerRouter dealerRouterArg,
             final RfqTradeReporter tradeReporterArg,
             final RfqLeaseHolder leaseHolderArg,
@@ -341,7 +336,6 @@ public class RfqEngine {
         this.negotiationTimeoutMonitor =
                 new NegotiationTimeoutMonitor(timerCommandPublisherArg, negotiationTimeoutSeconds, clockArg);
         this.quoteSelector = new QuoteSelector(selectionStrategy);
-        this.anonymizationFilter = new AnonymizationFilter(anonymizationStrategy);
         this.timerStateTracker = new RfqTimerStateTracker();
     }
 
@@ -781,6 +775,16 @@ public class RfqEngine {
                 }
             }
         }
+        // T-0313 (design "Disclosure models", "A list"): one model a list, compared on every line of the
+        // command, whatever its own prepare decided; the list's refusal, before any line's.
+        int mixed = firstOtherModel(command, lines);
+        if (mixed > 0) {
+            listReasons[mixed] = RfqEventPublisher.REJECT_OTHER;
+            listTexts[mixed] = "lines " + command.lineNumber(0) + " and " + command.lineNumber(mixed)
+                + " have different disclosure models";
+            refuseList(command, lines, mixed);
+            return;
+        }
         if (firstFailure >= 0 && listSettings.rejectWholeList()) {
             refuseList(command, lines, firstFailure);
             return;
@@ -817,6 +821,25 @@ public class RfqEngine {
                 listProcessors[i] = null;
             }
         }
+    }
+
+    /// T-0313: the first line of the command whose disclosure model differs from the first line's; 0
+    /// when every line has the same. A line's model is the one its processor kept at `prepare`, the one
+    /// it would open under, so a change of the setting meanwhile can't hide a difference; a line that
+    /// claimed no processor (it never opens) is resolved here.
+    private int firstOtherModel(final RfqCommand command, final int lines) {
+        RfqDisclosure first = lineModel(command, 0);
+        for (int i = 1; i < lines; i++) {
+            if (lineModel(command, i) != first) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private RfqDisclosure lineModel(final RfqCommand command, final int line) {
+        RfqProcessor processor = listProcessors[line];
+        return processor != null ? processor.disclosure() : dealerPolicy.disclosure(command.lineInstrumentId(line));
     }
 
     /// T-0355: the checks of one line, as [#onQuoteRequest] makes them for a single request, and its
@@ -1374,7 +1397,6 @@ public class RfqEngine {
             eventPublisher.publishBestExecution(processor.bestExecution());
         }
         registry.remove(rfqId);
-        anonymizationFilter.removeAll(processor.quoteCollector());
         selectionTimeoutMonitor.cancel(rfqId);
         negotiationTimeoutMonitor.cancel(rfqId);
         quoteWindowStrategy.onRfqClosed(rfqId); // T-0271

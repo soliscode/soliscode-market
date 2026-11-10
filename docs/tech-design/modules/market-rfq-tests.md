@@ -21,7 +21,7 @@
 | `MinDealerWindowStrategyTest` | `com.soliscode.market.rfq.strategy` | unit | ~6 | Threshold trigger, indicative-not-counted, timer fallback |
 | `RequesterControlledStrategyTest` | `com.soliscode.market.rfq.strategy` | unit | ~4 | Never closes on quote receipt, max timer respected |
 | `FirstResponseStrategyTest` | `com.soliscode.market.rfq.strategy` | unit | ~4 | Closes on first quote, max timer still set |
-| `AnonymizationFilterTest` | `com.soliscode.market.rfq` | unit | ~12 | Full-disclosure, anonymous, post-trade reveal, Agrona map no-allocation |
+| `RfqEngineDisclosureTest` | `com.soliscode.market.rfq` | unit | 13 | T-0313: which events carry a counterparty under each model; the anonymous minimum (658=8); lists of one model and mixed models (658=99); an RFQ keeps its model |
 | `DealerRouterTest` | `com.soliscode.market.rfq` | unit | ~5 | Per-instrument allowlist lookup, fallback to all dealers |
 | `RfqProcessorPoolTest` | `com.soliscode.market.rfq` | unit | ~8 | Claim/release cycle, exhaustion rejection, available count |
 | `RfqTradeReporterTest` | `com.soliscode.market.rfq` | unit | ~10 | Fill queue offer, drop-on-full, pool reclaim, null queue path |
@@ -100,7 +100,6 @@
 - `withFirstResponseWindow(long maxSeconds)` — wire FirstResponseStrategy
 - `withRequesterControlledWindow(long maxSeconds)` — wire RequesterControlledStrategy
 - `withBestPriceSelection()` / `withBestPriceAndSizeSelection()` / `withWeightedSelection(double pw, double sw)`
-- `withAnonymousStrategy()` / `withFullDisclosureStrategy()` / `withPostTradeStrategy()`
 - `withNegotiationEnabled()` / `withAutobestMode()`
 - `withSelectionTimeoutSeconds(int n)` / `withNegotiationTimeoutSeconds(int n)`
 - `build()` — returns the configured RfqEngine with a CapturingRfqEventPublisher attached
@@ -112,7 +111,7 @@
 ### `RfqProcessorTest`
 
 **Tests:** `RfqProcessor`
-**Mocks:** `QuoteWindowManager` (stub returning fixed deadline), `RfqEventPublisher` (replaced by `CapturingRfqEventPublisher`), `AnonymizationFilter` (real), `RfqTradeReporter` (replaced by `CapturingRfqTradeReporter`)
+**Mocks:** `QuoteWindowManager` (stub returning fixed deadline), `RfqEventPublisher` (replaced by `CapturingRfqEventPublisher`), `RfqTradeReporter` (replaced by `CapturingRfqTradeReporter`)
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
@@ -268,21 +267,23 @@
 
 ---
 
-### `AnonymizationFilterTest`
+### `RfqEngineDisclosureTest`
 
-**Tests:** `AnonymizationFilter`, `FullDisclosureStrategy`, `AnonymousStrategy`, `PostTradeDisclosureStrategy`
+**Tests:** `RfqEngine`, `RfqProcessor` under each `RfqDisclosure` model (T-0313, RQ-13), with a `DealerPolicy` answering the model and the anonymous minimum
 **Mocks:** none
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
-| `should_return_real_dealer_id_with_full_disclosure_strategy` | `anonymize()` with FullDisclosureStrategy | Returns dealerSessionId unchanged |
-| `should_disclose_at_all_stages_with_full_disclosure` | `shouldDisclose(QUOTE_PRESENTATION)` and `shouldDisclose(TRADE_EXECUTION)` | Both true |
-| `should_return_opaque_id_with_anonymous_strategy` | `anonymize()` | Returns lower-16-bits of quoteId, not dealerSessionId |
-| `should_never_disclose_with_anonymous_strategy` | `shouldDisclose(TRADE_EXECUTION)` | Returns false |
-| `should_return_opaque_id_during_presentation_with_post_trade_strategy` | `anonymize()` before execution | Returns opaque id |
-| `should_disclose_real_id_at_trade_execution_with_post_trade` | `revealIfAllowed(quoteId, dealerId, TRADE_EXECUTION)` | Returns dealerSessionId |
-| `should_not_disclose_at_quote_presentation_with_post_trade` | `revealIfAllowed(quoteId, dealerId, QUOTE_PRESENTATION)` | Returns opaque id |
-| `should_use_long2inthashmap_for_quote_to_dealer_mapping` | `register()` and `revealIfAllowed()` under load | No boxed Long allocations; Agrona Long2IntHashMap used |
+| `fullDisclosureNamesEachSideToTheOtherWhileQuotingAndOnTheFill` | `FULL_DISCLOSURE` | Invitation, quote shown and both fills carry the counterparty |
+| `postTradeNamesNoOneWhileQuotingAndEachSideOnTheFill` | `POST_TRADE` | Only the fills carry the counterparty |
+| `anonymousNamesNoOneOnAnyEvent` | `ANONYMOUS` | Every event's `counterpartyId` is 0 |
+| `underFullDisclosureOnlyTheInvitationTheQuoteTheStatusAnswersAndTheFillsNameAnyone` | `FULL_DISCLOSURE`, every other event | No other event names anyone |
+| `anAnonymousRequestReachingFewerFirmsThanItsMinimumIsRefused8` | Too few eligible dealer firms | QuoteRequestReject 658=8 |
+| `anAnonymousRequestNamingFewerFirmsThanItsMinimumIsRefused` | Too few firms named | Refused, k the firms named |
+| `theAnonymousMinimumDoesNotApplyUnderPostTrade` | `POST_TRADE` with a minimum | Opens |
+| `anAnonymousListNamingTooFewFirmsIsRefusedAsAWhole` | List naming too few | The whole list refused |
+| `aListWhoseLinesHaveDifferentModelsIsRefusedAsAWhole99` | Mixed models | 658=99 for the list |
+| `anRfqKeepsTheModelItOpenedUnder` | Model changes while open | The open RFQ keeps its model |
 
 ---
 
@@ -352,8 +353,8 @@
 
 ### `RfqLifecycleIntegrationTest`
 
-**Scope:** Full `RfqEngine` with real collaborators: `RfqProcessorPool`, `RfqRegistry`, `QuoteCollector`, `QuoteSelector`, `AnonymizationFilter`, `DealerRouter`, `CapturingRfqEventPublisher`, `CapturingRfqTradeReporter`. No Spring context.
-**Setup:** `RfqEngineWiring.withTimerWindow(30).withBestPriceSelection().withAnonymousStrategy().build()`. Dealers resolved by `DealerRouter` pre-loaded with instrument-dealer map.
+**Scope:** Full `RfqEngine` with real collaborators: `RfqProcessorPool`, `RfqRegistry`, `QuoteCollector`, `QuoteSelector`, `DealerRouter`, `CapturingRfqEventPublisher`, `CapturingRfqTradeReporter`. No Spring context.
+**Setup:** `RfqEngineWiring.withTimerWindow(30).withBestPriceSelection().build()`. Dealers resolved by `DealerRouter` pre-loaded with instrument-dealer map.
 
 | Method | Scenario | End-to-End Flow |
 |--------|----------|----------------|
@@ -489,8 +490,8 @@
 | AC-RFQ-28 | `RfqLifecycleIntegrationTest` | `should_handle_per_quote_validuntiltime_expiry` | Dealer notified |
 | AC-RFQ-29 | `RfqLifecycleIntegrationTest` | `should_expire_rfq_when_all_tradeable_quotes_expire_individually` | EXPIRED |
 | AC-RFQ-30 | `BestPriceStrategyTest` | `should_rank_buy_rfq_by_ascending_ask_price` | Lower ask wins |
-| AC-RFQ-31 | `AnonymizationFilterTest` | `should_return_opaque_id_with_anonymous_strategy` | Masked identity |
-| AC-RFQ-32 | `AnonymizationFilterTest` | `should_disclose_real_id_at_trade_execution_with_post_trade` | Revealed in ExecutionReport path |
+| AC-RFQ-31 | `RfqEngineDisclosureTest` | `anonymousNamesNoOneOnAnyEvent` | No event names the other side |
+| AC-RFQ-32 | `RfqEngineDisclosureTest` | `postTradeNamesNoOneWhileQuotingAndEachSideOnTheFill` | Named on the fills only |
 | AC-RFQ-33 | `RfqLifecycleIntegrationTest` | `should_complete_explicit_buy_rfq_full_lifecycle` | ExecutionReport to both |
 | AC-RFQ-34 | `RfqProcessorTest` | `should_reject_hitleft_on_withdrawn_quote` | Rejection |
 | AC-RFQ-35 | `RfqLifecycleIntegrationTest` | `should_auto_execute_in_auto_best_mode` | Top-ranked auto-executed |

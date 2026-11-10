@@ -7,6 +7,7 @@ import org.agrona.collections.IntHashSet;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.InstrumentEffectiveConfig;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.DealerPolicy;
@@ -23,6 +24,8 @@ import com.soliscode.market.session.SessionRegistry;
 ///   again whenever its version has moved.
 /// - **The bounds and the window type** are the instrument's resolved ones, read when each RFQ
 ///   opens, so a runtime change applies to the next RFQ.
+/// - **The disclosure model and the anonymous minimum** (T-0313, RQ-13) likewise: the instrument's
+///   resolved ones, read when each RFQ opens.
 ///
 /// Thread safety: called on the RFQ engine thread only. Allocates only after a change of the
 /// registry, or on meeting a dealer id for the first time.
@@ -37,6 +40,8 @@ public final class RfqDealerPolicy implements DealerPolicy {
     private final int venueMin;
     private final int venueMax;
     private final boolean venueSingleDealer;
+    private final RfqDisclosure venueDisclosure;
+    private final int venueAnonymousMin;
 
     private final Int2IntHashMap firmByDealer = new Int2IntHashMap(UNKNOWN);
     private final IntHashSet dealerFirms = new IntHashSet();
@@ -51,11 +56,14 @@ public final class RfqDealerPolicy implements DealerPolicy {
     /// @param venueMinArg `market.rfq.dealers-per-request.min`, for a venue without the resolver
     /// @param venueMaxArg `market.rfq.dealers-per-request.max`, for a venue without the resolver
     /// @param venueWindowType `market.rfq.quote-window.default-type`, for a venue without the resolver
+    /// @param venueDisclosureArg `market.rfq.anonymization.strategy`, for a venue without the resolver
+    /// @param venueAnonymousMinArg `market.rfq.anonymization.min-dealers`, for a venue without the resolver
     public RfqDealerPolicy(final SessionRegistry sessionsArg, final Map<String, Integer> dealerIdsArg,
                            final RfqDealerRelationships relationshipsArg,
                            final @Nullable InstrumentEffectiveConfigResolver resolverArg,
                            final int venueMinArg, final int venueMaxArg,
-                           final @Nullable RfqWindowType venueWindowType) {
+                           final @Nullable RfqWindowType venueWindowType,
+                           final RfqDisclosure venueDisclosureArg, final int venueAnonymousMinArg) {
         this.sessions = sessionsArg;
         this.dealerIds = dealerIdsArg;
         this.relationships = relationshipsArg;
@@ -63,6 +71,8 @@ public final class RfqDealerPolicy implements DealerPolicy {
         this.venueMin = venueMinArg;
         this.venueMax = venueMaxArg;
         this.venueSingleDealer = venueWindowType == RfqWindowType.FIRST_RESPONSE;
+        this.venueDisclosure = venueDisclosureArg;
+        this.venueAnonymousMin = venueAnonymousMinArg;
     }
 
     @Override
@@ -111,6 +121,18 @@ public final class RfqDealerPolicy implements DealerPolicy {
     public boolean singleDealerWindow(final int instrumentId) {
         InstrumentEffectiveConfig ec = effective(instrumentId);
         return ec != null ? ec.rfqQuoteWindowType() == RfqWindowType.FIRST_RESPONSE : venueSingleDealer;
+    }
+
+    @Override
+    public RfqDisclosure disclosure(final int instrumentId) {
+        InstrumentEffectiveConfig ec = effective(instrumentId);
+        return ec != null ? ec.rfqDisclosure() : venueDisclosure;
+    }
+
+    @Override
+    public int anonymousMinDealers(final int instrumentId) {
+        InstrumentEffectiveConfig ec = effective(instrumentId);
+        return ec != null ? ec.rfqAnonymousMinDealers() : venueAnonymousMin;
     }
 
     private @Nullable InstrumentEffectiveConfig effective(final int instrumentId) {

@@ -2,8 +2,9 @@
 ///
 /// This module manages multi-dealer and single-dealer quote workflows on a dedicated FIX 4.4
 /// port, fully isolated from the CLOB matching engine. It handles quote collection, selection,
-/// anonymization, and execution for each RFQ session. The quote window strategy, selection
-/// strategy, and anonymization strategy are pluggable per instrument.
+/// disclosure and execution for each RFQ session. The quote window and selection strategies are
+/// pluggable; the disclosure model (T-0313, `RfqDisclosure`) is resolved per instrument when each
+/// RFQ opens.
 ///
 /// ## Key classes
 ///
@@ -12,7 +13,7 @@
 ///       Manages startup, shutdown, and lease-aware event routing.
 ///   - `RfqProcessor` - Per-RFQ state machine: OPEN, QUOTES_PRESENTED, NEGOTIATING,
 ///       EXECUTED, EXPIRED, CANCELLED. Orchestrates window management, quote collection,
-///       selection, anonymization, and execution for a single RFQ session. Pooled and reset
+///       selection, disclosure and execution for a single RFQ session. Pooled and reset
 ///       between sessions via `RfqProcessorPool`.
 ///   - `QuoteCollector` - Per-RFQ quote set. Manages per-dealer state transitions
 ///       (ACTIVE_INDICATIVE, ACTIVE_TRADEABLE, PASSED, WITHDRAWN, QUOTE_EXPIRED). Uses
@@ -21,8 +22,8 @@
 ///       to determine when the collection window closes.
 ///   - `DealerRouter` - Routes quote requests to eligible dealers based on
 ///       `ParticipantRole` configuration.
-///   - `AnonymizationFilter` - Applies the configured `AnonymizationStrategy`
-///       before presenting quotes to the requester.
+///   - `DealerPolicy` - The firms behind the dealers, the relationships, each instrument's
+///       dealer bounds and (T-0313) its disclosure model and anonymous minimum.
 ///   - `RfqTradeReporter` - Publishes RFQ fill events to the market data feed and
 ///       to the audit event log after a quote is executed.
 ///
@@ -30,10 +31,8 @@
 /// ## Sub-package
 /// `com.soliscode.market.rfq.strategy` contains all pluggable strategy implementations:
 /// window strategies (`TimerWindowStrategy`, `MinDealerWindowStrategy`,
-/// `RequesterControlledStrategy`, `FirstResponseStrategy`), selection strategies
-/// (`BestPriceStrategy`, `BestPriceAndSizeStrategy`, `WeightedStrategy`),
-/// and anonymization strategies (`FullDisclosureStrategy`, `AnonymousStrategy`,
-/// `PostTradeDisclosureStrategy`).
+/// `RequesterControlledStrategy`, `FirstResponseStrategy`) and selection strategies
+/// (`BestPriceStrategy`, `BestPriceAndSizeStrategy`, `WeightedStrategy`).
 ///
 /// ## Design constraints
 ///

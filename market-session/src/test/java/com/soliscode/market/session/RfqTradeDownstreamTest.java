@@ -32,6 +32,11 @@ class RfqTradeDownstreamTest {
     private static final long TIME = 1_762_200_000_123L;
 
     private static RfqEvent leg(final int target, final int side, final int account, final long tradeId) {
+        return leg(target, side, account, tradeId, 0);
+    }
+
+    private static RfqEvent leg(final int target, final int side, final int account, final long tradeId,
+            final int counterparty) {
         return new RfqEvent() {
             @Override public int eventType()       { return RfqEvent.TRADE_EXECUTED; }
             @Override public int targetSessionId() { return target; }
@@ -45,6 +50,7 @@ class RfqTradeDownstreamTest {
             @Override public long tradeId()        { return tradeId; }
             @Override public int accountId()       { return account; }
             @Override public long transactTimeMs() { return TIME; }
+            @Override public int counterpartyId()  { return counterparty; }
         };
     }
 
@@ -193,5 +199,23 @@ class RfqTradeDownstreamTest {
             assertThat(record.aggressorSide().account()).isEqualTo("ACC5");
             assertThat(record.passiveSide().clOrdId()).isEqualTo("Q-1");
         });
+    }
+
+    /// T-0313 (RQ-13): the copy is anonymous when the requester's leg names no one, and names both
+    /// sides when it names the dealer.
+    @Test
+    @DisplayName("a trade whose requester leg names no one is copied anonymously")
+    void aTradeWhoseRequesterLegNamesNoOneIsCopiedAnonymously() {
+        RfqTradeDownstream downstream = new RfqTradeDownstream(
+                new PositionFillHandler(new PositionStore(), new DailyVolumeStore(), new OrderContextStore()),
+                new LastTradePriceCache(4), null, compId -> 0, id -> null, id -> "UST10Y", () -> 0L);
+
+        DropCopyTradeRecord anonymous = downstream.record(new RfqTradeListener.RfqTrade(leg(42, 0, 5, TRADE),
+                leg(0x10000001, 1, 6, TRADE), "R4-1", "HIT-1", "R4-2", "Q-1", "REQ", "DLR"));
+        DropCopyTradeRecord named = downstream.record(new RfqTradeListener.RfqTrade(leg(42, 0, 5, TRADE, 2),
+                leg(0x10000001, 1, 6, TRADE, 1), "R4-1", "HIT-1", "R4-2", "Q-1", "REQ", "DLR"));
+
+        assertThat(anonymous.anonymous()).isTrue();
+        assertThat(named.anonymous()).isFalse();
     }
 }

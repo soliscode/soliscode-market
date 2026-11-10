@@ -380,58 +380,24 @@ public interface QuoteSelectionStrategy {
 | `BestPriceAndSizeStrategy` | `BEST_PRICE_AND_SIZE` | Ranks by price, then by quoted quantity |
 | `WeightedStrategy` | `WEIGHTED` | Configurable weighted ranking |
 
-### 2.7 AnonymizationStrategy
+### 2.7 RfqDisclosure
 
-Controls dealer identity disclosure in quote presentations.
+*As built (T-0313, RQ-13). Replaces the never-wired `AnonymizationStrategy` interface and its
+`RfqStage` enum, both removed.*
 
-```java
-/**
- * Controls whether and when dealer identities are disclosed to the requester.
- *
- * <p>Thread safety: single-threaded access within the RFQ consumer thread.</p>
- */
-public interface AnonymizationStrategy {
+An enum: an RFQ's disclosure model, which decides which messages name the other side. It is set per
+venue, instrument group and instrument (`market.rfq.anonymization.strategy`), and the RFQ engine
+reads it per instrument through `DealerPolicy.disclosure(instrumentId)` (market-rfq).
 
-    /**
-     * Returns the identifier to present to the requester for the given dealer.
-     *
-     * <p>In full-disclosure mode, returns the dealer's session identity.
-     * In anonymous mode, returns an opaque identifier. In post-trade mode,
-     * returns an opaque identifier during quote presentation; the real
-     * identity is disclosed only after trade execution.</p>
-     *
-     * @param dealerSessionId the dealer's real session identity
-     * @param quoteId         the quote identity (used as the opaque key)
-     * @return the identifier to present to the requester
-     */
-    int anonymize(int dealerSessionId, long quoteId);
+| Value | `namesWhileQuoting()` | `namesOnTheFill()` |
+|-------|:-:|:-:|
+| `FULL_DISCLOSURE` | true | true |
+| `POST_TRADE` | false | true |
+| `ANONYMOUS` (the default) | false | false |
 
-    /**
-     * Returns whether the real dealer identity should be disclosed at this stage.
-     *
-     * @param stage the current RFQ lifecycle stage
-     * @return {@code true} if real identities should be disclosed
-     */
-    boolean shouldDisclose(RfqStage stage);
-}
-```
-
-**`RfqStage` enum** (see section 3.10):
-
-```java
-public enum RfqStage {
-    QUOTE_PRESENTATION,
-    TRADE_EXECUTION
-}
-```
-
-**Implementations (all in `market-rfq`):**
-
-| Class | Config value | Behavior |
-|-------|-------------|----------|
-| `FullDisclosureStrategy` | `FULL_DISCLOSURE` | Always returns real dealer identity |
-| `AnonymousStrategy` | `ANONYMOUS` | Always returns opaque identifier |
-| `PostTradeDisclosureStrategy` | `POST_TRADE` | Opaque during presentation; real identity on execution |
+"While quoting" covers the invitation, the quotes shown and the status answers restating them. The
+engine passes the other side's participant id on those events when the model names it, else 0
+(`RfqEvent.counterpartyId()`, section 4.8). The session layer turns it into Parties (453).
 
 ### 2.8 CodCompletionNotifier
 
@@ -866,16 +832,9 @@ public enum RfqEventType {
 }
 ```
 
-### 3.10 RfqStage
+### 3.10 RfqStage (removed)
 
-Used by `AnonymizationStrategy` to determine disclosure timing.
-
-```java
-public enum RfqStage {
-    QUOTE_PRESENTATION,
-    TRADE_EXECUTION
-}
-```
+Removed by T-0313 with `AnonymizationStrategy`. The disclosure model is `RfqDisclosure` (section 2.7).
 
 ### 3.11 RfqSessionState
 
@@ -1503,6 +1462,10 @@ public interface RfqEvent {
 
 **Fixed-size layout: 48 bytes.**
 
+*As built (T-0313): `RfqEvent` gains `counterpartyId()`, the other side's participant id (ADR 048)
+when the RFQ's disclosure model names it, else 0. It is set on invitations, presented quotes, the
+status answers restating them, and fills. SBE schema 13 carries it (market-transport.md).*
+
 ### 4.9 Quote (Value Object)
 
 Used by `QuoteSelectionStrategy.rank()`. Represents a dealer's collected quote within an RFQ session.
@@ -1841,7 +1804,7 @@ public interface LongObjConsumer<V> {
 |----------------|------------|
 | `market-session` | `Transport<MatchingCommand, MatchingEvent>`, `Transport<RfqCommand, RfqEvent>`, `MatchingCommand`, `MatchingEvent`, `PriceReference`, `RfqCommand`, `RfqEvent`, `OrderContext`, `AdminCommandHandler`, `MarketStateStore`, `Side`, `OrderType`, `TimeInForce`, `ExecType`, `CommandType`, `EventType`, `RfqCommandType`, `RfqEventType`, `TradingMode`, `TradingState`, `AdminCommand`, `AdminResponse`, `AdminResponseStatus` |
 | `market-matching` | `MatchingEngine`, `MatchingCommand`, `MatchingEvent`, `BookChanged`, `PriceReference`, `FillEvent`, `LeaseManager`, `AuctionStrategy`, `AuctionResult`, `AuctionFill`, `AdminCommandHandler`, `MarketStateStore`, `Side`, `OrderType`, `ExecType`, `CommandType`, `EventType`, `TradingState`, `AuctionSubPhase`, `PostCloseMode`, `CircuitBreakerReference`, `AuctionStrategyType`, `AdminCommand`, `AdminResponse`, `AdminResponseStatus`, `SortedLongKeyMap`, `LongObjConsumer` |
-| `market-rfq` | `Transport<RfqCommand, RfqEvent>`, `RfqCommand`, `RfqEvent`, `FillEvent`, `Quote`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `AnonymizationStrategy`, `LeaseManager`, `RfqSide`, `RfqCommandType`, `RfqEventType`, `RfqSessionState`, `RfqStage`, `TimerType` |
+| `market-rfq` | `Transport<RfqCommand, RfqEvent>`, `RfqCommand`, `RfqEvent`, `FillEvent`, `Quote`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `RfqDisclosure`, `LeaseManager`, `RfqSide`, `RfqCommandType`, `RfqEventType`, `RfqSessionState`, `TimerType` |
 | `market-transport` | `Transport<C, E>`, `Codec<C, E>`, `MatchingCommand`, `MatchingEvent`, `BookChanged`, `PriceReference`, `RfqCommand`, `RfqEvent`, `AdminCommand`, `AdminResponse`, `AdminCommandHandler`, `AdminCommandType`, `AdminResponseStatus` |
 | `market-sequencer` | `MatchingCommand` (opaque — sequencer does not inspect payload), `Transport<C, E>` |
 | `market-marketdata` | `BookChanged`, `PriceReference`, `FillEvent`, `LeaseManager` |
@@ -1875,7 +1838,6 @@ com.soliscode.market.api/
     LeaseManager.java
     QuoteWindowStrategy.java
     QuoteSelectionStrategy.java
-    AnonymizationStrategy.java
     CodCompletionNotifier.java
     AuctionStrategy.java
     AdminCommandHandler.java
@@ -1904,7 +1866,7 @@ com.soliscode.market.api/
     EventType.java
     RfqCommandType.java
     RfqEventType.java
-    RfqStage.java
+    RfqDisclosure.java
     RfqSessionState.java
     TimerType.java
     TradingMode.java

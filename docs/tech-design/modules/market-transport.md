@@ -981,6 +981,8 @@ The SBE XML schema lives at `market-transport/src/main/resources/sbe/market.xml`
 
 **RFQ messages at schema version 12 (T-0355).** `RfqCommand` (template 5) carries an RFQ list's lines as a `lines` group after `namedDealers` (each line its RFQ id, quantity, expiry, instrument, account, side, QuoteType, its place in the request, `lineNumber` at offset 34 (T-0379; 0 reads as index + 1), and its named firms as a nested `lineDealers` group), written only for a list or a pass of several lines; `RfqCommandCodec.decode` reads it only when the entry goes on past the named dealers, so a version 10 or 11 entry reads as no lines. `RfqEvent` (template 6) carries `groupIndex` and `groupSize` in its former padding (offsets 100 and 102); `RfqEventCodec` reads them as 0 for an entry of version 11 or before.
 
+**RfqEvent at schema version 13 (T-0313).** `RfqEvent` gains `counterpartyId` (int32, offset 112; block length 120): the other side's participant id when the RFQ's disclosure model names it, else 0. Entries carry no SBE header, so `RfqEventCodec.decode` reads each by its own version's block length: 112 for versions 10 to 12, 120 for 13. An entry of version 12 or before reads `counterpartyId` as 0. The codec refuses an entry of a version above its own with an exception naming the version, so a rollback over a newer journal fails loudly. A reader older than schema 13 can't read a schema 13 entry, so the event feed is upgraded with the venue.
+
 ### SBE Schema Structure
 
 ```xml

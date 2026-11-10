@@ -15,7 +15,6 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 
@@ -102,7 +101,7 @@ final class BestExecutionFixture {
     /// An engine that has taken no command yet (to recover a journal first).
     RfqEngine bareEngine(final QuoteSelectionStrategy strategy, final boolean autoBest, final int quantityPolicy) {
         engine = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)), publisher,
-                new TimerWindowStrategy(WINDOW_SECONDS, null, clock), strategy, new AnonymousStrategy(),
+                new TimerWindowStrategy(WINDOW_SECONDS, null, clock), strategy,
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B, DEALER_C}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, true,
                 doneAwayNotification, quantityPolicy, autoBest ? 1 : 0, 60, 60, 120L, clock);

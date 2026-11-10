@@ -5,6 +5,34 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **RFQ disclosure models name the other side (T-0313, RQ-13).** `market.rfq.anonymization.strategy` existed before but sent no identity under any value. Now it sets the model per venue, group or instrument, resolved when each RFQ opens. A side is named in Parties (453) by its firm id (`market.firms[*].id`), or by the CompID of a session with no firm, with PartyIDSource `D`.
+  - **`FULL_DISCLOSURE`** names the requester on the dealer's invitation (inside NoRelatedSym, PartyRole 13) and on the dealer's QuoteStatusRequest answer about an open RFQ (13). It names the dealer on the Quote (35=S) shown to the requester and on the requester's QuoteStatusRequest answer naming a quote (35). On the fills, the requester's ExecutionReport names the dealer (35) and the dealer's names the requester (17, Contra Firm).
+  - **`POST_TRADE`** names each side only on the fills, as above.
+  - **`ANONYMOUS`, the default,** names no one, as before.
+  - **No other RFQ message names anyone,** and losing dealers are never told the winner.
+  - **The api-contracts Fills row changed:** the requester's fill names the dealer with PartyRole 35, not 17 as the contract said before it was built.
+- **Anonymous requests need a minimum of dealers (T-0313).** Under `ANONYMOUS`, a request reaching or naming fewer dealer firms than `anonymization.min-dealers` (default 1) is refused: QuoteRequestReject 658=8, "Too few dealers for an anonymous request: *k* can be asked, at least *m* are needed". On a list, naming too few refuses the whole list ("Line *k*: ..."). A line short of logged-on dealers is refused alone.
+- **A list has one disclosure model (T-0313).** A list whose lines' instruments resolve to different models is refused as a whole: 658=99, "Line *k*: lines *j* and *k* have different disclosure models".
+- **Anonymous RFQ drop copy (T-0313).** Under `ANONYMOUS`, each firm's TradeCaptureReport of an RFQ trade leaves out the other side's ClOrdID and Account. OrderID and Side stay. RFQ trades journaled before this release are copied the same way. Order-book drop copy is unchanged (#382).
+- **SBE schema version 13 (T-0313).** RfqEvent carries `counterpartyId` (offset 112; block 120). Entries of versions 10 to 12 are read by their own 112-byte block and name no one. A reader older than this release cannot read a schema 13 entry. Don't roll the venue back over an RFQ event journal that holds schema 13 entries, and upgrade the event feed together with the venue. From this release, the codec refuses an entry of a newer version, naming the version.
+- **Database migration V17 (T-0313)** under persistence with a database: adds `rfq_anonymization_strategy` and `rfq_anonymization_min_dealers` to `market_instrument_groups`.
+
+### Settings
+
+- **Changed** `market.rfq.anonymization.strategy` (`FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE`; default `ANONYMOUS`): T-0313: decides which RFQ messages name the other side (above). Groups (`market.instrument-groups.groups[*].rfq-anonymization-strategy`) and instruments (`market.instruments[*].rfq.anonymization-strategy`; admin `POST` and `PATCH /admin/instruments/{id}` `rfqAnonymizationStrategy`) override it. Start-up warnings about `done-away-notification` now use each instrument's own model.
+- **Added** `market.rfq.anonymization.min-dealers` (1 to `market.rfq.max-dealers`, default 1): T-0313: the fewest dealer firms an `ANONYMOUS` request must reach. Groups set `rfq-anonymization-min-dealers` and instruments `rfq.anonymization-min-dealers` (admin `rfqAnonymizationMinDealers`). Start-up and every instrument or group change refuse a minimum out of range, and one above 1 under `ANONYMOUS` with a FIRST_RESPONSE window. Start-up warns of an anonymous minimum above the dealer firms an instrument could reach, or above its `dealers-per-request.max`.
+
+### Tasks
+
+- T-0313: RFQ disclosure models (RQ-13)
+
 ## 0.1.30 — 2026-11-10
 
 Commit `4d1c0e23`. Full system suite: Tests run: 749, Failures: 0, Errors: 0, Skipped: 7, Flakes: 2.

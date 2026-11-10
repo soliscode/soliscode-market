@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqSessionState;
 
@@ -91,6 +92,8 @@ public class RfqProcessor {
     private int invitedFirmCount;
     private long requestedExpireTimeMs;
     private int requesterParticipantId;
+    /// T-0313 (RQ-13): the RFQ's disclosure model, resolved when it opens and kept for its life.
+    private RfqDisclosure disclosure = RfqDisclosure.ANONYMOUS;
     private int refusalReason;
     private String refusalText = "";
     /// T-0379: whether [#prepare]'s refusal is the list's, for a line of a list naming dealers.
@@ -274,6 +277,7 @@ public class RfqProcessor {
         this.requestedQuoteType = quoteTypeEnforcer.requestedQuoteType(command);
         this.requestedExpireTimeMs = command.expireTimeMs();
         this.requesterParticipantId = command.participantId();
+        this.disclosure = policy.disclosure(command.instrumentId());
         this.refusalReason = 0;
         this.refusalText = "";
         this.refusalIsTheLists = false;
@@ -310,6 +314,11 @@ public class RfqProcessor {
                 return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
                     "Fewer dealers than this instrument's minimum (" + namedMin + "): " + named + " can be asked");
             }
+            // T-0313 (Feature 011 design "Disclosure models"): an anonymous request names enough firms.
+            int anonymousMin = policy.anonymousMinDealers(instrumentId);
+            if (disclosure == RfqDisclosure.ANONYMOUS && named < anonymousMin) {
+                return failForTheList(RfqEventPublisher.REJECT_NO_MARKET, tooFewForAnonymity(named, anonymousMin));
+            }
             if (named > 1 && policy.singleDealerWindow(instrumentId)) {
                 return failForTheList(RfqEventPublisher.REJECT_OTHER,
                     "FIRST_RESPONSE window type requires a single-dealer RFQ");
@@ -331,6 +340,11 @@ public class RfqProcessor {
         if (firms < min) {
             return fail(RfqEventPublisher.REJECT_NO_MARKET,
                 "Fewer dealers than this instrument's minimum (" + min + "): " + firms + " can be asked");
+        }
+        // T-0313: an anonymous request reaches enough firms; who is logged on decides, so it is the line's.
+        int anonymousMin = policy.anonymousMinDealers(instrumentId);
+        if (disclosure == RfqDisclosure.ANONYMOUS && firms < anonymousMin) {
+            return fail(RfqEventPublisher.REJECT_NO_MARKET, tooFewForAnonymity(firms, anonymousMin));
         }
         if (firms > 1 && policy.singleDealerWindow(instrumentId)) {
             return fail(RfqEventPublisher.REJECT_OTHER, "FIRST_RESPONSE window type requires a single-dealer RFQ");
@@ -366,7 +380,7 @@ public class RfqProcessor {
         if (inviteNow) {
             for (int i = 0; i < invitedCount; i++) {
                 publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
-                    windowCloseTimeEpochMs, requestedQuoteType);
+                    windowCloseTimeEpochMs, requestedQuoteType, 0, 0, requesterWhileQuoting());
             }
         }
     }
@@ -434,7 +448,7 @@ public class RfqProcessor {
     public void publishInvitation(final int index, final int groupIndex, final int groupSize,
                                   final RfqEventPublisher publisher) {
         publisher.publishInvitation(invitedDealers[index], rfqId, instrumentId, side, requestedQuantity,
-            windowCloseTimeEpochMs, requestedQuoteType, groupIndex, groupSize);
+            windowCloseTimeEpochMs, requestedQuoteType, groupIndex, groupSize, requesterWhileQuoting());
     }
 
     /// T-0355: the list the RFQ is a line of; 0 for a single request.
@@ -449,6 +463,29 @@ public class RfqProcessor {
     /// @param listIdArg the list's id, or 0
     public void listId(final long listIdArg) {
         this.listId = listIdArg;
+    }
+
+    /// T-0313: the Text of a refusal for want of dealers under `ANONYMOUS`.
+    private static String tooFewForAnonymity(final int firms, final int min) {
+        return "Too few dealers for an anonymous request: " + firms + " can be asked, at least " + min
+            + " are needed";
+    }
+
+    /// T-0313 (RQ-13): the RFQ's disclosure model, from [#prepare] on.
+    ///
+    /// @return the model
+    public RfqDisclosure disclosure() {
+        return disclosure;
+    }
+
+    /// T-0313: the requester's participant id when the model names it while quoting, else 0.
+    private int requesterWhileQuoting() {
+        return disclosure.namesWhileQuoting() ? requesterParticipantId : 0;
+    }
+
+    /// T-0313: the dealer's participant id when the model names it while quoting, else 0.
+    private int dealerWhileQuoting(final int dealer, final RfqEventPublisher publisher) {
+        return disclosure.namesWhileQuoting() ? publisher.participantOf(dealer) : 0;
     }
 
     private boolean failForTheList(final int reason, final String text) {
@@ -1281,7 +1318,8 @@ public class RfqProcessor {
                 for (final Quote q : quoteCollector.collectAllActiveQuotes()) {
                     if (quoteId == 0 || q.quoteId() == quoteId) {
                         publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
-                            RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), q.quantity(), requestRef);
+                            RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), q.quantity(), 0L, "",
+                            requestRef, dealerWhileQuoting(q.dealerSessionId(), publisher));
                         reports++;
                     }
                 }
@@ -1292,7 +1330,7 @@ public class RfqProcessor {
             if (quoteId == 0) {
                 publisher.publishStatusReport(dealer, rfqId, 0, instrumentId,
                     dealerPassed[slot] ? RfqEventPublisher.QS_PASS : RfqEventPublisher.QS_ACCEPTED, 0, 0, 0,
-                    dealerPassed[slot] ? 0L : closes, "", requestRef);
+                    dealerPassed[slot] ? 0L : closes, "", requestRef, requesterWhileQuoting());
                 reports++;
             }
             QuoteEntry own = quoteCollector.liveQuoteOf(dealer);
@@ -1361,6 +1399,7 @@ public class RfqProcessor {
         this.invitedFirmCount = 0;
         this.requestedExpireTimeMs = 0;
         this.requesterParticipantId = 0;
+        this.disclosure = RfqDisclosure.ANONYMOUS;
         this.refusalReason = 0;
         this.refusalIsTheLists = false;
         this.refusalText = "";
@@ -1396,7 +1435,8 @@ public class RfqProcessor {
 
     private void present(final QuoteEntry quote, final RfqEventPublisher publisher) {
         publisher.publishQuotePresented(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
-            quote.bidPrice(), quote.askPrice(), quote.quantity(), quote.quoteType(), quote.validUntilTime());
+            quote.bidPrice(), quote.askPrice(), quote.quantity(), quote.quoteType(), quote.validUntilTime(),
+            dealerWhileQuoting(quote.dealerSessionId(), publisher));
     }
 
     /// T-0303: withdraws the dealer's live quote and settles what follows: the requester is told
@@ -1480,12 +1520,15 @@ public class RfqProcessor {
             risk.check().executing(tradeId, instrumentId, requesterAccountId, tradeSide(), quote.accountId(),
                 execPrice, execQty);
         }
+        // T-0301: each fill goes to its owner's session whatever the disclosure model; T-0313: the model
+        // decides whether each names the other side.
+        boolean named = disclosure.namesOnTheFill();
         publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
-            side, execPrice, execQty, responseRef, tradeId, requesterAccountId);
-        // T-0301: each fill goes to its owner's session whatever the anonymization strategy;
-        // anonymization only decides which identities the other side is shown.
+            side, execPrice, execQty, responseRef, tradeId, requesterAccountId,
+            named ? publisher.participantOf(quote.dealerSessionId()) : 0);
         publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
-            oppositeSide(side), execPrice, execQty, 0L, tradeId, quote.accountId());
+            oppositeSide(side), execPrice, execQty, 0L, tradeId, quote.accountId(),
+            named ? requesterParticipantId : 0);
 
         // T-0307 (Rule MD-1): the trade print, once, after both legs are journaled.
         reporter.reportTrade(instrumentId, tradeId, execPrice, execQty, side == 0, publisher.commandTimeMs());

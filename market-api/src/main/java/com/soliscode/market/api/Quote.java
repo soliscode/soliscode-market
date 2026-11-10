@@ -12,7 +12,7 @@ public interface Quote {
     /// @return the quote ID
     long quoteId();
 
-    /// Dealer session identity (may be anonymized in presentation).
+    /// The dealer's id (its session's, or its dealer id); never sent to the requester (T-0313 names firms).
     ///
     /// @return the dealer session ID
     int dealerSessionId();

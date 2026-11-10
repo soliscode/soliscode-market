@@ -36,6 +36,7 @@ import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -119,6 +120,9 @@ public class AdminInstrumentRestController {
     /// Create an instrument. Required body fields: `id`, `symbol`, `tickSize`, `lotSize`,
     /// `tradingMode`. Optional fields default to 0 / false / null. `rfqDealersPerRequestMin` and
     /// `rfqDealersPerRequestMax` (T-0311) set the instrument's RFQ bounds; left out, the group's apply.
+    /// `rfqAnonymizationStrategy` (`FULL_DISCLOSURE`, `ANONYMOUS` or `POST_TRADE`) and
+    /// `rfqAnonymizationMinDealers` (T-0313) set its RFQ disclosure model and anonymous minimum; left
+    /// out, the group's apply.
     ///
     /// @param body    JSON body
     /// @param request HTTP request (for principal)
@@ -179,6 +183,16 @@ public class AdminInstrumentRestController {
                 ? body.get("priceBandWidthBps").asInt() : 0;
         long minDisplayQty   = readLong(body, "minDisplayQty");
         String groupId       = optString(body, "groupId");
+        // T-0313: the RFQ disclosure model, absent or null for the group's.
+        RfqDisclosure disclosure = null;
+        String disclosureStr = optString(body, "rfqAnonymizationStrategy");
+        if (disclosureStr != null) {
+            try {
+                disclosure = RfqDisclosure.valueOf(disclosureStr);
+            } catch (final IllegalArgumentException ex) {
+                return badRequest("INVALID", unknownDisclosure(disclosureStr));
+            }
+        }
         NewInstrumentRequest req;
         try {
             // Feature 041: optional reference data.
@@ -189,9 +203,13 @@ public class AdminInstrumentRestController {
                     ? body.get("rfqDealersPerRequestMin").asInt() : null;
             Integer perRequestMax = body.hasNonNull("rfqDealersPerRequestMax")
                     ? body.get("rfqDealersPerRequestMax").asInt() : null;
+            // T-0313: the RFQ anonymous minimum, absent or null for the group's.
+            Integer anonymousMin = body.hasNonNull("rfqAnonymizationMinDealers")
+                    ? body.get("rfqAnonymizationMinDealers").asInt() : null;
             InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
+                    || disclosure != null || anonymousMin != null
                     ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
-                            perRequestMin, perRequestMax)
+                            perRequestMin, perRequestMax, disclosure, anonymousMin)
                     : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
@@ -267,6 +285,8 @@ public class AdminInstrumentRestController {
         // T-0311: the RFQ dealers-per-request bounds; the service checks them.
         FieldOverride<Integer> rfqDealersPerRequestMin = intOverride(body, "rfqDealersPerRequestMin");
         FieldOverride<Integer> rfqDealersPerRequestMax = intOverride(body, "rfqDealersPerRequestMax");
+        // T-0313: the RFQ anonymous minimum; the service checks it.
+        FieldOverride<Integer> rfqAnonymizationMinDealers = intOverride(body, "rfqAnonymizationMinDealers");
         // T-0289: the notional basis. contractMultiplier is 1 or more (checked by the service).
         FieldOverride<Long> contractMultiplier = longOverride(body, "contractMultiplier");
         FieldOverride<PriceBasis> priceBasis;
@@ -309,6 +329,21 @@ public class AdminInstrumentRestController {
                 rfqQuotePresentation = FieldOverride.set(QuotePresentation.valueOf(qp));
             } catch (final IllegalArgumentException ex) {
                 return badRequest("INVALID", "unknown rfqQuotePresentation: " + qp + " (LIVE or SEALED)");
+            }
+        }
+
+        // T-0313: the instrument's RFQ disclosure model.
+        FieldOverride<RfqDisclosure> rfqAnonymizationStrategy;
+        if (body == null || !body.has("rfqAnonymizationStrategy")) {
+            rfqAnonymizationStrategy = FieldOverride.keep();
+        } else if (body.get("rfqAnonymizationStrategy").isNull()) {
+            rfqAnonymizationStrategy = FieldOverride.clear();
+        } else {
+            String model = body.get("rfqAnonymizationStrategy").asString();
+            try {
+                rfqAnonymizationStrategy = FieldOverride.set(RfqDisclosure.valueOf(model));
+            } catch (final IllegalArgumentException ex) {
+                return badRequest("INVALID", unknownDisclosure(model));
             }
         }
 
@@ -366,7 +401,8 @@ public class AdminInstrumentRestController {
                 tradingScheduleJson, rfqQuoteWindow, rfqDealers, priceBandJson,
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
                 priceBasis, contractMultiplier, reference, rfqQuotePresentation,
-                rfqDealersPerRequestMin, rfqDealersPerRequestMax);
+                rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqAnonymizationStrategy,
+                rfqAnonymizationMinDealers);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");
@@ -374,6 +410,10 @@ public class AdminInstrumentRestController {
         CompletableFuture<Instrument> future =
                 instrumentService.updateInstrument(id, update, principal, reason);
         return awaitEntity(future, "instrument " + id);
+    }
+
+    private static String unknownDisclosure(final String value) {
+        return "unknown rfqAnonymizationStrategy: " + value + " (FULL_DISCLOSURE, ANONYMOUS or POST_TRADE)";
     }
 
     /// Halt an instrument. Body: `{"reason": string}`.

@@ -1,6 +1,6 @@
 # market-rfq Module Design
 
-> Java design for the `market-rfq` module -- the RFQ lifecycle engine. Manages quote collection, selection, anonymization, and execution for Request-for-Quote workflows. Runs on a dedicated FIX 4.4 port, fully isolated from the CLOB matching engine.
+> Java design for the `market-rfq` module -- the RFQ lifecycle engine. Manages quote collection, selection, disclosure, and execution for Request-for-Quote workflows. Runs on a dedicated FIX 4.4 port, fully isolated from the CLOB matching engine.
 
 **Package:** `com.soliscode.market.rfq`
 
@@ -35,7 +35,7 @@ com.soliscode.market.rfq/
     PerQuoteExpiryMonitor.java
     SelectionTimeoutMonitor.java
     NegotiationTimeoutMonitor.java
-    AnonymizationFilter.java
+    DealerPolicy.java
     DealerRouter.java
     RfqTradeReporter.java
     RfqLeaseHolder.java
@@ -50,9 +50,6 @@ com.soliscode.market.rfq/
         BestPriceStrategy.java
         BestPriceAndSizeStrategy.java
         WeightedStrategy.java
-        FullDisclosureStrategy.java
-        AnonymousStrategy.java
-        PostTradeDisclosureStrategy.java
 ```
 
 ---
@@ -64,7 +61,7 @@ com.soliscode.market.rfq/
 | `RfqEngine` | Top-level entry point. Owns the `RfqCommandConsumer` loop. Dispatches each `RfqCommand` to an `RfqProcessor` keyed on `rfqId`. Manages startup, shutdown, and lease-aware event routing. |
 | `RfqCommandConsumer` | Drains `RfqCommand` messages from the inbound transport (MPSC queue in Topology A, `SequencerLogTransport` in Topology B/C). Delivers each command to `RfqEngine.onCommand()`. |
 | `RfqEventPublisher` | Writes `RfqEvent` messages to the one MPSC outbound queue the session layer's `ArtioRfqResponsePoller` drains. Writes nothing on a standby (`isHeld()` false). T-0305: to a dealer the engine knows is away (`setAwayDealer`), it writes only ExecutionReports (`TRADE_EXECUTED`, `RESPONSE_REJECTED`) and `WITHDRAWALS_DONE` (api-contracts "RFQ over FIX 4.4", 10). |
-| `RfqProcessor` | Per-RFQ state machine: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED / EXPIRED / CANCELLED. Orchestrates window management, quote collection, selection, anonymization, and execution for a single RFQ session. Pooled and reset between sessions. |
+| `RfqProcessor` | Per-RFQ state machine: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED / EXPIRED / CANCELLED. Orchestrates window management, quote collection, selection, disclosure, and execution for a single RFQ session. T-0313: keeps the RFQ's disclosure model from `prepare` and passes the counterparty on the events it names (section 5.11). Pooled and reset between sessions. |
 | `RfqRegistry` | `LongHashMap<RfqProcessor>` mapping `rfqId -> RfqProcessor`. Entries removed on terminal state. Processor returned to pool on removal. |
 | `RfqProcessorPool` | Fixed-size pool of pre-allocated `RfqProcessor` instances. Claim on `QuoteRequest`, release on terminal state. Pool exhaustion rejects with `QuoteRequestReject` (35=AG). |
 | `QuoteCollector` | Per-RFQ quote set. Manages per-dealer state (ACTIVE_INDICATIVE, ACTIVE_TRADEABLE, PASSED, WITHDRAWN, QUOTE_EXPIRED). Handles add, replace, withdraw, and pass per Q-S-1..Q-S-6. Uses pre-allocated arrays sized to `max-dealers`. |
@@ -75,7 +72,7 @@ com.soliscode.market.rfq/
 | `PerQuoteExpiryMonitor` | `PriorityQueue<(validUntilEpochMs, quoteId, rfqId)>` on the timer thread. Fires `QUOTE_EXPIRED` synthetic commands via `RfqTimerCommandPublisher` when a quote's `ValidUntilTime` elapses before the window closes. |
 | `SelectionTimeoutMonitor` | Arms a per-RFQ timer on entering `QUOTES_PRESENTED` when `selection-timeout-seconds > 0`. Fires `SELECTION_TIMEOUT` synthetic command via `RfqTimerCommandPublisher`. |
 | `NegotiationTimeoutMonitor` | Arms a per-RFQ timer on entering `NEGOTIATING` when `negotiation-timeout-seconds > 0`. Fires `NEGOTIATION_TIMEOUT` synthetic command. Window timer is always the absolute backstop. |
-| `AnonymizationFilter` | Applies the active `AnonymizationStrategy`. Maintains `quoteId -> dealerSessionId` mapping using Agrona `LongHashMap` (no boxed `Long` keys). Supports post-trade disclosure reveal. |
+| `DealerPolicy` | Interface the engine asks for an instrument's dealer bounds when an RFQ opens. T-0313: `disclosure(instrumentId)` (default `ANONYMOUS`) and `anonymousMinDealers(instrumentId)` (default 1). Implemented in `market-app` by `RfqDealerPolicy`. |
 | `DealerRouter` | Resolves eligible dealers from per-instrument allowlist or global DEALER participant set. Returns a list of dealer session IDs to invite. |
 | `RfqTradeReporter` | On `TRADE_EXECUTED`, claims a pre-allocated `FillEvent` from its pool, populates it (source=RFQ), and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drops and increments `rfq.fill.dropped` if the queue is full). Also emits `LastTradePriceUpdate` to the session layer (updates RFQ venue slot in `LastTradePriceCache`). |
 | `RfqLeaseHolder` | In Topology B/C: owns a `LeaseManager` (lease key `market/rfq/lease/shard-N`). Heartbeats on a background thread. Exposes `isHeld()` and `currentFencingToken()` to `RfqEngine`. In Topology A: wraps `InMemoryLeaseManager` (always held). |
@@ -96,7 +93,7 @@ com.soliscode.market.rfq/
 | `Quote` | Value object interface consumed by `QuoteSelectionStrategy.rank()`. Implemented by `QuoteEntry`. |
 | `QuoteWindowStrategy` | Injected at startup. `onRfqOpened()` returns window deadline. `onQuoteReceived()` returns whether to close immediately. |
 | `QuoteSelectionStrategy` | Injected at startup. `rank(quotes, side)` returns quotes in priority order. |
-| `AnonymizationStrategy` | Injected at startup. `anonymize(dealerSessionId, quoteId)` returns the presented identity. `shouldDisclose(stage)` gates real identity disclosure. |
+| `RfqDisclosure` | Enum of the disclosure models (T-0313), read per instrument through `DealerPolicy.disclosure`. `namesWhileQuoting()`, `namesOnTheFill()`. |
 | `FillEvent` | Interface implemented by pool-allocated objects in `RfqTradeReporter`. Carries instrumentId, price, quantity, and source=RFQ (value 1) to the market-data consumer. |
 | `LeaseManager` | Injected at startup. Used by `RfqLeaseHolder` for primary/standby coordination. |
 | `RfqCommandType` | Enum discriminator for command dispatch. |
@@ -104,7 +101,6 @@ com.soliscode.market.rfq/
 | `RfqSessionState` | Enum for `RfqProcessor` state machine. |
 | `RfqSide` | Extended side enum supporting BUY, SELL, TWO_WAY. |
 | `TimerType` | Enum discriminator for synthetic timer commands. |
-| `RfqStage` | Enum for `AnonymizationStrategy.shouldDisclose()`. |
 
 ### 4.2 Provided Interfaces
 
@@ -145,7 +141,6 @@ public class RfqEngine {
     private final SelectionTimeoutMonitor selectionTimeoutMonitor;
     private final NegotiationTimeoutMonitor negotiationTimeoutMonitor;
     private final QuoteSelector quoteSelector;
-    private final AnonymizationFilter anonymizationFilter;
     private final DealerRouter dealerRouter;
     private final QuoteTypeEnforcer quoteTypeEnforcer;
     private final RfqTradeReporter tradeReporter;
@@ -170,7 +165,6 @@ public class RfqEngine {
             RfqEventPublisher eventPublisher,
             QuoteWindowStrategy windowStrategy,
             QuoteSelectionStrategy selectionStrategy,
-            AnonymizationStrategy anonymizationStrategy,
             DealerRouter dealerRouter,
             RfqTradeReporter tradeReporter,
             RfqLeaseHolder leaseHolder,
@@ -251,7 +245,7 @@ public class RfqEngine {
     // ... similar dispatch methods for onQuoteCancel, onQuoteResponse, onTimerExpiry
 
     private void autoExecute(RfqProcessor processor) {
-        processor.autoExecuteBest(quoteSelector, anonymizationFilter, tradeReporter);
+        processor.autoExecuteBest(quoteSelector, tradeReporter);
         if (processor.isTerminal()) {
             releaseProcessor(processor);
         }
@@ -390,14 +384,15 @@ public class RfqProcessor {
         }
 
         this.state = RfqSessionState.QUOTES_PRESENTED;
-        // Quote presentation happens in RfqEngine via QuoteSelector + AnonymizationFilter
+        // Quote presentation happens in RfqEngine via QuoteSelector; each quote shown
+        // names the dealer only under FULL_DISCLOSURE (T-0313)
     }
 
     /**
      * Handles HIT_LIFT from the requester.
      */
     public void onHitLift(long quoteId, RfqEventPublisher publisher,
-                          AnonymizationFilter filter, RfqTradeReporter reporter,
+                          RfqTradeReporter reporter,
                           boolean doneAwayNotification) {
         if (state != RfqSessionState.QUOTES_PRESENTED
                 && state != RfqSessionState.NEGOTIATING) {
@@ -430,9 +425,9 @@ public class RfqProcessor {
         // Notify requester and winning dealer
         publisher.publishTradeExecuted(requesterSessionId, rfqId, instrumentId,
             side, execPrice, execQty);
-        int realDealerId = filter.revealIfAllowed(quote.quoteId(),
-            quote.dealerSessionId(), RfqStage.TRADE_EXECUTION);
-        publisher.publishTradeExecuted(realDealerId, rfqId, instrumentId,
+        // T-0313: both fills go to their owners; each names the other side
+        // (the event's counterpartyId) only when the model's namesOnTheFill() is true
+        publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, instrumentId,
             oppositeSide(side), execPrice, execQty);
 
         // Report trade to market data and session layer price cache
@@ -588,7 +583,6 @@ public class RfqProcessor {
      * Auto-execute against the best tradeable quote (AUTO_BEST mode).
      */
     public void autoExecuteBest(QuoteSelector selector,
-                                AnonymizationFilter filter,
                                 RfqTradeReporter reporter) {
         // delegated from RfqEngine when executionMode=AUTO_BEST
     }
@@ -1259,119 +1253,31 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
 }
 ```
 
-### 5.11 AnonymizationStrategy Implementations
+### 5.11 Disclosure (T-0313, RQ-13)
 
-```java
-/**
- * Always returns the real dealer session identity.
- */
-public class FullDisclosureStrategy implements AnonymizationStrategy {
+*As built.* Replaces the never-wired `AnonymizationStrategy` classes, `AnonymizationFilter` and
+`RfqStage`, all removed. Feature 011 design, "Disclosure models", is the full description.
 
-    @Override
-    public int anonymize(int dealerSessionId, long quoteId) {
-        return dealerSessionId;
-    }
+- **The model** is the market-api enum `RfqDisclosure`: `FULL_DISCLOSURE`, `ANONYMOUS` (the default)
+  or `POST_TRADE`. `RfqProcessor.prepare` reads it, and the anonymous minimum, through
+  `DealerPolicy.disclosure(instrumentId)` and `anonymousMinDealers(instrumentId)`. The RFQ keeps both
+  for its life.
+- **The counterparty.** On the invitation, the quotes shown, the status answers restating them and
+  the fills, `RfqProcessor` passes the other side's participant id when the model names it, else 0.
+  `RfqEventPublisher` has overloads taking a `counterparty`, and `participantOf(target)` gives a
+  target's participant id. The event carries it as `RfqEvent.counterpartyId()`.
+- **The anonymous minimum.** Under `ANONYMOUS`, a request reaching fewer dealer firms than the
+  minimum is refused: QuoteRequestReject 658=8, "Too few dealers for an anonymous request: k can be
+  asked, at least m are needed".
+- **Lists.** `RfqEngine.onQuoteList` refuses a list whose lines resolve to different models as a
+  whole: 658=99, "Line k: lines j and k have different disclosure models".
+- **Allocation.** One enum read per RFQ at `prepare`, one more int on the event. No map.
 
-    @Override
-    public boolean shouldDisclose(RfqStage stage) {
-        return true;
-    }
-}
-```
+The session layer turns the counterparty into Parties (453) (market-session.md).
 
-```java
-/**
- * Always returns an opaque identifier. Real identity is never revealed.
- * Uses the lower 16 bits of quoteId as the opaque identifier.
- */
-public class AnonymousStrategy implements AnonymizationStrategy {
+### 5.12 (removed)
 
-    @Override
-    public int anonymize(int dealerSessionId, long quoteId) {
-        return (int) (quoteId & 0xFFFF); // opaque identifier
-    }
-
-    @Override
-    public boolean shouldDisclose(RfqStage stage) {
-        return false; // never disclose
-    }
-}
-```
-
-```java
-/**
- * Returns opaque identifier during quote presentation.
- * Real identity disclosed only after trade execution.
- * Maintains quoteId -> dealerSessionId mapping for reveal.
- */
-public class PostTradeDisclosureStrategy implements AnonymizationStrategy {
-
-    @Override
-    public int anonymize(int dealerSessionId, long quoteId) {
-        return (int) (quoteId & 0xFFFF); // opaque during presentation
-    }
-
-    @Override
-    public boolean shouldDisclose(RfqStage stage) {
-        return stage == RfqStage.TRADE_EXECUTION;
-    }
-}
-```
-
-### 5.12 AnonymizationFilter
-
-```java
-/**
- * Wraps the active AnonymizationStrategy and maintains the quoteId-to-dealer
- * mapping needed for post-trade disclosure.
- *
- * <p>Uses Agrona LongHashMap for allocation-free lookup (no boxed Long keys).</p>
- */
-public class AnonymizationFilter {
-
-    private final AnonymizationStrategy strategy;
-    // org.agrona.collections.Int2IntHashMap would be ideal, but LongHashMap
-    // satisfies the contract with quoteId (long) -> dealerSessionId (int)
-    private final org.agrona.collections.Long2IntHashMap quoteToDealer;
-
-    public AnonymizationFilter(AnonymizationStrategy strategy) {
-        this.strategy = strategy;
-        this.quoteToDealer = new org.agrona.collections.Long2IntHashMap(-1);
-    }
-
-    /**
-     * Registers a quote's dealer mapping for potential post-trade reveal.
-     */
-    public void register(long quoteId, int dealerSessionId) {
-        quoteToDealer.put(quoteId, dealerSessionId);
-    }
-
-    /**
-     * Returns the identifier to present to the requester.
-     */
-    public int anonymize(int dealerSessionId, long quoteId) {
-        return strategy.anonymize(dealerSessionId, quoteId);
-    }
-
-    /**
-     * Returns the real dealer session ID if disclosure is allowed at this stage,
-     * otherwise returns the anonymized identifier.
-     */
-    public int revealIfAllowed(long quoteId, int dealerSessionId, RfqStage stage) {
-        if (strategy.shouldDisclose(stage)) {
-            return dealerSessionId;
-        }
-        return strategy.anonymize(dealerSessionId, quoteId);
-    }
-
-    /**
-     * Removes the mapping for an RFQ on terminal state.
-     */
-    public void removeAll(QuoteCollector collector) {
-        // iterate and remove entries for all quotes in the collector
-    }
-}
-```
+Was `AnonymizationFilter`, removed by T-0313 (section 5.11).
 
 ### 5.13 DealerRouter
 
@@ -1787,6 +1693,7 @@ market:
 
     anonymization:
       strategy: ANONYMOUS                 # FULL_DISCLOSURE | ANONYMOUS | POST_TRADE
+      min-dealers: 1                      # fewest dealer firms an ANONYMOUS request must reach
 
     execution-mode: EXPLICIT              # EXPLICIT | AUTO_BEST
     quantity-matching: EXACT              # EXACT | DEALER_QUANTITY | MINIMUM
@@ -1820,7 +1727,8 @@ market:
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Require QuoteType on Quote messages |
 | `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | Default QuoteType when absent |
 | `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | QuoteSelectionStrategy |
-| `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | AnonymizationStrategy |
+| `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | The venue's disclosure model (`RfqDisclosure`); a group's `rfq-anonymization-strategy` and an instrument's `rfq.anonymization-strategy` override it |
+| `market.rfq.anonymization.min-dealers` | int | `1` | 1 to `max-dealers`; the fewest dealer firms an `ANONYMOUS` request must reach; a group's `rfq-anonymization-min-dealers` and an instrument's `rfq.anonymization-min-dealers` override it |
 | `market.rfq.execution-mode` | enum | `EXPLICIT` | EXPLICIT or AUTO_BEST |
 | `market.rfq.quantity-matching` | enum | `EXACT` | EXACT, DEALER_QUANTITY, or MINIMUM |
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | Allow dealer to update existing quote |
@@ -1880,7 +1788,7 @@ graph TD
 | Dependency | Purpose |
 |-----------|---------|
 | JCTools | `MpscArrayQueue` (inbound RFQ commands), `SpscArrayQueue` (outbound per-session events) |
-| Agrona | `Long2IntHashMap` in `AnonymizationFilter`, `LongHashMap` in `RfqRegistry` |
+| Agrona | `LongHashMap` in `RfqRegistry` |
 | etcd / jetcd (optional) | `EtcdLeaseManager` for Topology B/C lease coordination. **Note:** `market-rfq` never directly references `EtcdLeaseManager` or jetcd at compile time. `market-app` (`RfqConfiguration`) injects the `LeaseManager` interface; the concrete `EtcdLeaseManager` implementation lives in `market-matching` and is wired by `TopologyBCConfiguration`. jetcd is a transitive runtime dependency only. |
 
 ### What market-rfq does NOT depend on
@@ -1936,7 +1844,7 @@ The `market-rfq` module follows the same allocation-free principle as `market-ma
 - **`RfqProcessor` pooling:** Fixed pool pre-allocated at startup. Claimed on `QuoteRequest`, returned on terminal state. No `new RfqProcessor()` during operation.
 - **`QuoteCollector` reuse:** Each `RfqProcessor` owns a `QuoteCollector` that is `reset()` (not re-created) between sessions. Internal storage uses pre-allocated arrays.
 - **`QuoteEntry` pre-allocation:** Each `QuoteCollector` pre-allocates `maxDealers` entries. Fields are set/reset in place.
-- **`AnonymizationFilter` map:** Uses Agrona `Long2IntHashMap` to avoid boxed `Long` keys.
+- **Disclosure:** the model is an enum read once per RFQ at `prepare`; the counterparty is one int on the event (T-0313).
 - **`RfqEvent` flyweight reuse:** Outbound events written to pre-allocated `DirectBuffer`s (same pattern as `MatchingEvent` in the matching layer).
 - **Timer signals:** Pre-allocated `RfqCommand` objects from a per-thread pool; no allocation on the timer thread.
 

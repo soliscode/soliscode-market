@@ -15,7 +15,6 @@ import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 
@@ -64,7 +63,7 @@ class RfqEngineListDealersTest {
         RfqTimerCommandPublisher timers = new RfqTimerCommandPublisher(new CapturingTransport());
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(),
-                new AnonymousStrategy(), new DealerRouter(lists, every), RfqTradeReporter.none(), null, timers,
+                new DealerRouter(lists, every), RfqTradeReporter.none(), null, timers,
                 new QuoteTypeEnforcer(false, 1), POOL, true, false, true, 0, 0, 0, 0, 120, clock);
         e.setDealerPolicy(new Policy());
         return e;

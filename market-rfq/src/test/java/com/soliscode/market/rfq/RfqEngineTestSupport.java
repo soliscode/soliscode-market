@@ -178,7 +178,16 @@ final class RfqEngineTestSupport {
             long price,
             long quantity,
             int status,
-            String text) {
+            String text,
+            int counterpartyId) {
+
+        /// An event naming no counterparty.
+        CapturedEvent(final String methodArg, final int targetSessionIdArg, final long rfqIdArg, final long quoteIdArg,
+                final int instrumentIdArg, final int sideArg, final long priceArg, final long quantityArg,
+                final int statusArg, final String textArg) {
+            this(methodArg, targetSessionIdArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg, priceArg, quantityArg,
+                    statusArg, textArg, 0);
+        }
     }
 
     /// `RfqEventPublisher` that intercepts every published event and stores it
@@ -238,11 +247,16 @@ final class RfqEngineTestSupport {
         @Override
         public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
                 final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
-                final int groupSize) {
+                final int groupSize, final int counterparty) {
+            if (groupSize == 0) {
+                events.add(new CapturedEvent("Invitation", dealer, rfqId, 0, instrumentId, side, 0, quantity,
+                        quoteType, "", counterparty));
+                return;
+            }
             // T-0355: a dealer's invitation to a line of a WHOLE_LIST list; the group in `price` (index) and
             // `text` ("g=index/size").
             events.add(new CapturedEvent("InvitationGroup", dealer, rfqId, 0, instrumentId, side, groupIndex,
-                    quantity, quoteType, "g=" + groupIndex + "/" + groupSize));
+                    quantity, quoteType, "g=" + groupIndex + "/" + groupSize, counterparty));
         }
 
         @Override
@@ -269,17 +283,17 @@ final class RfqEngineTestSupport {
         @Override
         public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
                 final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
-                final long validUntilMs) {
+                final long validUntilMs, final int counterparty) {
             events.add(new CapturedEvent("QuotePresented", requester, rfqId, quoteId,
-                    instrumentId, 0, bid, size, quoteType, "offer=" + offer));
+                    instrumentId, 0, bid, size, quoteType, "offer=" + offer, counterparty));
         }
 
         @Override
         public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int side, final long price, final long quantity,
-                final long responseRef, final long tradeId, final int accountId) {
+                final long responseRef, final long tradeId, final int accountId, final int counterparty) {
             events.add(new CapturedEvent("TradeExecuted", targetSessionId, rfqId, quoteId,
-                    instrumentId, side, price, quantity, 0, null));
+                    instrumentId, side, price, quantity, 0, null, counterparty));
         }
 
         @Override
@@ -312,11 +326,11 @@ final class RfqEngineTestSupport {
         @Override
         public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
-                final long expireTimeMs, final String text, final long requestRef) {
+                final long expireTimeMs, final String text, final long requestRef, final int counterparty) {
             // T-0363: text is "ref=<ref>", then " <reason>" and " @<when quoting closes>" when given.
             events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
                     size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
-                            + (expireTimeMs > 0 ? " @" + expireTimeMs : "")));
+                            + (expireTimeMs > 0 ? " @" + expireTimeMs : ""), counterparty));
         }
 
         @Override

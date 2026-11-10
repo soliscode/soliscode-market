@@ -20,7 +20,6 @@ import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 
@@ -110,7 +109,6 @@ class RfqProcessorRiskTest {
     private RfqEngine engine(final boolean autoBest, final boolean withdrawOnDealerLimit) {
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
-                new AnonymousStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, false, true,
                 0, autoBest ? 1 : 0, 0, 0, 120L, clock);
@@ -392,7 +390,6 @@ class RfqProcessorRiskTest {
     void withoutARiskCheckEveryTradePasses() {
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
-                new AnonymousStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, false, true,
                 0, 0, 0, 0, 120L, clock);

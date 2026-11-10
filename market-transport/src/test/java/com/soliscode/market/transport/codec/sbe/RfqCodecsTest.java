@@ -7,9 +7,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.RfqBestExecutionEvent;
+import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// ADR 048 (T-0306): every field of an RFQ command and an RFQ event survives the SBE form the
 /// RFQ command log and event journal keep, including the values the old layout truncated.
@@ -205,6 +208,72 @@ class RfqCodecsTest {
         assertThat(old.rfqId()).isEqualTo(11L);
     }
 
+    /// T-0313: the counterparty a message names round-trips at schema 13.
+    @Test
+    @DisplayName("an events counterparty round trips")
+    void anEventsCounterpartyRoundTrips() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.TRADE_EXECUTED, 7, 0, 11L, 3L, 9,
+                0, 100L, 10L, 0L, 0L, 0L, 0L, -1, 0L, 4, 55L, "", 0, 1_700_000_000_000L,
+                RfqEventCodec.SCHEMA_VERSION, 0, 0, 12);
+
+        codec.encode(in, buffer, 0);
+        RfqEvent out = codec.decode(buffer, 0);
+
+        assertThat(out.counterpartyId()).isEqualTo(12);
+        assertThat(out).isEqualTo(in);
+    }
+
+    /// T-0313: an entry of schema 10 to 12 has the 112-byte block and its text right after it; it
+    /// reads whole, naming no one.
+    @Test
+    @DisplayName("a version 12 entry with text reads whole and names no one")
+    void aVersion12EntryWithTextReadsWholeAndNamesNoOne() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 7, 11L, 0L, 9,
+                0, 0L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 4, 0L, "Quote window closed", 0, 1_700_000_000_000L,
+                RfqEventCodec.SCHEMA_VERSION, 2, 3, 12);
+
+        for (int version = 10; version <= 12; version++) {
+            RfqEvent old = codec.decode(version12Entry(codec, in, version), 0);
+            assertThat(old.schemaVersion()).isEqualTo(version);
+            assertThat(old.text()).isEqualTo("Quote window closed");
+            assertThat(old.transactTimeMs()).isEqualTo(1_700_000_000_000L);
+            assertThat(old.participantId()).isEqualTo(4);
+            assertThat(old.counterpartyId()).isZero();
+        }
+    }
+
+    /// T-0313: a best-execution entry of schema 12 reads its record from after the 112-byte block.
+    @Test
+    @DisplayName("a version 12 best execution entry reads its record")
+    void aVersion12BestExecutionEntryReadsItsRecord() {
+        RfqEventCodec codec = new RfqEventCodec();
+        BestExecutionFixtures.MutableView view = new BestExecutionFixtures.MutableView(
+                BestExecutionFixtures.record(3L, 2, 2, "first"));
+
+        RfqEvent old = codec.decode(version12Entry(codec, new BestExecutionFixtures.ReusedEvent(view), 12), 0);
+
+        RfqBestExecutionView record = ((RfqBestExecutionEvent) old).record();
+        assertThat(record.rfqId()).isEqualTo(3L);
+        assertThat(record.endText()).isEqualTo("first");
+    }
+
+    /// T-0313: an entry of a schema version above the codec's own is refused, naming the version.
+    @Test
+    @DisplayName("an entry of a newer schema version is refused")
+    void anEntryOfANewerSchemaVersionIsRefused() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 7, 11L, 0L, 9,
+                0, 0L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 4, 0L, "x", 0, 0L);
+        codec.encode(in, buffer, 0);
+        buffer.putByte(1, (byte) (RfqEventCodec.SCHEMA_VERSION + 1));
+
+        assertThatThrownBy(() -> codec.decode(buffer, 0))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("schema version " + (RfqEventCodec.SCHEMA_VERSION + 1));
+    }
+
     @Test
     @DisplayName("an entry written under version 9 the block alone reads as naming none firm 0")
     void anEntryWrittenUnderVersion9TheBlockAloneReadsAsNamingNoneFirm0() {
@@ -263,5 +332,27 @@ class RfqCodecsTest {
         v9.putBytes(0, encoded, block, RfqEventCodec.VERSION_9_BLOCK_LENGTH);
         v9.putBytes(RfqEventCodec.VERSION_9_BLOCK_LENGTH, encoded, text, textLength);
         return v9;
+    }
+
+    /// T-0313: the entry a release of schema `version` (10 to 12) wrote for `event`: the marker and
+    /// `version`, the 112-byte block of those versions, then the text; a best-execution body after
+    /// the text is kept.
+    ///
+    /// @param codec the codec
+    /// @param event the event
+    /// @param version the schema version, 10 to 12
+    /// @return the entry
+    static UnsafeBuffer version12Entry(final RfqEventCodec codec, final RfqEvent event, final int version) {
+        UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
+        int length = codec.encode(event, encoded, 0);
+        int block = RfqEventCodec.PREFIX_LENGTH;
+        int text = block + com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder.BLOCK_LENGTH;
+        int rest = length - text;
+        UnsafeBuffer old = new UnsafeBuffer(new byte[block + RfqEventCodec.VERSION_10_BLOCK_LENGTH + rest]);
+        old.putByte(0, (byte) RfqEventCodec.MARKER);
+        old.putByte(1, (byte) version);
+        old.putBytes(block, encoded, block, RfqEventCodec.VERSION_10_BLOCK_LENGTH);
+        old.putBytes(block + RfqEventCodec.VERSION_10_BLOCK_LENGTH, encoded, text, rest);
+        return old;
     }
 }

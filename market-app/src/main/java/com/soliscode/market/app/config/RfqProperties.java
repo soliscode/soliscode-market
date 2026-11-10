@@ -3,8 +3,10 @@ package com.soliscode.market.app.config;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDisclosure;
 
 /// `market.rfq.*` RFQ engine settings (T-0145 — formerly the
 /// `MarketProperties.Rfq` nested record).
@@ -283,25 +285,40 @@ public record RfqProperties(
         }
     }
 
-    /// Anonymization strategy settings.
+    /// The venue's RFQ disclosure model and anonymous minimum (T-0313, Feature 011 "Disclosure models"):
+    /// the venue tier of two group-able fields, which an instrument or its group may override.
     ///
-    /// @param strategy anonymization strategy; ANONYMOUS when left out
+    /// @param strategy   the disclosure model, `market.rfq.anonymization.strategy`: `FULL_DISCLOSURE`,
+    ///                   `ANONYMOUS` or `POST_TRADE`; ANONYMOUS when left out
+    /// @param minDealers the fewest dealer firms an anonymous request must reach,
+    ///                   `market.rfq.anonymization.min-dealers`, from 1 to `market.rfq.max-dealers`; 1
+    ///                   when left out (a value out of range is kept, for the start-up check to refuse)
     public record Anonymization(
-            AnonymizationStrategy strategy
+            RfqDisclosure strategy,
+            @DefaultValue("1") int minDealers
     ) {
-        /// Applies the default.
+        /// The default of `min-dealers`.
+        public static final int DEFAULT_MIN_DEALERS = 1;
+
+        /// Applies the default model. `@ConstructorBinding` is required because the record declares a
+        /// convenience constructor; without it Spring binds nothing.
+        @ConstructorBinding
         public Anonymization {
-            strategy = strategy != null ? strategy : AnonymizationStrategy.ANONYMOUS;
+            strategy = strategy != null ? strategy : RfqDisclosure.ANONYMOUS;
         }
 
-        /// Counterparty anonymization strategy.
-        public enum AnonymizationStrategy {
-            /// Full disclosure of counterparties.
-            FULL_DISCLOSURE,
-            /// Fully anonymous.
-            ANONYMOUS,
-            /// Disclosed after trade.
-            POST_TRADE
+        /// The settings before T-0313: a model and the default minimum.
+        ///
+        /// @param strategyArg the disclosure model
+        public Anonymization(final RfqDisclosure strategyArg) {
+            this(strategyArg, DEFAULT_MIN_DEALERS);
+        }
+
+        /// The block's settings when it is left out.
+        ///
+        /// @return ANONYMOUS, with a minimum of 1
+        public static Anonymization defaults() {
+            return new Anonymization(RfqDisclosure.ANONYMOUS, DEFAULT_MIN_DEALERS);
         }
     }
 }

@@ -11,6 +11,8 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.RfqDisclosure;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0280: within a nested settings block, a setting left out takes its default whether or not the
@@ -57,8 +59,8 @@ class PartialSettingsBlockDefaultsTest {
             assertThat(rfq.quoteSelection()).isNull();
             assertThat(rfq.quoteType()).isNull();
         }
-        assertThat(new RfqProperties.Anonymization(null).strategy())
-                .isEqualTo(RfqProperties.Anonymization.AnonymizationStrategy.ANONYMOUS);
+        assertThat(new RfqProperties.Anonymization(null, 1).strategy()).isEqualTo(RfqDisclosure.ANONYMOUS);
+        assertThat(RfqProperties.Anonymization.defaults().minDealers()).isEqualTo(1);
         assertThat(new RfqProperties.QuoteSelection(null).strategy())
                 .isEqualTo(RfqProperties.QuoteSelection.SelectionStrategy.BEST_PRICE);
         assertThat(new RfqProperties.QuoteType(null).defaultValue())

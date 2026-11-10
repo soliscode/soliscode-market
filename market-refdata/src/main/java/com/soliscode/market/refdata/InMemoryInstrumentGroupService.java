@@ -348,7 +348,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
                     + request.contractMultiplier());
         }
-        Throwable bounds = perRequestProblem(request.rfqDealersPerRequestMin(), request.rfqDealersPerRequestMax());
+        Throwable bounds = perRequestProblem(request.rfqDealersPerRequestMin(), request.rfqDealersPerRequestMax(),
+                request.rfqAnonymousMinDealers());
         if (bounds != null) {
             return bounds;
         }
@@ -391,7 +392,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         }
         Throwable bounds = perRequestProblem(
                 update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
-                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null);
+                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null,
+                update.rfqAnonymousMinDealers().isSet() ? update.rfqAnonymousMinDealers().value() : null);
         if (bounds != null) {
             return bounds;
         }
@@ -430,7 +432,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
     }
 
     /// T-0311: a dealers-per-request override below 1.
-    private static @Nullable Throwable perRequestProblem(final @Nullable Integer min, final @Nullable Integer max) {
+    private static @Nullable Throwable perRequestProblem(final @Nullable Integer min, final @Nullable Integer max,
+                                                         final @Nullable Integer anonymousMin) {
         if (min != null && min < 1) {
             return new IllegalArgumentException("INVALID_REQUEST: rfq dealers-per-request min must be 1 or more; got "
                     + min);
@@ -438,6 +441,10 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         if (max != null && max < 1) {
             return new IllegalArgumentException("INVALID_REQUEST: rfq dealers-per-request max must be 1 or more; got "
                     + max);
+        }
+        if (anonymousMin != null && anonymousMin < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: rfq anonymization min-dealers must be 1 or more; got "
+                    + anonymousMin);
         }
         return null;
     }
@@ -485,6 +492,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 request.rfqQuotePresentation(),
                 request.rfqDealersPerRequestMin(),
                 request.rfqDealersPerRequestMax(),
+                request.rfqDisclosure(),
+                request.rfqAnonymousMinDealers(),
                 nowNanos,
                 nowNanos);
     }
@@ -513,11 +522,13 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         var presentation = pick(update.rfqQuotePresentation(), existing.rfqQuotePresentation());
         var perRequestMin = pick(update.rfqDealersPerRequestMin(), existing.rfqDealersPerRequestMin());
         var perRequestMax = pick(update.rfqDealersPerRequestMax(), existing.rfqDealersPerRequestMax());
+        var disclosure = pick(update.rfqDisclosure(), existing.rfqDisclosure());
+        var anonymousMin = pick(update.rfqAnonymousMinDealers(), existing.rfqAnonymousMinDealers());
         return new InstrumentGroup(
                 existing.groupId(), name,
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
-                perRequestMin, perRequestMax,
+                perRequestMin, perRequestMax, disclosure, anonymousMin,
                 existing.createdAtNanos(), nowNanos);
     }
 
@@ -557,6 +568,8 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 && update.rfqQuotePresentation().isKeep()
                 && update.rfqDealersPerRequestMin().isKeep()
                 && update.rfqDealersPerRequestMax().isKeep()
+                && update.rfqDisclosure().isKeep()
+                && update.rfqAnonymousMinDealers().isKeep()
                 && !update.riskLimits().isKeep();
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }

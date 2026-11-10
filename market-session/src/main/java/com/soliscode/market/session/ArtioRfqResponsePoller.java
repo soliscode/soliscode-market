@@ -11,12 +11,15 @@ import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.LongConsumer;
+import java.util.function.ToIntFunction;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -34,6 +37,7 @@ import com.soliscode.market.api.TradingDates;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.builder.InstrumentEncoder;
+import com.soliscode.market.session.artiogen.builder.PartiesEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
@@ -76,6 +80,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     /// ADR 048: the RFQ journal's stream in the derived-ExecID space (ADR 045).
     static final long RFQ_EXEC_ID_STREAM = (1L << 62) | (0x3FFFL << 48);
+
+    /// T-0313: PartyRole (452) values naming an RFQ's other side.
+    static final int PARTY_ROLE_ORDER_ORIGINATION_FIRM = 13;
+    static final int PARTY_ROLE_CONTRA_FIRM = 17;
+    static final int PARTY_ROLE_LIQUIDITY_PROVIDER = 35;
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioRfqResponsePoller.class);
     private static final long IDLE_PARK_NANOS = 100_000L;
@@ -133,6 +142,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private long firstLegReadBefore;
     /// T-0307: an account's name (Account, 1), from the venue's id; `null` when unknown.
     private volatile IntFunction<@Nullable String> accountNames = id -> null;
+    /// T-0313: a participant's firm from its CompID, 0 for a session with no firm.
+    private volatile ToIntFunction<String> firmOfCompId = compId -> 0;
+    /// T-0313: the counterparties named that map to no CompID, each warned of once.
+    private final Set<Integer> unknownCounterparties = ConcurrentHashMap.newKeySet();
 
     // T-0305: RFQ ExecutionReports whose participant has no session yet, retried for up to 5 s
     // (api-contracts "RFQ over FIX 4.4", 10). No other RFQ message waits here.
@@ -322,6 +335,42 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @param names an account's name from the venue's id, `null` when unknown
     public void setAccountNames(final IntFunction<@Nullable String> names) {
         this.accountNames = names;
+    }
+
+    /// T-0313 (RQ-13, Feature 011 design "Disclosure models"): where a counterparty's firm comes from,
+    /// for the Parties (453) a message names it in.
+    ///
+    /// @param firms a participant's firm id from its CompID, 0 for a session with no firm
+    public void setFirms(final ToIntFunction<String> firms) {
+        this.firmOfCompId = firms;
+    }
+
+    /// T-0313: the PartyID (448) of the counterparty the event names: its firm id, or the CompID of a
+    /// session with no firm; `null` when it names no one, or one that maps to no CompID (warned of
+    /// once a participant).
+    @Nullable String counterpartyPartyId(final RfqEvent event) {
+        int counterparty = event.counterpartyId();
+        if (counterparty == 0) {
+            return null;
+        }
+        String compId = rfqIds.compIdOf(counterparty);
+        if (compId == null || compId.isEmpty()) {
+            if (unknownCounterparties.add(counterparty)) {
+                LOG.warn("RFQ {}: counterparty participant {} has no CompID; its message names no one",
+                        event.rfqId(), counterparty);
+            }
+            return null;
+        }
+        int firm = firmOfCompId.applyAsInt(compId);
+        return firm > 0 ? Integer.toString(firm) : compId;
+    }
+
+    /// T-0313: names the event's counterparty in `parties` with `role`, when the event names one.
+    private void nameCounterparty(final PartiesEncoder parties, final RfqEvent event, final int role) {
+        String partyId = counterpartyPartyId(event);
+        if (partyId != null) {
+            parties.partyIDsGroup(1).partyID(partyId).partyIDSource('D').partyRole(role);
+        }
     }
 
     /// T-0307: a leg's OrderID, as its ExecutionReport states it.
@@ -828,6 +877,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
             sym.expireTime(utc(event.expireTimeMs()));
         }
         sym.transactTime(utc(clock.millis()));
+        // T-0313: the requester, when the RFQ's model names it while quoting.
+        nameCounterparty(sym.parties(), event, PARTY_ROLE_ORDER_ORIGINATION_FIRM);
     }
 
     /// T-0302: a QuoteStatusReport (35=AI): about one quote (`withQuote`, with its QuoteID as the
@@ -911,6 +962,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
         } else if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND) {
             enc.text(NOTHING_FOUND);
         }
+        // T-0313: an answer restating a dealer's quote names the dealer, one restating the request to a
+        // dealer the requester, when the RFQ's model names them while quoting.
+        nameCounterparty(enc.parties(), event,
+                toRequester ? PARTY_ROLE_LIQUIDITY_PROVIDER : PARTY_ROLE_ORDER_ORIGINATION_FIRM);
         return enc;
     }
 
@@ -936,6 +991,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.validUntilTime(utc(event.expireTimeMs()));
         }
         enc.transactTime(utc(clock.millis()));
+        // T-0313: the dealer, when the RFQ's model names it while quoting.
+        nameCounterparty(enc.parties(), event, PARTY_ROLE_LIQUIDITY_PROVIDER);
         return enc;
     }
 
@@ -1042,6 +1099,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 enc.account(account);
             }
         }
+        // T-0313: the other side, when the RFQ's model names it on the fill: the dealer to the requester
+        // as Liquidity Provider, the requester to the dealer as Contra Firm.
+        nameCounterparty(enc.parties(), event, requester ? PARTY_ROLE_LIQUIDITY_PROVIDER : PARTY_ROLE_CONTRA_FIRM);
         return enc;
     }
 

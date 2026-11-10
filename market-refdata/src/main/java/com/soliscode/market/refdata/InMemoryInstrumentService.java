@@ -382,7 +382,7 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         }
         InstrumentConfigOverrides overrides = request.configOverridesOrNone();
         Throwable bounds = perRequestProblem(overrides.rfqDealersPerRequestMin(),
-                overrides.rfqDealersPerRequestMax());
+                overrides.rfqDealersPerRequestMax(), overrides.rfqAnonymousMinDealers());
         if (bounds != null) {
             return bounds;
         }
@@ -431,7 +431,8 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         }
         Throwable bounds = perRequestProblem(
                 update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
-                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null);
+                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null,
+                update.rfqAnonymousMinDealers().isSet() ? update.rfqAnonymousMinDealers().value() : null);
         if (bounds != null) {
             return bounds;
         }
@@ -448,13 +449,17 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         return existing != null ? dealerBoundsProblem(applyUpdate(existing, update, 0L)) : null;
     }
 
-    /// T-0311: a dealers-per-request override below 1.
-    private static @Nullable Throwable perRequestProblem(final @Nullable Integer min, final @Nullable Integer max) {
+    /// T-0311: a dealers-per-request override below 1; T-0313: an anonymous-minimum override below 1.
+    private static @Nullable Throwable perRequestProblem(final @Nullable Integer min, final @Nullable Integer max,
+                                                         final @Nullable Integer anonymousMin) {
         if (min != null && min < 1) {
             return new IllegalArgumentException("rfqDealersPerRequestMin must be 1 or more: " + min);
         }
         if (max != null && max < 1) {
             return new IllegalArgumentException("rfqDealersPerRequestMax must be 1 or more: " + max);
+        }
+        if (anonymousMin != null && anonymousMin < 1) {
+            return new IllegalArgumentException("rfqAnonymizationMinDealers must be 1 or more: " + anonymousMin);
         }
         return null;
     }
@@ -596,7 +601,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 pick(update.contractMultiplier(), ex.contractMultiplier()),
                 pick(update.rfqQuotePresentation(), ex.rfqQuotePresentation()),
                 pick(update.rfqDealersPerRequestMin(), ex.rfqDealersPerRequestMin()),
-                pick(update.rfqDealersPerRequestMax(), ex.rfqDealersPerRequestMax()));
+                pick(update.rfqDealersPerRequestMax(), ex.rfqDealersPerRequestMax()),
+                pick(update.rfqDisclosure(), ex.rfqDisclosure()),
+                pick(update.rfqAnonymousMinDealers(), ex.rfqAnonymousMinDealers()));
 
         return new Instrument(
                 existing.id(), existing.symbol(),

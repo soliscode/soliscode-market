@@ -19,6 +19,7 @@ import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.SecurityIdSource;
 
@@ -775,13 +776,21 @@ public record InstrumentsProperties(
         /// @param dealersPerRequestMax optional most dealer firms an RFQ on the instrument may name, from
         ///                    the minimum to `market.rfq.max-dealers` (T-0311); wins over the group's and
         ///                    the venue's `market.rfq.dealers-per-request.max`
+        /// @param anonymizationStrategy optional disclosure model of the instrument's RFQs (T-0313):
+        ///                    `FULL_DISCLOSURE`, `ANONYMOUS` or `POST_TRADE`; wins over the group's and the
+        ///                    venue's `market.rfq.anonymization.strategy`
+        /// @param anonymizationMinDealers optional fewest dealer firms an anonymous RFQ on the instrument
+        ///                    must reach, from 1 to `market.rfq.max-dealers` (T-0313); wins over the
+        ///                    group's and the venue's `market.rfq.anonymization.min-dealers`
         public record RfqInstrumentConfig(
                 @Nullable List<String> dealers,
                 @Nullable Duration quoteWindow,
                 @Nullable QuotePresentation quotePresentation,
                 @Nullable RfqWindowType quoteWindowType,
                 @Nullable Integer dealersPerRequestMin,
-                @Nullable Integer dealersPerRequestMax
+                @Nullable Integer dealersPerRequestMax,
+                @Nullable RfqDisclosure anonymizationStrategy,
+                @Nullable Integer anonymizationMinDealers
         ) {
 
             /// Canonical constructor — must be `@ConstructorBinding` per the
@@ -798,6 +807,24 @@ public record InstrumentsProperties(
             /// @param dealersArg CompIDs of dealers eligible for this instrument
             public RfqInstrumentConfig(final @Nullable List<String> dealersArg) {
                 this(dealersArg, null, null, null, null, null);
+            }
+
+            /// The configuration before T-0313: no disclosure model or anonymous minimum.
+            ///
+            /// @param dealersArg              CompIDs of dealers eligible for this instrument
+            /// @param quoteWindowArg          per-instrument RFQ quote-window override, or null
+            /// @param quotePresentationArg    per-instrument quote presentation, or null
+            /// @param quoteWindowTypeArg      per-instrument quote window type, or null
+            /// @param dealersPerRequestMinArg per-instrument dealers-per-request minimum, or null
+            /// @param dealersPerRequestMaxArg per-instrument dealers-per-request maximum, or null
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg,
+                                       final @Nullable Duration quoteWindowArg,
+                                       final @Nullable QuotePresentation quotePresentationArg,
+                                       final @Nullable RfqWindowType quoteWindowTypeArg,
+                                       final @Nullable Integer dealersPerRequestMinArg,
+                                       final @Nullable Integer dealersPerRequestMaxArg) {
+                this(dealersArg, quoteWindowArg, quotePresentationArg, quoteWindowTypeArg, dealersPerRequestMinArg,
+                        dealersPerRequestMaxArg, null, null);
             }
 
             /// The configuration before T-0311: no dealers-per-request bounds.

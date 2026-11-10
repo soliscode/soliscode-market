@@ -16,7 +16,6 @@ import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
@@ -62,7 +61,7 @@ class RfqSettingsBehaviourTest {
         RfqTradeReporter tradeReporter = RfqTradeReporter.none();
         return new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), selection,
-                new AnonymousStrategy(), router, tradeReporter, null, timerPublisher,
+                router, tradeReporter, null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), 4, true, allowNegotiation, true, quantityPolicy,
                 autoBest ? 1 : 0, 0, 0, 120L, clock);
     }

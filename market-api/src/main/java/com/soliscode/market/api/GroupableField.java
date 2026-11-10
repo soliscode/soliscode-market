@@ -78,6 +78,16 @@ public final class GroupableField<T> {
     public static final GroupableField<Integer> RFQ_DEALERS_PER_REQUEST_MAX =
             new GroupableField<>("RFQ_DEALERS_PER_REQUEST_MAX", Integer.class);
 
+    /// Which RFQ messages name the other side: FULL_DISCLOSURE, ANONYMOUS or POST_TRADE (T-0313,
+    /// RQ-13).
+    public static final GroupableField<RfqDisclosure> RFQ_DISCLOSURE =
+            new GroupableField<>("RFQ_DISCLOSURE", RfqDisclosure.class);
+
+    /// The fewest dealer firms an anonymous RFQ must reach, from 1 to `market.rfq.max-dealers`
+    /// (T-0313, RQ-13).
+    public static final GroupableField<Integer> RFQ_ANONYMOUS_MIN_DEALERS =
+            new GroupableField<>("RFQ_ANONYMOUS_MIN_DEALERS", Integer.class);
+
     private final String name;
     private final Class<T> type;
 

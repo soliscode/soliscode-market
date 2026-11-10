@@ -289,3 +289,11 @@ Feature 011 design "Lists", Rule RF-LS; api-contracts "RFQ over FIX 4.4", "Lists
 - **Dealers' messages by `L<n>`.** A Quote names its line by the list's id and its Instrument; a pass of several lines is one DEALER_PASS command with a `lines` group; Cancel All and QuoteStatusRequest naming the list carry its id as `rfqId`.
 - **Outbound.** `ArtioRfqResponsePoller.setPerLineListId(boolean)`: a `PER_LINE` invitation of a list's line carries RFQReqID (644) `L<n>`; every message to a dealer about a line of a list opened under `WHOLE_LIST` carries `L<n>` as QuoteReqID.
 
+
+## RFQ disclosure (T-0313)
+
+Feature 011 design "Disclosure models", Rule RF-AN; api-contracts "Who is named".
+
+- **Who is named.** The RFQ engine decides; the session layer only names. `ArtioRfqResponsePoller.counterpartyPartyId(event)` turns a non-zero `RfqEvent.counterpartyId()` into the PartyID (448): participant id → CompID (`RfqIds`) → firm (`setFirms(...)`, from the session registry); the firm id when the CompID has a firm, else the CompID. A participant id with no CompID names no one, with a WARN once per participant. The poller keeps no decision of its own, so a resend, an offline fill and a fill read back after a restart name what the event says.
+- **Parties (453).** One entry: PartyIDSource (447) `D` and PartyRole (452) `PARTY_ROLE_LIQUIDITY_PROVIDER` (35) for the dealer on every message to the requester, `PARTY_ROLE_ORDER_ORIGINATION_FIRM` (13) for the requester on the invitation (in each NoRelatedSym entry) and the dealer's status answer, `PARTY_ROLE_CONTRA_FIRM` (17) for the requester on the dealer's fill.
+- **Drop copy.** `RfqTradeDownstream` marks a `DropCopyTradeRecord` `anonymous` when the requester's leg names no one. `DropCopyConsumerThread` passes its session's firm to `ArtioTradeCaptureReportBuilder.build(record, recipientFirmId)`, which on an anonymous record leaves out the Account and ClOrdID of the side that isn't that firm's. OrderID and Side stay.

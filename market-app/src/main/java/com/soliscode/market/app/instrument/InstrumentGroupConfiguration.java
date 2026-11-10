@@ -22,6 +22,7 @@ import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -102,7 +103,8 @@ public class InstrumentGroupConfiguration {
                         toTradingModeSet(g.sessionTypeEligibility()),
                         null, null,
                         g.priceBasis(), g.contractMultiplier(), g.rfqQuotePresentation(),
-                        g.rfqDealersPerRequestMin(), g.rfqDealersPerRequestMax());
+                        g.rfqDealersPerRequestMin(), g.rfqDealersPerRequestMax(),
+                        g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -188,9 +190,9 @@ public class InstrumentGroupConfiguration {
         return resolver;
     }
 
-    /// T-0311: the check on the RFQ dealers-per-request bounds that every instrument and group change
-    /// must pass, given to both services' ingress validation. Start-up runs it over every instrument
-    /// ([RfqDealerBoundsCheck#checkAll]).
+    /// T-0311: the check on the RFQ dealers-per-request bounds (and, T-0313, the anonymous minimum)
+    /// that every instrument and group change must pass, given to both services' ingress validation.
+    /// Start-up runs it over every instrument ([RfqDealerBoundsCheck#checkAll]).
     ///
     /// @param instrumentService the instrument service
     /// @param groupService      the group service
@@ -217,7 +219,8 @@ public class InstrumentGroupConfiguration {
         bootstrap.getIfAvailable();
         List<String> problems = check.checkAll();
         if (!problems.isEmpty()) {
-            throw new IllegalStateException("RFQ dealers-per-request: " + String.join("; ", problems));
+            throw new IllegalStateException("RFQ dealers-per-request and anonymization: "
+                    + String.join("; ", problems));
         }
         return check;
     }
@@ -317,6 +320,22 @@ public class InstrumentGroupConfiguration {
         @Override
         public int rfqDealersPerRequestMax() {
             return perRequestMax;
+        }
+
+        // T-0313: the venue's disclosure model and anonymous minimum, `market.rfq.anonymization.*`.
+        @Override
+        public RfqDisclosure rfqDisclosure() {
+            return anonymization().strategy();
+        }
+
+        @Override
+        public int rfqAnonymousMinDealers() {
+            return anonymization().minDealers();
+        }
+
+        private RfqProperties.Anonymization anonymization() {
+            RfqProperties.Anonymization a = rfq.anonymization();
+            return a != null ? a : RfqProperties.Anonymization.defaults();
         }
 
         @Override

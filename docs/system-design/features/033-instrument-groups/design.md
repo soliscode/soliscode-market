@@ -103,6 +103,8 @@ or the group service), else the venue's. The table lists the fields the resolver
 | `RFQ_QUOTE_PRESENTATION` | LIVE or SEALED (T-0303) | `rfq.quote-presentation` | `rfq-quote-presentation` | `market.rfq.quote-presentation` | RFQ engine |
 | `RFQ_DEALERS_PER_REQUEST_MIN` | the fewest dealer firms an RFQ must reach, 1 or more (T-0311) | `rfq.dealers-per-request-min` | `rfq-dealers-per-request-min` | `market.rfq.dealers-per-request.min` (1) | RFQ engine's dealer selection |
 | `RFQ_DEALERS_PER_REQUEST_MAX` | the most dealer firms an RFQ may name, from the minimum to `market.rfq.max-dealers` (T-0311) | `rfq.dealers-per-request-max` | `rfq-dealers-per-request-max` | `market.rfq.dealers-per-request.max` (`market.rfq.max-dealers`) | RFQ engine's dealer selection |
+| `RFQ_DISCLOSURE` | the RFQ's disclosure model, FULL_DISCLOSURE, ANONYMOUS or POST_TRADE (T-0313) | `rfq.anonymization-strategy` | `rfq-anonymization-strategy` | `market.rfq.anonymization.strategy` (ANONYMOUS) | RFQ engine, when an RFQ opens |
+| `RFQ_ANONYMOUS_MIN_DEALERS` | the fewest dealer firms an ANONYMOUS RFQ must reach, 1 to `market.rfq.max-dealers` (T-0313) | `rfq.anonymization-min-dealers` | `rfq-anonymization-min-dealers` | `market.rfq.anonymization.min-dealers` (1) | RFQ engine's dealer selection |
 
 "Group service" means the field can be set on a group through the group service, but
 `market.instrument-groups.groups[*]` has no key for it.
@@ -111,7 +113,9 @@ The two dealers-per-request bounds are checked on every change (R-05): an instru
 update, and a group create, update or delete, is refused if it would leave any instrument, whatever
 its trading mode, with a bound below 1, a minimum above its maximum, a maximum above
 `market.rfq.max-dealers`, or a minimum above 1 under a FIRST_RESPONSE window. Start-up refuses the
-same. The default group can't be changed at runtime, so it needs no check of its own.
+same. The default group can't be changed at runtime, so it needs no check of its own. T-0313 adds,
+on the same changes: an anonymous minimum below 1 or above `market.rfq.max-dealers`, or above 1
+under the ANONYMOUS model with a FIRST_RESPONSE window.
 
 Adding a new group-able field is an amendment: declare the field, add it to the group, the
 instrument's overrides, the resolved configuration and the resolver, and add a row to this table.

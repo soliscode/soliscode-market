@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
+import java.util.function.ToIntFunction;
 
 import javax.sql.DataSource;
 
@@ -26,7 +27,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.Account;
-import com.soliscode.market.api.AnonymizationStrategy;
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
@@ -58,14 +58,11 @@ import com.soliscode.market.rfq.RfqProcessorPool;
 import com.soliscode.market.rfq.RfqTimerCommandPublisher;
 import com.soliscode.market.rfq.RfqTimerThread;
 import com.soliscode.market.rfq.RfqTradeReporter;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
-import com.soliscode.market.rfq.strategy.FullDisclosureStrategy;
 import com.soliscode.market.rfq.strategy.MinDealerWindowStrategy;
 import com.soliscode.market.rfq.strategy.PerInstrumentWindowStrategy;
-import com.soliscode.market.rfq.strategy.PostTradeDisclosureStrategy;
 import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 import com.soliscode.market.rfq.strategy.WeightedStrategy;
@@ -356,7 +353,8 @@ public class RfqConfiguration {
     /// @param dealerIdMap the shared CompID → dealer-id map
     /// @param relationships the firms' relationships
     /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
-    /// @param rfq the RFQ settings (`max-dealers`, the venue's window type)
+    /// @param rfq the RFQ settings (`max-dealers`, the venue's window type, the venue's disclosure model
+    ///            and anonymous minimum)
     /// @param venueMin `market.rfq.dealers-per-request.min`
     /// @param venueMax `market.rfq.dealers-per-request.max`; 0 when left out, meaning `max-dealers`
     /// @return the policy
@@ -370,8 +368,11 @@ public class RfqConfiguration {
         RfqProperties.QuoteWindow window = rfq.quoteWindow();
         RfqWindowType windowType = window != null && window.defaultType() != null
                 ? RfqWindowType.valueOf(window.defaultType().name()) : RfqWindowType.TIMER;
+        RfqProperties.Anonymization anonymization = rfq.anonymization() != null
+                ? rfq.anonymization() : RfqProperties.Anonymization.defaults();
         return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
-                venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType);
+                venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType, anonymization.strategy(),
+                anonymization.minDealers());
     }
 
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
@@ -505,16 +506,12 @@ public class RfqConfiguration {
         // Quote selection strategy
         var selectionStrategy = resolveSelectionStrategy(rfq, priceWeight, sizeWeight);
 
-        // Anonymization strategy
-        var anonymizationStrategy = resolveAnonymizationStrategy(rfq);
-
         RfqEngine engine = new RfqEngine(
                 processorPool,
                 commandConsumer,
                 eventPublisher,
                 windowStrategy,
                 selectionStrategy,
-                anonymizationStrategy,
                 dealerRouter,
                 tradeReporter,
                 leaseHolder,
@@ -766,15 +763,18 @@ public class RfqConfiguration {
                 .map(Account::name).orElse(null);
         poller.setAccountNames(accountNames);
         poller.setRejectCodeMapper(rejectCodeMapper);
+        // T-0313 (RQ-13): a participant's firm from its CompID, for the Parties that name the other side
+        // and for drop copy.
+        ToIntFunction<@Nullable String> firmOfCompId = compId -> {
+            if (compId == null) {
+                return 0;
+            }
+            SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
+            return info != null ? info.firmId() : 0;
+        };
+        poller.setFirms(firmOfCompId);
         RfqTradeDownstream downstream = new RfqTradeDownstream(positionFillHandler, lastTradePriceCache,
-                dropCopyDispatcher.getIfAvailable(),
-                compId -> {
-                    if (compId == null) {
-                        return 0;
-                    }
-                    SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
-                    return info != null ? info.firmId() : 0;
-                },
+                dropCopyDispatcher.getIfAvailable(), firmOfCompId,
                 accountNames,
                 instrumentId -> instrumentService.findInstrument(instrumentId).map(Instrument::symbol)
                         .orElse(Integer.toString(instrumentId)),
@@ -837,19 +837,6 @@ public class RfqConfiguration {
                 }
                 yield new WeightedStrategy(priceWeight, sizeWeight);
             }
-        };
-    }
-
-    private AnonymizationStrategy resolveAnonymizationStrategy(
-            final @Nullable RfqProperties rfq) {
-        if (rfq == null || rfq.anonymization()
-            == null) {
-            return new AnonymousStrategy();
-        }
-        return switch (rfq.anonymization().strategy()) {
-            case ANONYMOUS       -> new AnonymousStrategy();
-            case FULL_DISCLOSURE -> new FullDisclosureStrategy();
-            case POST_TRADE      -> new PostTradeDisclosureStrategy();
         };
     }
 }

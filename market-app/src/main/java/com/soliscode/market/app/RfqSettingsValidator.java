@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
@@ -159,6 +160,9 @@ public final class RfqSettingsValidator {
         int venueMax = intProperty("market.rfq.dealers-per-request.max", capacity);
         checkBound("market.rfq.dealers-per-request.min", venueMin, capacity, false, errors);
         checkBound("market.rfq.dealers-per-request.max", venueMax, capacity, true, errors);
+        // T-0313: the anonymous minimum is bounded as the maximum is, from 1 to max-dealers.
+        checkBound("market.rfq.anonymization.min-dealers", venueAnonymization().minDealers(), capacity, true,
+                errors);
         if (groups.groups() != null) {
             for (final InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
                 if (g == null) {
@@ -167,6 +171,8 @@ public final class RfqSettingsValidator {
                 String at = "market.instrument-groups.groups[" + g.groupId() + "].rfq-dealers-per-request-";
                 checkBound(at + "min", g.rfqDealersPerRequestMin(), capacity, false, errors);
                 checkBound(at + "max", g.rfqDealersPerRequestMax(), capacity, true, errors);
+                checkBound("market.instrument-groups.groups[" + g.groupId() + "].rfq-anonymization-min-dealers",
+                        g.rfqAnonymizationMinDealers(), capacity, true, errors);
             }
         }
         for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
@@ -191,7 +197,57 @@ public final class RfqSettingsValidator {
                 errors.add("instrument " + id + ": dealers-per-request min " + min + " with a FIRST_RESPONSE "
                         + "window: Rule W-4 allows one dealer, so no request on it could be taken");
             }
+            // T-0313: the anonymous minimum, and an anonymous instrument's under Rule W-4.
+            checkBound("market.instruments[" + inst.symbol() + "].rfq.anonymization-min-dealers",
+                    own != null ? own.anonymizationMinDealers() : null, capacity, true, errors);
+            int anonymousMin = anonymousMin(inst);
+            if (disclosure(inst) == RfqDisclosure.ANONYMOUS && anonymousMin > 1
+                    && windowType(inst) == RfqWindowType.FIRST_RESPONSE) {
+                errors.add("instrument " + id + ": anonymization min-dealers " + anonymousMin + " for an "
+                        + "ANONYMOUS model with a FIRST_RESPONSE window: Rule W-4 allows one dealer, so no "
+                        + "request on it could be taken");
+            }
         }
+    }
+
+    /// T-0313: the venue's `market.rfq.anonymization` block, or its defaults when it is left out.
+    private RfqProperties.Anonymization venueAnonymization() {
+        RfqProperties.Anonymization a = rfq.anonymization();
+        return a != null ? a : RfqProperties.Anonymization.defaults();
+    }
+
+    /// T-0313: the instrument's disclosure model as it resolves (instrument, then group, then venue).
+    private RfqDisclosure disclosure(final InstrumentsProperties.InstrumentConfig inst) {
+        RfqDisclosure own = inst.rfq() != null ? inst.rfq().anonymizationStrategy() : null;
+        if (own != null) {
+            return own;
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        RfqDisclosure ofGroup = group != null ? group.rfqAnonymizationStrategy() : null;
+        return ofGroup != null ? ofGroup : venueAnonymization().strategy();
+    }
+
+    /// T-0313: the instrument's anonymous minimum as it resolves (instrument, then group, then venue).
+    private int anonymousMin(final InstrumentsProperties.InstrumentConfig inst) {
+        Integer own = inst.rfq() != null ? inst.rfq().anonymizationMinDealers() : null;
+        if (own != null) {
+            return own;
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        Integer ofGroup = group != null ? group.rfqAnonymizationMinDealers() : null;
+        return ofGroup != null ? ofGroup : venueAnonymization().minDealers();
+    }
+
+    /// T-0313: the instrument's dealers-per-request maximum as it resolves (instrument, then group, then
+    /// venue).
+    private int perRequestMax(final InstrumentsProperties.InstrumentConfig inst) {
+        Integer own = inst.rfq() != null ? inst.rfq().dealersPerRequestMax() : null;
+        if (own != null) {
+            return own;
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        Integer ofGroup = group != null ? group.rfqDealersPerRequestMax() : null;
+        return ofGroup != null ? ofGroup : intProperty("market.rfq.dealers-per-request.max", rfq.maxDealers());
     }
 
     private static void checkBound(final String key, final @Nullable Integer value, final int capacity,
@@ -428,8 +484,6 @@ public final class RfqSettingsValidator {
     private void warnPerInstrument(final boolean autoBest, final List<String> warnings) {
         int minDealers = window().minDealers();
         boolean doneAway = rfq.doneAwayNotification();
-        RfqProperties.Anonymization.AnonymizationStrategy anonymization = rfq.anonymization() != null
-                ? rfq.anonymization().strategy() : RfqProperties.Anonymization.AnonymizationStrategy.ANONYMOUS;
         int everyDealer = dealerCapableSessions();
         for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
             if (!tradesByRfq(inst)) {
@@ -449,7 +503,17 @@ public final class RfqSettingsValidator {
             int eligible = listed.isEmpty() ? everyDealer : listed.size();
             RfqWindowType type = inst.rfq() != null && inst.rfq().quoteWindowType() != null
                     ? inst.rfq().quoteWindowType() : venueWindowType();
-            warnDealerFirms(inst, id, listed, type, warnings);
+            // T-0313: each instrument's own resolved model, not the venue's.
+            RfqDisclosure anonymization = disclosure(inst);
+            warnDealerFirms(inst, id, listed, type, anonymization, warnings);
+            int anonymousMin = anonymousMin(inst);
+            int perRequestMax = perRequestMax(inst);
+            if (anonymization == RfqDisclosure.ANONYMOUS && anonymousMin > perRequestMax) {
+                warnings.add(fmt("anonymization.min-dealers {} for ANONYMOUS RFQ instrument {} is above its "
+                        + "dealers-per-request max {} — every anonymous request on it that names dealers will be "
+                        + "refused (658=8); only an ask-all request can reach the minimum", anonymousMin, id,
+                        perRequestMax));
+            }
             boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
             if (!doneAway && multiDealer) {
                 warnings.add(fmt("done-away-notification=false for multi-dealer RFQ instrument {} — non-winning "
@@ -458,12 +522,12 @@ public final class RfqSettingsValidator {
                         + "risk systems that rely on post-trade done-away messages for position reconciliation "
                         + "will show stale open quotes until session disconnect. Set done-away-notification=true "
                         + "for MiFID II RTS 27 best-execution reporting compliance.", id));
-                if (anonymization == RfqProperties.Anonymization.AnonymizationStrategy.FULL_DISCLOSURE) {
+                if (anonymization == RfqDisclosure.FULL_DISCLOSURE) {
                     warnings.add(fmt("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false for "
                             + "instrument {} — dealer identities are disclosed to the requester during selection, "
                             + "but non-selected dealers are not notified of the done-away trade. Consider "
                             + "done-away-notification=true for symmetric post-trade disclosure.", id));
-                } else if (anonymization == RfqProperties.Anonymization.AnonymizationStrategy.POST_TRADE) {
+                } else if (anonymization == RfqDisclosure.POST_TRADE) {
                     warnings.add(fmt("anonymization.strategy=POST_TRADE with done-away-notification=false for "
                             + "instrument {} — the winning dealer's identity is revealed to the requester after "
                             + "the trade, but non-selected dealers receive no done-away notification. Consider "
@@ -500,11 +564,13 @@ public final class RfqSettingsValidator {
     }
 
     /// T-0311 (RQ-11): an instrument whose minimum no request could reach, and a FIRST_RESPONSE
-    /// instrument whose ask-all requests Rule W-4 refuses. Counted in dealer firms, a session with no
-    /// firm counting as one; skipped when no session is configured here (the membership may be in
-    /// the database).
+    /// instrument whose ask-all requests Rule W-4 refuses; T-0313 (RQ-13): an ANONYMOUS instrument whose
+    /// anonymous minimum no request could reach. Counted in dealer firms, a session with no firm
+    /// counting as one; skipped when no session is configured here (the membership may be in the
+    /// database).
     private void warnDealerFirms(final InstrumentsProperties.InstrumentConfig inst, final String id,
-                                 final Set<String> listed, final RfqWindowType type, final List<String> warnings) {
+                                 final Set<String> listed, final RfqWindowType type, final RfqDisclosure model,
+                                 final List<String> warnings) {
         Map<String, Integer> firmOf = firmOfCompId();
         Set<String> quoting = new HashSet<>(firmOf.keySet());
         if (sessions.list() != null) {
@@ -532,6 +598,12 @@ public final class RfqSettingsValidator {
         if (min > firmsReached.size()) {
             warnings.add(fmt("dealers-per-request min {} for RFQ instrument {} with {} dealer firms it could reach "
                     + "— every QuoteRequest on it will be refused (658=8)", min, id, firmsReached.size()));
+        }
+        int anonymousMin = anonymousMin(inst);
+        if (model == RfqDisclosure.ANONYMOUS && anonymousMin > firmsReached.size()) {
+            warnings.add(fmt("anonymization.min-dealers {} for ANONYMOUS RFQ instrument {} with {} dealer firms it "
+                    + "could reach — every QuoteRequest on it will be refused (658=8)", anonymousMin, id,
+                    firmsReached.size()));
         }
         if (type == RfqWindowType.FIRST_RESPONSE && (listed.isEmpty() || firmsReached.size() > 1)) {
             warnings.add(fmt("FIRST_RESPONSE RFQ instrument {} {} — Rule W-4 refuses (658=99) a request reaching "

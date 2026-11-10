@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
 import com.soliscode.market.rfq.RfqEngineTestSupport.NoopTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
 
@@ -57,7 +56,6 @@ class RfqProcessorPoolDispatchTest {
                 publisher,
                 new FirstResponseStrategy(60),
                 new BestPriceStrategy(),
-                new AnonymousStrategy(),
                 new DealerRouter(
                         Map.of(INSTRUMENT, new int[] { DEALER_SESSION }),
                         new int[] { DEALER_SESSION }),

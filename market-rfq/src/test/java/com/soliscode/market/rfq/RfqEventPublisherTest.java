@@ -257,4 +257,26 @@ class RfqEventPublisherTest {
             assertThat(e.targetSessionId()).isZero();
         });
     }
+
+    /// T-0313: a dealer's leg repaired at a restart names the requester when the lone requester's leg
+    /// named the dealer, and no one when it named no one.
+    @Test
+    @DisplayName("a repaired leg names the requester only when the lone leg named the dealer")
+    void aRepairedLegNamesTheRequesterOnlyWhenTheLoneLegNamedTheDealer() {
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, 1L, 0, 902);
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID + 1, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, 2L, 0, 0);
+        List<RfqEvent> lone = drain();
+        RfqEvent named = new RfqEventPublisher.Event(RfqEvent.TRADE_EXECUTED, SESSION_ID, 0, RFQ_ID, 9L,
+                INSTRUMENT_ID, 0, 100L, 10L, 0L, 0L, 0L, 0L, -1, "", 0L, 900, 1L, 0, 0L, 0, 0,
+                lone.get(0).counterpartyId());
+        RfqEvent anonymous = new RfqEventPublisher.Event(RfqEvent.TRADE_EXECUTED, SESSION_ID, 0, RFQ_ID + 1, 9L,
+                INSTRUMENT_ID, 0, 100L, 10L, 0L, 0L, 0L, 0L, -1, "", 0L, 900, 2L, 0, 0L, 0, 0,
+                lone.get(1).counterpartyId());
+
+        publisher.publishRepairedLeg(0x10000002, 902, named, 0);
+        publisher.publishRepairedLeg(0x10000002, 902, anonymous, 0);
+
+        assertThat(drain()).extracting(RfqEvent::participantId, RfqEvent::counterpartyId)
+                .containsExactly(tuple(902, 900), tuple(902, 0));
+    }
 }

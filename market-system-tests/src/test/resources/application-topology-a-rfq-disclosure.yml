@@ -1,0 +1,147 @@
+# T-0313 (RQ-13): topology-a for RfqDisclosureSystemTest. Firms of its own (this list replaces
+# topology-a's): Alpha (1) requests; Beta (2), Epsilon (5) and Gamma (3) deal. The venue's model is
+# ANONYMOUS (the default); each instrument below sets its own, or takes its group's.
+market:
+  rfq:
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      request-default: TRADEABLE
+    quote-window:
+      timer-seconds: 2
+      max-timer-seconds: 4
+  instrument-groups:
+    groups:
+      # Fully disclosed by its group.
+      - group-id: DSGRP
+        name: "Disclosed"
+        rfq-anonymization-strategy: FULL_DISCLOSURE
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: REQUESTER
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Gamma"
+      id: 3
+      sessions:
+        - target-comp-id: CODCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: ARTIOCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+  instruments:
+    # Disclosed both ways, by the instrument's own setting.
+    - id: 61
+      symbol: DSFULL
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        anonymization-strategy: FULL_DISCLOSURE
+    # Revealed after the trade.
+    - id: 62
+      symbol: DSPOST
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        anonymization-strategy: POST_TRADE
+    # Anonymous, the venue's model.
+    - id: 63
+      symbol: DSANON
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # Anonymous with at least 3 dealer firms, and only 2 listed.
+    - id: 64
+      symbol: DSMIN3
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        anonymization-min-dealers: 3
+    # Anonymous with at least 3 dealer firms, 3 listed.
+    - id: 65
+      symbol: DSMIN3OK
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3, CODCLIENT1]
+        anonymization-min-dealers: 3
+    # Disclosed by its group.
+    - id: 66
+      symbol: DSGROUP
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: DSGRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # Anonymous at start-up, its model changed at runtime by the test.
+    - id: 67
+      symbol: DSRUN
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]

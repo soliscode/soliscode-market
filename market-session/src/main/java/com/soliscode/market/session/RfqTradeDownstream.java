@@ -92,7 +92,9 @@ public final class RfqTradeDownstream implements RfqTradeListener {
                 side(dealer, trade.dealerOrderId(), trade.dealerClOrdId()),
                 DropCopyTradeRecord.RFQ,
                 requester.tradeId(),
-                requester.tradeId());
+                requester.tradeId(),
+                // T-0313: the requester's leg names the dealer whenever the RFQ disclosed at the trade.
+                requester.counterpartyId() == 0);
     }
 
     private DropCopyTradeRecord.DropCopySideSnapshot side(final RfqEvent leg, final String orderId,

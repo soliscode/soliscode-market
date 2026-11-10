@@ -18,7 +18,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - QuoteType enforcement: Indicative vs. Tradeable; configurable requirement and default
 - Per-quote ValidUntilTime (dealer-specified expiry, capped at window close)
 - Three configurable quote selection/ranking strategies: best-price, best-price-and-size, weighted
-- Three configurable anonymization strategies: full-disclosure, anonymous, post-trade
+- Three disclosure models, per instrument, group or venue: full disclosure, anonymous (with a minimum of dealers), post-trade (T-0313, "Disclosure models")
 - Two execution modes: explicit requester acceptance and auto-best
 - Configurable DONE_AWAY notification to non-selected dealers
 - Requester PASS (QuoteRespType=6) and COVER (QuoteRespType=4) handling
@@ -50,7 +50,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 | COVER | Supported as informational only; no state change | Cover notification is a market convention; implementing it as a trade-creating event would require multi-party settlement logic out of scope |
 | Quote window strategy pluggability | `QuoteWindowStrategy` interface with four implementations; configured globally with per-instrument override | Markets differ in how they run RFQs; a pluggable strategy keeps the engine core independent of window logic |
 | Quote selection pluggability | `QuoteSelectionStrategy` interface with three implementations | Ranking criterion varies by asset class; pluggable allows A/B testing without engine changes |
-| Anonymization pluggability | `AnonymizationStrategy` interface with three implementations | Regulatory and commercial requirements vary across market structures |
+| Disclosure models | An enum, `RfqDisclosure`, resolved per instrument when an RFQ opens; the engine marks the counterparty on each event, the session layer names it (T-0313) | Regulatory and commercial requirements vary across market structures |
 | Execution mode configurability | `EXPLICIT` and `AUTO_BEST` both supported; configured globally | Some markets require requester confirmation; others are fully automated |
 | Negotiation | Single round only; optional; disabled by default | Full multi-round negotiation is disproportionate complexity for the common case |
 | Negotiation timer | Configurable (`market.rfq.negotiation-timeout-seconds`, default `0` = disabled); original window timer is always the absolute backstop | Venues that need tight counter-response deadlines set a positive value; venues that prefer simplicity leave it at 0 and let the window timer govern |
@@ -69,7 +69,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - **`PerQuoteExpiryMonitor`** -- `PriorityQueue<(validUntilTime, quoteId, rfqId)>` on the same timer thread as `QuoteWindowManager`; fires `QUOTE_EXPIRED_EARLY` events for quotes whose `ValidUntilTime` expires before the window closes. On each timer tick, the timer thread fires up to `market.rfq.expiry-batch-size` (default 50) quote expirations, and up to `market.rfq.timer-batch-size` (default 50) timers of every kind, before returning (T-0304). Entries not fired in the current tick remain at the head of the `PriorityQueue` and are processed on the next tick (50 ms later). This bounds the number of synthetic `QUOTE_EXPIRED` commands published to the RFQ `MpscArrayQueue` per timer iteration, preventing a simultaneous mass-expiry event (e.g. end of a short window with many dealers) from flooding the queue. Consistent with the approach used by Tradeweb and MarketAxess for dealer-quote expiry processing.
 - **`QuoteTypeEnforcer`** -- validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1; assigns the configured default if absent and `require-dealer-specification=false`. T-0342: also gives what a `QuoteRequest` asks for (its own 537, else `request-default`); the `RfqProcessor` keeps it, puts it on the invitations and refuses an indicative quote when tradeable ones were asked for
 - **`QuoteSelector`** -- applies the active `QuoteSelectionStrategy`; ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. For the WEIGHTED strategy, `normalizedPrice` and `normalizedSize` are computed once at window close over the final quote set; mid-window quote updates do not trigger re-scoring of previously submitted quotes.
-- **`AnonymizationFilter`** -- applies the active `AnonymizationStrategy`; maintains a `quoteId -> dealerSessionId` map for post-trade disclosure using Agrona `Long2IntHashMap` (primitive long-to-int; zero boxing; satisfies N-10 allocation-free constraint on the RFQ consumer thread)
+- **Disclosure** -- T-0313 removed `AnonymizationFilter`: `RfqProcessor` keeps the RFQ's `RfqDisclosure` from `prepare` and puts the counterparty's participant id on the events that name it ("Disclosure models")
 - **`DealerRouter`** -- resolves eligible dealers when each RFQ opens (T-0304): the instrument's list, else the database's `rfq_dealer_allowlist` rows, else the instrument group's list, else by `market.rfq.no-dealer-list` every dealer logged on (`EVERYONE`, the default) or none, refusing the request (`REJECT`, T-0352); a list changed at runtime takes effect for the next RFQ. The requester's firm is never invited (T-0311). From that list the processor picks whom to invite through the `DealerPolicy` (named firms, relationships, bounds, W-4; "Dealer selection" below). Sends `DEALER_INVITED` events
 - **`RfqTradeReporter`** -- on `TRADE_EXECUTED`, emits `RfqTradeEvent` to market data transport and `LastTradePriceUpdate` to session layer
 - **`RfqCommandConsumer`** -- `MpscArrayQueue` consumer from the session layer transport
@@ -90,7 +90,6 @@ In Topology B/C the RFQ consumer thread must not allocate per `RfqCommand` (NFR 
 **Pluggable interfaces (all in `market-api`):**
 - `QuoteWindowStrategy` -- `boolean shouldCloseWindow(RfqSession rfq, RfqCommand incomingQuote)` + `Instant windowExpiry(RfqSession rfq)`
 - `QuoteSelectionStrategy` -- `List<Quote> rank(List<Quote> quotes, RfqRequest request)` — **allocation contract:** the returned `List<Quote>` must be a pre-allocated, reusable instance owned by the strategy implementation and reset before each call; implementations must not allocate a new `ArrayList` or other collection per invocation (same contract as `MatchingEngine.submit()`; N-10 constraint); `QuoteSelector` documents this contract in its Javadoc
-- `AnonymizationStrategy` -- `Quote anonymize(Quote quote)` and `String revealDealer(long quoteId)`
 
 **Config additions** (as built, T-0304; Feature 011 requirements, "Configuration", has every key):
 
@@ -114,7 +113,8 @@ market:
         price-weight: 0.7            # both required when strategy=WEIGHTED, each 0.0 to 1.0
         size-weight: 0.3
     anonymization:
-      strategy: ANONYMOUS            # FULL_DISCLOSURE | ANONYMOUS | POST_TRADE
+      strategy: ANONYMOUS            # FULL_DISCLOSURE | ANONYMOUS | POST_TRADE (T-0313)
+      min-dealers: 1                 # the fewest dealer firms an ANONYMOUS request must reach
     execution-mode: EXPLICIT         # EXPLICIT | AUTO_BEST
     quantity-matching: EXACT         # EXACT | DEALER_QUANTITY | MINIMUM
     allow-dealer-quote-update: true
@@ -277,7 +277,8 @@ flowchart LR
 - **What it does not do yet** (RQ-10, #310): rebuild open RFQs from the command log (`REBUILD`,
   refused at start-up). That needs the decisions to read the logged time, timers re-armed but not
   fired on replay, and the configuration an RFQ opened under logged with it (since T-0311 that
-  includes its dealer bounds, the relationships and the dealer-to-firm map).
+  includes its dealer bounds, the relationships and the dealer-to-firm map; since T-0313 its
+  disclosure model and anonymous minimum).
 
 ## Dealer selection (T-0311, RQ-11)
 
@@ -704,6 +705,7 @@ dealers it makes these first, in this order, each the list's:
 | "More dealers named (*n*) than this instrument's maximum (*m*)" | 8 | *n* is the number of named firms |
 | "Dealer firm *f* may not be asked", for a firm that is no dealer firm, is the requester's own, or the requester firm's relationships don't allow | 6 | None of these depends on the line |
 | "Fewer dealers than this instrument's minimum (*m*): *n* can be asked", *n* the named firms | 8 | Fewer firms are named than the line's instrument needs |
+| T-0313, under `ANONYMOUS`: "Too few dealers for an anonymous request: *n* can be asked, at least *m* are needed", *n* the named firms | 8 | Fewer firms are named than the line's anonymous minimum |
 | "FIRST_RESPONSE window type requires a single-dealer RFQ" (Rule W-4) | 99 | More than one firm is named on a FIRST_RESPONSE line |
 
 Every line's bounds apply to the list, so the list must satisfy the strictest of them. The refusal
@@ -733,7 +735,9 @@ named firms alone:
 - every refusal that is the instrument's or the venue's, not the dealers': the instrument closed,
   the concurrent-RFQ limit, capacity, and "No dealer list for this instrument".
 
-The order is the same for a single request naming dealers: the four checks above, then each firm
+The order is the same for a single request naming dealers: the four checks above (five since
+T-0313: under `ANONYMOUS`, fewer named than the anonymous minimum, after the instrument's minimum and
+before W-4, is the list's too; "Disclosure models"), then each firm
 against the instrument's list, then the dealers logged on. Before T-0379 a single request checked
 each firm against the requester and the list together, and its minimum and Rule W-4 only on the
 dealers invited, so a request failing two checks may now be told the other one (RELEASES).
@@ -912,6 +916,265 @@ start-up warning for a selection timeout below the negotiation timeout covers
   - a request-level refusal answered alone, whatever its lines' faults;
   - Topology B: a `WHOLE_LIST` list open at a restart ends, each dealer told with the list's id as
     QuoteReqID (`RfqRestartSystemTest`).
+
+## Disclosure models (T-0313, RQ-13)
+
+As built (T-0313). Each RFQ is under one of three disclosure models, which decide which
+messages name the other side. The models already exist as `market.rfq.anonymization.strategy`,
+but before T-0313 none of them sent an identity: `AnonymizationFilter` and the three
+`AnonymizationStrategy` classes were never called on the way to the wire. T-0313 replaces them.
+
+| Model | During quoting | On the fill |
+|-------|----------------|-------------|
+| `FULL_DISCLOSURE` | Each side is named to the other | Each side is named to the other |
+| `POST_TRADE` | Neither side is named | Each side is named to the other |
+| `ANONYMOUS` (the default) | Neither side is named | Neither side is named |
+
+Markets range from fully disclosed (the dealer-to-client platforms: Tradeweb, Bloomberg,
+MarketAxess, where the client always sees the dealer on each quote), to anonymous with a guardrail
+(Deribit's block RFQ needs at least 5 makers, Paradigm at least 3), to revealed after the trade.
+
+### Terms
+
+- **The counterparty** of a message is the other side of the RFQ: the dealer, for a message to the
+  requester; the requester, for a message to a dealer.
+- **An identity** is a firm, as in dealer selection (T-0311): the firm id, `market.firms[*].id`, the
+  one a request names a dealer by. A session with no firm (`market.sessions.list`) counts as a firm
+  of its own there, and its identity is its CompID.
+- **Eligible dealers** are the dealer firms a request reaches: the distinct firms invited, counted as
+  `dealers-per-request.min` counts them ("Who is invited", step 5).
+
+### On the wire
+
+A counterparty is named in Parties (453), one entry: PartyID (448) the firm id (or the CompID of a
+session with no firm) and PartyIDSource (447) `D`. PartyRole (452) says what the party is to the
+message:
+
+- **35 (Liquidity Provider)** for the dealer, on every message to the requester: the role a request
+  names the dealers it asks by, so a requester can name a dealer it was shown in its next request.
+- **13 (Order Origination Firm)** for the requester, on the invitation and its restatement: the firm
+  the request comes from.
+- **17 (Contra Firm)** for the requester, on the dealer's fill: FIX 4.4's usual role for the other
+  side of an ExecutionReport. 13 there could be read as the dealer's own firm.
+
+The counterparty is named on the messages that show one side the other's request, quote or trade:
+the invitation and the dealer's status answer restating it, the Quote and the requester's status
+answer restating it, and the fills. Nothing else names anyone, under any model.
+
+| Message | To | Parties | `FULL_DISCLOSURE` | `POST_TRADE` | `ANONYMOUS` |
+|---------|----|---------|:-:|:-:|:-:|
+| QuoteRequest (35=R), the invitation | dealer | in each NoRelatedSym entry, role 13 | yes | no | no |
+| QuoteStatusReport (35=AI) answering a dealer's QuoteStatusRequest about an open RFQ it was invited to (T-0363) | dealer | in the body, role 13 | yes | no | no |
+| Quote (35=S), a quote shown | requester | in the body, role 35 | yes | no | no |
+| QuoteStatusReport (35=AI) answering the requester's QuoteStatusRequest, naming a quote | requester | in the body, role 35 | yes | no | no |
+| ExecutionReport (35=8), the fill | requester | in the body, role 35 | yes | yes | no |
+| ExecutionReport (35=8), the fill | dealer | in the body, role 17 | yes | yes | no |
+| TradeCaptureReport (35=AE), drop copy of the trade | each firm's drop-copy sessions | the other side's Account (1) and ClOrdID (11) in its NoSides entry | as today | as today | left out |
+
+Every other RFQ message names no one:
+- to the requester: its acknowledgement and end, the status of a quote (replaced, withdrawn,
+  expired), a refusal (QuoteRequestReject, the ExecutionReport refusing an acceptance);
+- to a dealer: its quote's acknowledgement or refusal, its status answer about its own quote, and
+  the notices (QuoteResponse: a counter, done away, expired). A counter restates the requester's
+  side of the negotiation, but under `FULL_DISCLOSURE` the dealer was told who asked by the
+  invitation, and under the others it must not be. Losing dealers are never told the winner (what
+  they learn is RQ-14, #314).
+
+Every fill carries the model's answer, however it is delivered: on the live session, held for an
+offline session and sent at its next logon, resent, or read back after a restart.
+
+**Drop copy.** Each firm's drop-copy sessions get a copy of the trade with both sides (T-0307). Today
+each side's entry carries its Account and its ClOrdID (the requester's QuoteRespID, the dealer's own
+QuoteID), so the copy would name the other firm's account under every model. Under `ANONYMOUS` the
+copy each firm gets leaves out the other side's Account and ClOrdID; its OrderID (the venue's, `R`
+and digits) and Side stay. Sessions with no firm all share firm 0, so a firm-0 drop-copy session's
+copy shows neither side's. Under the other two models the trade is disclosed, and the copy is as
+today. Order-book trades' drop copy is not RFQ's and is unchanged by T-0313 (#382).
+
+**A list** (T-0355) has one model. Each line is an RFQ on its own instrument, whose model resolves on
+its own, but one requester stands behind every line: a dealer invited to a `WHOLE_LIST` list sees
+every line in one QuoteRequest, and under `PER_LINE` every line carries the list's id (RFQReqID 644).
+So a line that named the requester would name it on every line. A list whose lines resolve to
+different models is refused as a whole, as the engine refuses a list naming dealers (T-0379,
+`refuseList`): 658 = 99, "Line *k*: lines *j* and *k* have different disclosure models". Every
+line of the command is compared, a line its own `prepare` refused (the instrument closed, capacity)
+included, since a line's model doesn't depend on `prepare`. *j* is the command's first line and *k*
+the first whose model differs from it, both numbered as sent (`lineNumber`, T-0379), so under
+`INVALID_LINES` a line the session layer refused is not among them. The "Line *k*:" prefix is this
+*k* under either reject mode: the mixed models are the list's refusal, made before any line's own. A `WHOLE_LIST` invitation then names the
+requester in each line's entry, the same firm on every line.
+
+### Anonymous requests need a minimum of dealers
+
+Under `ANONYMOUS`, a request is refused unless it reaches at least the instrument's
+`anonymization.min-dealers` dealer firms. The check joins step 5 of "Who is invited", after the
+instrument's minimum and before Rule W-4:
+
+- Fewer eligible dealers than the anonymous minimum: QuoteRequestReject 658 = 8 (No Market for
+  Instrument), "Too few dealers for an anonymous request: *k* can be asked, at least *m* are needed".
+
+On a request that names dealers it also joins the checks that follow from the named firms alone
+(after the instrument's minimum, before W-4): naming fewer firms than the anonymous minimum is
+refused with the same Text, *k* the firms named. On a line of a list (T-0379), that refusal is the
+list's, a fifth check in "Named dealers on a list"; the one counted at step 5, which depends on who
+is logged on, is the line's.
+
+The minimum applies under `ANONYMOUS` only. `POST_TRADE` names both sides once they have traded,
+so it doesn't need one; `FULL_DISCLOSURE` names them throughout. The default, 1, refuses nothing a
+venue takes today.
+
+### Resolution
+
+- The model and the anonymous minimum are two group-able fields (Feature 033), resolved from the
+  instrument, then its group, then the venue, when each RFQ opens. The RFQ keeps both for its life:
+  a change applies to the next RFQ, never to one open.
+- They are read through the dealer policy (`DealerPolicy`), which the engine already asks for an
+  instrument's bounds when an RFQ opens: `disclosure(instrumentId)` and
+  `anonymousMinDealers(instrumentId)`.
+- An RFQ open at a restart is ended (ADR 048, `restart.open-rfqs`), so no model has to survive one.
+  The fills already journaled carry their own answer (below). The REBUILD list (#310, "The command
+  log, the event journal and a restart") gains the model and the minimum.
+
+### Where each part runs
+
+- **The engine** decides. `RfqProcessor` keeps the RFQ's model from `prepare`, and on each event in
+  the table above it passes the counterparty's participant id (ADR 048) when the model discloses,
+  else 0:
+  - on the dealer's events, the requester's participant id, from the QuoteRequest command;
+  - on the requester's events, the dealer's: the participant id the engine keeps for the quoting
+    dealer's id (`participantByTarget`, keyed by dealer id). A dealer id is the same on every logon
+    of its CompID, so the entry outlives the dealer's disconnect, which is when a fill reaches an
+    absent dealer (`rfq-cancel-on-disconnect` off).
+  - A dealer's fill repaired at a restart (ADR 049) is derived from the requester's lone leg, which
+    is always the one journaled first. It names the requester (the lone leg's participant) when
+    the lone leg named the dealer, else no one: the lone leg's counterparty says whether the RFQ
+    disclosed at the trade.
+  - A dealer's status answer about an open RFQ names the requester under `FULL_DISCLOSURE`.
+  - The list check (above) runs in `RfqEngine.onQuoteList` after each line's `prepare`, before the
+    T-0379 checks are acted on, so a list with mixed models is refused before anything opens.
+- **The event** carries it. RfqEvent schema 13 adds `counterpartyId` (int32, offset 112; block length
+  120). Entries carry no SBE header, so `RfqEventCodec.decode` wraps each by its own version's block
+  length: 112 for versions 10 to 12 (9 has its own, as now), 120 for 13. An entry written under 12 or
+  earlier reads 0 for `counterpartyId`: no one named, as before. A reader older than schema 13 can't
+  read a schema 13 entry (it would take the text from the wrong offset), so a venue or event feed
+  rolled back below the release that brings schema 13 must not be run over a journal holding schema
+  13 entries; the event feed (its own process) is upgraded with the venue (RELEASES). From schema 13
+  on, the codec refuses an entry of a version above its own with an exception naming the version,
+  so a later rollback over a newer journal fails loudly instead of misreading text.
+- **The session layer** names. The RFQ response poller turns a non-zero `counterpartyId` into the
+  Parties entry: participant id → CompID (`RfqIds`, which already maps both ways) → firm (the
+  session registry); the firm id when the CompID has a firm, else the CompID. A participant id that
+  maps to no CompID gets no Parties, and a WARN once per participant. The poller keeps no decision
+  of its own, so a resend, an offline fill and a fill read back after a restart name what the event
+  says.
+- **Drop copy.** `RfqTradeDownstream.record` marks the trade record anonymous when the requester's
+  leg names no one (`counterpartyId` 0); `DropCopyConsumerThread` builds each copy for its session's
+  firm, and on an anonymous record leaves out the Account and ClOrdID of the side that isn't that
+  firm's. A copy is still built once per drop-copy session, as now.
+- **Allocation (N-10).** The model is an enum read once per RFQ at `prepare`; the counterparty is one
+  more int on the event. The poller's lookup is on the session layer's thread, off the engine's path,
+  and the registry lookup is a map read.
+
+### Replaced
+
+`AnonymizationStrategy`, `RfqStage` (market-api), `AnonymizationFilter` and the three strategy
+classes (market-rfq) are removed, with their tests. Their behaviour was never reachable: the filter's
+map was never filled, and since T-0301 every fill goes to its owner whatever the strategy. The
+engine's constructor loses its strategy parameter. The model becomes an enum of market-api,
+`RfqDisclosure`, with the three values; `RfqProperties.Anonymization` binds to it, so a
+configuration's `strategy` value reads as before.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.anonymization.strategy` | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | The venue's model (existing key; now has the effect above) |
+| `market.rfq.anonymization.min-dealers` | integer, 1 to `max-dealers` | 1 | The fewest dealer firms an anonymous request must reach |
+| `market.instrument-groups.groups[*].rfq-anonymization-strategy`, `rfq-anonymization-min-dealers` | as above | the venue's | The group's |
+| `market.instruments[*].rfq.anonymization-strategy`, `rfq.anonymization-min-dealers` | as above | the group's, else the venue's | The instrument's |
+
+- **Runtime changes**, as for the dealer bounds (T-0311): per instrument through the instrument
+  service (admin API `POST` and `PATCH /admin/instruments/{id}`, `rfqAnonymizationStrategy` and
+  `rfqAnonymizationMinDealers`; kept in `instrument_json`), per group through
+  `InstrumentGroupService` create and update (its broadcast form, and two new columns of the
+  `market_instrument_groups` projection, migration V17).
+- **Checks on every change and at start-up (FATAL)**, in the same place and on the same triggers as
+  the dealer bounds (`RfqDealerBoundsCheck`: instrument create and update, including a change of its
+  trading mode, window type or group; group create, update and delete). A change is refused if it
+  would leave any instrument with:
+  - a resolved anonymous minimum below 1 or above `max-dealers` (no request could reach it);
+  - a resolved model of `ANONYMOUS`, an anonymous minimum above 1 and a FIRST_RESPONSE window (Rule
+    W-4 invites exactly one firm, so no request could be taken).
+
+  A change of the model is one of the changes checked, since it can expose a minimum. An anonymous
+  minimum above the instrument's `dealers-per-request.max` is allowed: it refuses every anonymous
+  request that names dealers, but an ask-all request isn't bounded by the maximum and can still
+  reach it.
+- **Start-up warnings (WARN)**, by each instrument's resolved model (`RfqSettingsValidator`; today it
+  reads the venue's model for every instrument):
+  - an `ANONYMOUS` RFQ instrument whose anonymous minimum exceeds the dealer firms it could ever
+    reach (those on its list, or every dealer firm if it has none), as T-0311 warns of its minimum;
+  - an `ANONYMOUS` instrument whose anonymous minimum is above its `dealers-per-request.max`;
+  - `FULL_DISCLOSURE` or `POST_TRADE` with `done-away-notification=false`, as today. Under
+    `POST_TRADE` the requester's fill now does name the dealer, so that warning becomes accurate.
+
+### What else changes
+
+- api-contracts "RFQ over FIX 4.4": the table above in a new "Who is named" part; "No message names
+  a firm" goes; 453 joins the Quote, QuoteRequest and QuoteStatusReport field lists; the Fills
+  table's existing 453 row changes from role 17 on both reports to 35 on the requester's and 17 on
+  the dealer's; the Refusals table gains the anonymous minimum and the mixed-models list refusal; the
+  lists part ("Named dealers on a list") gains both; the TradeCaptureReport part gains the anonymous
+  copy; the settings rows.
+- Feature 011 requirements: Rule QP-2 (its strategy table, as built); TE-5's "Anonymization applied
+  to DONE_AWAY", which describes the removed filter (losing dealers are told no winner under any
+  model); a new Rule RF-AN for the minimum and the list rule; AC-RFQ-31 and 32 (POST_TRADE is
+  built); new acceptance rows; the settings table.
+- This design: the summary, derivation table, component list and config sample, which describe the
+  removed classes; "Named dealers on a list" (its table and "the four checks above" gain the
+  anonymous minimum); the REBUILD list.
+- Feature 033's group-able field table.
+- The settings catalog (`docs/tech-design/reference/settings.md`), the settings metadata
+  (`additional-spring-configuration-metadata.json`, `market-settings-fields.yml`), and the
+  market-rfq, market-session, market-transport and market-app module docs.
+- RELEASES "Unreleased": `FULL_DISCLOSURE` and `POST_TRADE` now name the counterparty in Parties
+  (453) on the messages above; `ANONYMOUS`, the default, is unchanged on those messages, and its
+  drop copy no longer shows the other side's Account and ClOrdID; the new settings, the
+  anonymous-minimum refusal and the mixed-models list refusal; RfqEvent schema 13 (no rollback over
+  it; the event feed upgraded with the venue).
+
+### Tests
+
+- **Unit:**
+  - `RfqProcessor`/`RfqEngine` under each model: the counterparty id on each event of the table, 0 on
+    every other event; the model and minimum kept for an RFQ's life across a change;
+  - the anonymous minimum: ask-all and named, at, below and above it; not applied under the other
+    two models; a list naming too few refused as a whole, a line short of logged-on dealers alone;
+  - a list with lines of two models refused as a whole;
+  - the repaired leg names the requester when the lone leg named the dealer, and no one otherwise;
+  - the RfqEvent codec at schema 13; a schema 12 byte image with text, and a schema 12
+    `BEST_EXECUTION` entry, read back (naming no one);
+  - the poller: Parties on each message from a non-zero `counterpartyId`, the firm id or the CompID,
+    none at 0, none and a WARN for an unknown participant; an offline fill delivered at a later logon
+    carrying them;
+  - drop copy: an anonymous record built for each firm leaves out the other side's Account and
+    ClOrdID, a disclosed one keeps them;
+  - the resolver's two new fields; the bounds check's new refusals on each trigger; the settings
+    validator's per-instrument warnings; the binding of the new keys; the group projection's columns
+    and broadcast form; the admin PATCH.
+- **System:** `RfqDisclosureSystemTest` (Topology A, its own profile with dealer firms, one instrument
+  per model and one anonymous instrument with a minimum of 3; ForkGroup3Suite). Under each model it
+  runs an RFQ to the trade and checks Parties on every message each side gets: the invitation, the
+  requester's acknowledgement, the Quote, a QuoteStatusRequest answer from each side, the fill on each
+  side, the losing dealer's notice and the RFQ's end. Then:
+  - an anonymous request reaching 2 dealers is refused with the Text above, and one reaching 3 opens;
+  - a `FULL_DISCLOSURE` list invited `WHOLE_LIST`, with Parties in every entry; a list mixing models
+    refused as a whole;
+  - a runtime change of an instrument's model through the admin API applies to the next RFQ.
+
+  The existing `rfqQuoteAnonymization` tests stay, checking the default. The anonymous drop copy is
+  checked at unit level, and an offline fill by the poller's unit test, since the profile has no
+  drop-copy session and a fill reaching an offline dealer needs `rfq-cancel-on-disconnect` off.
 
 ## RFQ trades downstream (T-0307, RQ-7, ADR 049)
 

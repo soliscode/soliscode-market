@@ -11,11 +11,13 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentEffectiveConfig;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver.InstrumentOverrides;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver.VenueDefaultsLookup;
 
-/// The checks on an instrument's RFQ dealers-per-request bounds (T-0311, RQ-11), which every change
+/// The checks on an instrument's RFQ dealers-per-request bounds (T-0311, RQ-11) and its anonymous
+/// minimum (T-0313, RQ-13), which every change
 /// to an instrument or a group must pass (Feature 033 R-05) and start-up must pass for every
 /// instrument.
 ///
@@ -24,7 +26,13 @@ import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver.VenueDefau
 /// - its resolved minimum is above its resolved maximum;
 /// - its resolved maximum is above `market.rfq.max-dealers`;
 /// - its resolved window type is `FIRST_RESPONSE` and its resolved minimum is above 1, since
-///   Rule W-4 allows one dealer firm under that window and no request could be taken.
+///   Rule W-4 allows one dealer firm under that window and no request could be taken;
+/// - its resolved anonymous minimum (T-0313, `anonymization.min-dealers`) is below 1 or above
+///   `market.rfq.max-dealers`, since no request could reach it;
+/// - its resolved disclosure model is `ANONYMOUS`, its anonymous minimum is above 1 and its window
+///   type is `FIRST_RESPONSE`, for the same reason as the minimum under Rule W-4.
+///
+/// A change of the disclosure model is checked like any other, since it can expose a minimum.
 ///
 /// The wiring builds one with the live instruments, the group catalog, the venue tier and
 /// `max-dealers`, and gives it to `InMemoryInstrumentService` and
@@ -146,6 +154,19 @@ public final class RfqDealerBoundsCheck {
         if (ec.rfqQuoteWindowType() == RfqWindowType.FIRST_RESPONSE && min > 1) {
             return who + "rfq dealers-per-request min " + min
                     + " with a FIRST_RESPONSE window: Rule W-4 allows one dealer";
+        }
+        int anonymousMin = ec.rfqAnonymousMinDealers();
+        if (anonymousMin < 1) {
+            return who + "rfq anonymization min-dealers must be 1 or more: " + anonymousMin;
+        }
+        if (anonymousMin > maxDealers) {
+            return who + "rfq anonymization min-dealers " + anonymousMin + " is above market.rfq.max-dealers ("
+                    + maxDealers + ")";
+        }
+        if (ec.rfqDisclosure() == RfqDisclosure.ANONYMOUS && anonymousMin > 1
+                && ec.rfqQuoteWindowType() == RfqWindowType.FIRST_RESPONSE) {
+            return who + "rfq anonymization min-dealers " + anonymousMin
+                    + " for an ANONYMOUS model with a FIRST_RESPONSE window: Rule W-4 allows one dealer";
         }
         return null;
     }

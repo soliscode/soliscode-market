@@ -303,6 +303,14 @@
           "type": "int64"
         },
         {
+          "id": "rfqDisclosure",
+          "type": "string"
+        },
+        {
+          "id": "rfqAnonymousMinDealers",
+          "type": "int64"
+        },
+        {
           "id": "sessionTypeEligibility",
           "type": "string"
         },
@@ -1171,6 +1179,12 @@
             },
             {
               "ref": "rfqDealersPerRequestMax"
+            },
+            {
+              "ref": "rfqDisclosure"
+            },
+            {
+              "ref": "rfqAnonymousMinDealers"
             },
             {
               "ref": "sessionTypeEligibility"

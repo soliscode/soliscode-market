@@ -75,7 +75,7 @@ public final class DropCopyConsumerThread implements Runnable {
                 }
                 final TradeCaptureReportEncoder encoder;
                 try {
-                    encoder = builder.build(record);
+                    encoder = builder.build(record, dc.firmId());
                 } catch (final RuntimeException e) {
                     // Unbuildable record: drop it so it cannot wedge the queue.
                     dc.queue().poll();

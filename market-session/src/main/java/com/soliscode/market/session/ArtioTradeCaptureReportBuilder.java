@@ -208,6 +208,18 @@ public final class ArtioTradeCaptureReportBuilder {
     /// @param record the paired trade record
     /// @return populated encoder ready for `Session.trySend`
     public TradeCaptureReportEncoder build(final DropCopyTradeRecord record) {
+        return build(record, 0);
+    }
+
+    /// T-0313 (RQ-13, Feature 011 design "Disclosure models"): as [#build(DropCopyTradeRecord)], the copy
+    /// for a drop-copy session of firm `recipientFirmId`. On an anonymous record, the side that isn't
+    /// that firm's goes without its Account and ClOrdID; a self-trade's copy keeps both. Sessions with no
+    /// firm all share firm 0, so a firm-0 session's copy shows neither side's.
+    ///
+    /// @param record the paired trade record
+    /// @param recipientFirmId the firm of the drop-copy session the copy goes to
+    /// @return populated encoder ready for `Session.trySend`
+    public TradeCaptureReportEncoder build(final DropCopyTradeRecord record, final int recipientFirmId) {
         TradeCaptureReportEncoder encoder = new TradeCaptureReportEncoder();
         encoder.tradeReportID(tradeReportIdGenerator.next());
         encoder.tradeReportTransType(record.transType());
@@ -236,18 +248,28 @@ public final class ArtioTradeCaptureReportBuilder {
         reference(encoder, record.symbol());
 
         SidesGroupEncoder aggressorGroup = encoder.sidesGroup(2);
-        populateSideGroup(aggressorGroup, record.aggressorSide());
+        populateSideGroup(aggressorGroup, record.aggressorSide(), hidden(record, record.aggressorFirmId(),
+                recipientFirmId));
         SidesGroupEncoder restingGroup = aggressorGroup.next();
-        populateSideGroup(restingGroup, record.passiveSide());
+        populateSideGroup(restingGroup, record.passiveSide(), hidden(record, record.passiveFirmId(),
+                recipientFirmId));
         return encoder;
     }
 
+    /// T-0313: whether a side's ClOrdID and Account are left out of the copy for `recipientFirmId`.
+    private static boolean hidden(final DropCopyTradeRecord record, final int sideFirmId,
+                                  final int recipientFirmId) {
+        return record.anonymous() && (sideFirmId != recipientFirmId || recipientFirmId == 0);
+    }
+
     private static void populateSideGroup(final SidesGroupEncoder group,
-                                          final DropCopyTradeRecord.DropCopySideSnapshot side) {
+                                          final DropCopyTradeRecord.DropCopySideSnapshot side,
+                                          final boolean hidden) {
         group.side(side.side() == 0 ? '1' : '2');
         group.orderID(side.orderIdText() != null ? side.orderIdText() : Long.toString(side.orderId()));
-        group.clOrdID(side.clOrdId() != null ? side.clOrdId() : "");
-        if (side.account() != null && !side.account().isEmpty()) {
+        // T-0313: the other side of an anonymous RFQ trade goes without its ClOrdID and Account.
+        group.clOrdID(!hidden && side.clOrdId() != null ? side.clOrdId() : "");
+        if (!hidden && side.account() != null && !side.account().isEmpty()) {
             group.account(side.account());
         }
         if (side.execInstFlags() != ExecInstFlags.NONE) {

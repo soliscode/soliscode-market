@@ -37,7 +37,7 @@ Java/Spring/Maven implementation design. Content here translates the language-ag
 | [modules/market-sequencer.md](modules/market-sequencer.md) | Command sequencing, monotonic sequence number assignment, durable command log, SequenceNumberStore |
 | [modules/market-session.md](modules/market-session.md) | FIX session lifecycle, FIX↔domain translation, pre-trade validation, OrderContextStore, event-log catch-up, quiescence |
 | [modules/market-matching.md](modules/market-matching.md) | Order book, stop list, matching engine — single-threaded per instrument, allocation-free hot path |
-| [modules/market-rfq.md](modules/market-rfq.md) | RFQ lifecycle: quote collection, selection, anonymization, execution; pluggable strategies |
+| [modules/market-rfq.md](modules/market-rfq.md) | RFQ lifecycle: quote collection, selection, disclosure models, execution; pluggable strategies |
 | [modules/market-marketdata.md](modules/market-marketdata.md) | Market data broadcast: DepthCache, MarketDataSnapshotFullRefresh fan-out, time-series sink |
 | [modules/market-audit.md](modules/market-audit.md) | Off-critical-path trade recording; durable watermark; Chronicle Queue catch-up |
 | [modules/market-app.md](modules/market-app.md) | Spring Boot entry point; all DI wiring and @Bean definitions; topology selection |

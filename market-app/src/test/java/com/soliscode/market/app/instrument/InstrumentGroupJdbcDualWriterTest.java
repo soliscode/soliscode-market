@@ -21,6 +21,7 @@ import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
@@ -64,7 +65,9 @@ class InstrumentGroupJdbcDualWriterTest {
                         created_at_nanos               BIGINT       NOT NULL,
                         updated_at_nanos               BIGINT       NOT NULL,
                         rfq_dealers_per_request_min    INT              NULL,
-                        rfq_dealers_per_request_max    INT              NULL
+                        rfq_dealers_per_request_max    INT              NULL,
+                        rfq_anonymization_strategy     VARCHAR(32)      NULL,
+                        rfq_anonymization_min_dealers  INT              NULL
                     )""");
         }
     }
@@ -148,6 +151,36 @@ class InstrumentGroupJdbcDualWriterTest {
             int max = rs.getInt(2);
             Integer maxOrNull = rs.wasNull() ? null : max;
             return new @Nullable Integer[] {minOrNull, maxOrNull};
+        }
+    }
+
+    @Test
+    void theDisclosureModelAndAnonymousMinimumAreWrittenAndCleared() throws Exception {
+        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
+        writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
+        writer.register(svc);
+
+        svc.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null, null,
+                null, null, null, RfqDisclosure.FULL_DISCLOSURE, 3), OPERATOR, "create").get();
+        assertThat(readDisclosure("G1")).containsExactly("FULL_DISCLOSURE", 3);
+        svc.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.clear(), FieldOverride.set(4)),
+                OPERATOR, "model").get();
+        assertThat(readDisclosure("G1")).containsExactly(null, 4);
+    }
+
+    private @Nullable Object[] readDisclosure(final String groupId) throws Exception {
+        try (Connection conn = ds.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT rfq_anonymization_strategy, rfq_anonymization_min_dealers "
+                     + "FROM market_instrument_groups WHERE group_id = '" + groupId + "'")) {
+            assertThat(rs.next()).isTrue();
+            String model = rs.getString(1);
+            int min = rs.getInt(2);
+            Integer minOrNull = rs.wasNull() ? null : min;
+            return new @Nullable Object[] {model, minOrNull};
         }
     }
 

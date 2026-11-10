@@ -117,9 +117,8 @@ class RfqBestExecutionCodecTest {
         codec.encode(ended, buffer, 0);
         assertThat(codec.decode(buffer, 0).schemaVersion()).isEqualTo(RfqEventCodec.SCHEMA_VERSION);
 
-        // An entry release 0.1.29 wrote: the same bytes under version 10.
-        buffer.putByte(1, (byte) 10);
-        RfqEvent v10 = codec.decode(buffer, 0);
+        // An entry release 0.1.29 wrote: its 112-byte block under version 10, then the text.
+        RfqEvent v10 = codec.decode(RfqCodecsTest.version12Entry(codec, ended, 10), 0);
         assertThat(v10.schemaVersion()).isEqualTo(10);
         assertThat(v10.text()).isEqualTo("Expired");
         assertThat(v10.transactTimeMs()).isEqualTo(1_700_000_000_000L);

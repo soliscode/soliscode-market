@@ -40,6 +40,9 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqDealersPerRequestMin  resolved fewest dealer firms an RFQ must reach (T-0311); 1 by default
 /// @param rfqDealersPerRequestMax  resolved most dealer firms an RFQ may name (T-0311); by default
 ///                                 `market.rfq.max-dealers`
+/// @param rfqDisclosure            resolved RFQ disclosure model (T-0313); ANONYMOUS by default
+/// @param rfqAnonymousMinDealers   resolved fewest dealer firms an anonymous RFQ must reach (T-0313);
+///                                 1 by default
 /// @param sourceTier               per-field origin metadata for
 ///                                 introspection
 public record InstrumentEffectiveConfig(
@@ -58,8 +61,13 @@ public record InstrumentEffectiveConfig(
         QuotePresentation rfqQuotePresentation,
         int rfqDealersPerRequestMin,
         int rfqDealersPerRequestMax,
+        RfqDisclosure rfqDisclosure,
+        int rfqAnonymousMinDealers,
         Map<GroupableField<?>, ResolutionTier> sourceTier
 ) {
+
+    /// The anonymous minimum of a config built without one (T-0313).
+    public static final int DEFAULT_ANONYMOUS_MIN_DEALERS = 1;
 
     /// The dealers-per-request minimum of a config built without one (T-0311).
     public static final int DEFAULT_DEALERS_PER_REQUEST_MIN = 1;
@@ -67,6 +75,46 @@ public record InstrumentEffectiveConfig(
     /// The dealers-per-request maximum of a config built without one (T-0311): the default of
     /// `market.rfq.max-dealers`.
     public static final int DEFAULT_DEALERS_PER_REQUEST_MAX = 64;
+
+    /// The config before T-0313: the disclosure model is ANONYMOUS and the anonymous minimum 1.
+    ///
+    /// @param instrumentIdArg          instrument id
+    /// @param groupIdArg               group id
+    /// @param tradingScheduleJsonArg   resolved schedule
+    /// @param rfqQuoteWindowArg        resolved RFQ window duration
+    /// @param rfqDealersArg            resolved RFQ dealers
+    /// @param priceBandJsonArg         resolved price band
+    /// @param riskLimitsArg            resolved risk limits
+    /// @param sessionTypeEligibilityArg resolved session eligibility
+    /// @param rfqQuoteWindowTypeArg    resolved RFQ window type
+    /// @param rfqMinDealersArg         resolved MIN_DEALER threshold
+    /// @param priceBasisArg            resolved price basis
+    /// @param contractMultiplierArg    resolved contract multiplier
+    /// @param rfqQuotePresentationArg  resolved RFQ quote presentation
+    /// @param rfqDealersPerRequestMinArg resolved dealers-per-request minimum
+    /// @param rfqDealersPerRequestMaxArg resolved dealers-per-request maximum
+    /// @param sourceTierArg            per-field origin metadata
+    public InstrumentEffectiveConfig(final int instrumentIdArg, final String groupIdArg,
+                                     final @Nullable String tradingScheduleJsonArg,
+                                     final Duration rfqQuoteWindowArg,
+                                     final Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final RiskLimitsConfig riskLimitsArg,
+                                     final Set<TradingMode> sessionTypeEligibilityArg,
+                                     final RfqWindowType rfqQuoteWindowTypeArg,
+                                     final int rfqMinDealersArg,
+                                     final PriceBasis priceBasisArg,
+                                     final long contractMultiplierArg,
+                                     final QuotePresentation rfqQuotePresentationArg,
+                                     final int rfqDealersPerRequestMinArg,
+                                     final int rfqDealersPerRequestMaxArg,
+                                     final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
+        this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg,
+                rfqMinDealersArg, priceBasisArg, contractMultiplierArg, rfqQuotePresentationArg,
+                rfqDealersPerRequestMinArg, rfqDealersPerRequestMaxArg, RfqDisclosure.ANONYMOUS,
+                DEFAULT_ANONYMOUS_MIN_DEALERS, sourceTierArg);
+    }
 
     /// The config before T-0311: the dealers-per-request bounds are 1 and 64.
     ///
@@ -238,6 +286,12 @@ public record InstrumentEffectiveConfig(
         }
         if (field == GroupableField.RFQ_DEALERS_PER_REQUEST_MAX) {
             return (T) Integer.valueOf(rfqDealersPerRequestMax);
+        }
+        if (field == GroupableField.RFQ_DISCLOSURE) {
+            return (T) rfqDisclosure;
+        }
+        if (field == GroupableField.RFQ_ANONYMOUS_MIN_DEALERS) {
+            return (T) Integer.valueOf(rfqAnonymousMinDealers);
         }
         throw new IllegalArgumentException("unknown GroupableField: " + field);
     }

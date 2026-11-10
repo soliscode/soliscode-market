@@ -56,15 +56,6 @@ class RfqEnumTest {
     }
 
     @Test
-    @DisplayName("should have all stages for rfq stage")
-    void shouldHaveAllStagesForRfqStage() {
-        assertThat(RfqStage.values()).containsExactlyInAnyOrder(
-                RfqStage.QUOTE_PRESENTATION,
-                RfqStage.TRADE_EXECUTION
-        );
-    }
-
-    @Test
     @DisplayName("should have correct wire values for timer type")
     void shouldHaveCorrectWireValuesForTimerType() {
         assertThat(TimerType.WINDOW_EXPIRED.wireValue()).isEqualTo(1);

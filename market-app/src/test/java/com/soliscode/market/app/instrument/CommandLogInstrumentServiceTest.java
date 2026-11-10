@@ -19,6 +19,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -131,6 +132,46 @@ class CommandLogInstrumentServiceTest {
             InMemoryInstrumentService relay = new InMemoryInstrumentService();
             assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
             assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(bounds);
+        }
+    }
+
+    /// T-0313: an instrument's disclosure model and anonymous minimum go in its broadcast form (and so in
+    /// `instrument_json`), the primary checks them before it publishes, and a form written before
+    /// T-0313 reads back with neither.
+    @Test
+    @DisplayName("disclosure model and anonymous minimum propagate to relay and are checked before publishing")
+    void disclosureModelAndAnonymousMinimumPropagateToRelayAndAreCheckedBeforePublishing(
+            final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+            InMemoryInstrumentService primaryInner = new InMemoryInstrumentService();
+            InMemoryInstrumentGroupService groups = new InMemoryInstrumentGroupService();
+            primaryInner.setRfqDealerBoundsCheck(new RfqDealerBoundsCheck(primaryInner::allInstruments,
+                    groups.catalog(), new InstrumentEffectiveConfigResolver(id -> null, groups.catalog(),
+                            venueDefaults()).venueDefaults(), 10));
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(primaryInner, writer, mapper);
+            InstrumentConfigOverrides disclosure = new InstrumentConfigOverrides(null, null, null, null, null, null,
+                    null, null, null, null, null, null, 6, RfqDisclosure.POST_TRADE, 3);
+            primary.createInstrument(new NewInstrumentRequest(5, "UST", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ, 1L,
+                    0L, false, null, 0, 0L, null, null, disclosure), VENUE, "list").get();
+            assertThatThrownBy(() -> primary.createInstrument(new NewInstrumentRequest(6, "BAD", 100L, 0L, 0L, 1L,
+                    0L, TradingMode.RFQ, 1L, 0L, false, null, 0, 0L, null, null,
+                    new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
+                            null, 6, null, 11)), VENUE, "list").get())
+                    .hasMessageContaining("Instrument 6 (BAD): rfq anonymization min-dealers 11 is above "
+                            + "market.rfq.max-dealers (10)");
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
+            assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(disclosure);
+
+            String json = mapper.writeValueAsString(disclosure).replace(",\"rfqDisclosure\":\"POST_TRADE\"", "")
+                    .replace(",\"rfqAnonymousMinDealers\":3", "");
+            assertThat(json).doesNotContain("rfqDisclosure").doesNotContain("rfqAnonymousMinDealers");
+            InstrumentConfigOverrides old = mapper.readValue(json, InstrumentConfigOverrides.class);
+            assertThat(old.rfqDisclosure()).isNull();
+            assertThat(old.rfqAnonymousMinDealers()).isNull();
         }
     }
 

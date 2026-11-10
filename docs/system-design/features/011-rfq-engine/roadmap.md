@@ -166,8 +166,9 @@ relationships (allowlists).
 **RQ-12. Two-way requests and size disclosure.** A request without Side asks for a two-way market;
 the side is fixed at acceptance. The request's size shown to dealers, or not.
 
-**RQ-13. Disclosure models.** Disclosed both ways, anonymous with a minimum number of responders,
-or revealed after the trade; per instrument or group.
+**RQ-13. Disclosure models.** Built by T-0313 (Feature 011 Rule RF-AN). Disclosed both ways,
+anonymous with a minimum number of responders, or revealed after the trade; per instrument or
+group. A side is named by its firm in Parties (453); a list has one model.
 
 **RQ-14. What losing dealers learn.** None, traded away, cover price, or best price, configurable
 per instrument or group; the cover captured either way (RQ-9).

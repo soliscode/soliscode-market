@@ -54,6 +54,9 @@ market:
         quote-window-type: TIMER
         dealers-per-request-min: 2
         dealers-per-request-max: 5
+        # T-0313 — the per-instrument RFQ disclosure model and anonymous minimum.
+        anonymization-strategy: FULL_DISCLOSURE
+        anonymization-min-dealers: 4
   # T-0311 — a group's RFQ dealers-per-request bounds.
   instrument-groups:
     groups:
@@ -61,3 +64,11 @@ market:
         name: Bounds
         rfq-dealers-per-request-min: 3
         rfq-dealers-per-request-max: 7
+        # T-0313 — a group's RFQ disclosure model and anonymous minimum.
+        rfq-anonymization-strategy: POST_TRADE
+        rfq-anonymization-min-dealers: 2
+  # T-0313 — the venue's RFQ disclosure model; its min-dealers comes from the command line, or is left
+  # out for its default.
+  rfq:
+    anonymization:
+      strategy: FULL_DISCLOSURE

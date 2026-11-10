@@ -364,8 +364,8 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 | `should_executeRfq_when_requester_accepts_quote` | Explicit acceptance | Requester sends `QuoteResponse` (MsgType=AH) accepting winning quote → `ExecType=Fill` for requester and winning dealer |
 | `should_cancelRfq_when_requester_declines` | Decline | `QuoteResponse` with decline → `QuoteStatusReport` (MsgType=AI, QuoteStatus=5 = Removed) to all dealers |
 | `should_expireRfq_when_noQuotesAndTimerExpires` | RFQ expiry | No dealers quote; `ManualClock.advance()` → `QuoteRequestReject` to requester |
-| `should_anonymizeDealer_when_strategy_ANONYMOUS` | Anonymization | `AnonymizationStrategy=ANONYMOUS`; quotes presented without dealer identity; post-trade disclosure via `AnonymizationFilter.reveal()` |
-| `should_discloseDealer_post_trade_when_strategy_POST_TRADE` | Post-trade disclosure | Execution triggers disclosure of winning dealer identity in `TradeCaptureReport` |
+| `should_anonymizeDealer_when_strategy_ANONYMOUS` | Disclosure model | `anonymization.strategy=ANONYMOUS`; no Parties (453) on the invitation, the quotes or the fills; drop copy leaves out the other side's Account and ClOrdID |
+| `should_discloseDealer_post_trade_when_strategy_POST_TRADE` | Post-trade disclosure | No Parties while quoting; each fill names the other side in Parties (453) (role 35 to the requester, 17 to the dealer). Covered by `RfqDisclosureSystemTest` (T-0313). |
 | `should_rejectNewRfq_when_pool_exhausted` | Pool exhaustion | `RfqProcessorPool` at capacity; new `QuoteRequest` → `QuoteRequestReject(AG)` without allocating heap |
 | `should_rejectRfqTrade_when_instrument_in_CLOB_only_mode` | Mode check | Instrument configured for CLOB only; `QuoteRequest` rejected |
 | `should_not_affect_orderBook_when_rfqExecuted_on_BOTH_instrument` | CLOB isolation | RFQ fill on AAPL; `InProcessMatchingDriver.orderCount(AAPL)` unchanged |

@@ -218,4 +218,13 @@ public interface RfqEvent {
     default int groupSize() {
         return 0;
     }
+
+    /// T-0313 (RQ-13, Feature 011 design "Disclosure models"): the counterparty the message names, the
+    /// other side's participant id ([RfqCommand#participantId]), when the RFQ's disclosure model names
+    /// it on this message; 0 when it names no one.
+    ///
+    /// @return the counterparty's participant id, or 0
+    default int counterpartyId() {
+        return 0;
+    }
 }

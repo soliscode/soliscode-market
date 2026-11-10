@@ -230,7 +230,7 @@
 | market-rfq | `QuoteTypeEnforcer` | Validates and normalises the `QuoteType` (tag 537) value on inbound `Quote` messages; applies the per-instrument or global configured default when the dealer omits the tag; rejects invalid values. |
 | market-rfq | `QuoteCollector` | Per-RFQ quote set including per-dealer state; handles add, replace, withdraw, and pass |
 | market-rfq | `QuoteSelector` | Applies the active `QuoteSelectionStrategy`; ranks `ACTIVE_TRADEABLE` quotes first |
-| market-rfq | `AnonymizationFilter` | Applies the active `AnonymizationStrategy`; maintains `quoteId → dealerSessionId` for post-trade disclosure |
+| market-rfq | `DealerPolicy` | The engine's view of an instrument's dealer bounds and its disclosure model (`disclosure`, `anonymousMinDealers`); implemented in market-app (`RfqDealerPolicy`) |
 | market-rfq | `DealerRouter` | Resolves eligible dealers from per-instrument allowlist or global DEALER set |
 | market-rfq | `RfqTradeReporter` | On `TRADE_EXECUTED`, emits `RfqTradeEvent` to market data transport and `LastTradePriceUpdate` to session layer |
 | market-rfq | `SelectionTimeoutMonitor` | Arms per-RFQ selection timer on entering QUOTES_PRESENTED; fires `SELECTION_TIMEOUT` synthetic command (dedicated thread T12) |

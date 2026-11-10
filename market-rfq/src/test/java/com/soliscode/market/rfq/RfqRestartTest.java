@@ -16,7 +16,6 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
-import com.soliscode.market.rfq.strategy.AnonymousStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 
@@ -54,7 +53,7 @@ class RfqRestartTest {
         RfqEventPublisher publisher = new RfqEventPublisher(journal, new RfqEngineTestSupport.AlwaysHeldLeaseManager());
         RfqEngine e = new RfqEngine(new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1)),
                 new RfqCommandConsumer(new MpscArrayQueue<>(16)), publisher,
-                new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(), new AnonymousStrategy(),
+                new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(),
                 dealerRouter, tradeReporter, null, new RfqTimerCommandPublisher(new CapturingTransport()),
                 new QuoteTypeEnforcer(false, 1), 4, true, false, true, 0, 0, 0, 0, 120, clock);
         e.setCommandLog(commandLog);

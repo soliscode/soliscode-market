@@ -1,5 +1,7 @@
 package com.soliscode.market.rfq;
 
+import com.soliscode.market.api.RfqDisclosure;
+
 /// T-0311 (RQ-11, Feature 011 design "Dealer selection"): what the engine needs to know of firms when
 /// an RFQ opens, to decide which dealers it may invite: the firm behind each dealer, which firms are
 /// dealers, whom a requester firm may ask, and each instrument's bounds on the dealer firms.
@@ -87,4 +89,22 @@ public interface DealerPolicy {
     /// @param instrumentId the instrument
     /// @return `true` under a FIRST_RESPONSE window
     boolean singleDealerWindow(int instrumentId);
+
+    /// T-0313 (RQ-13): the instrument's disclosure model (`anonymization.strategy`, resolved from the
+    /// instrument, its group, then the venue). The default is [RfqDisclosure#ANONYMOUS].
+    ///
+    /// @param instrumentId the instrument
+    /// @return the model an RFQ opening on it is under
+    default RfqDisclosure disclosure(final int instrumentId) {
+        return RfqDisclosure.ANONYMOUS;
+    }
+
+    /// T-0313 (RQ-13): the fewest dealer firms an anonymous request on the instrument must reach
+    /// (`anonymization.min-dealers`, resolved as [#disclosure]). The default is 1.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the minimum, 1 or more
+    default int anonymousMinDealers(final int instrumentId) {
+        return 1;
+    }
 }

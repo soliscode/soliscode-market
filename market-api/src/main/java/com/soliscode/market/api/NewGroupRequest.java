@@ -26,6 +26,8 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqQuotePresentation  optional RFQ quote presentation, LIVE or SEALED (T-0303)
 /// @param rfqDealersPerRequestMin optional fewest dealer firms an RFQ must reach (T-0311)
 /// @param rfqDealersPerRequestMax optional most dealer firms an RFQ may name (T-0311)
+/// @param rfqDisclosure         optional RFQ disclosure model (T-0313)
+/// @param rfqAnonymousMinDealers optional fewest dealer firms an anonymous RFQ must reach (T-0313)
 public record NewGroupRequest(
         String groupId,
         String name,
@@ -41,8 +43,47 @@ public record NewGroupRequest(
         @Nullable Long contractMultiplier,
         @Nullable QuotePresentation rfqQuotePresentation,
         @Nullable Integer rfqDealersPerRequestMin,
-        @Nullable Integer rfqDealersPerRequestMax
+        @Nullable Integer rfqDealersPerRequestMax,
+        @Nullable RfqDisclosure rfqDisclosure,
+        @Nullable Integer rfqAnonymousMinDealers
 ) {
+
+    /// The request before T-0313: no disclosure model or anonymous minimum.
+    ///
+    /// @param groupIdArg               group identifier
+    /// @param nameArg                  group name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
+    /// @param rfqQuoteWindowTypeArg    RFQ window-type override
+    /// @param rfqMinDealersArg         MIN_DEALER threshold override
+    /// @param priceBasisArg            price basis
+    /// @param contractMultiplierArg    contract multiplier
+    /// @param rfqQuotePresentationArg  RFQ quote presentation
+    /// @param rfqDealersPerRequestMinArg dealers-per-request minimum
+    /// @param rfqDealersPerRequestMaxArg dealers-per-request maximum
+    public NewGroupRequest(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                           final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                           final @Nullable Integer rfqMinDealersArg,
+                           final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg,
+                           final @Nullable QuotePresentation rfqQuotePresentationArg,
+                           final @Nullable Integer rfqDealersPerRequestMinArg,
+                           final @Nullable Integer rfqDealersPerRequestMaxArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, null, null);
+    }
 
     /// The request before T-0311: no dealers-per-request bounds.
     ///

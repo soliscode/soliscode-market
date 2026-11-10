@@ -14,7 +14,9 @@
 |------------|------|-------|
 | `RfqProcessorPoolTest` | Unit | Pool claim/release/exhaustion/reset protocol |
 | [`RfqEngineEndToEndTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java) | Unit | Phase 9 — drives `RfqEngine.onCommand` through full QuoteRequest → Quote → HIT_LIFT lifecycle (AC-RFQ-33), pool exhaustion reject (AC-RFQ-87), requester PASS (AC-RFQ-39), requester QuoteCancel from OPEN (AC-RFQ-40). Uses W-4 (FirstResponseStrategy) so no timer thread is required. |
-| [`RfqAnonymizationFilterIntegrationTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqAnonymizationFilterIntegrationTest.java) | Unit | Phase 9 — drives a one-dealer RFQ to TRADE_EXECUTED through `RfqEngine` under each `AnonymizationStrategy` (ANONYMOUS, POST_TRADE, FULL_DISCLOSURE) and asserts that the dealer-side TradeExecuted event carries either the masked id (`quoteId & 0xFFFF`) or the real dealer session id, per AC-RFQ-31 / AC-RFQ-32. |
+| [`RfqEngineDisclosureTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineDisclosureTest.java) | Unit | T-0313 — drives `RfqEngine` under each disclosure model and asserts which events carry a `counterpartyId` (FULL_DISCLOSURE: invitation, quotes, status answers, fills; POST_TRADE: fills only; ANONYMOUS: none); the anonymous minimum (658=8) on single requests and lists; a list mixing models refused as a whole (658=99); an RFQ keeps the model it opened under. AC-RFQ-31, 32, 144 to 147. |
+| [`ArtioRfqResponsePollerPartiesTest`](../../../market-session/src/test/java/com/soliscode/market/session/ArtioRfqResponsePollerPartiesTest.java) | Unit | T-0313 — the poller turns `counterpartyId` into Parties (453): PartyRole 35 to the requester, 13 on the invitation, 17 on the dealer's fill; a session with no firm named by its CompID; no counterparty, or an unknown one, names no one. |
+| [`RfqDisclosureSystemTest`](../../../market-system-tests/src/test/java/com/soliscode/market/systemtest/RfqDisclosureSystemTest.java) | System | T-0313 — profile `topology-a-rfq-disclosure`, `ForkGroup3Suite`: each model over the FIX wire, a group's model, the anonymous minimum, lists, and a runtime change applying to the next RFQ. |
 | [`RfqProcessorPoolDispatchTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqProcessorPoolDispatchTest.java) | Unit | Phase 9 — exercises `RfqEngine` ↔ `RfqProcessorPool` interaction: claim consumes one slot per OPEN RFQ, release on terminal state (EXECUTED / CANCELLED), distinct in-flight processors verified via a `RecordingPool` test wrapper that fails if the pool re-issues an in-flight processor. |
 | `RfqSystemTest` | System | **DEFERRED — Phase 9**: blocked on five wiring gaps documented in [`011-rfq-engine.md` § Phase 9 wiring gaps](011-rfq-engine.md#phase-9-wiring-gaps-system-test-deferral) and the Phase 9 progress entry. Planned scenarios: `rfqCreateRespondSelectExecuteHappyPath`, `rfqQuoteAnonymization`, `rfqTimeoutWithNoResponsesExpired`, `rfqCancellationByInitiator`, `rfqMinDealerWindowStrategyPicksBestSubset`, `rfqDoneAwayResponseHandled`. |
 | `RfqProcessorStateTransitionTest` | Unit | Complete `RfqSessionState` state machine — all legal and illegal transitions |
@@ -28,10 +30,6 @@
 | `BestPriceStrategyTest` | Unit | QP-1 sort order BUY/SELL; time-order tiebreak |
 | `BestPriceAndSizeStrategyTest` | Unit | Price-first; size tiebreak |
 | `WeightedStrategyTest` | Unit | Normalization at window close; BUY vs SELL inversion; weight validation |
-| `AnonymousStrategyTest` | Unit | Opaque id generation; shouldDisclose always false |
-| `FullDisclosureStrategyTest` | Unit | Dealer identity exposed; shouldDisclose always true |
-| `PostTradeDisclosureStrategyTest` | Unit | Hidden during QUOTE_PRESENTATION; revealed at TRADE_EXECUTION |
-| `AnonymizationFilterTest` | Unit | quoteId→dealerSessionId map; removeAll on terminal state |
 | `DealerRouterTest` | Unit | Per-instrument allowlist; global fallback; W-4 multi-dealer rejection |
 | `QuoteSelectorTest` | Unit | ACTIVE_TRADEABLE first; ACTIVE_INDICATIVE appended; delegates to strategy |
 | `PerQuoteExpiryMonitorTest` | Unit | ValidUntilTime < windowClose fires QUOTE_EXPIRED; ValidUntilTime == windowClose is cancelled by window-close |
@@ -151,7 +149,6 @@ RfqEngineFixture engine = RfqEngineFixture.builder()
     .executionMode(ExecutionMode.EXPLICIT)
     .quoteWindowStrategy(new TimerWindowStrategy(30_000))
     .quoteSelectionStrategy(new BestPriceStrategy())
-    .anonymizationStrategy(new AnonymousStrategy())
     .build();
 // engine.submitCommand(RfqCommand)  → synchronous dispatch (no consumer thread)
 // engine.advanceClock(millis)       → fires expired timers
@@ -387,7 +384,7 @@ Steps and assertions:
 3. Submit `RfqCommand(QUOTE, rfqId=1001, dealerSession=8, askPrice=10045, qty=100, quoteType=TRADEABLE)`
    - Assert: QUOTE_ACK event to dealer 8
 4. Advance clock past window close
-   - Assert: state == QUOTES_PRESENTED; QUOTES_PRESENTED events × 2 to requester; lower ask (10045) ranked first; dealer identities anonymized (opaque int ids, not sessionId)
+   - Assert: state == QUOTES_PRESENTED; QUOTES_PRESENTED events × 2 to requester; lower ask (10045) ranked first; no event names the other side (`counterpartyId` 0, the default ANONYMOUS model)
 5. Submit `RfqCommand(QUOTE_RESPONSE, rfqId=1001, quoteId=<best quote id>, respType=HIT_LIFT)`
    - Assert: state == EXECUTED; TRADE_EXECUTED events to requester and dealer 8; NON_WINNER_NOTIFY to dealer 7; processor returned to pool (rfqId entry removed from RfqRegistry)
 
@@ -558,8 +555,8 @@ All three benchmarks must show `gc.alloc.rate.norm == 0` (zero bytes allocated p
 | AC-RFQ-28 | Q-S-6 per-quote expiry fires | `PerQuoteExpiryMonitorTest` | `validUntilBeforeWindowClose_firesQuoteExpiredSynthetic` |
 | AC-RFQ-29 | Q-S-6 validUntilTime == windowClose uses window-close precedence | `PerQuoteExpiryMonitorTest` | `validUntilEqualsWindowClose_timerCancelled_notFired` |
 | AC-RFQ-30 | QP-1 BEST_PRICE | `BestPriceStrategyTest` | `buyRfq_ranksByAskAscending`, `sellRfq_ranksByBidDescending` |
-| AC-RFQ-31 | QP-2 ANONYMOUS | `AnonymousStrategyTest`, `AnonymizationFilterTest` | multiple |
-| AC-RFQ-32 | QP-2 POST_TRADE | `PostTradeDisclosureStrategyTest` | `hiddenDuringPresentation_revealedAtExecution` |
+| AC-RFQ-31 | QP-2 ANONYMOUS | `RfqEngineDisclosureTest`, `RfqDisclosureSystemTest` | `anonymousNamesNoOneOnAnyEvent`, `anonymousNamesNoOneOnAnyMessage` |
+| AC-RFQ-32 | QP-2 POST_TRADE | `RfqEngineDisclosureTest`, `ArtioRfqResponsePollerPartiesTest`, `RfqDisclosureSystemTest` | `postTradeNamesNoOneWhileQuotingAndEachSideOnTheFill`, `theFillsNameTheDealerToTheRequesterAndTheRequesterToTheDealerAsContraFirm`, `postTradeNamesEachSideOnlyOnTheFills` |
 | AC-RFQ-33 | TE-1 HIT_LIFT → ExecutionReport | `RfqProcessorStateTransitionTest`, `SessionHandlerRfqEventDrainTest` | `quotesPresented_hitLift_tradeable_transitions_to_executed`, `tradeExecuted_requester_producesExecutionReport` |
 | AC-RFQ-34 | TE-3 withdrawn quote | `RfqProcessorStateTransitionTest` | `quotesPresented_hitLift_withdrawn_rejected` |
 | AC-RFQ-35 | TE-2 AUTO_BEST | `RfqEngineAutoExecuteTest` | multiple |

@@ -236,7 +236,7 @@ OrderContext build()
 
 ### `RfqEnumTest`
 
-**Tests:** `RfqSide`, `RfqCommandType`, `RfqEventType`, `RfqStage`, `RfqSessionState`, `TimerType`, `TradingMode`
+**Tests:** `RfqSide`, `RfqCommandType`, `RfqEventType`, `RfqSessionState`, `TimerType`, `TradingMode`
 **Mocks:** none
 
 | Method | Scenario | Validates |
@@ -244,7 +244,6 @@ OrderContext build()
 | `shouldHaveCorrectWireValuesForRfqSide` | All three values | BUY=0, SELL=1, TWO_WAY=2 |
 | `shouldHaveCorrectWireValuesForRfqCommandType` | All five values | 1-5 sequential |
 | `shouldHaveCorrectWireValuesForRfqEventType` | All six values | 1-6 sequential |
-| `should_haveNoWireValue_forRfqStage` | Two enum values exist | `QUOTE_PRESENTATION`, `TRADE_EXECUTION` |
 | `shouldHaveAllStatesForRfqSessionState` | Six enum values | OPEN, QUOTES_PRESENTED, NEGOTIATING, EXECUTED, EXPIRED, CANCELLED |
 | `shouldHaveCorrectWireValuesForTimerType` | WINDOW_EXPIRED, QUOTE_EXPIRED | 1, 2 |
 | `shouldHaveAllModesForTradingMode` | Three enum values | ORDER, RFQ, BOTH |
@@ -253,6 +252,17 @@ OrderContext build()
 | `shouldHaveNoDuplicateWireValuesForCommandType` | All wire values | 1-8, no collision |
 | `shouldHaveNoDuplicateWireValuesForEventType` | All wire values | 1-5, no collision |
 | `shouldHaveNoDuplicateWireValuesForExecType` | All wire values | 0-6, no collision |
+
+### `RfqDisclosureFieldsTest`
+
+**Tests:** `RfqDisclosure`, `GroupableField.RFQ_DISCLOSURE` and `RFQ_ANONYMOUS_MIN_DEALERS`, and the config records that carry them (T-0313)
+**Mocks:** none
+
+| Method | Scenario | Validates |
+|--------|----------|-----------|
+| `theFieldsHaveStableNamesAndTypes` | The two group-able fields | `RfqDisclosure` and `Integer` types |
+| `effectiveConfigBuiltWithoutTheFieldsIsAnonymousWithAMinimumOfOne` | Effective config without the fields | `ANONYMOUS`, minimum 1 |
+| `theModelsSayWhenTheyNameTheOtherSide` | `namesWhileQuoting()`, `namesOnTheFill()` | Only `FULL_DISCLOSURE` names while quoting; all but `ANONYMOUS` name on the fill |
 
 ### `TransportContractTest`
 

@@ -275,12 +275,12 @@ Integration tests use Spring Boot's `@SpringBootTest` with `webEnvironment = NON
 
 | Method | Scenario | What Is Verified |
 |--------|----------|----------------|
-| `should_create_rfqConfiguration_beans_when_rfq_enabled` | `market.rfq.enabled=true` | `RfqEngine`, `QuoteWindowManager`, `QuoteSelector`, `AnonymizationFilter`, `DealerRouter`, `RfqLeaseHolder` beans present |
+| `should_create_rfqConfiguration_beans_when_rfq_enabled` | `market.rfq.enabled=true` | `RfqEngine`, `QuoteWindowManager`, `QuoteSelector`, `DealerRouter`, `RfqLeaseHolder` beans present |
 | `should_not_create_rfqConfiguration_beans_when_rfq_disabled` | `market.rfq.enabled=false` (default) | No `RfqEngine` bean |
 | `should_create_timerWindowStrategy_when_quoteWindow_TIMER` | `rfq.quote-window.default-type=TIMER` | `QuoteWindowManager` bean built with `TimerWindowStrategy` |
 | `should_create_minDealerWindowStrategy_when_quoteWindow_MIN_DEALER` | `rfq.quote-window.default-type=MIN_DEALER` | `QuoteWindowManager` built with `MinDealerWindowStrategy` |
 | `should_create_bestPriceStrategy_when_quoteSelection_BEST_PRICE` | `rfq.quote-selection.strategy=BEST_PRICE` | `QuoteSelector` built with `BestPriceStrategy` |
-| `should_create_anonymousStrategy_when_anonymization_ANONYMOUS` | `rfq.anonymization.strategy=ANONYMOUS` | `AnonymizationFilter` built with `AnonymousStrategy` |
+| `RfqDealerPolicyTest.withTheResolverEachInstrumentsResolvedDisclosureModelAndAnonymousMinimumApply` | `rfq.anonymization.strategy` and `min-dealers` at venue, group and instrument (T-0313) | `RfqDealerPolicy.disclosure` and `anonymousMinDealers` answer each instrument's resolved values; without the resolver, the venue's |
 | `should_create_metricsConfiguration_when_metrics_enabled` | `market.metrics.enabled=true` | `CountersManager`, `MetricsReporter` beans present |
 | `should_not_create_metricsConfiguration_when_metrics_disabled` | `market.metrics.enabled=false` | No `CountersManager` bean |
 | `should_create_persistenceConfiguration_beans_when_enabled` | `persistence.enabled=true` + Topology B | `SnapshotScheduler` bean present with correct dependency |

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.app.config.FirmsProperties;
@@ -293,8 +294,7 @@ class RfqSettingsValidatorTest {
     @DisplayName("no done away notices with post trade or full disclosure warns of that too")
     void noDoneAwayNoticesWithPostTradeOrFullDisclosureWarnsOfThatToo() {
         doneAway = false;
-        anonymization = new RfqProperties.Anonymization(
-                RfqProperties.Anonymization.AnonymizationStrategy.POST_TRADE);
+        anonymization = new RfqProperties.Anonymization(RfqDisclosure.POST_TRADE);
         rfqInstrument("UST10Y", List.of("D1", "D2"), null, null);
         run();
         assertThat(warnings).anySatisfy(w -> assertThat(w)
@@ -302,8 +302,7 @@ class RfqSettingsValidatorTest {
                         + "UST10Y"));
 
         warnings.clear();
-        anonymization = new RfqProperties.Anonymization(
-                RfqProperties.Anonymization.AnonymizationStrategy.FULL_DISCLOSURE);
+        anonymization = new RfqProperties.Anonymization(RfqDisclosure.FULL_DISCLOSURE);
         run();
         assertThat(warnings).anySatisfy(w -> assertThat(w)
                 .startsWith("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false"));
@@ -486,6 +485,111 @@ class RfqSettingsValidatorTest {
                 .startsWith("dealers-per-request min 3 for RFQ instrument SEF (id 1) with 2 dealer firms"));
         assertThat(warnings).anySatisfy(w -> assertThat(w)
                 .startsWith("FIRST_RESPONSE RFQ instrument W4 (id 2) lists 2 dealer firms"));
+    }
+
+    // --- T-0313: disclosure models ---
+
+    private void disclosedInstrument(final String symbol, final String tradingMode,
+                                     final @Nullable RfqDisclosure model, final @Nullable Integer anonymousMin,
+                                     final @Nullable Integer perRequestMax, final @Nullable List<String> dealers,
+                                     final @Nullable RfqWindowType windowType, final @Nullable String group) {
+        instruments.add(new InstrumentsProperties.InstrumentConfig(instruments.size() + 1, symbol, 1, null, null,
+                null, null, null, null, null, 0, tradingMode,
+                new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(dealers, null, null, windowType, null,
+                        perRequestMax, model, anonymousMin),
+                group, null, null, null, null, null, null, null, null));
+    }
+
+    private static InstrumentGroupsProperties.GroupConfig disclosedGroup(final String id,
+                                                                        final @Nullable RfqDisclosure model,
+                                                                        final @Nullable Integer anonymousMin) {
+        return new InstrumentGroupsProperties.GroupConfig(id, id, null, null, null, null, null, null, null, null, null,
+                null, null, model, anonymousMin);
+    }
+
+    /// The done-away warnings follow each instrument's resolved model, not the venue's.
+    @Test
+    @DisplayName("the done away warnings follow each instruments resolved model")
+    void theDoneAwayWarningsFollowEachInstrumentsResolvedModel() {
+        doneAway = false;
+        anonymization = new RfqProperties.Anonymization(RfqDisclosure.FULL_DISCLOSURE);
+        groups.add(disclosedGroup("PT", RfqDisclosure.POST_TRADE, null));
+        disclosedInstrument("VENUE", "RFQ", null, null, null, List.of("D1", "D2"), null, null);
+        disclosedInstrument("GROUP", "RFQ", null, null, null, List.of("D1", "D2"), null, "PT");
+        disclosedInstrument("OWN", "RFQ", RfqDisclosure.ANONYMOUS, null, null, List.of("D1", "D2"), null, "PT");
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false for "
+                        + "instrument VENUE (id 1)"));
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("anonymization.strategy=POST_TRADE with done-away-notification=false for "
+                        + "instrument GROUP (id 2)"));
+        assertThat(warnings).noneSatisfy(w -> assertThat(w).startsWith("anonymization.strategy=")
+                .contains("OWN (id 3)"));
+        assertThat(warnings).filteredOn(w -> w.startsWith("anonymization.strategy=")).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("an anonymous minimum below one or above max dealers is refused at each level")
+    void anAnonymousMinimumBelowOneOrAboveMaxDealersIsRefusedAtEachLevel() {
+        anonymization = new RfqProperties.Anonymization(RfqDisclosure.ANONYMOUS, 0);
+        groups.add(disclosedGroup("G", null, 65));
+        disclosedInstrument("I", "RFQ", null, 0, null, null, null, null);
+        run();
+
+        assertThat(errors).contains(
+                "market.rfq.anonymization.min-dealers=0 must be 1 or more",
+                "market.instrument-groups.groups[G].rfq-anonymization-min-dealers=65 is above "
+                        + "market.rfq.max-dealers (64)",
+                "market.instruments[I].rfq.anonymization-min-dealers=0 must be 1 or more");
+    }
+
+    @Test
+    @DisplayName("an anonymous minimum above one under first response is refused only when anonymous")
+    void anAnonymousMinimumAboveOneUnderFirstResponseIsRefusedOnlyWhenAnonymous() {
+        anonymization = new RfqProperties.Anonymization(RfqDisclosure.ANONYMOUS, 2);
+        groups.add(disclosedGroup("OPEN", RfqDisclosure.FULL_DISCLOSURE, null));
+        disclosedInstrument("W4", "ORDER", null, null, null, null, RfqWindowType.FIRST_RESPONSE, null);
+        disclosedInstrument("OPEN", "RFQ", null, null, null, null, RfqWindowType.FIRST_RESPONSE, "OPEN");
+        run();
+
+        assertThat(errors).singleElement().asString().startsWith(
+                "instrument W4 (id 1): anonymization min-dealers 2 for an ANONYMOUS model with a FIRST_RESPONSE "
+                        + "window");
+    }
+
+    @Test
+    @DisplayName("an anonymous minimum no request could reach is warned of only when anonymous")
+    void anAnonymousMinimumNoRequestCouldReachIsWarnedOfOnlyWhenAnonymous() {
+        firms = new FirmsProperties(List.of(
+                new FirmsProperties.Firm("A", 1, false, List.of(session("A1"), session("A2")), null),
+                new FirmsProperties.Firm("B", 2, false, List.of(session("B1")), null)));
+        disclosedInstrument("ANON", "RFQ", null, 3, null, null, null, null);
+        disclosedInstrument("PT", "RFQ", RfqDisclosure.POST_TRADE, 3, null, null, null, null);
+        disclosedInstrument("TWO", "RFQ", null, 2, null, null, null, null);
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).singleElement().satisfies(w -> assertThat(w)
+                .startsWith("anonymization.min-dealers 3 for ANONYMOUS RFQ instrument ANON (id 1) with 2 dealer "
+                        + "firms it could reach"));
+    }
+
+    @Test
+    @DisplayName("an anonymous minimum above the dealers per request max is warned of")
+    void anAnonymousMinimumAboveTheDealersPerRequestMaxIsWarnedOf() {
+        anonymization = new RfqProperties.Anonymization(RfqDisclosure.ANONYMOUS, 4);
+        disclosedInstrument("ABOVE", "RFQ", null, null, 3, null, null, null);
+        disclosedInstrument("FULL", "RFQ", RfqDisclosure.FULL_DISCLOSURE, null, 3, null, null, null);
+        disclosedInstrument("AT", "RFQ", null, null, 4, null, null, null);
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).singleElement().satisfies(w -> assertThat(w)
+                .startsWith("anonymization.min-dealers 4 for ANONYMOUS RFQ instrument ABOVE (id 1) is above its "
+                        + "dealers-per-request max 3"));
     }
 
     private static SessionsProperties.SessionConfig session(final String compId) {

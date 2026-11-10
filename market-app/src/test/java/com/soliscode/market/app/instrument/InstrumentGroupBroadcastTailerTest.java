@@ -19,6 +19,7 @@ import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 
@@ -116,6 +117,37 @@ class InstrumentGroupBroadcastTailerTest {
         assertThat(old).doesNotContain("rfqDealersPerRequest");
         InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
         assertThat(read.rfqDealersPerRequestMax()).isNull();
+        assertThat(read.name()).isEqualTo("G1");
+    }
+
+    /// T-0313: a group's disclosure model and anonymous minimum are part of its broadcast form.
+    @Test
+    @DisplayName("disclosure model and anonymous minimum propagate to relay")
+    void disclosureModelAndAnonymousMinimumPropagateToRelay() throws Exception {
+        primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
+                null, null, null, null, RfqDisclosure.FULL_DISCLOSURE, 3), OPERATOR, "create").get();
+        while (reader.poll(tailer)) { /* drain */ }
+        InstrumentGroup created = relayInner.findGroup("G1").orElseThrow();
+        assertThat(created.rfqDisclosure()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+        assertThat(created.rfqAnonymousMinDealers()).isEqualTo(3);
+
+        primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.set(RfqDisclosure.POST_TRADE), FieldOverride.clear()), OPERATOR, "model").get();
+        while (reader.poll(tailer)) { /* drain */ }
+
+        InstrumentGroup relayed = relayInner.findGroup("G1").orElseThrow();
+        assertThat(relayed.rfqDisclosure()).isEqualTo(RfqDisclosure.POST_TRADE);
+        assertThat(relayed.rfqAnonymousMinDealers()).isNull();
+        // A group written before T-0313 has neither field and reads back with none.
+        String old = mapper.writeValueAsString(relayed).replace(",\"rfqDisclosure\":\"POST_TRADE\"", "")
+                .replace(",\"rfqAnonymousMinDealers\":null", "");
+        assertThat(old).doesNotContain("rfqDisclosure").doesNotContain("rfqAnonymousMinDealers");
+        InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
+        assertThat(read.rfqDisclosure()).isNull();
+        assertThat(read.rfqAnonymousMinDealers()).isNull();
         assertThat(read.name()).isEqualTo("G1");
     }
 

@@ -16,6 +16,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
 
@@ -44,7 +45,8 @@ class PropertiesBindingTest {
             TradingCalendarProperties.class,
             InstrumentsProperties.class,
             TradingScheduleProperties.class,
-            InstrumentGroupsProperties.class
+            InstrumentGroupsProperties.class,
+            RfqProperties.class
     })
     static class TestConfig { }
 
@@ -95,6 +97,47 @@ class PropertiesBindingTest {
                     .containsExactly(3);
             assertThat(groups).extracting(InstrumentGroupsProperties.GroupConfig::rfqDealersPerRequestMax)
                     .containsExactly(7);
+        }
+    }
+
+    /// T-0313: `market.instruments[*].rfq.anonymization-strategy` and `-min-dealers` bind as part of the
+    /// nested RFQ record, `market.instrument-groups.groups[*].rfq-anonymization-strategy` and
+    /// `-min-dealers` on the group, and the venue's `market.rfq.anonymization.strategy` from YAML beside
+    /// its `min-dealers` from the command line; an instrument that sets none has none.
+    @Test
+    @DisplayName("rfq disclosure model and anonymous minimum bind per instrument per group and for the venue")
+    void rfqDisclosureModelAndAnonymousMinimumBindPerInstrumentPerGroupAndForTheVenue() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rfq.anonymization.min-dealers=3")) {
+            List<InstrumentsProperties.InstrumentConfig> instruments =
+                    ctx.getBean(InstrumentsProperties.class).instruments();
+            assertThat(instruments).extracting(i -> i.rfq() == null ? null : i.rfq().anonymizationStrategy())
+                    .containsExactly(null, null, RfqDisclosure.FULL_DISCLOSURE);
+            assertThat(instruments).extracting(i -> i.rfq() == null ? null : i.rfq().anonymizationMinDealers())
+                    .containsExactly(null, null, 4);
+
+            List<InstrumentGroupsProperties.GroupConfig> groups =
+                    ctx.getBean(InstrumentGroupsProperties.class).groups();
+            assertThat(groups).extracting(InstrumentGroupsProperties.GroupConfig::rfqAnonymizationStrategy)
+                    .containsExactly(RfqDisclosure.POST_TRADE);
+            assertThat(groups).extracting(InstrumentGroupsProperties.GroupConfig::rfqAnonymizationMinDealers)
+                    .containsExactly(2);
+
+            RfqProperties.Anonymization venue = ctx.getBean(RfqProperties.class).anonymization();
+            assertThat(venue).isNotNull();
+            assertThat(venue.strategy()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+            assertThat(venue.minDealers()).isEqualTo(3);
+        }
+    }
+
+    /// T-0313: the venue's `market.rfq.anonymization.min-dealers` is 1 when left out.
+    @Test
+    @DisplayName("venue anonymous minimum defaults to one")
+    void venueAnonymousMinimumDefaultsToOne() {
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            RfqProperties.Anonymization venue = ctx.getBean(RfqProperties.class).anonymization();
+            assertThat(venue).isNotNull();
+            assertThat(venue.strategy()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+            assertThat(venue.minDealers()).isEqualTo(RfqProperties.Anonymization.DEFAULT_MIN_DEALERS);
         }
     }
 
