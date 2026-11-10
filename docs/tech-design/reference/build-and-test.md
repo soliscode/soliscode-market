@@ -208,7 +208,7 @@ recorded: of the 16 found on 2026-10-08, 15 faulted in Artio or Aeron code at an
 128-byte boundary, the size of one Aeron counter slot (the other was a Chronicle Queue tailer,
 a different fault).
 
-Two safeguards are built into the harness (`MachineSuspendGuard`, a JUnit Platform
+Three safeguards are built into the harness (`MachineSuspendGuard`, a JUnit Platform
 `LauncherSessionListener` that runs once in each fork):
 
 - On macOS each fork starts `caffeinate -i -w <its pid>`, which prevents **idle** sleep for as
@@ -217,6 +217,27 @@ Two safeguards are built into the harness (`MachineSuspendGuard`, a JUnit Platfo
 - On every platform a watchdog compares the wall clock with the monotonic clock. A suspension
   of 5 s or more is logged at ERROR as `MACHINE SUSPENDED for about <n> ms …`. If that line is
   in the log, discard the run and run it again: failures after it come from the suspension.
+  The parent's surefire configuration turns off the console output of tests, so the line
+  doesn't reach the suite log; the next safeguard leaves a record that does.
+- A suspension of 10 s or more stops the fork (T-0381). The harness's Artio test clients
+  keep Aeron's default 10 s driver timeout, so after a suspension that long the fork's
+  shared test clients have declared their driver dead. The venues allow 60 s (their Aeron
+  clients' driver timeout and their embedded driver's client-liveness timeout), so a longer
+  suspension takes the venues down too. The guard writes
+  `market-system-tests/target/machine-suspensions/suspension-<pid>-<time>.txt`, logs
+  `MACHINE SUSPENDED, STOPPING THE FORK` and halts the fork with status 88.
+  `scripts/release/system-suite.sh` clears that folder before the run. If the folder has
+  files after the run, the script prints `INVALID RUN`, shows them, records nothing and exits
+  3. `-Dmarket.test.suspend-halt-seconds=<n>` changes the limit, and `0` turns the halt off.
+  On 2026-11-10 a 347 s lid-close sleep on battery crashed one fork in Artio's framer. It
+  left another fork's shared Topology-A venue refusing logons, and that fork spent its last
+  15 minutes on 20 s logon timeouts until surefire killed it.
+
+A shared Topology-A venue that stops taking logons for any other reason is replaced
+(T-0381). If `TopologyASystemTest` can't rebuild its shared clients against the venue, it
+keeps the failure. The remaining tests of the class fail at once with that cause instead of
+each waiting 20 s for a logon. After the class, `SharedVenueRecoveryListener` marks the
+context dirty, so the next class boots a new venue.
 
 On Linux, or for runs outside the system-test module (perf tests, a locally running venue),
 keep the machine awake yourself (`systemd-inhibit`, `caffeinate -i <command>`).

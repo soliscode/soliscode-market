@@ -9,7 +9,8 @@ import org.junit.platform.launcher.LauncherSessionListener;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0224 — the suspension arithmetic of [MachineSuspendGuard], and its registration.
+/// T-0224 — the suspension arithmetic of [MachineSuspendGuard], its halt decision (T-0381), and its
+/// registration.
 class MachineSuspendGuardTest {
 
     @Test
@@ -33,6 +34,35 @@ class MachineSuspendGuardTest {
     @DisplayName("a wall clock set backwards is not negative")
     void aWallClockSetBackwardsIsNotNegative() {
         assertThat(MachineSuspendGuard.suspendedMillis(-5_000L, TimeUnit.MILLISECONDS.toNanos(1_000L))).isZero();
+    }
+
+    @Test
+    @DisplayName("a suspension as long as the halt limit stops the fork and a shorter one does not")
+    void aSuspensionAsLongAsTheHaltLimitStopsTheForkAndAShorterOneDoesNot() {
+        long limit = TimeUnit.SECONDS.toMillis(MachineSuspendGuard.DEFAULT_HALT_SECONDS);
+        assertThat(MachineSuspendGuard.halts(limit - 1, limit)).isFalse();
+        assertThat(MachineSuspendGuard.halts(limit, limit)).isTrue();
+        // 2026-11-10: a lid-close sleep of 347 s.
+        assertThat(MachineSuspendGuard.halts(347_000L, limit)).isTrue();
+        // Reported, but not stopped: below the limit.
+        assertThat(MachineSuspendGuard.halts(MachineSuspendGuard.REPORT_THRESHOLD_MILLIS, limit)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a halt limit of zero never stops the fork")
+    void aHaltLimitOfZeroNeverStopsTheFork() {
+        assertThat(MachineSuspendGuard.halts(3_600_000L, 0L)).isFalse();
+    }
+
+    @Test
+    @DisplayName("the halt limit is the property when it is zero or more and the default otherwise")
+    void theHaltLimitIsThePropertyWhenItIsZeroOrMoreAndTheDefaultOtherwise() {
+        assertThat(MachineSuspendGuard.haltSeconds("30")).isEqualTo(30L);
+        assertThat(MachineSuspendGuard.haltSeconds(" 0 ")).isZero();
+        assertThat(MachineSuspendGuard.haltSeconds(null)).isEqualTo(MachineSuspendGuard.DEFAULT_HALT_SECONDS);
+        assertThat(MachineSuspendGuard.haltSeconds("")).isEqualTo(MachineSuspendGuard.DEFAULT_HALT_SECONDS);
+        assertThat(MachineSuspendGuard.haltSeconds("-1")).isEqualTo(MachineSuspendGuard.DEFAULT_HALT_SECONDS);
+        assertThat(MachineSuspendGuard.haltSeconds("ten")).isEqualTo(MachineSuspendGuard.DEFAULT_HALT_SECONDS);
     }
 
     @Test

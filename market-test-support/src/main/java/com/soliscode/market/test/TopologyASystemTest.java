@@ -14,6 +14,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestExecutionListeners;
 
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
@@ -33,12 +34,19 @@ import io.aeron.driver.MediaDriver;
 /// of FIX test clients (CLIENT1 + MDCLIENT1). The clients are created once on
 /// first use and reused across all test classes to avoid QFJ session state
 /// issues from repeated connect/disconnect cycles.
+///
+/// T-0381: if the shared clients cannot be rebuilt against the venue (it no longer takes logons),
+/// the failure is kept. Every later test of the class then fails at once with that cause instead
+/// of waiting for a logon of its own, and [SharedVenueRecoveryListener] marks the context dirty
+/// after the class, so the next class boots a new venue.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
 )
 @ActiveProfiles("topology-a")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@TestExecutionListeners(listeners = SharedVenueRecoveryListener.class,
+        mergeMode = TestExecutionListeners.MergeMode.MERGE_WITH_DEFAULTS)
 public abstract class TopologyASystemTest {
 
     /// Session-layer OE engine inbound stream ID — see T-0129 slice 4c2b /
@@ -142,12 +150,23 @@ public abstract class TopologyASystemTest {
 
         static volatile boolean initialized = false;
 
+        /// T-0381: the context against which the clients last failed to be built, and why. Set by
+        /// a failed build, cleared by [#takeFailed] after the class.
+        static volatile @Nullable Environment failedEnv;
+        static volatile @Nullable String failure;
+
         // The bound context is told apart by its Environment bean's identity (T-0155), not its value.
         @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
                 final MediaDriver mediaDriver,
                 final org.springframework.context.ConfigurableApplicationContext ctx) {
+            String failed = failure;
+            if (failedEnv == env && failed != null) {
+                throw new IllegalStateException("The shared clients could not be built against the Topology-A "
+                        + "venue earlier in this class, so this test was not run; the venue is replaced after the "
+                        + "class (T-0381). The earlier failure: " + failed);
+            }
             if (initialized && boundEnv == env) {
                 // T-0157 interim mitigation: the shared session can die
                 // mid-fork with heartbeats still flowing (the moving-wedge
@@ -163,40 +182,24 @@ public abstract class TopologyASystemTest {
             if (initialized) {
                 // T-0155: context rebuilt — stop the stale clients bound to the
                 // closed engine and fall through to a fresh bundle.
-                if (orderEntryClient != null) {
-                try {
-                    orderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                orderEntryClient = null;
-                }
-                if (marketDataClient != null) {
-                try {
-                    marketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                marketDataClient = null;
-                }
-                if (artioOrderEntryClient != null) {
-                try {
-                    artioOrderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                artioOrderEntryClient = null;
-                }
-                if (artioMarketDataClient != null) {
-                try {
-                    artioMarketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                artioMarketDataClient = null;
-                }
+                stopClients();
                 initialized = false;
             }
+            try {
+                build(env, marketStateManager, mediaDriver, ctx);
+            } catch (final RuntimeException e) {
+                // T-0381: the clients could not be built; keep the cause for the rest of the class.
+                stopClients();
+                failedEnv = env;
+                failure = e.toString();
+                throw e;
+            }
+        }
+
+        private static void build(final Environment env,
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             marketStateManager.open();
 
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
@@ -225,6 +228,66 @@ public abstract class TopologyASystemTest {
             boundEnv = env;
             initialized = true;
         }
+
+        /// Stops every shared client, best effort: the engine behind it may already be gone.
+        private static void stopClients() {
+            if (orderEntryClient != null) {
+                try {
+                    orderEntryClient.stop();
+                } catch (final RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                orderEntryClient = null;
+            }
+            if (marketDataClient != null) {
+                try {
+                    marketDataClient.stop();
+                } catch (final RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                marketDataClient = null;
+            }
+            if (artioOrderEntryClient != null) {
+                try {
+                    artioOrderEntryClient.stop();
+                } catch (final RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                artioOrderEntryClient = null;
+            }
+            if (artioMarketDataClient != null) {
+                try {
+                    artioMarketDataClient.stop();
+                } catch (final RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                artioMarketDataClient = null;
+            }
+        }
+
+        /// T-0381: whether the clients failed to be built against `env`; clears the record.
+        ///
+        /// @param env the context's environment
+        /// @return `true` if the context's venue no longer takes logons
+        // The context is told apart by its Environment bean's identity (T-0155), not its value.
+        @SuppressWarnings("ReferenceEquality")
+        static synchronized boolean takeFailed(final Environment env) {
+            if (failedEnv != env) {
+                return false;
+            }
+            failedEnv = null;
+            failure = null;
+            return true;
+        }
+    }
+
+    /// T-0381: whether the shared clients failed to be built against the context whose
+    /// environment is `env`, clearing the record; [SharedVenueRecoveryListener] then replaces it.
+    ///
+    /// @param env the context's environment
+    /// @return `true` if the context's venue no longer takes logons
+    static boolean takeFailedVenue(final Environment env) {
+        return SharedClients.takeFailed(env);
     }
 
     @DynamicPropertySource
