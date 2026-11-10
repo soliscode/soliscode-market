@@ -64,7 +64,7 @@ class RfqCodecsTest {
         RfqEvent out = codec.decode(buffer, 16);
 
         assertThat(length).isGreaterThan(0).isLessThanOrEqualTo(RfqEventCodec.MAX_EVENT_LENGTH);
-        assertThat(out).isEqualTo(versioned(in, RfqEventCodec.BEST_EXECUTION_VERSION));
+        assertThat(out).isEqualTo(versioned(in, RfqEventCodec.SCHEMA_VERSION));
     }
 
     @Test
@@ -76,7 +76,7 @@ class RfqCodecsTest {
 
         codec.encode(in, buffer, 0);
 
-        assertThat(codec.decode(buffer, 0)).isEqualTo(versioned(in, RfqEventCodec.BEST_EXECUTION_VERSION));
+        assertThat(codec.decode(buffer, 0)).isEqualTo(versioned(in, RfqEventCodec.SCHEMA_VERSION));
     }
 
     @Test
@@ -109,6 +109,97 @@ class RfqCodecsTest {
         assertThat(out.namedDealers()).containsExactly(2, 5, 11);
         assertThat(out.seqNo()).isEqualTo(5L);
         assertThat(out.participantId()).isEqualTo(12);
+    }
+
+    /// T-0355 (RQ-21): an RFQ list's command keeps every line, each with its own named firms.
+    @Test
+    @DisplayName("a list command round trips with every line and each lines named firms")
+    void aListCommandRoundTripsWithEveryLineAndEachLinesNamedFirms() {
+        RfqCommandCodec codec = new RfqCommandCodec();
+        List<RfqCommandCodec.Line> lines = List.of(
+                new RfqCommandCodec.Line(11L, 9, 0, 1_000L, 1_700_000_000_500L, 1, 31, List.of(2, 5)),
+                new RfqCommandCodec.Line(12L, 10, 1, 2_000L, 0L, 0xFF, 0, List.of()),
+                new RfqCommandCodec.Line(13L, 12, 2, 3_000L, 0L, 0, 32, List.of(7)));
+        RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 10L, 0L, 0, 0L, 0L, 0L, 0L,
+                0L, 0L, 0x10000004, 0L, 12, 0L, 0L, 7, List.of(), 0, lines);
+
+        int length = codec.encode(in, 5L, 1_700_000_000_000L, buffer, 8);
+        RfqCommandCodec.Logged out = codec.decode(buffer, 8, length);
+
+        assertThat(length).isEqualTo(RfqCommandCodec.length(in));
+        assertThat(out.rfqId()).as("the list's id").isEqualTo(10L);
+        assertThat(out.lines()).isEqualTo(lines);
+        assertThat(out.lineCount()).isEqualTo(3);
+        assertThat(out.lineRfqId(2)).isEqualTo(13L);
+        assertThat(out.lineInstrumentId(1)).isEqualTo(10);
+        assertThat(out.lineSide(2)).isEqualTo(2);
+        assertThat(out.lineQuantity(1)).isEqualTo(2_000L);
+        assertThat(out.lineExpireTimeMs(0)).isEqualTo(1_700_000_000_500L);
+        assertThat(out.lineQuoteType(1)).isEqualTo(0xFF);
+        assertThat(out.lineAccountId(2)).isEqualTo(32);
+        assertThat(out.lineNamedDealerCount(0)).isEqualTo(2);
+        assertThat(out.lineNamedDealer(0, 1)).isEqualTo(5);
+        assertThat(out.dealerId()).isEqualTo(0x10000004);
+        assertThat(out.firmId()).isEqualTo(7);
+    }
+
+    /// T-0355: a dealer's pass of several lines carries the lines' ids alone.
+    @Test
+    @DisplayName("a pass of several lines round trips with the lines ids")
+    void aPassOfSeveralLinesRoundTripsWithTheLinesIds() {
+        RfqCommandCodec codec = new RfqCommandCodec();
+        List<RfqCommandCodec.Line> lines = List.of(
+                new RfqCommandCodec.Line(11L, 0, 0, 0L, 0L, 0, 0, List.of()),
+                new RfqCommandCodec.Line(13L, 0, 0, 0L, 0L, 0, 0, List.of()));
+        RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(6, 0x10000001, 0, 0, 0, 10L, 0L, 0, 0L, 0L, 0L, 0L,
+                0L, 0L, 0, 0L, 3, 0L, 0L, 0, List.of(), 0, lines);
+
+        int length = codec.encode(in, 6L, 1_700_000_000_000L, buffer, 0);
+
+        assertThat(codec.decode(buffer, 0, length).lines()).extracting(RfqCommandCodec.Line::rfqId)
+                .containsExactly(11L, 13L);
+    }
+
+    /// T-0355: a single request's entry carries no lines group, as version 11 wrote it, and reads as
+    /// no lines; an entry of version 10 or 11 is read the same way.
+    @Test
+    @DisplayName("a single request entry has no lines group and reads as no lines")
+    void aSingleRequestEntryHasNoLinesGroupAndReadsAsNoLines() {
+        RfqCommandCodec codec = new RfqCommandCodec();
+        RfqCommandCodec.Logged in = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 42L, 0L, 9, 0L, 0L, 0L, 0L,
+                1_000L, 0L, 0, 0L, 12, 0L, 0L, 7, List.of(2), 0);
+
+        int length = codec.encode(in, 5L, 1_700_000_000_000L, buffer, 8);
+        RfqCommandCodec.Logged out = codec.decode(buffer, 8, length);
+
+        assertThat(length).as("as version 11 wrote it").isEqualTo(RfqCommandCodec.length(1));
+        assertThat(out.lineCount()).isZero();
+        assertThat(out.namedDealers()).containsExactly(2);
+    }
+
+    /// T-0355: an event's group fields round-trip; an entry written under version 11 (whose padding
+    /// they now use) reads them as 0.
+    @Test
+    @DisplayName("an events group fields round trip and a version 11 entry reads them as 0")
+    void anEventsGroupFieldsRoundTripAndAVersion11EntryReadsThemAs0() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.INVITATION, 0x10000001, 0, 11L, 0L, 9,
+                0, 0L, 100L, 0L, 0L, 0L, 1_700_000_000_123L, 1, 0L, 4, 0L, "", 0, 0L, RfqEventCodec.SCHEMA_VERSION,
+                2, 5);
+
+        codec.encode(in, buffer, 0);
+        RfqEvent out = codec.decode(buffer, 0);
+
+        assertThat(out.groupIndex()).isEqualTo(2);
+        assertThat(out.groupSize()).isEqualTo(5);
+        assertThat(out).isEqualTo(in);
+
+        buffer.putByte(1, (byte) 11);
+        RfqEvent old = codec.decode(buffer, 0);
+        assertThat(old.schemaVersion()).isEqualTo(11);
+        assertThat(old.groupIndex()).isZero();
+        assertThat(old.groupSize()).isZero();
+        assertThat(old.rfqId()).isEqualTo(11L);
     }
 
     @Test

@@ -498,6 +498,7 @@ public class SessionConfiguration {
     /// @param tradingSessions T-0291: the instruments' trading dates, for GTD expiry
     /// @param rfqIds the RFQ ids shared with the RFQ response poller (T-0301)
     /// @param rfqMaxDealers `market.rfq.max-dealers`, the most dealer firms a QuoteRequest may name (T-0311)
+    /// @param environment T-0355: the list settings (`market.rfq.list.*`)
     /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
@@ -513,7 +514,8 @@ public class SessionConfiguration {
             final TradingScheduleProperties tradingSchedule,
             final TradingSessions tradingSessions,
             final RfqIds rfqIds,
-            final @Value("${market.rfq.max-dealers:64}") int rfqMaxDealers) {
+            final @Value("${market.rfq.max-dealers:64}") int rfqMaxDealers,
+            final Environment environment) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -604,6 +606,9 @@ public class SessionConfiguration {
         translator.setRfqIds(rfqIds);
         // T-0311 (RQ-11): a QuoteRequest names at most market.rfq.max-dealers dealer firms (0 means 64).
         translator.setMaxNamedDealers(rfqMaxDealers > 0 ? rfqMaxDealers : 64);
+        // T-0355 (Rule RF-LS): the most lines of a list, its reject mode and its invitation mode.
+        RfqListConfig lists = RfqListConfig.from(environment);
+        translator.setListSettings(lists.maxLines(), lists.rejectWholeList(), lists.wholeListInvitation());
         // T-0230: an ExpireDate ends at the end of that day in the venue's time zone.
         translator.setVenueZone(tradingSchedule.zoneId());
         // T-0291: a GTD order given only its ExpireDate expires at that trading day's session end.
@@ -846,11 +851,16 @@ public class SessionConfiguration {
     ///
     /// @param instrumentService the venue's instruments
     /// @param acceptor          the order-entry acceptor to install it on
+    /// @param sessionBufferSize T-0355: `market.artio.engine.session-buffer-size`
     /// @return the discovery service
     @Bean
     public InstrumentDiscovery instrumentDiscovery(final InstrumentService instrumentService,
-                                                   final ArtioMarketAcceptor acceptor) {
-        InstrumentDiscovery discovery = new InstrumentDiscovery(instrumentService);
+                                                   final ArtioMarketAcceptor acceptor,
+                                                   final @Value("${market.artio.engine.session-buffer-size:16384}")
+                                                   int sessionBufferSize) {
+        // T-0355: SecurityList fragments fit the order-entry session's buffer, less room for the header.
+        InstrumentDiscovery discovery = new InstrumentDiscovery(instrumentService,
+                sessionBufferSize - RfqListConfig.HEADER_ROOM_BYTES);
         acceptor.setInstrumentDiscovery(discovery);
         return discovery;
     }

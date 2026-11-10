@@ -176,13 +176,38 @@ class ChronicleRfqStoresTest {
             RfqEvent second = reader.poll();
             assertThat(reader.position()).isEqualTo(positions.get(1));
             assertThat(second).isInstanceOf(RfqBestExecutionEvent.class);
-            assertThat(second.schemaVersion()).isEqualTo(11);
+            assertThat(second.schemaVersion()).isEqualTo(RfqEventCodec.SCHEMA_VERSION);
             assertThat(((RfqBestExecutionEvent) second).record()).isEqualTo(longest);
             RfqEvent third = reader.poll();
             assertThat(third).extracting(RfqEvent::rfqId).isEqualTo(3L);
             assertThat(third.participantId()).isEqualTo(11);
             assertThat(reader.poll()).isNull();
             assertThat(journal.lastPosition()).isEqualTo(positions.get(2));
+        }
+    }
+
+    /// T-0355: the command log keeps an RFQ list's command with its lines, after a single request's.
+    @Test
+    @DisplayName("the command log keeps a list command with its lines")
+    void theCommandLogKeepsAListCommandWithItsLines() {
+        RfqCommandCodec.Logged single = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2), 0);
+        List<RfqCommandCodec.Line> lines = List.of(
+                new RfqCommandCodec.Line(3L, 1, 0, 10L, 0L, 1, 0, List.of(2, 5)),
+                new RfqCommandCodec.Line(4L, 2, 1, 20L, 0L, 1, 9, List.of()));
+        RfqCommandCodec.Logged list = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 2L, 0L, 0, 0L, 0L, 0L, 0L,
+                0L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(), 0, lines);
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands-list"))) {
+            log.append(1L, 1_000L, single);
+            log.append(2L, 1_001L, list);
+        }
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands-list"))) {
+            assertThat(log.lastSeqNo()).isEqualTo(2L);
+            List<RfqCommandCodec.Logged> read = new ArrayList<>();
+            log.read(read::add);
+            assertThat(read.get(0).lineCount()).isZero();
+            assertThat(read.get(0).namedDealers()).containsExactly(2);
+            assertThat(read.get(1).lines()).isEqualTo(lines);
         }
     }
 

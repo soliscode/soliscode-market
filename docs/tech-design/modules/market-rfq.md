@@ -2013,6 +2013,16 @@ Feature 011 design "The best-execution record", Rule BX.
 - **Strategies** (`BestPriceStrategy`, `BestPriceAndSizeStrategy`, `WeightedStrategy`) hold one mutable comparator each and sort with `QuoteSort`, a stable insertion sort over `get`/`set`: no allocation per call, for AUTO_BEST too; one instance per engine, consumer thread only.
 - **Allocation.** `BestExecutionAllocationTest` pins zero bytes for finishing, ranking and publishing a record. `participantByTarget` (a `HashMap<Integer, Integer>`) boxes ids above 127 on lookup, as every event's participant stamping already does (a known N-10 gap, as is the publisher's `new Event(...)` per event).
 
+### 10.9 RFQ Lists (T-0355)
+
+Feature 011 design "Lists", Rule RF-LS.
+
+- **One command, one step.** A QUOTE_REQUEST with `lineCount() > 0` is a list: `rfqId` is the list's id, which no RFQ has, and each line carries its own RFQ id. `RfqEngine.onQuoteList` views each line through one reused `LineView` (an `RfqCommand` that reads line *i* of the list command; no copy of the command a line), checks it as a single request (closed instrument, the per-requester cap, the pool), then `RfqProcessor.prepare` (the processor's checks and dealer selection, publishing nothing). A line without ExpireTime gets the list's window (`RfqListSettings.quoteWindowSeconds`) as its expiry, from the command's time.
+- **Reject modes.** `INVALID_LINES`: each prepared line is committed (`commit`: OPEN, the window, the best-execution log, the acknowledgement) and each refused one refused (`refusePrepared`), in line order. `WHOLE_LIST`: one refused line releases every processor claimed (nothing registered, no window or record) and refuses every line as one group of REQUEST_REJECTED (`groupIndex`, `groupSize`), Text "Line k: " and the first refusal's.
+- **Invitations.** Under `WHOLE_LIST` invitation `commit` publishes no invitation; once every line is committed the engine emits each dealer's invitations to its lines as one consecutive group, dealer by dealer, from a dealer × line scratch it grows only when a list needs more.
+- **Commands naming a list's id**: QUOTE_CANCEL (Cancel All, `quoteId` 0) withdraws the dealer's quotes on every line of the list; STATUS_REQUEST answers for each line; a DEALER_PASS with a `lines` group passes each line. `latestRfqId` takes the highest line's id. A line's selection timeout is `RfqListSettings.selectionTimeoutSeconds` where 0 or more (`SelectionTimeoutMonitor.arm(rfqId, timeoutMs)`).
+- **Wiring.** `RfqEngine.setListSettings(RfqListSettings)`, from `market.rfq.list.*` (`RfqListConfig` in `market-app`).
+
 ---
 
 ## Change Log

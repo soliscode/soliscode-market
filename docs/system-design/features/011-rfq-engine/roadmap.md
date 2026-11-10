@@ -200,8 +200,11 @@ quoting outside the tolerance.
 **RQ-20. Packages.** A multi-leg RFQ at one net price: Treasury switches and rolls, curve trades,
 spread strategies. Shares the leg model with #31 (multi-leg orders).
 
-**RQ-21. List RFQ.** N independent lines in one request (credit, ETF; Tradeweb takes up to 200),
-each quoted, accepted and filled on its own.
+**RQ-21. List RFQ.** Built by T-0355. N independent lines in one request (credit, ETF; Tradeweb
+takes up to 200), each quoted, accepted and filled on its own; dealers invited line by line or once
+for the list, and an invalid line refusing itself or the list, by settings (design "Lists"). Named
+dealers on the list as a whole are #379; dealer count, list name, batches and a per-request reject
+mode are #380.
 
 **RQ-22. Portfolio trading.** One dealer prices a whole basket at one net level; the venue splits
 it into per-line trades.

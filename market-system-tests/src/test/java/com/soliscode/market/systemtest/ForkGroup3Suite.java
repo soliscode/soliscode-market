@@ -55,6 +55,8 @@ import org.junit.platform.suite.api.Suite;
         RfqRiskSystemTest.class,
         RfqRiskAutoBestSystemTest.class,
         RfqBestExecutionSystemTest.class,
+        RfqListSystemTest.class,
+        RfqWholeListSystemTest.class,
         InstrumentReferenceSystemTest.class,
         LargeSecurityListSystemTest.class,
         KillSwitchSystemTest.class,

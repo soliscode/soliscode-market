@@ -71,6 +71,10 @@ scopes:
     applies: "Every topology; read by the market-data FIX engine when market.artio.enabled=true, by the session-active role's order-entry and drop-copy engines, and by the SBE control-plane FIX engine when market.md-sbe.enabled=true."
   - prefix: market.artio.engine.slow-consumer
     applies: "Every topology's session-active role: the order-entry engine (ADR 045)."
+  - prefix: market.artio.engine.receiver-buffer-size
+    applies: "Every topology's session-active role: the order-entry engine (T-0355); checked at start-up in every process role."
+  - prefix: market.artio.engine.session-buffer-size
+    applies: "Every topology's session-active role: the order-entry engine and library, and the order-entry SecurityList fragments (T-0355); checked at start-up in every process role."
   - prefix: market.artio.engine.message-store
     applies: "Bound wherever market.artio is bound, but no component reads it."
   - prefix: market.artio.market-data
@@ -285,6 +289,8 @@ scopes:
     applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
   - prefix: market.rfq.restart
     applies: "Every topology's rfq-active role; has an effect only with market.persistence.enabled=true (Topology B and C), where RFQ's command log and event journal survive a restart (ADR 048)."
+  - prefix: market.rfq.list
+    applies: "Every topology's session-active role (the order-entry translator and the RFQ response poller) and its rfq-active and rfq-standby roles (the RFQ engine), where market.rfq.enabled=true (T-0355)."
   - prefix: market.rfq.dealers-per-request
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults and the checks on instrument and group changes), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.quote-presentation

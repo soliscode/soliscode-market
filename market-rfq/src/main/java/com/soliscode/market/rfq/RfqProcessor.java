@@ -85,6 +85,16 @@ public class RfqProcessor {
     /// T-0303: per invited dealer, whether it has passed (a pass is final).
     private final boolean[] dealerPassed;
     private int invitedCount;
+    /// T-0355: the firm of each invited dealer, the distinct firms invited, and what [#prepare] keeps
+    /// for [#commit] or [#refusePrepared].
+    private final int[] invitedFirmIds;
+    private int invitedFirmCount;
+    private long requestedExpireTimeMs;
+    private int requesterParticipantId;
+    private int refusalReason;
+    private String refusalText = "";
+    /// T-0355: the list the RFQ is a line of; 0 for a single request.
+    private long listId;
 
     /// T-0311: scratch for choosing whom to invite, sized at the capacity and grown only when a
     /// longer dealer list is first seen: the candidate sessions and their firm keys (the firm id, or
@@ -105,6 +115,7 @@ public class RfqProcessor {
         this.quoteCollector = new QuoteCollector(maxDealers);
         this.quoteTypeEnforcer = quoteTypeEnforcerArg;
         this.invitedDealers = new int[maxDealers];
+        this.invitedFirmIds = new int[maxDealers];
         this.dealerDone = new boolean[maxDealers];
         this.dealerPassed = new boolean[maxDealers];
         this.candidates = new int[maxDealers];
@@ -230,6 +241,26 @@ public class RfqProcessor {
     public void open(final RfqCommand command, final DealerRouter dealerRouter, final IntPredicate online,
                      final int[] everyDealer, final DealerPolicy policy, final QuoteWindowManager windowManager,
                      final RfqEventPublisher publisher) {
+        if (prepare(command, dealerRouter, online, everyDealer, policy)) {
+            commit(windowManager, publisher, true);
+        } else {
+            refusePrepared(publisher);
+        }
+    }
+
+    /// T-0355 (RQ-21): the first half of [#open]: every check and the choice of dealers, without
+    /// publishing, opening a window or a best-execution record. A refusal is kept for
+    /// [#refusePrepared]; an RFQ that passes is opened by [#commit].
+    ///
+    /// @param command the QuoteRequest command, or a view of one line of a list
+    /// @param dealerRouter resolves eligible dealers
+    /// @param online whether a dealer is logged on
+    /// @param everyDealer the dealers logged on, for an instrument whose router answers
+    ///     [DealerRouter#EVERY_DEALER]
+    /// @param policy the firms behind the dealers, the relationships and the bounds
+    /// @return `true` if the RFQ may open
+    public boolean prepare(final RfqCommand command, final DealerRouter dealerRouter, final IntPredicate online,
+                           final int[] everyDealer, final DealerPolicy policy) {
         this.rfqId = command.rfqId();
         this.requesterSessionId = command.sessionId();
         this.requesterAccountId = command.accountId();
@@ -239,12 +270,16 @@ public class RfqProcessor {
         this.requestedQuantity = command.quantity();
         this.requesterDealerId = command.dealerId();
         this.requestedQuoteType = quoteTypeEnforcer.requestedQuoteType(command);
+        this.requestedExpireTimeMs = command.expireTimeMs();
+        this.requesterParticipantId = command.participantId();
+        this.refusalReason = 0;
+        this.refusalText = "";
         invitedCount = 0;
+        invitedFirmCount = 0;
         int[] resolved = dealerRouter.resolveEligibleDealers(instrumentId);
         if (DealerRouter.isNoDealerList(resolved)) {
             // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
-            refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET, "No dealer list for this instrument");
-            return;
+            return fail(RfqEventPublisher.REJECT_NO_MARKET, "No dealer list for this instrument");
         }
         boolean listed = !DealerRouter.isEveryDealer(resolved);
         int[] dealers = listed ? resolved : everyDealer;
@@ -253,16 +288,13 @@ public class RfqProcessor {
         if (named > 0) {
             int max = policy.maxDealers(instrumentId);
             if (named > max) {
-                refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET,
+                return fail(RfqEventPublisher.REJECT_NO_MARKET,
                     "More dealers named (" + named + ") than this instrument's maximum (" + max + ")");
-                return;
             }
             for (int i = 0; i < named; i++) {
                 int firm = command.namedDealer(i);
                 if (!mayBeNamed(firm, requesterFirm, listed, dealers, policy)) {
-                    refuse(publisher, RfqEventPublisher.REJECT_NOT_AUTHORIZED,
-                        "Dealer firm " + firm + " may not be asked");
-                    return;
+                    return fail(RfqEventPublisher.REJECT_NOT_AUTHORIZED, "Dealer firm " + firm + " may not be asked");
                 }
             }
         }
@@ -270,36 +302,127 @@ public class RfqProcessor {
         int firms = invite(candidateCount);
         // T-0302 (Feature 011 Rule RF-7): an RFQ no dealer may answer is refused, not opened.
         if (invitedCount == 0) {
-            refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET, "No eligible dealers for this instrument");
-            return;
+            return fail(RfqEventPublisher.REJECT_NO_MARKET, "No eligible dealers for this instrument");
         }
         int min = policy.minDealers(instrumentId);
         if (firms < min) {
-            refuse(publisher, RfqEventPublisher.REJECT_NO_MARKET,
+            return fail(RfqEventPublisher.REJECT_NO_MARKET,
                 "Fewer dealers than this instrument's minimum (" + min + "): " + firms + " can be asked");
-            return;
         }
         if (firms > 1 && policy.singleDealerWindow(instrumentId)) {
-            refuse(publisher, RfqEventPublisher.REJECT_OTHER,
-                "FIRST_RESPONSE window type requires a single-dealer RFQ");
-            return;
+            return fail(RfqEventPublisher.REJECT_OTHER, "FIRST_RESPONSE window type requires a single-dealer RFQ");
         }
+        invitedFirmCount = firms;
+        for (int i = 0; i < invitedCount; i++) {
+            invitedFirmIds[i] = policy.firmOf(invitedDealers[i]);
+        }
+        return true;
+    }
+
+    /// T-0355: the second half of [#open], after [#prepare] passed: the RFQ opens, its window and its
+    /// best-execution record with it, and the requester is told; the dealers are invited too unless
+    /// `inviteNow` is `false`, when the engine invites them itself ([#publishInvitation]).
+    ///
+    /// @param windowManager manages the quote collection window
+    /// @param publisher outbound event publisher
+    /// @param inviteNow whether to publish the invitations here
+    public void commit(final QuoteWindowManager windowManager, final RfqEventPublisher publisher,
+                       final boolean inviteNow) {
         this.state = RfqSessionState.OPEN;
-        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, command.expireTimeMs());
+        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, requestedExpireTimeMs);
         // T-0309: the log opens only here; a refused request makes no record.
-        bestExecution.open(rfqId, instrumentId, side, requestedQuantity, requestedQuoteType, command.participantId(),
+        bestExecution.open(rfqId, instrumentId, side, requestedQuantity, requestedQuoteType, requesterParticipantId,
             requesterFirmId, requesterAccountId,
             autoBest ? RfqBestExecutionView.MODE_AUTO_BEST : RfqBestExecutionView.MODE_EXPLICIT,
-            sealed ? RfqBestExecutionView.PRESENTATION_SEALED : RfqBestExecutionView.PRESENTATION_LIVE, firms,
-            publisher.commandTimeMs());
+            sealed ? RfqBestExecutionView.PRESENTATION_SEALED : RfqBestExecutionView.PRESENTATION_LIVE,
+            invitedFirmCount, publisher.commandTimeMs());
         for (int i = 0; i < invitedCount; i++) {
-            bestExecution.invite(invitedDealers[i], policy.firmOf(invitedDealers[i]));
+            bestExecution.invite(invitedDealers[i], invitedFirmIds[i]);
         }
         publisher.publishRequestAccepted(requesterSessionId, rfqId, instrumentId, windowCloseTimeEpochMs);
-        for (int i = 0; i < invitedCount; i++) {
-            publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
-                windowCloseTimeEpochMs, requestedQuoteType);
+        if (inviteNow) {
+            for (int i = 0; i < invitedCount; i++) {
+                publisher.publishInvitation(invitedDealers[i], rfqId, instrumentId, side, requestedQuantity,
+                    windowCloseTimeEpochMs, requestedQuoteType);
+            }
         }
+    }
+
+    /// T-0355: refuses the request [#prepare] refused: QuoteRequestReject, and the RFQ ends unopened.
+    ///
+    /// @param publisher outbound event publisher
+    public void refusePrepared(final RfqEventPublisher publisher) {
+        refuse(publisher, refusalReason, refusalText);
+    }
+
+    /// T-0355: ends an RFQ that [#prepare] passed or refused without telling anyone, for a list
+    /// refused as a whole; the engine then releases it unopened.
+    public void abandon() {
+        invitedCount = 0;
+        this.state = RfqSessionState.CANCELLED;
+    }
+
+    /// T-0355: the QuoteRequestRejectReason (658) of the refusal [#prepare] made.
+    ///
+    /// @return the reason, or 0 when it passed
+    public int refusalReason() {
+        return refusalReason;
+    }
+
+    /// T-0355: the Text of the refusal [#prepare] made.
+    ///
+    /// @return the text, or empty when it passed
+    public String refusalText() {
+        return refusalText;
+    }
+
+    /// T-0355: the number of dealers invited, after [#prepare].
+    ///
+    /// @return the count
+    public int invitedCount() {
+        return invitedCount;
+    }
+
+    /// T-0355: the dealer invited at `index`, after [#prepare].
+    ///
+    /// @param index from 0 to [#invitedCount] less one
+    /// @return the dealer's id
+    public int invitedDealer(final int index) {
+        return invitedDealers[index];
+    }
+
+    /// T-0355: publishes the invitation of the dealer at `index` as the event at `groupIndex` of a
+    /// group of `groupSize` (the dealer's lines of a list whose dealers get one QuoteRequest).
+    ///
+    /// @param index the dealer's index among the invited
+    /// @param groupIndex the event's place in the group
+    /// @param groupSize the group's size
+    /// @param publisher outbound event publisher
+    public void publishInvitation(final int index, final int groupIndex, final int groupSize,
+                                  final RfqEventPublisher publisher) {
+        publisher.publishInvitation(invitedDealers[index], rfqId, instrumentId, side, requestedQuantity,
+            windowCloseTimeEpochMs, requestedQuoteType, groupIndex, groupSize);
+    }
+
+    /// T-0355: the list the RFQ is a line of; 0 for a single request.
+    ///
+    /// @return the list's id, or 0
+    public long listId() {
+        return listId;
+    }
+
+    /// T-0355: sets the list the RFQ is a line of, before [#prepare].
+    ///
+    /// @param listIdArg the list's id, or 0
+    public void listId(final long listIdArg) {
+        this.listId = listIdArg;
+    }
+
+    private boolean fail(final int reason, final String text) {
+        invitedCount = 0;
+        this.refusalReason = reason;
+        this.refusalText = text;
+        return false;
     }
 
     private void refuse(final RfqEventPublisher publisher, final int reason, final String text) {
@@ -1198,6 +1321,12 @@ public class RfqProcessor {
         this.requesterDealerId = 0;
         this.requestedQuoteType = 1;
         this.selectionArmed = false;
+        this.invitedFirmCount = 0;
+        this.requestedExpireTimeMs = 0;
+        this.requesterParticipantId = 0;
+        this.refusalReason = 0;
+        this.refusalText = "";
+        this.listId = 0;
         this.quoteCollector.reset();
         this.bestExecution.reset();
     }

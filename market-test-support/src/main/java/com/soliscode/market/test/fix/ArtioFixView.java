@@ -110,6 +110,56 @@ public final class ArtioFixView implements FixView {
     /// owned by this `ArtioFixView` instance; callers must not mutate it.
     ///
     /// @return the captured FIX message bytes (not copied)
+    @Override
+    public java.util.List<String> getAll(final int tag) {
+        java.util.List<String> values = new java.util.ArrayList<>();
+        OtfParser parser = new OtfParser(new OtfMessageAcceptor() {
+            @Override
+            public MessageControl onNext() {
+                return MessageControl.CONTINUE;
+            }
+
+            @Override
+            public MessageControl onComplete() {
+                return MessageControl.CONTINUE;
+            }
+
+            @Override
+            public MessageControl onField(final int fieldTag, final AsciiBuffer buf, final int offset,
+                                          final int length) {
+                if (fieldTag == tag) {
+                    byte[] copy = new byte[length];
+                    buf.getBytes(copy, offset, length);
+                    values.add(new String(copy, StandardCharsets.US_ASCII));
+                }
+                return MessageControl.CONTINUE;
+            }
+
+            @Override
+            public MessageControl onGroupHeader(final int groupTag, final int numInGroup) {
+                return MessageControl.CONTINUE;
+            }
+
+            @Override
+            public MessageControl onGroupBegin(final int groupTag, final int numInGroup, final int index) {
+                return MessageControl.CONTINUE;
+            }
+
+            @Override
+            public MessageControl onGroupEnd(final int groupTag, final int numInGroup, final int index) {
+                return MessageControl.CONTINUE;
+            }
+
+            @Override
+            public boolean onError(final uk.co.real_logic.artio.ValidationError error, final long messageType,
+                                   final int tagNumber, final uk.co.real_logic.artio.fields.AsciiFieldFlyweight value) {
+                return false;
+            }
+        }, EMPTY_DICTIONARY);
+        parser.onMessage(buffer, 0, bytes.length);
+        return values;
+    }
+
     public byte[] bytes() {
         return bytes;
     }

@@ -103,6 +103,10 @@ public class SessionArtioLibraryConfiguration {
     ///     disconnects it (`market.artio.engine.slow-consumer.max-buffer-bytes`)
     /// @param slowConsumerTimeout ADR 045: how long a client may stay slow before the engine
     ///     disconnects it (`market.artio.engine.slow-consumer.timeout`)
+    /// @param receiverBufferSize T-0355: the largest FIX message the engine reads
+    ///     (`market.artio.engine.receiver-buffer-size`)
+    /// @param sessionBufferSize T-0355: the largest FIX message a session sends
+    ///     (`market.artio.engine.session-buffer-size`)
     /// @return launched FixEngine
     @Bean(destroyMethod = "")
     public FixEngine artioOeEngine(final ArtioProperties properties,
@@ -119,7 +123,11 @@ public class SessionArtioLibraryConfiguration {
                                     final @Value("${market.artio.engine.slow-consumer.max-buffer-bytes:4194304}")
                                     int slowConsumerBytes,
                                     final @Value("${market.artio.engine.slow-consumer.timeout:30s}")
-                                    Duration slowConsumerTimeout) {
+                                    Duration slowConsumerTimeout,
+                                    final @Value("${market.artio.engine.receiver-buffer-size:16384}")
+                                    int receiverBufferSize,
+                                    final @Value("${market.artio.engine.session-buffer-size:16384}")
+                                    int sessionBufferSize) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
@@ -140,6 +148,7 @@ public class SessionArtioLibraryConfiguration {
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard,
                 replicationArchive.getIfAvailable(), sessionStore,
                 new SlowConsumerLimit(slowConsumerBytes, slowConsumerTimeout),
+                new MessageBuffers(receiverBufferSize, sessionBufferSize),
                 boundPorts.listener(BoundPorts.ORDER_ENTRY));
     }
 
@@ -270,7 +279,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null, null,
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null, null, null,
                 boundPorts.listener(BoundPorts.DROP_COPY));
     }
 
@@ -529,6 +538,7 @@ public class SessionArtioLibraryConfiguration {
                                           final @Nullable SessionReplicationArchive replication,
                                           final @Nullable OrderEntrySessionStore sessionStore,
                                           final @Nullable SlowConsumerLimit slowConsumer,
+                                          final @Nullable MessageBuffers buffers,
                                           final IntConsumer onBound) {
         final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
@@ -559,6 +569,12 @@ public class SessionArtioLibraryConfiguration {
             // limit; what the engine accepted is numbered and archived, so it recovers by resend.
             cfg.senderMaxBytesInBuffer(slowConsumer.maxBufferBytes())
                     .slowConsumerTimeoutInMs(slowConsumer.timeout().toMillis());
+        }
+        if (buffers != null) {
+            // T-0355: the largest FIX message read and sent (an RFQ list must fit); start-up has checked
+            // the receiver's is at least the session's, as Artio requires.
+            cfg.receiverBufferSize(buffers.receiverBytes());
+            cfg.sessionBufferSize(buffers.sessionBytes());
         }
         bindLater(cfg, bindHost, port);
         // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
@@ -639,6 +655,9 @@ public class SessionArtioLibraryConfiguration {
                 .sessionAcquireHandler(acquireHandler)
                 .sessionExistsHandler(existsHandler)
                 .libraryAeronChannels(List.of("aeron:ipc"));
+        // T-0355: the library encodes what its sessions send into a buffer of its own; it is the engine's
+        // size, so a message the engine may send fits.
+        cfg.sessionBufferSize(engine.configuration().sessionBufferSize());
         // T-0262: Artio puts a library's monitoring file in `fix-library-<id>` under the temporary
         // folder by default and never removes it on close (4 MB each).
         cfg.monitoringFile(tempArtifacts.newMonitoringFile("artio-library-" + roleTag));
@@ -672,4 +691,11 @@ public class SessionArtioLibraryConfiguration {
     /// @param maxBufferBytes the bytes it may leave unread
     /// @param timeout how long it may stay slow
     record SlowConsumerLimit(int maxBufferBytes, Duration timeout) { }
+
+    /// T-0355: the order-entry engine's message buffers: the largest FIX message it reads, and the
+    /// largest a session sends.
+    ///
+    /// @param receiverBytes `market.artio.engine.receiver-buffer-size`
+    /// @param sessionBytes `market.artio.engine.session-buffer-size`
+    record MessageBuffers(int receiverBytes, int sessionBytes) { }
 }

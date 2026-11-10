@@ -19,6 +19,7 @@ import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqConfiguration;
+import com.soliscode.market.app.config.RfqListConfig;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.transport.codec.sbe.RfqBestExecutionCodec;
@@ -121,6 +122,10 @@ public final class RfqSettingsValidator {
 
     private void check(final List<String> errors, final List<String> warnings) {
         refuseRetiredKeys(errors);
+        if (environment != null) {
+            // T-0355: the order-entry engine's FIX message buffers, whether or not RFQ is enabled.
+            RfqListConfig.validateBuffers(environment, errors);
+        }
         if (rfq.negotiationTimeoutSeconds() != 0) {
             errors.add("market.rfq.negotiation-timeout-seconds=" + rfq.negotiationTimeoutSeconds()
                     + " is not built until RQ-18 (T-0318): only 0 (no negotiation timer) is accepted");
@@ -135,6 +140,13 @@ public final class RfqSettingsValidator {
         checkDealerBounds(errors);
         checkBestExecution(errors);
         checkRelationships(errors);
+        if (environment != null) {
+            // T-0355 (Rule RF-LS): the list settings, and the largest message a list makes the venue write.
+            long maxTimer = intProperty("market.rfq.quote-window.max-timer-seconds", 0);
+            RfqListConfig.validateLists(environment,
+                    maxTimer > 0 ? maxTimer : RfqConfiguration.DEFAULT_MAX_TIMER_SECONDS,
+                    rfq.negotiationTimeoutSeconds(), errors, warnings);
+        }
         warnPerInstrument(autoBest, warnings);
     }
 

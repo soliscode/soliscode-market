@@ -41,7 +41,7 @@ class RfqBestExecutionCodecTest {
                 + in.selectionStrategy().length());
         assertThat(out).isInstanceOf(RfqBestExecutionEvent.class);
         assertThat(out.eventType()).isEqualTo(RfqEvent.BEST_EXECUTION);
-        assertThat(out.schemaVersion()).isEqualTo(RfqEventCodec.BEST_EXECUTION_VERSION);
+        assertThat(out.schemaVersion()).isEqualTo(RfqEventCodec.SCHEMA_VERSION);
         assertThat(out.rfqId()).isEqualTo(42L);
         assertThat(out.transactTimeMs()).isEqualTo(in.endTimeMs());
         RfqBestExecution record = ((RfqBestExecutionEvent) out).record();
@@ -115,7 +115,7 @@ class RfqBestExecutionCodecTest {
                 0L, 0L, 0L, 0L, -1, 0L, 6, 0L, "Expired", 0, 1_700_000_000_000L);
 
         codec.encode(ended, buffer, 0);
-        assertThat(codec.decode(buffer, 0).schemaVersion()).isEqualTo(RfqEventCodec.BEST_EXECUTION_VERSION);
+        assertThat(codec.decode(buffer, 0).schemaVersion()).isEqualTo(RfqEventCodec.SCHEMA_VERSION);
 
         // An entry release 0.1.29 wrote: the same bytes under version 10.
         buffer.putByte(1, (byte) 10);

@@ -1,0 +1,97 @@
+# T-0355 (RQ-21): topology-a for RfqListSystemTest and RfqWholeListSystemTest. RFQ lists of up to
+# five lines on LISTA to LISTE, each listing ARTIOCLIENT2 and ARTIOCLIENT3 as its dealers. LISTNODLR's
+# only dealer (CLIENT2) never logs on, so a line on it is refused by the engine; LISTORD takes no
+# RFQs, so a line on it is refused by the session layer. A list's line without ExpireTime closes
+# after 2 s, and waits 2 s for an acceptance; a single request's window is the venue's 30 s.
+# RfqWholeListSystemTest adds WHOLE_LIST invitation and reject mode on its command line.
+market:
+  rfq:
+    max-concurrent-rfqs-per-requester-instrument: 0
+    done-away-notification: true
+    list:
+      max-lines: 5
+      quote-window-seconds: 2
+      selection-timeout-seconds: 2
+  instruments:
+    - id: 61
+      symbol: LISTA
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 62
+      symbol: LISTB
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 63
+      symbol: LISTC
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 64
+      symbol: LISTD
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 65
+      symbol: LISTE
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    - id: 66
+      symbol: LISTNODLR
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [CLIENT2]
+    - id: 67
+      symbol: LISTORD
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: ORDER

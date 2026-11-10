@@ -23,6 +23,8 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
     static final byte RECORD_RFQ = 1;
     static final byte RECORD_QUOTE = 2;
     static final byte RECORD_RESPONSE = 3;
+    /// T-0355: an RFQ list and its lines.
+    static final byte RECORD_LIST = 4;
 
     private static final Logger LOG = LoggerFactory.getLogger(RfqContextLog.class);
 
@@ -82,6 +84,28 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
         }
     }
 
+    @Override
+    public void list(final RfqIds.RfqList list) {
+        if (closed) {
+            return;
+        }
+        try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
+            Bytes<?> b = dc.wire().bytes();
+            b.writeByte(RECORD_LIST);
+            b.writeLong(list.listId());
+            b.writeByte((byte) (list.wholeListInvitation() ? 1 : 0));
+            b.writeInt(list.requesterParticipantId());
+            b.writeUtf8(list.requesterCompId());
+            b.writeUtf8(list.quoteReqId());
+            b.writeInt(list.lineCount());
+            for (int i = 0; i < list.lineCount(); i++) {
+                b.writeLong(list.lineRfqId(i));
+                b.writeInt(list.lineInstrument(i));
+                b.writeInt(list.lineSide(i));
+            }
+        }
+    }
+
     /// Replays the log into the store, oldest first; the store keeps the latest RFQs it remembers
     /// (ADR 044) and continues its counters from the highest ids logged.
     ///
@@ -122,6 +146,7 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
                             long ref = b.readLong();
                             ids.restoreResponse(ref, text(b));
                         }
+                        case RECORD_LIST -> ids.restoreList(readList(b));
                         default -> LOG.warn("Unknown RFQ context record type {}, skipped", type);
                     }
                     count++;
@@ -130,6 +155,25 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
         }
         LOG.info("RFQ context log replayed: {} record(s)", count);
         return count;
+    }
+
+    private static RfqIds.RfqList readList(final Bytes<?> b) {
+        long listId = b.readLong();
+        boolean wholeList = b.readByte() != 0;
+        int participantId = b.readInt();
+        String compId = text(b);
+        String quoteReqId = text(b);
+        int lines = b.readInt();
+        long[] lineIds = new long[lines];
+        int[] instruments = new int[lines];
+        int[] sides = new int[lines];
+        for (int i = 0; i < lines; i++) {
+            lineIds[i] = b.readLong();
+            instruments[i] = b.readInt();
+            sides[i] = b.readInt();
+        }
+        return new RfqIds.RfqList(listId, 0, quoteReqId, compId, participantId, wholeList, lineIds, instruments,
+                sides);
     }
 
     private static String text(final Bytes<?> b) {

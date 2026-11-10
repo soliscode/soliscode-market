@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.AnonymizationStrategy;
@@ -52,6 +53,7 @@ import com.soliscode.market.rfq.RfqCommandConsumer;
 import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.rfq.RfqEventPublisher;
 import com.soliscode.market.rfq.RfqLeaseHolder;
+import com.soliscode.market.rfq.RfqListSettings;
 import com.soliscode.market.rfq.RfqProcessorPool;
 import com.soliscode.market.rfq.RfqTimerCommandPublisher;
 import com.soliscode.market.rfq.RfqTimerThread;
@@ -99,10 +101,10 @@ import com.soliscode.market.transport.inprocess.InProcessTransport;
 @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
 public class RfqConfiguration {
 
-    private static final Logger LOG = LoggerFactory.getLogger(RfqConfiguration.class);
-
     /// T-0304: the default of `market.rfq.quote-window.max-timer-seconds` (Feature 011; was 300).
-    private static final long DEFAULT_MAX_TIMER_SECONDS = 120L;
+    public static final long DEFAULT_MAX_TIMER_SECONDS = 120L;
+
+    private static final Logger LOG = LoggerFactory.getLogger(RfqConfiguration.class);
     /// T-0342: the setting giving what a QuoteRequest without QuoteType (537) asks for.
     private static final String REQUEST_DEFAULT_KEY = "market.rfq.quote-type.request-default";
 
@@ -448,6 +450,7 @@ public class RfqConfiguration {
     /// @param riskCheck T-0308: both sides' risk, checked before each trade
     /// @param dealerLimitRefusal T-0308: `market.rfq.risk.dealer-limit-refusal`
     /// @param bestExecutionMaxQuotes T-0309: `market.rfq.best-execution.max-quotes`, 0 when unset
+    /// @param environment T-0355: the list settings (`market.rfq.list.*`)
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -473,7 +476,8 @@ public class RfqConfiguration {
             final RfqDealerPolicy dealerPolicy,
             final RfqPreTradeRisk riskCheck,
             final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal,
-            final @Value("${market.rfq.best-execution.max-quotes:0}") int bestExecutionMaxQuotes) {
+            final @Value("${market.rfq.best-execution.max-quotes:0}") int bestExecutionMaxQuotes,
+            final Environment environment) {
 
         int maxRfqs = rfq.maxConcurrentRfqs();
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
@@ -526,6 +530,10 @@ public class RfqConfiguration {
                 negotiationTimeoutSeconds,
                 maxTimerSeconds > 0 ? maxTimerSeconds : DEFAULT_MAX_TIMER_SECONDS,
                 venueClock);
+        // T-0355 (Rule RF-LS): how a list is decided and its dealers invited, its window and selection timeout.
+        RfqListConfig lists = RfqListConfig.from(environment);
+        engine.setListSettings(new RfqListSettings(lists.rejectWholeList(), lists.wholeListInvitation(),
+                lists.quoteWindowSeconds(), lists.selectionTimeoutSeconds()));
         // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
         engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
         // T-0363: what a disconnect ended is reported while the session layer remembers its RFQ.
@@ -693,8 +701,12 @@ public class RfqConfiguration {
     /// @param membershipService the accounts' names, for Account (1) (T-0307)
     /// @param riskCheck T-0308: told when a trade has been counted, so it is no longer in flight
     /// @param rejectCodeMapper T-0308: the venue's reject codes, for a refused acceptance (ADR 021)
+    /// @param environment T-0355: the list settings (`market.rfq.list.*`)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
+    // T-0355: the instruments are seeded first, so that what the start-up catch-up sends (an RFQ the
+    // restart ended, a line of a list among them) names each instrument by its Symbol, not its id.
+    @DependsOn("instrumentBootstrap")
     public ArtioRfqResponsePoller rfqResponsePoller(
             final RfqStores rfqStores,
             final RfqEngine rfqEngine,
@@ -714,7 +726,8 @@ public class RfqConfiguration {
             final ObjectProvider<DropCopyDispatcher> dropCopyDispatcher,
             final MembershipService membershipService,
             final RfqPreTradeRisk riskCheck,
-            final RejectCodeMapper rejectCodeMapper) {
+            final RejectCodeMapper rejectCodeMapper,
+            final Environment environment) {
         RfqContextLog contextLog = rfqStores.contextLog();
         if (contextLog != null) {
             contextLog.replayInto(rfqIds);
@@ -725,6 +738,8 @@ public class RfqConfiguration {
         poller.setReportedSink(rfqStores::reported);
         // T-0301: each client's own RFQ ids on the messages it is sent.
         poller.setRfqIds(rfqIds);
+        // T-0355: whether a PER_LINE invitation of a list's line carries the list's id in RFQReqID (644).
+        poller.setPerLineListId(RfqListConfig.from(environment).perLineListId());
         // T-0303: the poller opens a dealer's logon gate when its quotes are withdrawn.
         poller.setRfqLogonGate(rfqLogonGate);
         // T-0303: an RFQ ExecutionReport for a participant that is away goes to its session held

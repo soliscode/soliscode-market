@@ -67,7 +67,7 @@ engine as libraries.)
 |--------|-------|------|
 | FixLibrary poller (one per library) | `LibraryPoller` beans | ALL inbound FIX: `ArtioMarketAcceptor.onMessage` -> `ArtioFixTranslator` -> pre-trade -> dispatch; inline rejects; logon/logout callbacks. The ONLY thread that mutates `OrderContextStore`'s maps. |
 | Outbound event poller | `ArtioOutboundEventPoller` | Drains matching events -> `ArtioExecutionReportBuilder` -> ER send; ADR-020 routing fallback; mass-cancel confirmations; downstream listeners (trade pairing, exposure release, position fills). |
-| RFQ response poller | `ArtioRfqResponsePoller` | Drains RFQ events -> Quote/QuoteStatusReport/ER sends. T-0307: pairs each RFQ trade's two legs and tells its `RfqTradeListener`s (drop copy, volume, positions, last price, audit feed, settlement capture). |
+| RFQ response poller | `ArtioRfqResponsePoller` | Drains RFQ events -> Quote/QuoteStatusReport/ER sends. T-0355: holds a group of events (a dealer's `WHOLE_LIST` invitation, a list refused whole) until its last and sends it as one message, the reported position held before it; a group cut short is dropped (invitations) or sent as far as it got (refusals). T-0307: pairs each RFQ trade's two legs and tells its `RfqTradeListener`s (drop copy, volume, positions, last price, audit feed, settlement capture). |
 | Drop-copy consumer (T-DC) | `DropCopyConsumerThread` | Round-robin drains per-subscription MPSC queues -> TradeCaptureReport sends. |
 | GTD expiry monitor | `GtdExpiryMonitor` | Low-priority synthetic cancel dispatch (re-queues on backpressure). |
 
@@ -277,3 +277,14 @@ T-0123), ADR-033 (MD fan-out). Work items: #129 (Artio migration
 slices), #135 -> #152 (outbound writer), #148/#149 (restart), #150
 (backpressure), #151 (store threading), #155 (lifecycle hardening),
 #157/#160 (open flake hunts), #123 (logon-window fix).
+
+## RFQ lists (T-0355)
+
+Feature 011 design "Lists", Rule RF-LS; api-contracts "RFQ over FIX 4.4", "Lists".
+
+- **Decoding.** `ArtioFixDecoders.QuoteRequestAcceptor` and the dealer's `QuoteRequestRejectAcceptor` read NoRelatedSym (146) with Artio's `OtfParser` given a `LongDictionary` of the whole FIX 4.4 group tree (`FixGroupFields`, built from the venue's `/artio/FIX44.xml`, Parties nested), so each line arrives between `onGroupBegin` and `onGroupEnd`. A single request decodes as before.
+- **Translation.** `ArtioRfqListTranslator` (used by `ArtioFixTranslator.translateQuoteRequest` for 146 ≥ 2; `setListSettings(maxLines, rejectWholeList, wholeListInvitation)`) makes every check before any answer: the request-level ones (role, the entries read, `max-lines`, an instrument on two lines, the QuoteReqID), each line's as a single request's, then the throttle once and `RfqIds.openList`. A refusal of the whole request is one QuoteRequestReject naming every line (`RejectionCallback.rejectQuoteList`); line refusals under `INVALID_LINES` are sent only after the command reaches the engine's queue.
+- **Ids.** `RfqIds.openList` takes the list's id and its lines' ids from the RFQ id counter; the requester's QuoteReqID names the list (`requesterList`), each line's `Rfq` record its list (`listId`), a dealer's `L<n>` the list (`dealerList`, `RfqList.lineOn(instrument)`), and `dealerQuoteReqId(rfqId)` gives the QuoteReqID a dealer sees. A list is forgotten as one unit. The RFQ context log keeps it as one record (`RECORD_LIST`: the list's id, the invitation mode, the requester, each line's id, instrument and side).
+- **Dealers' messages by `L<n>`.** A Quote names its line by the list's id and its Instrument; a pass of several lines is one DEALER_PASS command with a `lines` group; Cancel All and QuoteStatusRequest naming the list carry its id as `rfqId`.
+- **Outbound.** `ArtioRfqResponsePoller.setPerLineListId(boolean)`: a `PER_LINE` invitation of a list's line carries RFQReqID (644) `L<n>`; every message to a dealer about a line of a list opened under `WHOLE_LIST` carries `L<n>` as QuoteReqID.
+

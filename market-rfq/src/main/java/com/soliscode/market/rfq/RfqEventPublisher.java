@@ -165,6 +165,41 @@ public class RfqEventPublisher {
                 0, 0, 0, 0, -1, text, 0L, 0, 0L, 0, 0L));
     }
 
+    /// T-0355 (RQ-21): the refusal of one line of a list refused as a whole, the event at `groupIndex`
+    /// of a group of `groupSize`: the session layer sends the group as one QuoteRequestReject.
+    ///
+    /// @param requester the requester's session
+    /// @param rfqId the line's RFQ id
+    /// @param instrumentId the line's instrument
+    /// @param reason the QuoteRequestRejectReason (658)
+    /// @param text the reason in words
+    /// @param groupIndex the event's place in the group, from 0
+    /// @param groupSize the group's size
+    public void publishRequestRejected(final int requester, final long rfqId, final int instrumentId,
+            final int reason, final String text, final int groupIndex, final int groupSize) {
+        publish(new Event(RfqEvent.REQUEST_REJECTED, requester, reason, rfqId, 0, instrumentId, 0, 0, 0,
+                0, 0, 0, 0, -1, text, 0L, 0, 0L, 0, 0L, groupIndex, groupSize));
+    }
+
+    /// T-0355 (RQ-21): an invitation to one line of a list whose dealers are invited with one
+    /// QuoteRequest, the event at `groupIndex` of the dealer's group of `groupSize`.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the line's RFQ id
+    /// @param instrumentId the instrument
+    /// @param side the requester's side
+    /// @param quantity the requested quantity
+    /// @param expireTimeMs when quoting closes
+    /// @param quoteType what the requester asked for
+    /// @param groupIndex the event's place in the group, from 0
+    /// @param groupSize the group's size
+    public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
+            final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
+            final int groupSize) {
+        publish(new Event(RfqEvent.INVITATION, dealer, 0, rfqId, 0, instrumentId, side, 0, quantity,
+                0, 0, 0, expireTimeMs, quoteType, "", 0L, 0, 0L, 0, 0L, groupIndex, groupSize));
+    }
+
     /// The invitation to a dealer: QuoteRequest, with the QuoteType the requester asked for
     /// (T-0342).
     ///
@@ -508,6 +543,8 @@ public class RfqEventPublisher {
     /// @param tradeId the trade's id on a fill, or 0 (ADR 048)
     /// @param accountId the target's account on a fill, or 0 (T-0307)
     /// @param transactTimeMs the venue time of a fill's command, or 0 (T-0307)
+    /// @param groupIndex the event's place in its group (T-0355), 0 when not grouped
+    /// @param groupSize its group's size (T-0355), 0 when not grouped
     record Event(
             int eventType,
             int targetSessionId,
@@ -528,12 +565,26 @@ public class RfqEventPublisher {
             int participantId,
             long tradeId,
             int accountId,
-            long transactTimeMs) implements RfqEvent {
+            long transactTimeMs,
+            int groupIndex,
+            int groupSize) implements RfqEvent {
+
+        /// An event of no group (T-0355).
+        Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
+              final long quoteIdArg, final int instrumentIdArg, final int sideArg, final long priceArg,
+              final long quantityArg, final long offerPriceArg, final long bidSizeArg, final long offerSizeArg,
+              final long expireTimeMsArg, final int quoteTypeArg, final String textArg, final long requestRefArg,
+              final int participantIdArg, final long tradeIdArg, final int accountIdArg,
+              final long transactTimeMsArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
+                    textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg, 0, 0);
+        }
 
         Event withParticipant(final int participant) {
             return new Event(eventType, targetSessionId, status, rfqId, quoteId, instrumentId, side, price, quantity,
                     offerPrice, bidSize, offerSize, expireTimeMs, quoteType, text, requestRef, participant, tradeId,
-                    accountId, transactTimeMs);
+                    accountId, transactTimeMs, groupIndex, groupSize);
         }
     }
 }

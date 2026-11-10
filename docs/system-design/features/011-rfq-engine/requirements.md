@@ -108,6 +108,35 @@ Who may act on a given RFQ is checked as well:
 - Only the RFQ's requester may hit, counter or pass. A QuoteResponse names the quote by the venue's QuoteID, which names the RFQ too (FIX 4.4's QuoteResponse has no QuoteReqID; T-0351); a QuoteID on another session's RFQ, or another session's QuoteReqID where a client sends one, is refused as unknown (`BusinessRejectReason=1`).
 - A dealer's QuoteCancel withdraws only its own quotes. A requester's QuoteCancel on its RFQ is refused (`BusinessRejectReason=6`): it ends the RFQ with QuoteResponse `QuoteRespType=6` (Pass) (ADR 047).
 
+### Rule RF-LS — RFQ Lists (T-0355, RQ-21)
+
+A `QuoteRequest` whose `NoRelatedSym` (146) has two or more entries is a **list**: each entry is a
+line, an RFQ of its own, quoted, accepted, passed on and expired on its own, so one list may trade
+with several dealers. Every rule of this feature applies to each line as to a single request.
+Design: "Lists"; wire: api-contracts "RFQ over FIX 4.4", "Lists".
+
+- **LS-1. Lines.** A list has at most `market.rfq.list.max-lines` lines (658=3 otherwise). An
+  instrument appears on one line only (658=99). Each line carries its own Instrument, Side,
+  OrderQty, QuoteType, ExpireTime, Account and Parties.
+- **LS-2. Answers.** Each line is answered on its own: QuoteStatusReport 297=0 (QuoteID the line's
+  RFQ id) or QuoteRequestReject naming the line. A refusal of the whole request is one
+  QuoteRequestReject naming every line: the session's role, a duplicate QuoteReqID, too many lines,
+  an instrument on two lines, a NoRelatedSym that is not the entries read, and, under
+  `market.rfq.list.reject-mode: WHOLE_LIST`, any line refused ("Line *k*: " and its reason). Under
+  `INVALID_LINES` (the default) a refused line refuses only itself. Every check is made before any
+  answer, so that a request-level refusal, the throttle or a full queue answers the request alone.
+- **LS-3. Invitations.** Under `market.rfq.list.invitation: PER_LINE` (the default) each line is
+  sent to its dealers as a single request is, carrying the list's id in RFQReqID (644) unless
+  `market.rfq.list.per-line-list-id: NONE`. Under `WHOLE_LIST` each dealer is sent one QuoteRequest
+  with the list's id and every line it is invited to, and names a line by the list's id and the
+  Instrument when it quotes or passes.
+- **LS-4. Timing.** A line without ExpireTime closes `market.rfq.list.quote-window-seconds` after
+  the request where that is set, else as a single request on its instrument; its selection timeout
+  is `market.rfq.list.selection-timeout-seconds` where set, else `market.rfq.selection-timeout-seconds`.
+- **LS-5. The list's QuoteReqID** is used, as a single request's (Rule RF-D-1), once the list is
+  sent to the engine; a list the session layer refuses reserves nothing. A QuoteResponse naming it
+  must carry a QuoteID (BusinessMessageReject 380=5).
+
 ### Rule RF-D-1 — Duplicate QuoteRequest Rejection
 
 A `QuoteRequest` (35=R) whose `QuoteReqID` (tag 131) matches an active (non-terminal) RFQ already registered in `RfqRegistry` is rejected with `QuoteRequestReject` (35=AG), `QuoteReqRejReason=99 (Other)`, `Text="Duplicate QuoteReqID — an active RFQ with this ID already exists"`. The existing RFQ is unaffected.
@@ -880,6 +909,11 @@ On unplanned failover (primary crash), FIX 4.4 clients experience a TCP disconne
 | AC-RFQ-134 | T-0309 (Rule BX-5): audit keeps the record from the durable journal at its position (written once across a replay, in files and in the table) or from the poller's feed (dropping and counting when full), with the clients' ids and the trading date; a record too long for the table is kept without its quotes; the poller never sends a record and feeds it to audit | System: `TopologyBRfqDownstreamSystemTest.anRfqTradeIsSettledAuditedOnceAndFedFromTheJournalAcrossARestart`; Unit: `BestExecutionAuditTest`, `ArtioRfqResponsePollerTest.aBestExecutionRecordIsNeverSentAndReachesTheListenersLiveAndAtStartUp` |
 | AC-RFQ-135 | T-0309 (Rule BX-6): the admin API exports one RFQ's record (404 when none, 400 for a bad id) and a date's, a page at a time (400 for a bad date or page, 500 when the store cannot be read) | System: `RfqBestExecutionSystemTest`; Unit: `AdminRfqRestControllerTest`, `BestExecutionAuditTest` |
 | AC-RFQ-136 | T-0309 (Rule BX-7): a restart journals a partial record for each RFQ it ends, and the start-up one for an RFQ whose end has no record after it; every export path prefers an RFQ's complete record | System: `RfqRestartSystemTest.anRfqOpenAtARestartIsEndedAndTheRequesterAndTheDealerAreTold`; Unit: `RfqEngineBestExecutionTest.aRestartJournalsAPartialRecordForEachRfqItEnds`, `.aRestartedRfqOpenedBeforeThisReleaseHasNoOpenTimeAndNoTimeInCompetition`, `.theCrashRuleJournalsAPartialRecordForEachEndWithNoRecordAfterItBeforeAnyCommand`, `.aStandbyJournalsNoPartialRecord`, `BestExecutionAuditTest.anIncompleteRecordIsHiddenBehindItsCompleteOneInEveryExportPath`, `.aCompleteRecordReplacesAnIncompleteOneInTheTable` |
+| AC-RFQ-137 | T-0355 (Rule LS-1, LS-2): a QuoteRequest of several NoRelatedSym entries, encoded with the standard FIX 4.4 dictionary, is taken as a list, each line answered on its own; an invalid line is refused without refusing the others (`INVALID_LINES`), or refuses the list (`WHOLE_LIST`); too many lines and an instrument on two lines refuse the list | System: `RfqListSystemTest`; Unit: `ArtioFixTranslatorRfqListTest`, `RfqEngineListTest` |
+| AC-RFQ-138 | T-0355 (Rule LS-3): dealers are invited to a list and quote any subset of its lines, one Quote a line, by the line's id with RFQReqID the list's (`PER_LINE`) or by the list's id and the Instrument (`WHOLE_LIST`, one QuoteRequest a dealer) | System: `RfqListSystemTest`; Unit: `ArtioRfqResponsePollerTest` |
+| AC-RFQ-139 | T-0355: each line's quotes are accepted, passed on and expired independently; two lines of one list trade with two different dealers, losing dealers told done away line by line; each line's trade is on market data and ExecutionReports as a single request's, and an open list ends at the close | System: `RfqListSystemTest` |
+| AC-RFQ-140 | T-0355 (Rule LS-4): the list's quote window and selection timeout, and its most lines, are settings (`market.rfq.list.*`), in the settings metadata with their defaults, refused at start-up out of range | System: `RfqListSystemTest`; Unit: `RfqSettingsValidatorTest`, `RfqEngineListTest` |
+| AC-RFQ-141 | T-0355: a list command is kept in the RFQ command log (schema 12) and an older entry still reads; an event's group fields round-trip and an older entry reads them as 0; deciding a list allocates nothing beyond what opening each line as a single request does (no copy of the command a line) | Unit: `RfqCodecsTest`, `ChronicleRfqStoresTest`, `RfqEngineListTest` |
 
 **Verification (T-0305, RQ-5).** Each criterion observable over FIX names the system test that checks it. A criterion written before ADR 047 is restated as api-contracts "RFQ over FIX 4.4" gives it ("was: …" keeps the old wording). A criterion whose behaviour no task has built yet names the roadmap item that builds it; "Unit" alone means the behaviour is internal to the engine. The six end-to-end scenarios once deferred (Phase 9: happy path, anonymization, timeout with no responses, cancellation by the initiator, min-dealer window, done-away) are `RfqSystemTest` and `TopologyCRfqSystemTest` (through `RfqScenarios`) and `RfqMinDealerWindowSystemTest`, each checking message content; none is disabled.
 
@@ -924,6 +958,13 @@ As built (T-0304, RQ-4): every key below is read, or, where marked, refused at s
 | `market.rfq.show-size-to-dealers` | boolean | `true` | **Not built: refused at start-up until RQ-12 (#312);** the invitation always carries the quantity. Whether the invitation carries the quantity. Per instrument and group too. |
 | `market.rfq.dealers-per-request.min`, `.max` | integers, 1 or more; `max` at most `max-dealers` | `1`, `market.rfq.max-dealers` | T-0311: the fewest dealer firms a request must reach, named or not, and the most it may name. Per group (`market.instrument-groups.groups[].rfq-dealers-per-request-min`, `-max`) and instrument (`market.instruments[].rfq.dealers-per-request-min`, `-max`) too, group-able fields (Feature 033) changeable at runtime. |
 | `market.firms[].rfq-dealer-firms` | list of firm ids | none (any dealer) | T-0311: the dealer firms the firm's sessions may ask; on the JDBC source the `market_firm_rfq_dealer_firms` table. Start-up refuses an id no firm has, or the firm's own. |
+| `market.rfq.list.max-lines` | 1 to 300 | 50 | T-0355 (Rule LS-1): the most lines an RFQ list may have; 1 refuses every list (658=3) |
+| `market.rfq.list.reject-mode` | `INVALID_LINES`, `WHOLE_LIST` | `INVALID_LINES` | T-0355 (Rule LS-2): whether an invalid line refuses only itself or the whole list |
+| `market.rfq.list.invitation` | `PER_LINE`, `WHOLE_LIST` | `PER_LINE` | T-0355 (Rule LS-3): one invitation a line, or one a dealer for the list |
+| `market.rfq.list.per-line-list-id` | `RFQ_REQ_ID`, `NONE` | `RFQ_REQ_ID` | T-0355 (Rule LS-3): under `PER_LINE`, whether each invitation carries the list's id in RFQReqID (644) |
+| `market.rfq.list.quote-window-seconds` | 1 to `quote-window.max-timer-seconds` | unset | T-0355 (Rule LS-4): when a line without ExpireTime closes; unset, as a single request on its instrument |
+| `market.rfq.list.selection-timeout-seconds` | 0 or more | unset | T-0355 (Rule LS-4): a line's selection timeout; unset, `selection-timeout-seconds`; 0, none |
+| `market.artio.engine.receiver-buffer-size`, `market.artio.engine.session-buffer-size` | 16,384 to 1,048,576 | 16,384 | T-0355: the largest FIX message the order-entry engine reads and a session sends (Artio's buffers); a list must fit. Start-up refuses a `max-lines` whose whole-list QuoteRequestReject (160 bytes a line) or, under `invitation: WHOLE_LIST`, invitation (352 bytes a line) would not fit the session buffer less 2 KB, and warns when lines of 256 bytes would not fit the receiver buffer |
 | `market.rfq.id-retention` | — | — | **Retired by T-0304**, refused at start-up: a session's RFQ ids stay reserved while the venue remembers their RFQ, its most recent RFQs (ADR 044). |
 | `market.rfq.done-away-notification` | boolean | `false` | **To be retired by RQ-14** in favour of `dealer-feedback`. Whether non-selected dealers receive DONE_AWAY. **Note:** the default value `false` diverges from industry standard practice (Bloomberg TSOX and Tradeweb default to done-away notifications enabled). Production venues serving buy-side clients expecting MiFID II-compliant post-trade transparency should consider setting `done-away-notification=true`. |
 | `market.sessions[].rfq-cancel-on-disconnect` | boolean | `true` | Per-dealer-session: withdraw quotes on disconnect |

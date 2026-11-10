@@ -22,6 +22,13 @@ replaces this section with the release's own.
 - **The RFQ event journal carries a journal-only event, type 15 (BEST_EXECUTION)**, its record after an ordinary entry (SBE schema version 11, message `RfqBestExecution`); a 0.1.29 reader decodes the entry and ignores it. `REQUEST_ACCEPTED` now carries the open time (`transactTimeMs`).
 - **`market.rfq.max-dealers` above 1,024 is refused at start-up**, the most dealers a best-execution record lists.
 - **Database migration V16 (T-0309)** under persistence with a database: adds `market_rfq_best_execution`.
+- **RFQ lists: many securities in one QuoteRequest, each line quoted and traded on its own (T-0355, RQ-21).** A QuoteRequest whose NoRelatedSym (146) has 2 to `market.rfq.list.max-lines` entries is a list; each line is an RFQ of its own (its own id, `R` and digits), quoted, accepted, passed on and expired as a single request is, so one list may trade with several dealers. Before, NoRelatedSym was read as one entry.
+  - **Answers:** one a line, QuoteStatusReport 297=0 (QuoteID the line's id) or a QuoteRequestReject naming the line; a refusal of the whole request is one QuoteRequestReject naming every line (the role, a duplicate QuoteReqID, more lines than the most (658=3), an instrument on two lines (99), a NoRelatedSym that is not the entries read (99), and under `reject-mode: WHOLE_LIST` any line refused, Text "Line k: …").
+  - **Dealers:** `PER_LINE` (default), each line as a single request's invitation with the list's id (`L` and digits) in RFQReqID (644); or `WHOLE_LIST`, one QuoteRequest a dealer, QuoteReqID the list's id, the dealer quoting and passing by the list's id and the Instrument, and told about each line under the list's id.
+  - **A QuoteResponse naming a list's QuoteReqID needs a QuoteID** (BusinessMessageReject 380=5). Cancel All and QuoteStatusRequest by the list's id cover its lines.
+  - **Under AUTO_BEST** each line's fill carries the requester's QuoteReqID as ClOrdID, so a list's fills share it (OrderID and Symbol tell them apart).
+- **SBE schema version 12 (T-0355):** RfqCommand carries a list's lines as a group after the named dealers (written only for a list, so a single request's command-log entry is as before); RfqEvent carries two group fields in its former padding (a reader of version 11 reads them as padding). The RFQ context log has a new record type, a list. Every process of a venue is upgraded together.
+- **The order-entry engine's FIX message buffers are settings (T-0355):** `market.artio.engine.receiver-buffer-size` and `session-buffer-size` (Artio's 16 KB defaults). The order-entry SecurityList's fragments now follow the session buffer (the same size by default).
 - **The message-rate throttle is per FIX session, with reject, drop or queue, disconnection, per-session overrides and a runtime switch (T-0375, Feature 027 RL-1 to RL-19).**
   - **Per session only:** the firm bucket is gone, and any `market.rate-limit.firm.*` property (`enabled`, `capacity`, `refill-per-second`, `allow-lazy-buckets`, or any other under that prefix) is refused at start-up, naming the key, whatever `market.rate-limit.enabled` says.
   - **Every order-entry message type is throttled:** `NewOrderSingle`, `OrderCancelRequest`, `OrderCancelReplaceRequest`, `OrderMassCancelRequest`, `QuoteRequest`, `Quote`, `QuoteResponse` and `QuoteCancel`. Before, cancels and the RFQ messages skipped the throttle. The cancel types weigh `0` by default, so they take no tokens, but they keep their place behind a queued order.
@@ -62,6 +69,13 @@ replaces this section with the release's own.
 - **Changed** `market.rate-limit.weights.quote-cancel`: default `1` → `0`.
 - **Changed** `market.rate-limit.warning-threshold-pct`: now `0` (no warning) or greater than 0 and less than 100; other values refused at start-up.
 - **Changed** `market.rate-limit.enabled`: now read on each message and adjustable at runtime; the throttle is wired whatever its boot value.
+- **Added** `market.rfq.list.max-lines` (1 to 300, default `50`): T-0355 (RF-LS): the most lines of an RFQ list; start-up refuses a value whose whole-list QuoteRequestReject or `WHOLE_LIST` invitation would not fit the session buffer.
+- **Added** `market.rfq.list.reject-mode` (`INVALID_LINES`, `WHOLE_LIST`; default `INVALID_LINES`): T-0355: whether a refused line refuses itself or the list.
+- **Added** `market.rfq.list.invitation` (`PER_LINE`, `WHOLE_LIST`; default `PER_LINE`): T-0355: one invitation a line, or one a dealer.
+- **Added** `market.rfq.list.per-line-list-id` (`RFQ_REQ_ID`, `NONE`; default `RFQ_REQ_ID`): T-0355: whether a `PER_LINE` invitation carries the list's id in RFQReqID (644).
+- **Added** `market.rfq.list.quote-window-seconds` (1 to `quote-window.max-timer-seconds`, unset by default: the line's instrument's window): T-0355: when a line without ExpireTime closes.
+- **Added** `market.rfq.list.selection-timeout-seconds` (0 or more, unset by default: `market.rfq.selection-timeout-seconds`): T-0355: a line's selection timeout.
+- **Added** `market.artio.engine.receiver-buffer-size`, `market.artio.engine.session-buffer-size` (16,384 to 1,048,576 bytes, default `16384`; the receiver's at least the session's): T-0355: the largest FIX message the order-entry engine reads and a session sends.
 - **Removed** `market.rate-limit.firm.enabled`, `market.rate-limit.firm.capacity`, `market.rate-limit.firm.refill-per-second`, `market.rate-limit.firm.allow-lazy-buckets`: refused at start-up.
 
 ### Tasks
@@ -69,6 +83,7 @@ replaces this section with the release's own.
 - T-0309: RFQ best-execution record (RQ-9)
 - T-0371: build on soliscode-parent
 - T-0375: Feature 027 throttle: per-session overrides, reject/drop/queue, disconnection, runtime master switch
+- T-0355: RFQ lists: many securities in one QuoteRequest, each line quoted and traded on its own (RQ-21)
 
 ## 0.1.29 — 2026-11-05
 

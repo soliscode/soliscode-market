@@ -33,8 +33,9 @@ final class ArtioRfqInboundTranslator {
     private final ArtioFixTranslator translator;
     private final QuoteRequestRejectAcceptor quoteRequestRejectAcceptor = new QuoteRequestRejectAcceptor();
     private final QuoteStatusRequestAcceptor quoteStatusRequestAcceptor = new QuoteStatusRequestAcceptor();
+    /// T-0355: read with the QuoteRequestReject's groups, for a pass of several lines of a list.
     private final OtfParser quoteRequestRejectParser =
-            new OtfParser(quoteRequestRejectAcceptor, new LongDictionary());
+            new OtfParser(quoteRequestRejectAcceptor, FixGroupFields.of("QuoteRequestReject"));
     private final OtfParser quoteStatusRequestParser =
             new OtfParser(quoteStatusRequestAcceptor, new LongDictionary());
 
@@ -75,6 +76,10 @@ final class ArtioRfqInboundTranslator {
                 return null;
             }
             RfqIds.Rfq rfq = translator.rfqIds().dealerRfq(quoteReqId);
+            RfqIds.RfqList list = rfq == null ? translator.rfqIds().dealerList(quoteReqId) : null;
+            if (list != null) {
+                return passOfList(list, a, sessionId, dealerId, quoteReqId, rejectCallback);
+            }
             if (rfq == null) {
                 rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteReqId,
                         "Unknown QuoteReqID: " + quoteReqId);
@@ -142,14 +147,19 @@ final class ArtioRfqInboundTranslator {
             String participant = translator.participant(sessionId);
             long quoteId = 0L;
             long rfqId = 0L;
+            RfqIds.@Nullable RfqList list = null;
             if (!named.isEmpty()) {
                 RfqIds.Quote own = ids.dealerQuote(participant, named);
                 RfqIds.Quote quote = own != null ? own : ids.venueQuote(named);
                 RfqIds.Rfq rfq = quote == null ? ids.dealerRfq(named) : null;
+                // T-0355: a list's id narrows the answer to its lines (the engine matches them).
+                list = quote == null && rfq == null ? ids.dealerList(named) : null;
                 if (quote != null) {
                     quoteId = quote.quoteId();
                 } else if (rfq != null) {
                     rfqId = rfq.rfqId();
+                } else if (list != null) {
+                    rfqId = list.listId();
                 } else {
                     rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
                     return null;
@@ -164,12 +174,58 @@ final class ArtioRfqInboundTranslator {
                     .rfqId(rfqId)
                     .quoteId(quoteId)
                     .requestRef(ids.registerStatusRequest(statusReqId, named));
+            if (rfqId != 0L && list != null) {
+                // The engine matches the lines by their ids: what a disconnect ended is kept by line.
+                for (int i = 0; i < list.lineCount(); i++) {
+                    cmd.addLine(list.lineRfqId(i));
+                }
+            }
             return cmd;
         } catch (final Exception e) {
             LOG.error("Failed to translate QuoteStatusRequest", e);
             rejectCallback.rejectQuoteStatusRequest(quoteStatusRequestAcceptor.statusReqId(), null, "Internal error");
             return null;
         }
+    }
+
+    /// T-0355 (Feature 011 design "Lists"): a dealer's pass naming a list by its id, the lines passed
+    /// on named by their instruments in NoRelatedSym: one DEALER_PASS command carrying every line
+    /// named, or, if any instrument is on no line of the list, a refusal passing none.
+    private @Nullable RfqCommand passOfList(final RfqIds.RfqList list, final QuoteRequestRejectAcceptor a,
+                                            final int sessionId, final int dealerId, final String quoteReqId,
+                                            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        MutableRfqCommand cmd = new MutableRfqCommand();
+        cmd.commandType(6)
+                .sessionId(dealerId)
+                .participantId(translator.rfqIds().participantId(translator.participant(sessionId)))
+                .rfqId(list.listId());
+        for (int i = 0; i < a.entries; i++) {
+            RfqIds.Rfq line = translator.rfqLists().lineOf(list, a.entry(i));
+            if (line == null) {
+                rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteReqId,
+                        ArtioRfqListTranslator.notOnList(list, a.entry(i)));
+                return null;
+            }
+            if (!passes(cmd, line.rfqId())) {
+                cmd.addLine(line.rfqId());
+            }
+        }
+        if (cmd.lineCount() == 0) {
+            rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteReqId,
+                    "NoRelatedSym (146) names no line of list " + RfqIds.venueListId(list.listId()));
+            return null;
+        }
+        return cmd;
+    }
+
+    /// Whether the pass already carries the line (a line named twice is passed once).
+    private static boolean passes(final MutableRfqCommand cmd, final long rfqId) {
+        for (int i = 0; i < cmd.lineCount(); i++) {
+            if (cmd.lineRfqId(i) == rfqId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static @Nullable String nonEmpty(final String value) {

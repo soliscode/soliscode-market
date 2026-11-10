@@ -680,7 +680,7 @@ sequenceDiagram
 | Tag | Field | Req | Use |
 |-----|-------|-----|-----|
 | 131 | QuoteReqID | Y | The requester's id. |
-| 146 | NoRelatedSym | Y | Exactly 1 (one instrument per RFQ; packages and lists are Phase 4). |
+| 146 | NoRelatedSym | Y | 1 for a single request; 2 to `market.rfq.list.max-lines` for a list, one entry a line (see "Lists", T-0355). The fields below are each entry's. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | Y | The instrument. |
 | 54 | Side | N | 1 Buy or 2 Sell: the requester's side. Absent: a two-way request; the side is chosen at acceptance [RQ-12]. |
 | 38 | OrderQty | Y | The quantity, a whole number. |
@@ -934,6 +934,106 @@ last-report flag on QuoteStatusReport, so the answer carries none.
   reports keep their ExecIDs and trade id. Ids continue: the next RFQ's id is above every
   earlier one. Topology A keeps nothing across a restart.
 
+##### Lists (T-0355, RQ-21)
+
+A QuoteRequest whose NoRelatedSym (146) has two or more entries is an **RFQ list**. Each entry is a
+**line**: an RFQ of its own, with its own id (`R` and digits), quoted, accepted, passed on and
+expired as a single request is, so one list may trade with several dealers. The list has an id of
+its own, `L` and digits, from the counter of RFQ ids. Settings choose how dealers are invited and
+whether an invalid line refuses the list, so that the venue can behave as the D2C platforms and
+dealer-side RFQ hubs do (Feature 011 design, "Lists").
+
+**The request** (requester → venue: QuoteRequest 35=R)
+
+| Tag | Field | Req | Use |
+|-----|-------|-----|-----|
+| 131 | QuoteReqID | Y | The requester's id for the list; unique as a single request's. |
+| 146 | NoRelatedSym | Y | The lines, 2 to `market.rfq.list.max-lines` (default 50, at most 300). |
+| → 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | Y | The line's instrument. Symbol (55) begins each entry, as FIX's delimiter of the group; SecurityID may be sent with it. A list whose entries do not begin with Symbol may be refused (99), or misread: the venue tells entries apart by their first field. An instrument may be on one line only. |
+| → 54 | Side | N | The line's side, as in 1. |
+| → 38 | OrderQty | Y | The line's quantity. |
+| → 537 | QuoteType | N | As in 1, for the line. |
+| → 126 | ExpireTime | N | When the line's quoting closes, as in 1. Absent: `market.rfq.list.quote-window-seconds` after the request where that is set, else the instrument's window. |
+| → 1 | Account | N | The line's account, as in 1. |
+| → 453 | NoPartyIDs | N | Named dealers for the line, as in 1 (#379 is named dealers for the list as a whole). |
+| → 60 | TransactTime | N | The requester's time. |
+| 58 | Text | N | Free text, not passed on. |
+
+**The answers.** Each line is answered on its own, and the client tells them apart by their
+instruments:
+- a line taken: QuoteStatusReport (35=AI), QuoteReqID the requester's, QuoteID (117) the line's id,
+  QuoteStatus (297) 0, ExpireTime (126), and the line's instrument;
+- a line refused: QuoteRequestReject (35=AG), QuoteReqID the requester's,
+  QuoteRequestRejectReason (658) and Text (58) as for a single request (see "Refusals"), and
+  NoRelatedSym 1 with the line's instrument.
+
+One message gets one consistent answer. The venue makes every check before it answers: a
+request-level refusal (below), the throttle (Feature 027, which counts a list as one message) and a
+full engine queue (BusinessMessageReject, "venue busy") each answer the request alone. Otherwise the
+session layer's line refusals and the engine's answers are sent from different threads and may
+interleave: a client tells the lines apart by their instruments, not by the order of the answers.
+Under `market.rfq.list.reject-mode: INVALID_LINES` (the default) a refused line refuses only
+itself, and a list whose every line is refused gets one QuoteRequestReject a line. **The whole list
+is refused** with one QuoteRequestReject, NoRelatedSym every line as sent (Symbol `[N/A]` for a line
+naming none), when:
+
+| Case | 658 | Text |
+|------|-----|------|
+| The session's role may not request | 6 | "Session may not request quotes (its RFQ role is DEALER)" |
+| A duplicate QuoteReqID | 99 | "Duplicate QuoteReqID: …" |
+| More lines than `max-lines` | 3 | "List of *n* lines: the most is *m*" |
+| An instrument on two lines | 99 | "Instrument *s* is on lines *j* and *k*" |
+| NoRelatedSym (146) not the number of entries read | 99 | "NoRelatedSym (146) is *n* but *m* entries were read; each begins with Symbol (55)" |
+| Under `reject-mode: WHOLE_LIST`, any line refused | that line's | "Line *k*: " and that line's Text (*k* counted from 1) |
+
+A list the session layer refuses reserves nothing: its QuoteReqID may be sent again. A list sent to
+the engine has used its QuoteReqID, whatever the engine answers, and so has one refused for a full
+queue, as a single request's has. Under the throttle's QUEUE action a list longer than its
+2,048-byte slot (about ten lines) is refused as too large to queue, as any message is.
+
+**Invitations** (`market.rfq.list.invitation`):
+- **`PER_LINE`** (default): each line is sent to its dealers as a single request's invitation (2):
+  QuoteReqID the line's id, NoRelatedSym 1, and RFQReqID (644) the list's id unless
+  `market.rfq.list.per-line-list-id` is `NONE`. The dealer quotes, passes and withdraws by the
+  line's id, as for a single request. RFQReqID is FIX's id of an RFQRequest (35=AH); the venue sends
+  no RFQRequest and uses the field for the list's id.
+- **`WHOLE_LIST`**: each dealer is sent one QuoteRequest: QuoteReqID (131) the list's id, NoRelatedSym
+  the lines it is invited to, in line order, each entry with the fields of a single invitation (2:
+  the instrument, Side, OrderQty, QuoteType, ExpireTime, the requester's Parties where disclosed,
+  TransactTime). It is always one message: start-up refuses a `max-lines` whose invitation, at 352
+  bytes a line, would not fit `market.artio.engine.session-buffer-size` less 2 KB (a 16 KB buffer
+  holds 40 lines). Then:
+  - a Quote (35=S) carries QuoteReqID the list's id and names the line by its instrument (55 / 48,
+    22). An instrument not on the list is refused (297=5, "Instrument *s* is not on list *L*"), as is
+    a line the dealer was not invited to ("Not invited to quote on this RFQ"). The line's id is taken as
+    QuoteReqID too;
+  - a pass (QuoteRequestReject 35=AG, 658=10) carries QuoteReqID the list's id and names in
+    NoRelatedSym the lines passed on. Every line named is passed; an instrument not on the list
+    refuses the message and passes none (BusinessMessageReject 380=0, "Instrument *s* is not on list
+    *L*");
+  - a QuoteCancel (35=Z), QuoteCancelType 1, names the quote by the dealer's QuoteID, as for a single
+    request; QuoteCancelType 4 (Cancel All) with QuoteReqID the list's id withdraws the dealer's live
+    quotes on every line of the list, with a line's id on that line, with none everywhere;
+  - every message to the dealer about a line carries QuoteReqID the list's id where a single
+    request's carries the RFQ's id, and the line's instrument; a QuoteStatusReport about the whole
+    line has QuoteID the line's id;
+  - a QuoteStatusRequest (35=a) with QuoteID the list's id is answered for the list's lines; with a
+    line's id (`R` and digits), for that line; with the dealer's QuoteID, for that quote.
+
+**Each line on its own.** A dealer quotes any lines, one Quote a line. The requester sees each
+line's quotes (4) and accepts by the venue's QuoteID (5); a QuoteResponse that also names the
+list's QuoteReqID must carry a QuoteID (BusinessMessageReject 380=5, "QuoteID (117) is required for
+a list"). A requester passes on a line it has been shown no quote on, as it passes a single request
+by its QuoteReqID, with QuoteResponse QuoteRespType 6, QuoteReqID the list's and QuoteID the line's
+id (`R` and digits, the QuoteID of the line's acknowledgement); the line's id names no quote to hit
+or counter (380=1). Accepting, passing or the expiry of a line ends that line alone; losing dealers on it are
+told as in 7. Each line's trade is reported (6), printed, settled and fed as a single request's.
+Under AUTO_BEST each line's fill carries the requester's QuoteReqID as ClOrdID, as a single
+request's does, so the lines' fills share it; OrderID (`R<n>-1`) and Symbol tell them apart.
+A requester's disconnect, the instrument's close and a restart end each open line as in 10. A
+line's selection timeout is `market.rfq.list.selection-timeout-seconds` where set, else
+`market.rfq.selection-timeout-seconds`.
+
 ##### Refusals
 
 The reason is always in Text (58), in the words of Feature 011.
@@ -941,6 +1041,11 @@ The reason is always in Text (58), in the words of Feature 011.
 | Refused | Message | Code |
 |---------|---------|------|
 | QuoteRequest: unknown instrument | QuoteRequestReject | 658 = 1 (Unknown Symbol) |
+| A list (T-0355): more lines than `market.rfq.list.max-lines` ("List of *n* lines: the most is *m*") | QuoteRequestReject naming every line | 658 = 3 |
+| A list: an instrument on two lines ("Instrument *s* is on lines *j* and *k*"), NoRelatedSym not the entries read ("NoRelatedSym (146) is *n* but *m* entries were read; each begins with Symbol (55)"), or under `reject-mode: WHOLE_LIST` a line refused ("Line *k*: " and its Text, with its code) | QuoteRequestReject naming every line | 658 = 99, or the line's |
+| A list's line, under `reject-mode: INVALID_LINES`: as a single request | QuoteRequestReject naming the line | as a single request |
+| Quote on a `WHOLE_LIST` list: an instrument not on the list ("Instrument *s* is not on list *L*"), or a line the dealer was not invited to ("Not invited to quote on this RFQ") | QuoteStatusReport | 297 = 5 (Rejected) |
+| Dealer's pass on a `WHOLE_LIST` list naming an instrument not on it ("Instrument *s* is not on list *L*"); no line is passed | BusinessMessageReject | 380 = 0 (Other) |
 | QuoteRequest: instrument not in an RFQ mode, or not in continuous trading (closed, in a break, halted, suspended) | QuoteRequestReject | 658 = 2 (Exchange Closed) |
 | QuoteRequest: quantity not whole, over limits, or the requester's concurrent-RFQ cap reached | QuoteRequestReject | 658 = 3 (Quote Request Exceeds Limit) |
 | QuoteRequest: a price field more precise than the venue holds | QuoteRequestReject | 658 = 5 (Invalid Price) |
@@ -964,7 +1069,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | AUTO_BEST: no quote's trade passes both sides' risk checks (quotes of killed or suspended dealers, and under `WITHDRAW_QUOTE` those refused for the dealer's limits, are withdrawn on the way, 297 = 6 "Withdrawn by the venue") | QuoteStatusReport to the requester | 297 = 7 (Expired), Text "No quote within the risk limits: " and the requester's own first refusal (a kill switch or suspension before a limit), or "Refused by the dealer's risk limits" when it had none; each dealer not done is told as when an RFQ expires (QuoteResponse 3 with a live quote, else QuoteStatusReport 297 = 7), Text "No quote within the risk limits", no reason (T-0308, Rule RK-7) |
 | QuoteResponse: the session's RFQ role is `DEALER`; QuoteRespType 3, 4, 5 from a requester; QuoteRespType absent | BusinessMessageReject (35=j) | 380 = 6 (Not Authorized), or 0 (Other) for an unsupported type, BusinessRejectRefID the QuoteRespID |
 | Any RFQ message naming a QuoteReqID or QuoteID the venue does not know for this session (a QuoteResponse's QuoteID on another session's RFQ among them) | BusinessMessageReject | 380 = 1 (Unknown ID) |
-| QuoteResponse with neither QuoteID nor QuoteReqID | BusinessMessageReject | 380 = 5 (Conditionally Required Field Missing), BusinessRejectRefID the QuoteRespID (T-0351) |
+| QuoteResponse with neither QuoteID nor QuoteReqID, or with a list's QuoteReqID and no QuoteID ("QuoteID (117) is required for a list", T-0355) | BusinessMessageReject | 380 = 5 (Conditionally Required Field Missing), BusinessRejectRefID the QuoteRespID (T-0351) |
 | QuoteResponse Counter or Pass on an RFQ that has ended | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, Text "The RFQ has ended" |
 | QuoteResponse Counter where `market.rfq.allow-negotiation` is off (the default) | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, Text "Negotiation not enabled" (T-0304; RQ-18 makes it a BusinessMessageReject) |
 | A requester's QuoteCancel | BusinessMessageReject | 380 = 6 (Not Authorized), Text "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)" |
@@ -989,6 +1094,11 @@ The reason is always in Text (58), in the words of Feature 011.
 | `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12]. Not built: start-up refuses it, and the invitation always carries OrderQty |
 | `market.rfq.dealers-per-request.min`, `.max` (group `market.instrument-groups.groups[*].rfq-dealers-per-request-min`, `-max`; instrument `market.instruments[*].rfq.dealers-per-request-min`, `-max`; an instrument's changeable through `PATCH /admin/instruments/{id}`, a group's through the group service, not the admin API) | integers, 1 or more; the maximum at most `max-dealers` | 1, `market.rfq.max-dealers` (64) | The minimum: the fewest dealer firms a request must reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps). The maximum: the most dealer firms a request may name; asking all is bounded only by `max-dealers` (T-0311) |
 | `market.firms[*].rfq-dealer-firms` (JDBC: `market_firm_rfq_dealer_firms`) | firm ids | none: any dealer | The dealer firms the firm's sessions may ask, named or by asking all (T-0311) |
+| `market.rfq.list.max-lines` | 1 to 300 | 50 | The most lines in a list; 1 refuses every list (658 = 3) (T-0355) |
+| `market.rfq.list.reject-mode` | `INVALID_LINES`, `WHOLE_LIST` | `INVALID_LINES` | Whether a refused line refuses only itself, or the whole list ("Lists") (T-0355) |
+| `market.rfq.list.invitation` | `PER_LINE`, `WHOLE_LIST` | `PER_LINE` | One invitation a line, or one a dealer for the list ("Lists") (T-0355) |
+| `market.rfq.list.per-line-list-id` | `RFQ_REQ_ID`, `NONE` | `RFQ_REQ_ID` | Under `PER_LINE`, whether each invitation carries the list's id in RFQReqID (644) (T-0355) |
+| `market.artio.engine.receiver-buffer-size`, `market.artio.engine.session-buffer-size` | 16,384 to 1,048,576 bytes | 16,384 | The largest FIX message the venue reads and sends on an order-entry session (the receiver at least the session's). Start-up refuses a `max-lines` whose `WHOLE_LIST` invitation or whole-list QuoteRequestReject would not fit the session's, and warns when requester lines of 256 bytes would not fit the receiver's; a longer inbound message is never read, and the session stalls until its heartbeat times out (T-0355) |
 
 The windows, timers, quote type default and selection strategy are in Feature 011
 "Configuration", which has every RFQ setting.
@@ -1023,8 +1133,8 @@ many dealer firms a request needs.
 
 ##### Later phases
 
-Packages, lists and portfolios (Phase 4) use the QuoteRequest's NoRelatedSym and NoLegs groups,
-already in the 4.4 dictionary. Request for stream and last look (Phase 5) may need FIX 5.0 values
+Lists are built (T-0355, "Lists"). Packages and portfolios (Phase 4) use the QuoteRequest's
+NoRelatedSym and NoLegs groups, already in the 4.4 dictionary. Request for stream and last look (Phase 5) may need FIX 5.0 values
 (QuoteRequestType 3, QuoteStatus 19 and 20); each will be added here as a documented extension when
 its task is designed.
 

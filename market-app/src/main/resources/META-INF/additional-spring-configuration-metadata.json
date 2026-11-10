@@ -1339,6 +1339,52 @@
       "type": "java.lang.String",
       "description": "T-0307: the value of the RFQ trade print's mark, printable ASCII, not blank.",
       "defaultValue": "RFQ"
+    },
+    {
+      "name": "market.rfq.list.max-lines",
+      "type": "java.lang.Integer",
+      "defaultValue": 50,
+      "description": "T-0355 (Feature 011 Rule RF-LS): the most lines an RFQ list (a QuoteRequest of several NoRelatedSym entries) may have, 1 to 300; a longer list is refused as a whole (QuoteRequestReject 658=3). 1 refuses every list. Start-up refuses a value whose whole-list QuoteRequestReject (160 bytes a line) or, under market.rfq.list.invitation=WHOLE_LIST, invitation (352 bytes a line) would not fit market.artio.engine.session-buffer-size less 2 KB, and warns when requester lines of 256 bytes would not fit market.artio.engine.receiver-buffer-size."
+    },
+    {
+      "name": "market.rfq.list.reject-mode",
+      "type": "java.lang.String",
+      "defaultValue": "INVALID_LINES",
+      "description": "T-0355 (Rule RF-LS, LS-2): INVALID_LINES (default) refuses only a list's invalid lines and takes the others; WHOLE_LIST refuses the whole list when any line is refused (one QuoteRequestReject naming every line, its Text \"Line k: \" and the line's reason). Any other value is refused at start-up."
+    },
+    {
+      "name": "market.rfq.list.invitation",
+      "type": "java.lang.String",
+      "defaultValue": "PER_LINE",
+      "description": "T-0355 (Rule RF-LS, LS-3): how dealers are invited to a list. PER_LINE (default): each line as a single request's invitation, QuoteReqID the line's id. WHOLE_LIST: one QuoteRequest a dealer, QuoteReqID the list's id (L and digits), NoRelatedSym the lines it is invited to; it quotes and passes by the list's id and the Instrument. Any other value is refused at start-up."
+    },
+    {
+      "name": "market.rfq.list.per-line-list-id",
+      "type": "java.lang.String",
+      "defaultValue": "RFQ_REQ_ID",
+      "description": "T-0355 (Rule RF-LS, LS-3): under market.rfq.list.invitation=PER_LINE, whether each line's invitation carries the list's id in RFQReqID (644): RFQ_REQ_ID (default) or NONE. Any other value is refused at start-up."
+    },
+    {
+      "name": "market.rfq.list.quote-window-seconds",
+      "type": "java.lang.Integer",
+      "description": "T-0355 (Rule RF-LS, LS-4): seconds after the request when a list's line without ExpireTime (126) closes, 1 to market.rfq.quote-window.max-timer-seconds; the line keeps its instrument's window type. Unset (the default): the line's instrument's window, as a single request's."
+    },
+    {
+      "name": "market.rfq.list.selection-timeout-seconds",
+      "type": "java.lang.Integer",
+      "description": "T-0355 (Rule RF-LS, LS-4): seconds a list's line may wait for an acceptance once quoting has closed (Rule TE-8); 0 sets no limit. Unset (the default): market.rfq.selection-timeout-seconds."
+    },
+    {
+      "name": "market.artio.engine.receiver-buffer-size",
+      "type": "java.lang.Integer",
+      "defaultValue": 16384,
+      "description": "T-0355: the largest FIX message the order-entry engine reads (Artio's receiver buffer), 16,384 to 1,048,576 bytes and at least market.artio.engine.session-buffer-size, else refused at start-up. A longer message is never read, and its session stalls until its heartbeat times out: size it for the longest RFQ list clients send."
+    },
+    {
+      "name": "market.artio.engine.session-buffer-size",
+      "type": "java.lang.Integer",
+      "defaultValue": 16384,
+      "description": "T-0355: the largest FIX message an order-entry session sends (Artio's session buffer, given to the order-entry engine and its library), 16,384 to 1,048,576 bytes, else refused at start-up. It bounds a WHOLE_LIST invitation and a whole-list QuoteRequestReject (see market.rfq.list.max-lines), and the fragments of a SecurityList (T-0343), less 2 KB for the header."
     }
   ]
 }

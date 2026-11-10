@@ -55,6 +55,8 @@ abstract class RfqVenueSupport {
 
     static ConfigurableApplicationContext venue;
     static int oePort;
+    /// T-0355: the venue's market-data port.
+    static int mdPort;
     static String aeronDirectory;
     static ArtioFixTestClient requester;
     static ArtioFixTestClient dealer;
@@ -76,9 +78,10 @@ abstract class RfqVenueSupport {
     /// @throws Exception if the venue does not start
     static void startVenue(final String[] profiles, final String... settings) throws Exception {
         oePort = SharedPortAllocator.allocate();
+        mdPort = SharedPortAllocator.allocate();
         List<String> args = new ArrayList<>(List.of(
                 "--market.order-entry.port=" + oePort,
-                "--market.market-data.port=" + SharedPortAllocator.allocate(),
+                "--market.market-data.port=" + mdPort,
                 "--market.drop-copy.port=" + SharedPortAllocator.allocate(),
                 "--market.drop-copy.store-path=" + Files.createTempDirectory("rfq-venue-dc-"),
                 "--market.transport.type=IN_PROCESS",

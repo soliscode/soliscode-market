@@ -53,8 +53,9 @@ public final class InstrumentDiscovery {
 
     /// T-0343: the largest SecurityList message built, as encoded without the session's header
     /// fields. Artio encodes each sent message into a per-session buffer of
-    /// [CommonConfiguration#DEFAULT_SESSION_BUFFER_SIZE] bytes (the venue does not change it); the
-    /// rest is left for the header the session adds (CompIDs, MsgSeqNum, SendingTime and so on).
+    /// [CommonConfiguration#DEFAULT_SESSION_BUFFER_SIZE] bytes unless `market.artio.engine.session-buffer-size`
+    /// sets another (T-0355, which the order-entry discovery is given); the rest is left for the
+    /// header the session adds (CompIDs, MsgSeqNum, SendingTime and so on).
     static final int DEFAULT_MAX_MESSAGE_BYTES = CommonConfiguration.DEFAULT_SESSION_BUFFER_SIZE - 2 * 1024;
     /// Room for NoRelatedSym (146) of a fragment, which the per-entry measure does not count.
     private static final int GROUP_COUNT_BYTES = 16;
@@ -75,11 +76,12 @@ public final class InstrumentDiscovery {
         this(instrumentServiceArg, DEFAULT_MAX_MESSAGE_BYTES);
     }
 
-    /// Creates the discovery service with a given SecurityList fragment size (tests).
+    /// Creates the discovery service with a given SecurityList fragment size: T-0355, the order-entry
+    /// session's buffer (`market.artio.engine.session-buffer-size`) less room for the header.
     ///
     /// @param instrumentServiceArg the venue's instruments
     /// @param maxMessageBytesArg   the largest SecurityList message to build, header aside
-    InstrumentDiscovery(final InstrumentService instrumentServiceArg, final int maxMessageBytesArg) {
+    public InstrumentDiscovery(final InstrumentService instrumentServiceArg, final int maxMessageBytesArg) {
         this.instrumentService = instrumentServiceArg;
         this.maxMessageBytes = maxMessageBytesArg;
     }

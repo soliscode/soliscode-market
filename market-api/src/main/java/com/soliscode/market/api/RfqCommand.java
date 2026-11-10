@@ -137,4 +137,96 @@ public interface RfqCommand {
     default int accountId() {
         return 0;
     }
+
+    /// T-0355 (RQ-21): on a QuoteRequest that is an RFQ list, its lines, 2 or more; 0 on a single
+    /// request and on every other command. A list's [#rfqId] is the list's id, which no RFQ has; each
+    /// line carries its own RFQ id. On a DEALER_PASS of several lines, the lines passed, each by its id
+    /// alone ([#lineRfqId]).
+    ///
+    /// @return the number of lines, or 0
+    default int lineCount() {
+        return 0;
+    }
+
+    /// T-0355: the RFQ id of line `line` (0-based).
+    ///
+    /// @param line the line's index, from 0 to [#lineCount] less one
+    /// @return the line's RFQ id
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default long lineRfqId(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the instrument of line `line`.
+    ///
+    /// @param line the line's index
+    /// @return the instrument id
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default int lineInstrumentId(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the requester's side on line `line`: 0 buy, 1 sell, 2 two-way.
+    ///
+    /// @param line the line's index
+    /// @return the side
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default int lineSide(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the quantity of line `line`.
+    ///
+    /// @param line the line's index
+    /// @return the quantity
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default long lineQuantity(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the requester's ExpireTime (126) on line `line`, epoch milliseconds; 0 when none.
+    ///
+    /// @param line the line's index
+    /// @return the expiry, or 0
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default long lineExpireTimeMs(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the QuoteType asked for on line `line`, as [#quoteType].
+    ///
+    /// @param line the line's index
+    /// @return the quote type
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default int lineQuoteType(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the account of line `line`, as [#accountId].
+    ///
+    /// @param line the line's index
+    /// @return the account id, or 0
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default int lineAccountId(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: how many dealer firms line `line` names, each once; 0 asks every eligible dealer.
+    ///
+    /// @param line the line's index
+    /// @return the number of named firms
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default int lineNamedDealerCount(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// T-0355: the named dealer firm at `index` of line `line`.
+    ///
+    /// @param line the line's index
+    /// @param index the position among the line's named firms
+    /// @return the firm id
+    /// @throws IndexOutOfBoundsException when either index is out of range
+    default int lineNamedDealer(final int line, final int index) {
+        throw new IndexOutOfBoundsException("No named dealer " + index + " on line " + line);
+    }
 }

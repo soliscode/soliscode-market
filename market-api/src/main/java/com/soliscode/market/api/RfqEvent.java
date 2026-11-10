@@ -201,4 +201,21 @@ public interface RfqEvent {
     default int schemaVersion() {
         return 0;
     }
+
+    /// T-0355 (RQ-21): the event's place in its group, from 0; 0 when not grouped. A group is events
+    /// the session layer sends as one FIX message, consecutive in the journal: a dealer's invitations
+    /// to the lines of a list under `market.rfq.list.invitation: WHOLE_LIST`, or the refusals of every
+    /// line of a list refused as a whole.
+    ///
+    /// @return the index in the group
+    default int groupIndex() {
+        return 0;
+    }
+
+    /// T-0355: the number of events in the event's group; 0 when not grouped.
+    ///
+    /// @return the group's size, or 0
+    default int groupSize() {
+        return 0;
+    }
 }

@@ -175,12 +175,197 @@ final class ArtioFixDecoders {
     // ==================================================================
 
     /// Snapshot acceptor for `QuoteRequest (35=R)`.
+    ///
+    /// T-0355 (RQ-21): read with the message's repeating groups ([FixGroupFields]), so each
+    /// NoRelatedSym (146) entry arrives between `onGroupBegin` and `onGroupEnd` and is kept as a
+    /// [RequestLine] of its own. A request of one entry (or none) is read into line 0 whatever the
+    /// order of its fields, as before lists: a line's field met outside the group goes to line 0. Of a
+    /// list (NoRelatedSym 2 or more), such a field is counted as stray, and the request is malformed.
+    /// The accessors without a line (`symbol()`, `side`, `parties` and so on) are line 0's.
     static final class QuoteRequestAcceptor extends AbstractAcceptor {
+        /// FIX NoRelatedSym (146).
+        static final int TAG_NO_RELATED_SYM = 146;
+
         final byte[] quoteReqIdBuf = new byte[FIELD_BUFFER_SIZE];
         int quoteReqIdLen;
+        /// T-0355: NoRelatedSym as sent; -1 when absent.
+        int declaredLines;
+        /// T-0355: the entries read.
+        int linesRead;
+        /// T-0355: a line's fields met outside the group of a list.
+        int strayFields;
+
+        // Line 0's fields, for the single request's translation (as before T-0355).
+        boolean sideSet;
+        int side;
+        boolean orderQtySet;
+        long orderQty;
+        boolean quoteTypeSet;
+        final PartiesReader parties;
+
+        private boolean inGroup;
+        private RequestLine[] lines = {new RequestLine()};
+        private final DecimalFloat lineDecimal = new DecimalFloat();
+
+        QuoteRequestAcceptor() {
+            this.parties = lines[0].parties;
+        }
+
+        void reset() {
+            resetInexact();
+            quoteReqIdLen = 0;
+            declaredLines = -1;
+            linesRead = 0;
+            strayFields = 0;
+            inGroup = false;
+            lines[0].reset();
+            syncLineZero();
+        }
+
+        /// T-0355: whether the request is a list: NoRelatedSym 2 or more.
+        ///
+        /// @return `true` for a list
+        boolean isList() {
+            return declaredLines >= 2;
+        }
+
+        /// T-0355: a line read, from 0 to [#linesRead] less one (line 0 always exists).
+        ///
+        /// @param index the line's index
+        /// @return the line
+        RequestLine line(final int index) {
+            return lines[index];
+        }
+
+        String quoteReqId() {
+            return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
+        }
+
+        String symbol() {
+            return lines[0].symbol();
+        }
+
+        String securityId() {
+            return lines[0].securityId();
+        }
+
+        String securityIdSource() {
+            return lines[0].securityIdSource();
+        }
+
+        String account() {
+            return lines[0].account();
+        }
+
+        String expireTime() {
+            return lines[0].expireTime();
+        }
+
+        String quoteType() {
+            return lines[0].quoteType();
+        }
+
+        /// T-0342: the QuoteType asked for on line 0: 0 Indicative, 1 Tradeable, 0xFF when absent, -1
+        /// for any other value.
+        int requestQuoteType() {
+            return lines[0].requestQuoteType();
+        }
+
+        private void syncLineZero() {
+            RequestLine l = lines[0];
+            sideSet = l.sideSet;
+            side = l.side;
+            orderQtySet = l.orderQtySet;
+            orderQty = l.orderQty;
+            quoteTypeSet = l.quoteTypeSet;
+            if (!isList()) {
+                inexact = l.inexact;
+                inexactTooLarge = l.inexactTooLarge;
+            }
+        }
+
+        @Override
+        public MessageControl onGroupHeader(final int tag, final int numInGroup) {
+            if (tag == TAG_NO_RELATED_SYM) {
+                declaredLines = numInGroup;
+            }
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupBegin(final int tag, final int numInGroup, final int index) {
+            if (tag != TAG_NO_RELATED_SYM) {
+                return MessageControl.CONTINUE;
+            }
+            inGroup = true;
+            if (!isList()) {
+                linesRead = 1;
+                return MessageControl.CONTINUE;
+            }
+            if (index >= lines.length) {
+                lines = Arrays.copyOf(lines, Math.max(lines.length * 2, index + 1));
+            }
+            RequestLine line = lines[index];
+            if (line == null) {
+                line = new RequestLine();
+                lines[index] = line;
+            }
+            if (index > 0) {
+                line.reset();
+            }
+            linesRead = index + 1;
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupEnd(final int tag, final int numInGroup, final int index) {
+            if (tag == TAG_NO_RELATED_SYM) {
+                inGroup = false;
+            }
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onField(final int tag, final AsciiBuffer buffer,
+                                       final int offset, final int length) {
+            if (tag == TAG_QUOTE_REQ_ID) {
+                quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
+                buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
+                return MessageControl.CONTINUE;
+            }
+            if (!RequestLine.isLineField(tag)) {
+                return MessageControl.CONTINUE;
+            }
+            RequestLine target;
+            if (!isList()) {
+                target = lines[0];
+                linesRead = Math.max(linesRead, 1);
+            } else if (inGroup) {
+                target = lines[linesRead - 1];
+            } else {
+                strayFields++;
+                return MessageControl.CONTINUE;
+            }
+            target.onField(tag, buffer, offset, length, lineDecimal);
+            if (isList() && target.repeated) {
+                // T-0355: a field twice in one entry: the next entry's, sent before its Symbol, would
+                // otherwise change this line. The list is refused as malformed.
+                strayFields++;
+                target.repeated = false;
+            }
+            if (target == lines[0]) {
+                syncLineZero();
+            }
+            return MessageControl.CONTINUE;
+        }
+    }
+
+    /// T-0355 (RQ-21): one NoRelatedSym entry of a QuoteRequest, as sent.
+    ///
+    /// Thread safety: not thread-safe; owned by its acceptor.
+    static final class RequestLine {
         final byte[] symbolBuf = new byte[FIELD_BUFFER_SIZE];
         int symbolLen;
-        /// Feature 041: SecurityID (48) and SecurityIDSource (22), alternatives to Symbol.
         final byte[] securityIdBuf = new byte[FIELD_BUFFER_SIZE];
         int securityIdLen;
         final byte[] securityIdSourceBuf = new byte[FIELD_BUFFER_SIZE];
@@ -189,28 +374,25 @@ final class ArtioFixDecoders {
         int side;
         boolean orderQtySet;
         long orderQty;
-        /// T-0303: ExpireTime (126) as sent; empty when absent.
         final byte[] expireTimeBuf = new byte[FIELD_BUFFER_SIZE];
         int expireTimeLen;
-        /// T-0342: QuoteType (537) as sent; [#quoteTypeSet] false when absent.
         boolean quoteTypeSet;
         final byte[] quoteTypeBuf = new byte[FIELD_BUFFER_SIZE];
         int quoteTypeLen;
-        /// T-0311 (RQ-11): the Parties entries, in order, as sent. The parser has no dictionary, so
-        /// the group arrives as its fields one after another; a PartyID (448) begins each entry.
-        final PartiesReader parties = new PartiesReader();
-        /// T-0307 (ADR 049): Account (1) as sent; empty when absent.
         final byte[] accountBuf = new byte[FIELD_BUFFER_SIZE];
         int accountLen;
+        /// The line's dealers named (Parties, PartyRole 35).
+        final PartiesReader parties = new PartiesReader();
+        /// Why the line's quantity cannot be held exactly, or `null`.
+        @Nullable String inexact;
+        /// Whether [#inexact] is a value too large to hold.
+        boolean inexactTooLarge;
+        /// T-0355: whether a field of the line came twice: in a list, a field of the next entry that
+        /// arrived before its Symbol, which the parser counts in this entry.
+        boolean repeated;
 
         void reset() {
-            resetInexact();
-            parties.reset();
-            accountLen = 0;
-            quoteReqIdLen = 0;
-            expireTimeLen = 0;
-            quoteTypeSet = false;
-            quoteTypeLen = 0;
+            repeated = false;
             symbolLen = 0;
             securityIdLen = 0;
             securityIdSourceLen = 0;
@@ -218,49 +400,29 @@ final class ArtioFixDecoders {
             side = 0;
             orderQtySet = false;
             orderQty = 0L;
+            expireTimeLen = 0;
+            quoteTypeSet = false;
+            quoteTypeLen = 0;
+            accountLen = 0;
+            parties.reset();
+            inexact = null;
+            inexactTooLarge = false;
         }
 
-        String quoteReqId() {
-            return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
-        }
-        String symbol() { return new String(symbolBuf, 0, symbolLen, StandardCharsets.US_ASCII); }
-
-        String securityId() { return new String(securityIdBuf, 0, securityIdLen, StandardCharsets.US_ASCII); }
-
-        String securityIdSource() {
-            return new String(securityIdSourceBuf, 0, securityIdSourceLen, StandardCharsets.US_ASCII);
+        static boolean isLineField(final int tag) {
+            return switch (tag) {
+                case TAG_SYMBOL, TAG_SECURITY_ID, TAG_SECURITY_ID_SOURCE, TAG_SIDE, TAG_ORDER_QTY, TAG_EXPIRE_TIME,
+                     TAG_QUOTE_TYPE, TAG_ACCOUNT, TAG_PARTY_ID, TAG_PARTY_ID_SOURCE, TAG_PARTY_ROLE -> true;
+                default -> false;
+            };
         }
 
-        String account() {
-            return new String(accountBuf, 0, accountLen, StandardCharsets.US_ASCII);
-        }
-
-        String expireTime() {
-            return new String(expireTimeBuf, 0, expireTimeLen, StandardCharsets.US_ASCII);
-        }
-
-        String quoteType() {
-            return new String(quoteTypeBuf, 0, quoteTypeLen, StandardCharsets.US_ASCII);
-        }
-
-        /// T-0342: the QuoteType asked for: 0 Indicative, 1 Tradeable, 0xFF when absent, -1 for any
-        /// other value.
-        int requestQuoteType() {
-            if (!quoteTypeSet) {
-                return 0xFF;
+        void onField(final int tag, final AsciiBuffer buffer, final int offset, final int length,
+                     final DecimalFloat decimal) {
+            if (isSet(tag)) {
+                repeated = true;
             }
-            String sent = quoteType();
-            return "0".equals(sent) ? 0 : "1".equals(sent) ? 1 : -1;
-        }
-
-        @Override
-        public MessageControl onField(final int tag, final AsciiBuffer buffer,
-                                       final int offset, final int length) {
             switch (tag) {
-                case TAG_QUOTE_REQ_ID -> {
-                    quoteReqIdLen = Math.min(length, quoteReqIdBuf.length);
-                    buffer.getBytes(quoteReqIdBuf, offset, quoteReqIdLen);
-                }
                 case TAG_QUOTE_TYPE -> {
                     quoteTypeLen = Math.min(length, quoteTypeBuf.length);
                     buffer.getBytes(quoteTypeBuf, offset, quoteTypeLen);
@@ -292,14 +454,77 @@ final class ArtioFixDecoders {
                     sideSet = true;
                 }
                 case TAG_ORDER_QTY -> {
-                    orderQty = quantity("OrderQty", buffer, offset, length);
+                    orderQty = quantity(buffer, offset, length, decimal);
                     orderQtySet = true;
                 }
                 default -> {
-                    // ignored
+                    // not a line field
                 }
             }
-            return MessageControl.CONTINUE;
+        }
+
+        /// Whether the line already has the field (Parties, which repeat by entry, never).
+        private boolean isSet(final int tag) {
+            return switch (tag) {
+                case TAG_SYMBOL -> symbolLen > 0;
+                case TAG_SECURITY_ID -> securityIdLen > 0;
+                case TAG_SECURITY_ID_SOURCE -> securityIdSourceLen > 0;
+                case TAG_SIDE -> sideSet;
+                case TAG_ORDER_QTY -> orderQtySet;
+                case TAG_EXPIRE_TIME -> expireTimeLen > 0;
+                case TAG_QUOTE_TYPE -> quoteTypeSet;
+                case TAG_ACCOUNT -> accountLen > 0;
+                default -> false;
+            };
+        }
+
+        /// The quantity, exactly; on failure 0, and the problem kept for the line's refusal.
+        private long quantity(final AsciiBuffer buffer, final int offset, final int length,
+                              final DecimalFloat decimal) {
+            long v = exact(decimal, buffer, offset, length, 0);
+            if (OeDecimals.isValue(v)) {
+                return v;
+            }
+            if (inexact == null) {
+                String sent = buffer.getAscii(offset, length);
+                inexactTooLarge = v == OeDecimals.TOO_LARGE;
+                inexact = inexactTooLarge ? OeDecimals.tooLarge("OrderQty", sent)
+                        : OeDecimals.notWhole("OrderQty", sent);
+            }
+            return 0L;
+        }
+
+        String symbol() {
+            return new String(symbolBuf, 0, symbolLen, StandardCharsets.US_ASCII);
+        }
+
+        String securityId() {
+            return new String(securityIdBuf, 0, securityIdLen, StandardCharsets.US_ASCII);
+        }
+
+        String securityIdSource() {
+            return new String(securityIdSourceBuf, 0, securityIdSourceLen, StandardCharsets.US_ASCII);
+        }
+
+        String account() {
+            return new String(accountBuf, 0, accountLen, StandardCharsets.US_ASCII);
+        }
+
+        String expireTime() {
+            return new String(expireTimeBuf, 0, expireTimeLen, StandardCharsets.US_ASCII);
+        }
+
+        String quoteType() {
+            return new String(quoteTypeBuf, 0, quoteTypeLen, StandardCharsets.US_ASCII);
+        }
+
+        /// The QuoteType asked for: 0 Indicative, 1 Tradeable, 0xFF when absent, -1 for any other value.
+        int requestQuoteType() {
+            if (!quoteTypeSet) {
+                return 0xFF;
+            }
+            String sent = quoteType();
+            return "0".equals(sent) ? 0 : "1".equals(sent) ? 1 : -1;
         }
     }
 
@@ -497,9 +722,13 @@ final class ArtioFixDecoders {
         /// T-0307 (ADR 049): Account (1) as sent; empty when absent.
         final byte[] accountBuf = new byte[FIELD_BUFFER_SIZE];
         int accountLen;
+        /// T-0355: the Instrument, which names the line of a list a Quote is for.
+        final RequestLine instrument = new RequestLine();
+        private final DecimalFloat instrumentDecimal = new DecimalFloat();
 
         void reset() {
             resetInexact();
+            instrument.reset();
             accountLen = 0;
             quoteReqIdLen = 0;
             validUntilLen = 0;
@@ -580,6 +809,8 @@ final class ArtioFixDecoders {
                     quoteType = buffer.getInt(offset, offset + length);
                     quoteTypeSet = true;
                 }
+                case TAG_SYMBOL, TAG_SECURITY_ID, TAG_SECURITY_ID_SOURCE ->
+                        instrument.onField(tag, buffer, offset, length, instrumentDecimal);
                 default -> {
                     // ignored
                 }
@@ -599,16 +830,62 @@ final class ArtioFixDecoders {
         int quoteReqIdLen;
         boolean reasonSet;
         int reason;
+        /// T-0355: the NoRelatedSym entries' instruments (a pass of a list's lines), read with the
+        /// message's groups ([FixGroupFields]); a field outside the group goes to entry 0.
+        int entries;
+        private boolean inGroup;
+        private RequestLine[] lines = {new RequestLine()};
+        private final DecimalFloat lineDecimal = new DecimalFloat();
 
         void reset() {
             resetInexact();
             quoteReqIdLen = 0;
             reasonSet = false;
             reason = 0;
+            entries = 0;
+            inGroup = false;
+            lines[0].reset();
         }
 
         String quoteReqId() {
             return new String(quoteReqIdBuf, 0, quoteReqIdLen, StandardCharsets.US_ASCII);
+        }
+
+        /// T-0355: an entry read, from 0 to [#entries] less one.
+        ///
+        /// @param index the entry's index
+        /// @return its instrument fields
+        RequestLine entry(final int index) {
+            return lines[index];
+        }
+
+        @Override
+        public MessageControl onGroupBegin(final int tag, final int numInGroup, final int index) {
+            if (tag != QuoteRequestAcceptor.TAG_NO_RELATED_SYM) {
+                return MessageControl.CONTINUE;
+            }
+            inGroup = true;
+            if (index >= lines.length) {
+                lines = Arrays.copyOf(lines, Math.max(lines.length * 2, index + 1));
+            }
+            RequestLine line = lines[index];
+            if (line == null) {
+                line = new RequestLine();
+                lines[index] = line;
+            }
+            if (index > 0) {
+                line.reset();
+            }
+            entries = index + 1;
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupEnd(final int tag, final int numInGroup, final int index) {
+            if (tag == QuoteRequestAcceptor.TAG_NO_RELATED_SYM) {
+                inGroup = false;
+            }
+            return MessageControl.CONTINUE;
         }
 
         @Override
@@ -622,6 +899,11 @@ final class ArtioFixDecoders {
                 case TAG_QUOTE_REQUEST_REJECT_REASON -> {
                     reason = buffer.getInt(offset, offset + length);
                     reasonSet = true;
+                }
+                case TAG_SYMBOL, TAG_SECURITY_ID, TAG_SECURITY_ID_SOURCE -> {
+                    RequestLine target = inGroup ? lines[entries - 1] : lines[0];
+                    entries = Math.max(entries, 1);
+                    target.onField(tag, buffer, offset, length, lineDecimal);
                 }
                 default -> {
                     // ignored

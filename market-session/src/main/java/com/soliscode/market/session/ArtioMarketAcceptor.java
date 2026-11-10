@@ -1159,7 +1159,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             if (cmd instanceof MutableRfqCommand request && requesterDealerId != null) {
                 request.dealerId(requesterDealerId);
             }
-            dispatchRfq(cmd, session, "R");
+            // T-0355: a list's line refusals go out only once its command is sent.
+            artioFixTranslator.rfqLists().afterDispatch(dispatchRfq(cmd, session, "R"), rejectCallback);
         } else if (messageType == MSG_TYPE_QUOTE) {
             int quotingDealer = rfqDealerId(participantCompId, intSessionId);
             RfqCommand cmd = artioFixTranslator.translateQuote(
@@ -1710,10 +1711,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return sent;
     }
 
-    private void dispatchRfq(final @Nullable RfqCommand cmd,
+    /// Sends an RFQ command to the engine; a full queue is answered "venue busy".
+    ///
+    /// @return whether the command was sent (`false` for none, or a full queue)
+    private boolean dispatchRfq(final @Nullable RfqCommand cmd,
             final Session session, final String msgTypeStr) {
         if (cmd == null) {
-            return;
+            return false;
         }
         if (!rfqTransport.send(cmd)) {
             // T-0150: deterministic client-visible outcome — 35=j
@@ -1722,7 +1726,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     msgTypeStr, cmd.sessionId());
             rejects.sendBusinessMessageReject(session, msgTypeStr,
                     MatchingDispatchFailureHandler.VENUE_BUSY_TEXT);
+            return false;
         }
+        return true;
     }
 
     /// T-0129 slice 4c2d — RejectionCallback that builds + sends a proper
@@ -1771,6 +1777,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 enc.relatedSymGroup(1).instrument().symbol(symbol.isEmpty() ? RfqIds.NO_SYMBOL : symbol);
                 enc.text(text);
                 final long pos = SessionOutboundWriter.send(session, enc);
+                if (pos < 0L) {
+                    LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
+                }
+            }
+
+            @Override
+            public void rejectQuoteList(final String quoteReqId, final java.util.List<String> symbols,
+                                        final int reason, final String text) {
+                LOG.warn("RFQ list refused session={} quoteReqId={} lines={} reason={} text={}",
+                        compositeKey, quoteReqId, symbols.size(), reason, text);
+                final long pos = SessionOutboundWriter.send(session,
+                        ArtioRfqListTranslator.listReject(quoteReqId, symbols, reason, text));
                 if (pos < 0L) {
                     LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
                 }

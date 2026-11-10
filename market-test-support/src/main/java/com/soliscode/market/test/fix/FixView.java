@@ -68,4 +68,11 @@ public interface FixView {
     /// @param tag the FIX tag number to test
     /// @return `true` if the tag is present in the captured message
     boolean isSetField(int tag);
+
+    /// T-0355: every value of `tag`, in the order sent: a field repeated in a repeating group (the
+    /// Symbol of each line of an RFQ list); empty when absent.
+    ///
+    /// @param tag the FIX tag number to read
+    /// @return the values
+    java.util.List<String> getAll(int tag);
 }

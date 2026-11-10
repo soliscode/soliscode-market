@@ -162,6 +162,7 @@ class RfqRestartSystemTest {
             assertThat(ended).as("the requester is told its RFQ ended").isNotNull();
             assertThat(ended.view().getString(FixTags.QUOTE_ID)).as("the RFQ's id").isEqualTo(venueRfq);
             assertThat(ended.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+            assertThat(ended.view().getString(FixTags.SYMBOL)).as("T-0355: the instrument's Symbol").isEqualTo("AAPL");
             assertThat(ended.possDup()).as("by its resend at logon").isTrue();
 
             Message dealerTold = dealer.awaitMessage(m -> "AI".equals(m.msgType())
@@ -205,7 +206,93 @@ class RfqRestartSystemTest {
         }
     }
 
+    /// T-0355 (RQ-21): a list whose dealers were invited with one QuoteRequest (`WHOLE_LIST`) is open at a
+    /// restart: each line ends, "Venue restarted"; the requester is told line by line under its own
+    /// QuoteReqID, and the dealer under the list's id, which the RFQ context log kept with the mode.
+    @Test
+    @DisplayName("a whole list open at a restart ends line by line and the dealer is told under the lists id")
+    void aWholeListOpenAtARestartEndsLineByLineAndTheDealerIsToldUnderTheListsId() throws Exception {
+        Path dir = Files.createTempDirectory("rfq-restart-list-");
+        ResumingOrderEntryClient requester = new ResumingOrderEntryClient(REQUESTER, VENUE);
+        ResumingOrderEntryClient dealer = new ResumingOrderEntryClient(DEALER, VENUE);
+        String quoteReqId = "QL-" + id();
+        String listId;
+        String lineAapl;
+        String lineMsft;
+
+        // A WHOLE_LIST invitation of 50 lines would not fit the 16 KB session buffer: start-up refuses it.
+        ConfigurableApplicationContext ctx1 = start(dir, "--market.rfq.list.invitation=WHOLE_LIST",
+                "--market.rfq.list.max-lines=10");
+        int port1 = port(ctx1);
+        try {
+            logOn(ctx1, port1, requester, dealer, true);
+            QuoteRequestEncoder request = new QuoteRequestEncoder();
+            request.quoteReqID(quoteReqId);
+            QuoteRequestEncoder.RelatedSymGroupEncoder line = request.relatedSymGroup(2);
+            line.instrument().symbol("AAPL");
+            line.side('1');
+            line.orderQtyData().orderQty(100L, 0);
+            line = line.next();
+            line.instrument().symbol("MSFT");
+            line.side('2');
+            line.orderQtyData().orderQty(200L, 0);
+            requester.send(request);
+            lineAapl = lineAck(requester, quoteReqId, "AAPL", "0").view().getString(FixTags.QUOTE_ID);
+            lineMsft = lineAck(requester, quoteReqId, "MSFT", "0").view().getString(FixTags.QUOTE_ID);
+            Message invitation = dealer.awaitMessage(m -> "R".equals(m.msgType())
+                    && field(m, FixTags.QUOTE_REQ_ID).startsWith("L"), TIMEOUT);
+            assertThat(invitation).as("one invitation to the list").isNotNull();
+            assertThat(invitation.view().getAll(FixTags.SYMBOL)).containsExactly("AAPL", "MSFT");
+            listId = invitation.view().getString(FixTags.QUOTE_REQ_ID);
+            // As in a crash: the engine stops, the list open.
+            Thread engine = ctx1.getBean("rfqEngineThread", Thread.class);
+            ctx1.getBean(RfqEngine.class).stop();
+            engine.join(TimeUnit.SECONDS.toMillis(5));
+            assertThat(engine.isAlive()).isFalse();
+        } finally {
+            requester.close();
+            dealer.close();
+            ctx1.close();
+        }
+
+        // Started again under PER_LINE: the dealer is still told under the list's id, the mode the
+        // list was opened under.
+        ConfigurableApplicationContext ctx2 = start(dir);
+        int port2 = port(ctx2);
+        try {
+            logOn(ctx2, port2, requester, dealer, false);
+            for (final String[] l : new String[][] {{"AAPL", lineAapl}, {"MSFT", lineMsft}}) {
+                Message ended = lineAck(requester, quoteReqId, l[0], "6");
+                assertThat(ended.view().getString(FixTags.QUOTE_ID)).as("the line's id").isEqualTo(l[1]);
+                assertThat(ended.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+                Message told = dealer.awaitMessage(m -> "AI".equals(m.msgType())
+                        && listId.equals(field(m, FixTags.QUOTE_REQ_ID)) && l[1].equals(field(m, FixTags.QUOTE_ID))
+                        && "6".equals(field(m, 297)), TIMEOUT);
+                assertThat(told).as("the dealer is told about " + l[0] + " under the list's id").isNotNull();
+                assertThat(told.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+            }
+            assertThat(requester.sequenceErrors()).isZero();
+            assertThat(dealer.sequenceErrors()).isZero();
+        } finally {
+            requester.close();
+            dealer.close();
+            ctx2.close();
+        }
+    }
+
     // --- helpers ---
+
+    /// The requester's QuoteStatusReport naming its QuoteReqID and the line's instrument, with `status`.
+    private static Message lineAck(final ResumingOrderEntryClient requester, final String quoteReqId,
+                                   final String symbol, final String status) {
+        Message m = requester.awaitMessage(x -> "AI".equals(x.msgType())
+                && quoteReqId.equals(field(x, FixTags.QUOTE_REQ_ID)) && symbol.equals(field(x, FixTags.SYMBOL))
+                && status.equals(field(x, 297)), TIMEOUT);
+        assertThat(m).as("297=" + status + " on " + symbol + "; got " + requester.messages().stream()
+                .map(x -> x.msgType() + "/" + field(x, FixTags.QUOTE_REQ_ID) + "/" + field(x, FixTags.SYMBOL) + "/"
+                        + field(x, 297) + "/" + field(x, FixTags.TEXT)).collect(Collectors.toList())).isNotNull();
+        return m;
+    }
 
     private record Fill(String execId, String orderId, String tradeId) { }
 
@@ -233,7 +320,7 @@ class RfqRestartSystemTest {
         return Long.parseLong(venueRfq.substring(1));
     }
 
-    private static ConfigurableApplicationContext start(final Path dir) {
+    private static ConfigurableApplicationContext start(final Path dir, final String... settings) {
         List<String> args = new ArrayList<>(List.of(
                 "--market.order-entry.port=" + SharedPortAllocator.allocate(),
                 "--market.market-data.port=" + SharedPortAllocator.allocate(),
@@ -243,6 +330,7 @@ class RfqRestartSystemTest {
                 "--market.persistence.session-path=" + dir + "/sessions",
                 "--market.persistence.enabled=true",
                 "--market.eod.output-dir=" + dir + "/eod"));
+        args.addAll(List.of(settings));
         ConfigurableApplicationContext ctx = new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("restart-test", "restart-test-rfq")

@@ -32,6 +32,9 @@ public final class MutableRfqCommand implements RfqCommand {
     private int firmId;
     private int accountId;
     private int[] namedDealers = NONE;
+    /// T-0355: an RFQ list's lines (or a pass's), in line order; [#lineCount] of them are used.
+    private Line[] lines = new Line[0];
+    private int lineCount;
 
     /// Creates a new mutable RFQ command with default field values.
     public MutableRfqCommand() {}
@@ -57,6 +60,79 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public int accountId()     { return accountId; }
     @Override public int namedDealerCount() { return namedDealers.length; }
     @Override public int namedDealer(final int index) { return namedDealers[index]; }
+    @Override public int lineCount() { return lineCount; }
+    @Override public long lineRfqId(final int line) { return line(line).rfqId; }
+    @Override public int lineInstrumentId(final int line) { return line(line).instrumentId; }
+    @Override public int lineSide(final int line) { return line(line).side; }
+    @Override public long lineQuantity(final int line) { return line(line).quantity; }
+    @Override public long lineExpireTimeMs(final int line) { return line(line).expireTimeMs; }
+    @Override public int lineQuoteType(final int line) { return line(line).quoteType; }
+    @Override public int lineAccountId(final int line) { return line(line).accountId; }
+    @Override public int lineNamedDealerCount(final int line) { return line(line).namedDealers.length; }
+    @Override public int lineNamedDealer(final int line, final int index) {
+        return line(line).namedDealers[index];
+    }
+
+    private Line line(final int line) {
+        if (line < 0 || line >= lineCount) {
+            throw new IndexOutOfBoundsException("No line " + line);
+        }
+        return lines[line];
+    }
+
+    /// T-0355: adds a line of an RFQ list, after those added before.
+    ///
+    /// @param rfqIdArg the line's RFQ id
+    /// @param instrumentIdArg its instrument
+    /// @param sideArg the requester's side (0 buy, 1 sell, 2 two-way)
+    /// @param quantityArg its quantity
+    /// @param expireTimeMsArg the requester's ExpireTime, epoch ms, 0 when none
+    /// @param quoteTypeArg the QuoteType asked for, 0xFF when not given
+    /// @param accountIdArg the requester's account, 0 when none
+    /// @param namedDealersArg the dealer firms the line names, each once; kept, not copied
+    /// @return this instance for chaining
+    public MutableRfqCommand addLine(final long rfqIdArg, final int instrumentIdArg, final int sideArg,
+                                     final long quantityArg, final long expireTimeMsArg, final int quoteTypeArg,
+                                     final int accountIdArg, final int[] namedDealersArg) {
+        if (lineCount == lines.length) {
+            lines = java.util.Arrays.copyOf(lines, Math.max(4, lines.length * 2));
+        }
+        Line line = lines[lineCount];
+        if (line == null) {
+            line = new Line();
+            lines[lineCount] = line;
+        }
+        line.rfqId = rfqIdArg;
+        line.instrumentId = instrumentIdArg;
+        line.side = sideArg;
+        line.quantity = quantityArg;
+        line.expireTimeMs = expireTimeMsArg;
+        line.quoteType = quoteTypeArg;
+        line.accountId = accountIdArg;
+        line.namedDealers = namedDealersArg;
+        lineCount++;
+        return this;
+    }
+
+    /// T-0355: adds a line known by its RFQ id alone (a dealer's pass of several lines).
+    ///
+    /// @param rfqIdArg the line's RFQ id
+    /// @return this instance for chaining
+    public MutableRfqCommand addLine(final long rfqIdArg) {
+        return addLine(rfqIdArg, 0, 0, 0L, 0L, 0xFF, 0, NONE);
+    }
+
+    /// T-0355: one line of the command.
+    private static final class Line {
+        private long rfqId;
+        private int instrumentId;
+        private int side;
+        private long quantity;
+        private long expireTimeMs;
+        private int quoteType = 0xFF;
+        private int accountId;
+        private int[] namedDealers = NONE;
+    }
 
     // --- Fluent mutators ---
 
@@ -152,6 +228,7 @@ public final class MutableRfqCommand implements RfqCommand {
 
     /// Resets all fields to defaults for reuse.
     public void reset() {
+        lineCount = 0;
         commandType = 0;
         sessionId = 0;
         side = 0;

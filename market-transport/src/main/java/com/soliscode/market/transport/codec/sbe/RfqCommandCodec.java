@@ -16,6 +16,12 @@ import com.soliscode.market.transport.codec.sbe.generated.RfqCommandEncoder;
 /// its length varies ([#length]). The log keeps no header: an entry of [#VERSION_9_LENGTH] bytes alone
 /// was written under version 9, before the group, and reads as naming none, firm 0 (its padding).
 ///
+/// T-0355 (RQ-21): a QuoteRequest that is an RFQ list, and a DEALER_PASS of several lines, carry its
+/// lines as a second group after the named dealers (schema version 12), each with its own named
+/// firms as a group inside it. The group is written only when there are lines, so a single request's
+/// entry is as version 11 wrote it, and a reader takes the group as present only when the entry goes
+/// on past the named dealers.
+///
 /// Thread safety: not thread-safe; one instance per thread.
 public final class RfqCommandCodec {
 
@@ -29,6 +35,8 @@ public final class RfqCommandCodec {
     private static final int GROUP_HEADER_LENGTH = RfqCommandEncoder.NamedDealersEncoder.HEADER_SIZE;
     /// The length of one named dealer.
     private static final int DEALER_LENGTH = RfqCommandEncoder.NamedDealersEncoder.sbeBlockLength();
+    /// T-0355: the length of one line, before its named dealers.
+    private static final int LINE_LENGTH = RfqCommandEncoder.LinesEncoder.sbeBlockLength();
 
     private final RfqCommandEncoder encoder = new RfqCommandEncoder();
     private final RfqCommandDecoder decoder = new RfqCommandDecoder();
@@ -74,7 +82,42 @@ public final class RfqCommandCodec {
         for (int i = 0; i < named; i++) {
             dealers.next().dealerFirmId(command.namedDealer(i));
         }
+        int lineCount = command.lineCount();
+        if (lineCount > 0) {
+            RfqCommandEncoder.LinesEncoder lines = encoder.linesCount(lineCount);
+            for (int i = 0; i < lineCount; i++) {
+                lines.next()
+                        .lineRfqId(command.lineRfqId(i))
+                        .lineQuantity(command.lineQuantity(i))
+                        .lineExpireTimeMs(command.lineExpireTimeMs(i))
+                        .lineInstrumentId(command.lineInstrumentId(i))
+                        .lineAccountId(command.lineAccountId(i))
+                        .lineSide((short) command.lineSide(i))
+                        .lineQuoteType((short) (command.lineQuoteType(i) & 0xFF));
+                int lineNamed = command.lineNamedDealerCount(i);
+                RfqCommandEncoder.LinesEncoder.LineDealersEncoder lineDealers = lines.lineDealersCount(lineNamed);
+                for (int d = 0; d < lineNamed; d++) {
+                    lineDealers.next().lineDealerFirmId(command.lineNamedDealer(i, d));
+                }
+            }
+        }
         return encoder.encodedLength();
+    }
+
+    /// T-0355: the encoded length of a command, its named dealers and its lines included.
+    ///
+    /// @param command the command
+    /// @return the length in bytes
+    public static int length(final RfqCommand command) {
+        int length = length(command.namedDealerCount());
+        int lineCount = command.lineCount();
+        if (lineCount > 0) {
+            length += GROUP_HEADER_LENGTH;
+            for (int i = 0; i < lineCount; i++) {
+                length += LINE_LENGTH + GROUP_HEADER_LENGTH + command.lineNamedDealerCount(i) * DEALER_LENGTH;
+            }
+        }
+        return length;
     }
 
     /// T-0311: the encoded length of a command naming this many dealer firms.
@@ -111,14 +154,55 @@ public final class RfqCommandCodec {
                 seqNo, timestampMs, firmId, List.of(), accountId);
         RfqCommandDecoder.NamedDealersDecoder dealers = decoder.namedDealers();
         int count = dealers.count();
-        if (count == 0) {
-            return block;
-        }
         Integer[] named = new Integer[count];
         for (int i = 0; i < count; i++) {
             named[i] = dealers.next().dealerFirmId();
         }
-        return block.withNamedDealers(List.of(named));
+        List<Line> lines = List.of();
+        // T-0355: the lines only where the entry goes on past the named dealers (version 12 writes
+        // them only for a list; versions 10 and 11 never).
+        if (!version9 && decoder.limit() - offset < length) {
+            RfqCommandDecoder.LinesDecoder decoded = decoder.lines();
+            Line[] read = new Line[decoded.count()];
+            for (int i = 0; i < read.length; i++) {
+                RfqCommandDecoder.LinesDecoder line = decoded.next();
+                long rfqId = line.lineRfqId();
+                long quantity = line.lineQuantity();
+                long expireTimeMs = line.lineExpireTimeMs();
+                int instrumentId = line.lineInstrumentId();
+                int lineAccount = line.lineAccountId();
+                int side = line.lineSide();
+                int quoteType = line.lineQuoteType();
+                RfqCommandDecoder.LinesDecoder.LineDealersDecoder lineDealers = line.lineDealers();
+                Integer[] lineNamed = new Integer[lineDealers.count()];
+                for (int d = 0; d < lineNamed.length; d++) {
+                    lineNamed[d] = lineDealers.next().lineDealerFirmId();
+                }
+                read[i] = new Line(rfqId, instrumentId, side, quantity, expireTimeMs, quoteType, lineAccount,
+                        List.of(lineNamed));
+            }
+            lines = List.of(read);
+        }
+        return count == 0 && lines.isEmpty() ? block : block.with(List.of(named), lines);
+    }
+
+    /// T-0355: a line of an RFQ list as the command log keeps it.
+    ///
+    /// @param rfqId the line's RFQ id
+    /// @param instrumentId its instrument
+    /// @param side the requester's side
+    /// @param quantity its quantity
+    /// @param expireTimeMs the requester's ExpireTime, 0 when none
+    /// @param quoteType the QuoteType asked for, 0xFF when not given
+    /// @param accountId the requester's account, 0 when none
+    /// @param namedDealers the dealer firms the line names; empty when it asks all
+    public record Line(long rfqId, int instrumentId, int side, long quantity, long expireTimeMs, int quoteType,
+                       int accountId, List<Integer> namedDealers) {
+
+        /// Keeps an unmodifiable copy of the named firms.
+        public Line {
+            namedDealers = List.copyOf(namedDealers);
+        }
     }
 
 
@@ -146,16 +230,105 @@ public final class RfqCommandCodec {
     /// @param firmId the requesting session's firm (T-0311), 0 when none
     /// @param namedDealers the dealer firms a QuoteRequest names (T-0311); empty when it asks all
     /// @param accountId the sender's account (T-0307), 0 when none
+    /// @param lines an RFQ list's lines, or a pass's (T-0355); empty for anything else
     public record Logged(int commandType, int sessionId, int side, int timerType, int quoteType, long rfqId,
                          long quoteId, int instrumentId, long bidPrice, long askPrice, long bidQuantity,
                          long askQuantity, long quantity, long expireTimeMs, int dealerId, long requestRef,
                          int participantId, long seqNo, long timestampMs, int firmId, List<Integer> namedDealers,
-                         int accountId)
+                         int accountId, List<Line> lines)
             implements RfqCommand {
 
-        /// Keeps an unmodifiable copy of the named firms.
+        /// Keeps unmodifiable copies of the named firms and the lines.
         public Logged {
             namedDealers = List.copyOf(namedDealers);
+            lines = List.copyOf(lines);
+        }
+
+        /// A command with no lines.
+        ///
+        /// @param commandTypeArg the command type
+        /// @param sessionIdArg the session, or a dealer's id
+        /// @param sideArg the side
+        /// @param timerTypeArg the timer type
+        /// @param quoteTypeArg the QuoteType, 0xFF when not given
+        /// @param rfqIdArg the RFQ
+        /// @param quoteIdArg the quote
+        /// @param instrumentIdArg the instrument
+        /// @param bidPriceArg the bid
+        /// @param askPriceArg the offer
+        /// @param bidQuantityArg the bid size
+        /// @param askQuantityArg the offer size
+        /// @param quantityArg the quantity
+        /// @param expireTimeMsArg the expiry
+        /// @param dealerIdArg the dealer
+        /// @param requestRefArg the session layer's reference
+        /// @param participantIdArg the participant
+        /// @param seqNoArg its number in the log
+        /// @param timestampMsArg the venue time it was taken at
+        /// @param firmIdArg the requesting session's firm, 0 when none
+        /// @param namedDealersArg the dealer firms a QuoteRequest names
+        /// @param accountIdArg the sender's account, 0 when none
+        public Logged(final int commandTypeArg, final int sessionIdArg, final int sideArg, final int timerTypeArg,
+                      final int quoteTypeArg, final long rfqIdArg, final long quoteIdArg, final int instrumentIdArg,
+                      final long bidPriceArg, final long askPriceArg, final long bidQuantityArg,
+                      final long askQuantityArg, final long quantityArg, final long expireTimeMsArg,
+                      final int dealerIdArg, final long requestRefArg, final int participantIdArg, final long seqNoArg,
+                      final long timestampMsArg, final int firmIdArg, final List<Integer> namedDealersArg,
+                      final int accountIdArg) {
+            this(commandTypeArg, sessionIdArg, sideArg, timerTypeArg, quoteTypeArg, rfqIdArg, quoteIdArg,
+                    instrumentIdArg, bidPriceArg, askPriceArg, bidQuantityArg, askQuantityArg, quantityArg,
+                    expireTimeMsArg, dealerIdArg, requestRefArg, participantIdArg, seqNoArg, timestampMsArg,
+                    firmIdArg, namedDealersArg, accountIdArg, List.of());
+        }
+
+        @Override
+        public int lineCount() {
+            return lines.size();
+        }
+
+        @Override
+        public long lineRfqId(final int line) {
+            return lines.get(line).rfqId();
+        }
+
+        @Override
+        public int lineInstrumentId(final int line) {
+            return lines.get(line).instrumentId();
+        }
+
+        @Override
+        public int lineSide(final int line) {
+            return lines.get(line).side();
+        }
+
+        @Override
+        public long lineQuantity(final int line) {
+            return lines.get(line).quantity();
+        }
+
+        @Override
+        public long lineExpireTimeMs(final int line) {
+            return lines.get(line).expireTimeMs();
+        }
+
+        @Override
+        public int lineQuoteType(final int line) {
+            return lines.get(line).quoteType();
+        }
+
+        @Override
+        public int lineAccountId(final int line) {
+            return lines.get(line).accountId();
+        }
+
+        @Override
+        public int lineNamedDealerCount(final int line) {
+            return lines.get(line).namedDealers().size();
+        }
+
+        @Override
+        public int lineNamedDealer(final int line, final int index) {
+            return lines.get(line).namedDealers().get(index);
         }
 
         @Override
@@ -168,10 +341,10 @@ public final class RfqCommandCodec {
             return namedDealers.get(index);
         }
 
-        private Logged withNamedDealers(final List<Integer> dealers) {
+        private Logged with(final List<Integer> dealers, final List<Line> linesArg) {
             return new Logged(commandType, sessionId, side, timerType, quoteType, rfqId, quoteId, instrumentId,
                     bidPrice, askPrice, bidQuantity, askQuantity, quantity, expireTimeMs, dealerId, requestRef,
-                    participantId, seqNo, timestampMs, firmId, dealers, accountId);
+                    participantId, seqNo, timestampMs, firmId, dealers, accountId, linesArg);
         }
     }
 }

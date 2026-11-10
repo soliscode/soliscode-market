@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
@@ -57,6 +58,14 @@ import uk.co.real_logic.artio.session.Session;
 /// refused request a QuoteRequestReject (35=AG), a status a QuoteStatusReport (35=AI), a fill an
 /// ExecutionReport (35=8). Each carries the ids the target knows: the requester its own QuoteReqID
 /// and the venue's QuoteIDs, a dealer the venue's RFQ id and its own QuoteIDs.
+///
+/// **Lists (T-0355, Feature 011 design "Lists").** An event of a group ([RfqEvent#groupSize] above 0)
+/// is held until its group is complete and the group sent as one message: a dealer's invitations to
+/// the lines of a list invited `WHOLE_LIST`, one QuoteRequest with the list's id; the refusals of a
+/// list refused as a whole, one QuoteRequestReject naming every line. A group cut short (an event
+/// that does not continue it, or the journal's end at start-up) is dropped if it is invitations and
+/// sent as far as it got if it is refusals. Every message to a dealer about a line of a `WHOLE_LIST`
+/// list names it by the list's id; a `PER_LINE` invitation carries the list's id in RFQReqID (644).
 ///
 /// Thread safety: single-threaded consumer of the MPSC queue. Outbound
 /// session.trySend calls happen on this thread.
@@ -130,6 +139,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private final Deque<PendingEvent> pendingEvents = new ArrayDeque<>();
     private long offlineRetryNanos = OFFLINE_RETRY_NANOS;
 
+    /// T-0355: the events of the group being held, in order; the reported position stays before the
+    /// first meanwhile.
+    private final List<RfqEvent> heldGroup = new ArrayList<>();
+    private long heldReadBefore;
+    /// T-0355: whether a `PER_LINE` invitation to a line of a list carries the list's id in RFQReqID.
+    private volatile boolean perLineListId = true;
+
     /// Creates a poller reading the RFQ event journal (ADR 048).
     ///
     /// @param journalArg a reader of the RFQ event journal, after the position last reported
@@ -154,6 +170,14 @@ public final class ArtioRfqResponsePoller implements Runnable {
         this.reportedSink = sink;
     }
 
+    /// T-0355 (`market.rfq.list.per-line-list-id`): whether each invitation to a line of a list invited
+    /// `PER_LINE` carries the list's id in RFQReqID (644); `true` unless set.
+    ///
+    /// @param carry `true` to carry it (`RFQ_REQ_ID`), `false` for none (`NONE`)
+    public void setPerLineListId(final boolean carry) {
+        this.perLineListId = carry;
+    }
+
     /// ADR 048: at start-up, before logons: handles every event from the reported position to the
     /// journal's end, each sent to its participant's session (held offline, or live) by participant
     /// id, the restart's notices among them. Not the engine's journal-only records, the
@@ -173,6 +197,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
             } catch (final RuntimeException e) {
                 LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={} at start-up", type,
                         event.rfqId(), e);
+            }
+            if (grouped(event, true)) {
+                advanceReported();
+                continue;
             }
             if (type != RfqEvent.ENDED_RECORD && type != RfqEvent.WITHDRAWALS_DONE
                     && type != RfqEvent.STATUS_REPORT && type != RfqEvent.EOD_CUT
@@ -195,6 +223,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
             }
             advanceReported();
         }
+        if (!heldGroup.isEmpty()) {
+            // T-0355: the engine stopped part way through writing a group; the rest will never come.
+            cutShort(true);
+            advanceReported();
+        }
         LOG.info("RFQ start-up: {} event(s) of the last run sent, reported position {}", sent, reported);
         return sent;
     }
@@ -206,6 +239,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
         long safe = oldest != null ? oldest.readBefore : lastRead;
         if (firstLeg != null) {
             safe = Math.min(safe, firstLegReadBefore);
+        }
+        if (!heldGroup.isEmpty()) {
+            safe = Math.min(safe, heldReadBefore);
         }
         if (safe > reported) {
             reported = safe;
@@ -527,12 +563,94 @@ public final class ArtioRfqResponsePoller implements Runnable {
                     event.rfqId(), e);
         }
         try {
-            routeEvent(event);
+            if (!grouped(event, false)) {
+                routeEvent(event);
+            }
         } catch (final RuntimeException e) {
             LOG.warn("Error processing RFQ event type={} rfqId={}", event.eventType(), event.rfqId(), e);
         }
         advanceReported();
         return true;
+    }
+
+    /// T-0355: holds an event of a group, and sends the group once its last event is in. An event that
+    /// does not continue the group held first cuts that group short.
+    ///
+    /// @return whether the event was taken as part of a group (and needs no other handling)
+    private boolean grouped(final RfqEvent event, final boolean startUp) {
+        if (!heldGroup.isEmpty() && !continuesHeld(event)) {
+            cutShort(startUp);
+        }
+        if (event.groupSize() <= 0) {
+            return false;
+        }
+        if (heldGroup.isEmpty()) {
+            heldReadBefore = readBefore;
+            if (event.groupIndex() != 0) {
+                LOG.warn("RFQ event type={} rfqId={}: group of {} begins at {}, its head missing",
+                        event.eventType(), event.rfqId(), event.groupSize(), event.groupIndex());
+            }
+        }
+        heldGroup.add(event);
+        if (event.groupIndex() >= event.groupSize() - 1) {
+            List<RfqEvent> group = List.copyOf(heldGroup);
+            heldGroup.clear();
+            if (group.size() == event.groupSize()) {
+                sendGroup(group, startUp);
+            } else {
+                cutShort(group, startUp);
+            }
+        }
+        return true;
+    }
+
+    private boolean continuesHeld(final RfqEvent event) {
+        RfqEvent last = heldGroup.get(heldGroup.size() - 1);
+        return event.groupSize() == last.groupSize() && event.eventType() == last.eventType()
+                && event.targetSessionId() == last.targetSessionId() && event.groupIndex() == heldGroup.size();
+    }
+
+    /// T-0355: a group the journal will not complete: invitations are dropped (their lines end at the
+    /// restart, and every dealer invited is told then); refusals are sent as far as they got, so that the
+    /// requester learns its list was refused.
+    private void cutShort(final boolean startUp) {
+        List<RfqEvent> group = List.copyOf(heldGroup);
+        heldGroup.clear();
+        cutShort(group, startUp);
+    }
+
+    private void cutShort(final List<RfqEvent> group, final boolean startUp) {
+        RfqEvent first = group.get(0);
+        LOG.warn("RFQ group of {} event(s) type={} rfqId={} cut short at {}", first.groupSize(), first.eventType(),
+                first.rfqId(), group.size());
+        if (first.eventType() == RfqEvent.REQUEST_REJECTED) {
+            sendGroup(group, startUp);
+        }
+    }
+
+    /// T-0355: a complete group, or a refusal group cut short, as one message to its target. Like the
+    /// single messages it stands for, it is not kept for a target that is away (at start-up it goes to
+    /// the participant's session held offline).
+    private void sendGroup(final List<RfqEvent> group, final boolean startUp) {
+        RfqEvent first = group.get(0);
+        Session session = sessionIdToFixSession.get(first.targetSessionId());
+        if ((session == null || first.targetSessionId() == 0) && startUp) {
+            session = offlineSessionOf(first);
+        }
+        if (session == null) {
+            LOG.debug("RFQ group type={} rfqId={} not sent: target {} has no session", first.eventType(),
+                    first.rfqId(), first.targetSessionId());
+            return;
+        }
+        try {
+            switch (first.eventType()) {
+                case RfqEvent.INVITATION -> send(buildListInvitation(group), session);
+                case RfqEvent.REQUEST_REJECTED -> send(buildListReject(group), session);
+                default -> LOG.warn("RFQ group of event type {} is not sent as one message", first.eventType());
+            }
+        } catch (final RuntimeException e) {
+            LOG.warn("Error sending RFQ group type={} rfqId={}", first.eventType(), first.rfqId(), e);
+        }
     }
 
     private void routeEvent(final RfqEvent event) {
@@ -599,12 +717,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     /// T-0301: the QuoteReqID the target knows the RFQ by: the requester's own, or for a dealer
     /// the venue's RFQ id (`R` and digits).
+    /// T-0355: for a dealer, a line of a list invited `WHOLE_LIST` is known by the list's id.
     String quoteReqIdFor(final RfqEvent event) {
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
         if (rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId())) {
             return rfq.quoteReqId();
         }
-        return RfqIds.venueRfqId(event.rfqId());
+        return rfqIds.dealerQuoteReqId(event.rfqId());
     }
 
     /// T-0301: the QuoteID the target knows the quote by: for the requester the venue's QuoteID
@@ -656,10 +775,44 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0302: the invitation, a QuoteRequest (35=R) with the venue's RFQ id, the instrument, the
     /// requester's side (none for a two-way request), the quantity and when quoting closes; T-0342:
     /// and the QuoteType (537) the requester asked for.
+    /// T-0355: a line of a list invited `PER_LINE` carries the list's id in RFQReqID (644), unless
+    /// [#setPerLineListId] turned it off.
     QuoteRequestEncoder buildInvitation(final RfqEvent event) {
         QuoteRequestEncoder enc = new QuoteRequestEncoder();
         enc.quoteReqID(quoteReqIdFor(event));
-        QuoteRequestEncoder.RelatedSymGroupEncoder sym = enc.relatedSymGroup(1);
+        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
+        if (perLineListId && rfq != null && rfq.listId() != 0L) {
+            enc.rFQReqID(RfqIds.venueListId(rfq.listId()));
+        }
+        invitationEntry(enc.relatedSymGroup(1), event);
+        enc.text("Invitation to quote");
+        return enc;
+    }
+
+    /// T-0355 (`market.rfq.list.invitation: WHOLE_LIST`): a dealer's invitation to a list, one
+    /// QuoteRequest (35=R) with the list's id and an entry for each line it is invited to, in line
+    /// order, each with the fields of a single invitation.
+    ///
+    /// @param group the dealer's invitations, one a line
+    /// @return the QuoteRequest
+    QuoteRequestEncoder buildListInvitation(final List<RfqEvent> group) {
+        QuoteRequestEncoder enc = new QuoteRequestEncoder();
+        RfqEvent first = group.get(0);
+        RfqIds.Rfq rfq = rfqIds.rfq(first.rfqId());
+        enc.quoteReqID(rfq != null && rfq.listId() != 0L ? RfqIds.venueListId(rfq.listId())
+                : rfqIds.dealerQuoteReqId(first.rfqId()));
+        QuoteRequestEncoder.RelatedSymGroupEncoder sym = enc.relatedSymGroup(group.size());
+        for (final RfqEvent line : group) {
+            invitationEntry(sym, line);
+            sym = sym.next();
+        }
+        enc.text("Invitation to quote");
+        return enc;
+    }
+
+    /// The NoRelatedSym entry of an invitation: the instrument, the requester's side (none for a
+    /// two-way request), the quantity, the QuoteType asked for, when quoting closes and the time.
+    private void invitationEntry(final QuoteRequestEncoder.RelatedSymGroupEncoder sym, final RfqEvent event) {
         instrument(sym.instrument(), event.instrumentId());
         if (event.side() == 0 || event.side() == 1) {
             sym.side(event.side() == 0 ? '1' : '2');
@@ -675,8 +828,6 @@ public final class ArtioRfqResponsePoller implements Runnable {
             sym.expireTime(utc(event.expireTimeMs()));
         }
         sym.transactTime(utc(clock.millis()));
-        enc.text("Invitation to quote");
-        return enc;
     }
 
     /// T-0302: a QuoteStatusReport (35=AI): about one quote (`withQuote`, with its QuoteID as the
@@ -689,7 +840,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
         QuoteStatusReportEncoder enc = new QuoteStatusReportEncoder();
         enc.quoteReqID(quoteReqIdFor(event));
         String quoteId = withQuote ? quoteIdFor(event) : null;
-        enc.quoteID(quoteId != null ? quoteId : RfqIds.venueRfqId(event.rfqId()));
+        enc.quoteID(quoteId != null ? quoteId : rfqIds.venueIdOf(event.rfqId()));
         reportInstrument(enc.instrument(), event);
         if (event.expireTimeMs() > 0) {
             enc.expireTime(utc(event.expireTimeMs()));
@@ -729,7 +880,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 || (targetCompId != null && !rfq.requesterCompId().isEmpty()
                         && rfq.requesterCompId().equals(targetCompId)));
         if (event.rfqId() > 0) {
-            enc.quoteReqID(rfq != null && toRequester ? rfq.quoteReqId() : RfqIds.venueRfqId(event.rfqId()));
+            enc.quoteReqID(rfq != null && toRequester ? rfq.quoteReqId() : rfqIds.dealerQuoteReqId(event.rfqId()));
         }
         String named = rfqIds.statusRequestQuoteId(event.requestRef());
         String quoteId;
@@ -739,7 +890,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             RfqIds.Quote quote = toRequester ? null : rfqIds.quote(event.quoteId());
             quoteId = quote != null ? quote.dealerQuoteId() : RfqIds.venueQuoteId(event.quoteId());
         } else {
-            quoteId = event.rfqId() > 0 ? RfqIds.venueRfqId(event.rfqId()) : RfqIds.NO_RFQ_ID;
+            quoteId = event.rfqId() > 0 ? rfqIds.venueIdOf(event.rfqId()) : RfqIds.NO_RFQ_ID;
         }
         enc.quoteID(quoteId);
         reportInstrument(enc.instrument(), event);
@@ -928,6 +1079,27 @@ public final class ArtioRfqResponsePoller implements Runnable {
         instrument(enc.relatedSymGroup(1).instrument(), event.instrumentId());
         if (!event.text().isEmpty()) {
             enc.text(event.text());
+        }
+        return enc;
+    }
+
+    /// T-0355: a list refused as a whole, one QuoteRequestReject (35=AG) to the requester: its QuoteReqID,
+    /// the reason and Text of the refusal, and NoRelatedSym naming each line refused.
+    ///
+    /// @param group the lines' refusals, in line order
+    /// @return the QuoteRequestReject
+    QuoteRequestRejectEncoder buildListReject(final List<RfqEvent> group) {
+        QuoteRequestRejectEncoder enc = new QuoteRequestRejectEncoder();
+        RfqEvent first = group.get(0);
+        enc.quoteReqID(quoteReqIdFor(first));
+        enc.quoteRequestRejectReason(first.status());
+        QuoteRequestRejectEncoder.RelatedSymGroupEncoder sym = enc.relatedSymGroup(group.size());
+        for (final RfqEvent line : group) {
+            instrument(sym.instrument(), line.instrumentId());
+            sym = sym.next();
+        }
+        if (!first.text().isEmpty()) {
+            enc.text(first.text());
         }
         return enc;
     }

@@ -53,6 +53,8 @@ final class RfqEngineTestSupport {
         int firmId;
         int accountId;
         int[] namedDealers = new int[0];
+        /// T-0355: an RFQ list's lines (or a pass's), each as a QuoteRequest of its own.
+        List<TestRfqCommand> lines = new ArrayList<>();
 
         @Override public int  commandType()  { return commandType; }
         @Override public int  sessionId()    { return sessionId; }
@@ -75,6 +77,34 @@ final class RfqEngineTestSupport {
         @Override public int  accountId()    { return accountId; }
         @Override public int  namedDealerCount() { return namedDealers.length; }
         @Override public int  namedDealer(final int index) { return namedDealers[index]; }
+        @Override public int  lineCount() { return lines.size(); }
+        @Override public long lineRfqId(final int line) { return lines.get(line).rfqId; }
+        @Override public int  lineInstrumentId(final int line) { return lines.get(line).instrumentId; }
+        @Override public int  lineSide(final int line) { return lines.get(line).side; }
+        @Override public long lineQuantity(final int line) { return lines.get(line).quantity; }
+        @Override public long lineExpireTimeMs(final int line) { return lines.get(line).expireTimeMs; }
+        @Override public int  lineQuoteType(final int line) { return lines.get(line).quoteType; }
+        @Override public int  lineAccountId(final int line) { return lines.get(line).accountId; }
+        @Override public int  lineNamedDealerCount(final int line) { return lines.get(line).namedDealers.length; }
+        @Override public int  lineNamedDealer(final int line, final int index) {
+            return lines.get(line).namedDealers[index];
+        }
+
+        /// T-0355: an RFQ list of the requester's, `listId` its id; add lines with [#line].
+        static TestRfqCommand quoteList(final long listId, final int requesterSessionId) {
+            TestRfqCommand c = new TestRfqCommand();
+            c.commandType = 1; // QuoteRequest
+            c.sessionId   = requesterSessionId;
+            c.rfqId       = listId;
+            return c;
+        }
+
+        /// T-0355: adds a line to this list.
+        TestRfqCommand line(final long lineRfqId, final int lineInstrument, final int lineSide,
+                            final long lineQuantity) {
+            lines.add(quoteRequest(lineRfqId, sessionId, lineInstrument, lineSide, lineQuantity));
+            return this;
+        }
 
         static TestRfqCommand quoteRequest(final long rfqId, final int requesterSessionId,
                                            final int instrumentId, final int side, final long quantity) {
@@ -189,6 +219,24 @@ final class RfqEngineTestSupport {
                 final int reason, final @NonNull String text) {
             events.add(new CapturedEvent("RequestRejected", requester, rfqId, 0, instrumentId, 0, 0, 0, reason,
                     text));
+        }
+
+        @Override
+        public void publishRequestRejected(final int requester, final long rfqId, final int instrumentId,
+                final int reason, final @NonNull String text, final int groupIndex, final int groupSize) {
+            // T-0355: a line of a list refused as a whole; the group in `side` (index) and `quantity` (size).
+            events.add(new CapturedEvent("RequestRejectedGroup", requester, rfqId, 0, instrumentId, groupIndex, 0,
+                    groupSize, reason, text));
+        }
+
+        @Override
+        public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
+                final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
+                final int groupSize) {
+            // T-0355: a dealer's invitation to a line of a WHOLE_LIST list; the group in `price` (index) and
+            // `text` ("g=index/size").
+            events.add(new CapturedEvent("InvitationGroup", dealer, rfqId, 0, instrumentId, side, groupIndex,
+                    quantity, quoteType, "g=" + groupIndex + "/" + groupSize));
         }
 
         @Override

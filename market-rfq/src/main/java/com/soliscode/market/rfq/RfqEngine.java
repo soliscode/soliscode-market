@@ -25,6 +25,7 @@ import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandLog;
+import com.soliscode.market.api.RfqCommandType;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.RfqRiskCheck;
@@ -156,6 +157,18 @@ public class RfqEngine {
     private final Set<Integer> closedInstruments = new HashSet<>();
     /// [#isDealerOnline], held once so that opening an RFQ allocates no predicate.
     private final IntPredicate dealerOnline = this::isDealerOnline;
+    /// T-0355 (RQ-21): how lists are decided and timed; see [#setListSettings].
+    private RfqListSettings listSettings = RfqListSettings.DEFAULTS;
+    /// T-0355: the one view of a list's line as a single request's command, reused for every line.
+    private final LineView lineView = new LineView();
+    /// T-0355: per line of the list being decided, its processor (`null` when the engine refused the
+    /// line before claiming one) and its refusal; grown only when a longer list is first seen.
+    private RfqProcessor[] listProcessors = new RfqProcessor[16];
+    private int[] listReasons = new int[16];
+    private String[] listTexts = new String[16];
+    /// T-0355: the dealers invited to some line of a list whose dealers get one QuoteRequest, in the
+    /// order first met; grown only when needed.
+    private int[] listDealers = new int[64];
     /// T-0303: whether an instrument's quotes are presented `SEALED` (when quoting closes) rather
     /// than `LIVE`; by default every instrument's are `LIVE`.
     private IntPredicate sealedPresentation = instrumentId -> false;
@@ -691,6 +704,10 @@ public class RfqEngine {
     }
 
     private void onQuoteRequest(final RfqCommand command) {
+        if (command.lineCount() > 0) {
+            onQuoteList(command);
+            return;
+        }
         latestRfqId = Math.max(latestRfqId, command.rfqId());
         if (closedInstruments.contains(command.instrumentId())) {
             eventPublisher.publishRequestRejected(command.sessionId(), command.rfqId(), command.instrumentId(),
@@ -719,6 +736,252 @@ public class RfqEngine {
             eventPublisher);
         registry.put(command.rfqId(), processor);
         afterCommand(processor);
+    }
+
+    /// T-0355 (RQ-21, Feature 011 design "Lists"): sets how RFQ lists are decided and timed.
+    ///
+    /// @param settings the list settings
+    public void setListSettings(final RfqListSettings settings) {
+        this.listSettings = settings;
+    }
+
+    /// T-0363: the highest RFQ id taken (T-0355: a list's highest line id, never the list's); for
+    /// tests.
+    long latestRfqId() {
+        return latestRfqId;
+    }
+
+    /// T-0355 (RQ-21, Feature 011 design "Lists", "Where each part runs"): decides an RFQ list in one
+    /// step. Every line is checked as a single request is, its dealers chosen, before any is opened
+    /// or answered. Under `reject-mode: INVALID_LINES` each line that passed opens and each that did
+    /// not is refused, in line order; under `WHOLE_LIST` a line that did not pass refuses every line,
+    /// as one group of refusals, and no processor is kept. Under `invitation: WHOLE_LIST` the lines
+    /// open without invitations, which follow as one group a dealer, in line order.
+    private void onQuoteList(final RfqCommand command) {
+        int lines = command.lineCount();
+        ensureListScratch(lines);
+        int firstFailure = -1;
+        for (int i = 0; i < lines; i++) {
+            latestRfqId = Math.max(latestRfqId, command.lineRfqId(i));
+            listProcessors[i] = null;
+            listReasons[i] = 0;
+            listTexts[i] = "";
+            if (!prepareLine(command, i) && firstFailure < 0) {
+                firstFailure = i;
+            }
+        }
+        if (firstFailure >= 0 && listSettings.rejectWholeList()) {
+            refuseList(command, lines, firstFailure);
+            return;
+        }
+        boolean inviteNow = !listSettings.wholeListInvitation();
+        for (int i = 0; i < lines; i++) {
+            RfqProcessor processor = listProcessors[i];
+            if (listReasons[i] != 0) {
+                if (processor != null) {
+                    processor.refusePrepared(eventPublisher);
+                    registry.put(processor.rfqId(), processor);
+                    afterCommand(processor);
+                } else {
+                    eventPublisher.publishRequestRejected(command.sessionId(), command.lineRfqId(i),
+                        command.lineInstrumentId(i), listReasons[i], listTexts[i]);
+                }
+                listProcessors[i] = null;
+            } else if (processor != null) {
+                processor.commit(windowManager, eventPublisher, inviteNow);
+                registry.put(processor.rfqId(), processor);
+            }
+        }
+        if (!inviteNow) {
+            inviteByDealer(lines);
+        }
+        for (int i = 0; i < lines; i++) {
+            RfqProcessor processor = listProcessors[i];
+            if (processor != null) {
+                afterCommand(processor);
+                listProcessors[i] = null;
+            }
+        }
+    }
+
+    /// T-0355: the checks of one line, as [#onQuoteRequest] makes them for a single request, and its
+    /// processor's; the line's processor and refusal kept in the list scratch.
+    private boolean prepareLine(final RfqCommand command, final int line) {
+        int instrumentId = command.lineInstrumentId(line);
+        if (closedInstruments.contains(instrumentId)) {
+            return failLine(line, RfqEventPublisher.REJECT_EXCHANGE_CLOSED,
+                "Instrument not available for RFQ: not in continuous trading");
+        }
+        if (maxPerRequesterInstrument > 0
+                && liveRfqs(command.sessionId(), instrumentId) >= maxPerRequesterInstrument) {
+            return failLine(line, RfqEventPublisher.REJECT_EXCEEDS_LIMIT,
+                "Concurrent RFQ limit exceeded for this requester+instrument combination");
+        }
+        RfqProcessor processor = processorPool.claim();
+        if (processor == null) {
+            return failLine(line, RfqEventPublisher.REJECT_OTHER, "RFQ capacity exceeded");
+        }
+        listProcessors[line] = processor;
+        processor.configure(sealedPresentation.test(instrumentId), executionMode == 1 /* AUTO_BEST */,
+            quantityMatchingPolicy);
+        processor.listId(command.rfqId());
+        long nowMs = eventPublisher.commandTimeMs() > 0 ? eventPublisher.commandTimeMs() : clock.millis();
+        lineView.wrap(command, line, nowMs, listSettings.quoteWindowSeconds());
+        if (!processor.prepare(lineView, dealerRouter, dealerOnline, onlineDealerIds(), dealerPolicy)) {
+            listReasons[line] = processor.refusalReason();
+            listTexts[line] = processor.refusalText();
+            return false;
+        }
+        return true;
+    }
+
+    private boolean failLine(final int line, final int reason, final String text) {
+        listReasons[line] = reason;
+        listTexts[line] = text;
+        return false;
+    }
+
+    /// T-0355: a list refused as a whole: every processor it claimed released unopened, and every line
+    /// refused as one group, with the first refusal's reason, "Line k: " and its text.
+    private void refuseList(final RfqCommand command, final int lines, final int firstFailure) {
+        for (int i = 0; i < lines; i++) {
+            RfqProcessor processor = listProcessors[i];
+            if (processor != null) {
+                processor.abandon();
+                processor.reset();
+                processorPool.release(processor);
+                listProcessors[i] = null;
+            }
+        }
+        int reason = listReasons[firstFailure];
+        String text = "Line " + (firstFailure + 1) + ": " + listTexts[firstFailure];
+        for (int i = 0; i < lines; i++) {
+            eventPublisher.publishRequestRejected(command.sessionId(), command.lineRfqId(i),
+                command.lineInstrumentId(i), reason, text, i, lines);
+        }
+    }
+
+    /// T-0355: under `invitation: WHOLE_LIST`, each dealer's invitations to the lines that opened, one
+    /// group of consecutive events a dealer, the dealers in the order first met, each group in line
+    /// order.
+    private void inviteByDealer(final int lines) {
+        int dealers = 0;
+        for (int i = 0; i < lines; i++) {
+            RfqProcessor processor = listProcessors[i];
+            if (processor == null) {
+                continue;
+            }
+            for (int d = 0; d < processor.invitedCount(); d++) {
+                int dealer = processor.invitedDealer(d);
+                boolean seen = false;
+                for (int k = 0; k < dealers; k++) {
+                    if (listDealers[k] == dealer) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    if (dealers == listDealers.length) {
+                        listDealers = Arrays.copyOf(listDealers, dealers * 2);
+                    }
+                    listDealers[dealers++] = dealer;
+                }
+            }
+        }
+        for (int k = 0; k < dealers; k++) {
+            int dealer = listDealers[k];
+            int size = 0;
+            for (int i = 0; i < lines; i++) {
+                if (indexOfInvited(listProcessors[i], dealer) >= 0) {
+                    size++;
+                }
+            }
+            int index = 0;
+            for (int i = 0; i < lines; i++) {
+                RfqProcessor processor = listProcessors[i];
+                int slot = indexOfInvited(processor, dealer);
+                if (processor != null && slot >= 0) {
+                    processor.publishInvitation(slot, index++, size, eventPublisher);
+                }
+            }
+        }
+    }
+
+    private static int indexOfInvited(final @Nullable RfqProcessor processor, final int dealer) {
+        if (processor == null) {
+            return -1;
+        }
+        for (int d = 0; d < processor.invitedCount(); d++) {
+            if (processor.invitedDealer(d) == dealer) {
+                return d;
+            }
+        }
+        return -1;
+    }
+
+    private void ensureListScratch(final int lines) {
+        if (listProcessors.length < lines) {
+            int size = Math.max(lines, listProcessors.length * 2);
+            listProcessors = new RfqProcessor[size];
+            listReasons = new int[size];
+            listTexts = new String[size];
+        }
+    }
+
+    /// T-0355: whether an id is a list's (no RFQ has it) with a live line, for a command naming it.
+    private boolean hasLiveLineOf(final long listId) {
+        boolean[] found = {false};
+        registry.forEach(processor -> {
+            if (!processor.isTerminal() && processor.listId() == listId) {
+                found[0] = true;
+            }
+        });
+        return found[0];
+    }
+
+    /// T-0355: one line of an RFQ list seen as a single request's QuoteRequest; reused for every line
+    /// ([#wrap]), so that deciding a list copies no command. A line without ExpireTime closes as if it
+    /// had one `market.rfq.list.quote-window-seconds` from the request, where that is set.
+    private static final class LineView implements RfqCommand {
+        private @Nullable RfqCommand list;
+        private int line;
+        private long expireTimeMs;
+
+        void wrap(final RfqCommand listArg, final int lineArg, final long nowMs, final int windowSeconds) {
+            this.list = listArg;
+            this.line = lineArg;
+            long sent = listArg.lineExpireTimeMs(lineArg);
+            this.expireTimeMs = sent != 0 || windowSeconds <= 0 ? sent : nowMs + windowSeconds * 1000L;
+        }
+
+        private RfqCommand list() {
+            RfqCommand wrapped = list;
+            if (wrapped == null) {
+                throw new IllegalStateException("No list wrapped");
+            }
+            return wrapped;
+        }
+
+        @Override public int commandType() { return RfqCommandType.QUOTE_REQUEST.wireValue(); }
+        @Override public int sessionId() { return list().sessionId(); }
+        @Override public int side() { return list().lineSide(line); }
+        @Override public int timerType() { return 0; }
+        @Override public int quoteType() { return list().lineQuoteType(line); }
+        @Override public long rfqId() { return list().lineRfqId(line); }
+        @Override public long quoteId() { return 0L; }
+        @Override public int instrumentId() { return list().lineInstrumentId(line); }
+        @Override public long bidPrice() { return 0L; }
+        @Override public long askPrice() { return 0L; }
+        @Override public long bidQuantity() { return 0L; }
+        @Override public long askQuantity() { return 0L; }
+        @Override public long quantity() { return list().lineQuantity(line); }
+        @Override public long expireTimeMs() { return expireTimeMs; }
+        @Override public int dealerId() { return list().dealerId(); }
+        @Override public int participantId() { return list().participantId(); }
+        @Override public int firmId() { return list().firmId(); }
+        @Override public int accountId() { return list().lineAccountId(line); }
+        @Override public int namedDealerCount() { return list().lineNamedDealerCount(line); }
+        @Override public int namedDealer(final int index) { return list().lineNamedDealer(line, index); }
     }
 
     private void onQuote(final RfqCommand command) {
@@ -761,6 +1024,16 @@ public class RfqEngine {
             return;
         }
         RfqProcessor processor = registry.get(command.rfqId());
+        if (processor == null && command.quoteId() == 0 && hasLiveLineOf(command.rfqId())) {
+            // T-0355: Cancel All naming a list's id: the dealer's live quotes on every line of it.
+            long listId = command.rfqId();
+            forEachLive(line -> {
+                if (line.listId() == listId) {
+                    line.onDealerCancel(dealer, 0, eventPublisher, false);
+                }
+            });
+            return;
+        }
         if (processor == null) {
             eventPublisher.publishQuoteStatusUpdate(dealer, command.rfqId(), command.quoteId(),
                 9 /* Quote Not Found */, "Unknown RFQ");
@@ -844,6 +1117,18 @@ public class RfqEngine {
 
     /// T-0303: a dealer declines to quote (QuoteRequestReject, reason 10).
     private void onDealerPass(final RfqCommand command) {
+        int lines = command.lineCount();
+        if (lines > 0) {
+            // T-0355: a pass of several lines of a list, each line by its RFQ id.
+            for (int i = 0; i < lines; i++) {
+                RfqProcessor line = registry.get(command.lineRfqId(i));
+                if (line != null) {
+                    line.onDealerPass(command.sessionId(), eventPublisher);
+                    afterCommand(line);
+                }
+            }
+            return;
+        }
         RfqProcessor processor = registry.get(command.rfqId());
         if (processor == null) {
             return; // the RFQ has ended: nothing to decline
@@ -958,7 +1243,8 @@ public class RfqEngine {
         int[] reports = {0};
         registry.forEach(processor -> {
             if ((instrument == 0 || processor.instrumentId() == instrument)
-                    && (rfq == 0 || processor.rfqId() == rfq)) {
+                    && (rfq == 0 || processor.rfqId() == rfq || processor.listId() == rfq)) {
+                // T-0355: a list's id names its lines (also carried as the command's lines).
                 reports[0] += processor.reportStatus(command.sessionId(), command.dealerId(), quote,
                     command.requestRef(), eventPublisher);
             }
@@ -968,7 +1254,8 @@ public class RfqEngine {
         if (ended != null) {
             int asDealer = command.dealerId() != 0 ? command.dealerId() : command.sessionId();
             for (final Ended e : ended) {
-                if ((instrument == 0 || e.instrumentId() == instrument) && (rfq == 0 || e.rfqId() == rfq)
+                if ((instrument == 0 || e.instrumentId() == instrument)
+                        && (rfq == 0 || e.rfqId() == rfq || isLineOf(command, e.rfqId()))
                         && (quote == 0 || e.quoteId() == quote)) {
                     eventPublisher.publishStatusReport(e.dealer() ? asDealer : command.sessionId(), e.rfqId(),
                         e.quoteId(), e.instrumentId(), RfqEventPublisher.QS_REMOVED_FROM_MARKET, e.bid(), e.offer(),
@@ -983,6 +1270,16 @@ public class RfqEngine {
             eventPublisher.publishStatusReport(command.sessionId(), 0, 0, instrument,
                 RfqEventPublisher.QS_QUOTE_NOT_FOUND, 0, 0, 0, command.requestRef());
         }
+    }
+
+    /// T-0355: whether `rfqId` is one of the lines a command naming a list carries.
+    private static boolean isLineOf(final RfqCommand command, final long rfqId) {
+        for (int i = 0; i < command.lineCount(); i++) {
+            if (command.lineRfqId(i) == rfqId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Runs `action` on every live RFQ, then releases those it ended.
@@ -1009,7 +1306,13 @@ public class RfqEngine {
                 processor.autoExecuteBest(quoteSelector, tradeReporter, eventPublisher, doneAwayNotification,
                     clock.millis(), risk);
             } else if (processor.armSelectionOnce()) {
-                selectionTimeoutMonitor.arm(processor.rfqId());
+                int listTimeout = listSettings.selectionTimeoutSeconds();
+                if (processor.listId() != 0 && listTimeout >= 0) {
+                    // T-0355 (Rule LS-4): a line's own selection timeout; 0 sets none.
+                    selectionTimeoutMonitor.arm(processor.rfqId(), listTimeout * 1000L);
+                } else {
+                    selectionTimeoutMonitor.arm(processor.rfqId());
+                }
             }
         }
         if (processor.isTerminal() && isRegistered(processor)) {

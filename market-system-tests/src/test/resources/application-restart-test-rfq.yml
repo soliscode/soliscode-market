@@ -52,3 +52,14 @@ market:
       lot-size: 1
       shard: 0
       trading-mode: BOTH
+    # T-0355: a second RFQ instrument, so that a list of two lines can be open at a restart.
+    - id: 2
+      symbol: MSFT
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ

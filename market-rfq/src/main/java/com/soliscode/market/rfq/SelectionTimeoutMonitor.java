@@ -65,6 +65,20 @@ public class SelectionTimeoutMonitor {
         timerPublisher.scheduleSelectionTimeout(rfqId, deadline);
     }
 
+    /// T-0355 (Feature 011 Rule LS-4): arms the selection timeout of a line of an RFQ list, which has
+    /// its own (`market.rfq.list.selection-timeout-seconds`); none when it is 0 or less.
+    ///
+    /// @param rfqId the line's RFQ id
+    /// @param timeoutMs the timeout in milliseconds
+    public void arm(final long rfqId, final long timeoutMs) {
+        if (timeoutMs <= 0) {
+            return;
+        }
+        long deadline = clock.millis() + timeoutMs;
+        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
+        timerPublisher.scheduleSelectionTimeout(rfqId, deadline);
+    }
+
     /// Cancels a pending selection timeout (RFQ reached terminal state).
     ///
     /// @param rfqId the RFQ identifier

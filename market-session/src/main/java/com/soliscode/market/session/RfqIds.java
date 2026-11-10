@@ -35,6 +35,9 @@ public final class RfqIds {
     public static final String RFQ_PREFIX = "R";
     /// The prefix of the venue's quote id, the QuoteID the requester sees.
     public static final String QUOTE_PREFIX = "Q";
+    /// T-0355 (RQ-21): the prefix of the venue's id for an RFQ list. A list's number comes from the
+    /// counter of RFQ ids, so no RFQ has it.
+    public static final String LIST_PREFIX = "L";
     /// T-0351: the QuoteID (117) of a QuoteStatusReport that names no quote and no known RFQ (FIX 4.4
     /// requires 117 on every QuoteStatusReport). The venue's RFQ ids start at 1, so `R0` is none.
     public static final String NO_RFQ_ID = RFQ_PREFIX + "0";
@@ -60,8 +63,25 @@ public final class RfqIds {
     ///     not known
     /// @param requesterParticipantId the requester's participant id (ADR 048), the same in every run; 0
     ///     when not known
+    /// @param listId T-0355: the list the RFQ is a line of; 0 for a single request
     public record Rfq(long rfqId, int requesterSessionId, String quoteReqId, int instrumentId, int side,
-                      String requesterCompId, int requesterParticipantId) {
+                      String requesterCompId, int requesterParticipantId, long listId) {
+
+        /// An RFQ of a single request.
+        ///
+        /// @param rfqIdArg the venue's id for the RFQ
+        /// @param requesterSessionIdArg the requester's session
+        /// @param quoteReqIdArg the requester's QuoteReqID
+        /// @param instrumentIdArg the instrument
+        /// @param sideArg the requester's side
+        /// @param requesterCompIdArg the requester's CompID, or empty
+        /// @param requesterParticipantIdArg the requester's participant id, or 0
+        public Rfq(final long rfqIdArg, final int requesterSessionIdArg, final String quoteReqIdArg,
+                   final int instrumentIdArg, final int sideArg, final String requesterCompIdArg,
+                   final int requesterParticipantIdArg) {
+            this(rfqIdArg, requesterSessionIdArg, quoteReqIdArg, instrumentIdArg, sideArg, requesterCompIdArg,
+                    requesterParticipantIdArg, 0L);
+        }
 
         /// Whether a target is this RFQ's requester: its session in this run, or its participant in
         /// any (ADR 048: an RFQ restored after a restart has no requester session).
@@ -94,6 +114,139 @@ public final class RfqIds {
         /// @param ref its reference
         /// @param quoteRespId its QuoteRespID
         void response(long ref, String quoteRespId);
+
+        /// T-0355: an RFQ list opened, with its lines; written in place of a record a line.
+        ///
+        /// @param list the list
+        default void list(final RfqList list) {
+            // a log that keeps no lists
+        }
+    }
+
+    /// T-0355 (RQ-21): an RFQ list: the requester's QuoteReqID, the invitation mode it was opened
+    /// under, and its lines, each an RFQ of its own, in line order. Immutable.
+    public static final class RfqList {
+        private final long listId;
+        private final int requesterSessionId;
+        private final String quoteReqId;
+        private final String requesterCompId;
+        private final int requesterParticipantId;
+        private final boolean wholeListInvitation;
+        private final long[] lineRfqIds;
+        private final int[] lineInstruments;
+        private final int[] lineSides;
+
+        /// Creates a list.
+        ///
+        /// @param listIdArg the list's id
+        /// @param requesterSessionIdArg the requester's session, or 0 when restored
+        /// @param quoteReqIdArg the requester's QuoteReqID
+        /// @param requesterCompIdArg the requester's CompID, or empty
+        /// @param requesterParticipantIdArg the requester's participant id, or 0
+        /// @param wholeListInvitationArg whether dealers were invited with one QuoteRequest for the list
+        /// @param lineRfqIdsArg the lines' RFQ ids, in line order
+        /// @param lineInstrumentsArg the lines' instruments
+        /// @param lineSidesArg the lines' sides
+        public RfqList(final long listIdArg, final int requesterSessionIdArg, final String quoteReqIdArg,
+                       final String requesterCompIdArg, final int requesterParticipantIdArg,
+                       final boolean wholeListInvitationArg, final long[] lineRfqIdsArg,
+                       final int[] lineInstrumentsArg, final int[] lineSidesArg) {
+            this.listId = listIdArg;
+            this.requesterSessionId = requesterSessionIdArg;
+            this.quoteReqId = quoteReqIdArg;
+            this.requesterCompId = requesterCompIdArg;
+            this.requesterParticipantId = requesterParticipantIdArg;
+            this.wholeListInvitation = wholeListInvitationArg;
+            this.lineRfqIds = lineRfqIdsArg.clone();
+            this.lineInstruments = lineInstrumentsArg.clone();
+            this.lineSides = lineSidesArg.clone();
+        }
+
+        /// The list's id.
+        ///
+        /// @return the list's id
+        public long listId() {
+            return listId;
+        }
+
+        /// The requester's session, or 0 when restored.
+        ///
+        /// @return the requester's session, or 0 when restored
+        public int requesterSessionId() {
+            return requesterSessionId;
+        }
+
+        /// The requester's QuoteReqID.
+        ///
+        /// @return the requester's QuoteReqID
+        public String quoteReqId() {
+            return quoteReqId;
+        }
+
+        /// The requester's CompID, or empty.
+        ///
+        /// @return the requester's CompID, or empty
+        public String requesterCompId() {
+            return requesterCompId;
+        }
+
+        /// The requester's participant id, or 0.
+        ///
+        /// @return the requester's participant id, or 0
+        public int requesterParticipantId() {
+            return requesterParticipantId;
+        }
+
+        /// Whether dealers were invited with one QuoteRequest for the list.
+        ///
+        /// @return whether dealers were invited with one QuoteRequest for the list
+        public boolean wholeListInvitation() {
+            return wholeListInvitation;
+        }
+
+        /// The number of lines.
+        ///
+        /// @return the number of lines
+        public int lineCount() {
+            return lineRfqIds.length;
+        }
+
+        /// The line's RFQ id.
+        ///
+        /// @param line the line's index, from 0
+        /// @return the line's RFQ id
+        public long lineRfqId(final int line) {
+            return lineRfqIds[line];
+        }
+
+        /// The line's instrument.
+        ///
+        /// @param line the line's index, from 0
+        /// @return the line's instrument
+        public int lineInstrument(final int line) {
+            return lineInstruments[line];
+        }
+
+        /// The line's side.
+        ///
+        /// @param line the line's index, from 0
+        /// @return the line's side
+        public int lineSide(final int line) {
+            return lineSides[line];
+        }
+
+        /// The line on an instrument.
+        ///
+        /// @param instrumentId the instrument
+        /// @return the line's RFQ id, or 0 when no line is on it
+        public long lineOn(final int instrumentId) {
+            for (int i = 0; i < lineInstruments.length; i++) {
+                if (lineInstruments[i] == instrumentId) {
+                    return lineRfqIds[i];
+                }
+            }
+            return 0L;
+        }
     }
 
     /// A dealer's quote: whose it is and the dealer's own QuoteID.
@@ -113,6 +266,8 @@ public final class RfqIds {
     private final int capacity;
     private final Map<Long, Rfq> rfqs = new ConcurrentHashMap<>();
     private final Map<Long, Quote> quotes = new ConcurrentHashMap<>();
+    /// T-0355: the lists, by id (read by the poller too).
+    private final Map<Long, RfqList> lists = new ConcurrentHashMap<>();
     /// Library thread only: (session, the requester's QuoteReqID) to the venue's RFQ id.
     private final Map<Integer, Map<String, Long>> requesterRfqs = new HashMap<>();
     /// Library thread only (T-0353): (dealer, its QuoteID) to the venue's quote id. Keyed by the
@@ -166,6 +321,110 @@ public final class RfqIds {
     /// @return `Q` followed by the id
     public static String venueQuoteId(final long quoteId) {
         return QUOTE_PREFIX + quoteId;
+    }
+
+    /// T-0355: the venue's id for an RFQ list.
+    ///
+    /// @param listId the list's id
+    /// @return `L` followed by the id
+    public static String venueListId(final long listId) {
+        return LIST_PREFIX + listId;
+    }
+
+    /// T-0355: whether the session has used the QuoteReqID already, for a single request or a list;
+    /// reserves nothing.
+    ///
+    /// @param sessionId the requester's session
+    /// @param quoteReqId its QuoteReqID
+    /// @return `true` if it is used
+    public boolean isQuoteReqIdUsed(final int sessionId, final String quoteReqId) {
+        Map<String, Long> own = requesterRfqs.get(sessionId);
+        return own != null && own.containsKey(quoteReqId);
+    }
+
+    /// T-0355 (RQ-21): opens an RFQ list for the requester's QuoteReqID: the list's id and one RFQ id a
+    /// line, from the counter of RFQ ids, the list logged before its lines' RFQs are remembered.
+    ///
+    /// @param sessionId the requester's session
+    /// @param quoteReqId its QuoteReqID
+    /// @param requesterCompId the requester's CompID
+    /// @param wholeListInvitation whether dealers are invited with one QuoteRequest for the list
+    /// @param instruments the lines' instruments, in line order
+    /// @param sides the lines' sides
+    /// @return the list, or `null` if the session has used this QuoteReqID already
+    public @Nullable RfqList openList(final int sessionId, final String quoteReqId, final String requesterCompId,
+                                      final boolean wholeListInvitation, final int[] instruments,
+                                      final int[] sides) {
+        Map<String, Long> own = requesterRfqs.computeIfAbsent(sessionId, k -> new HashMap<>());
+        if (own.containsKey(quoteReqId)) {
+            return null;
+        }
+        long listId = ++nextRfqId;
+        long[] lineIds = new long[instruments.length];
+        for (int i = 0; i < lineIds.length; i++) {
+            lineIds[i] = ++nextRfqId;
+        }
+        own.put(quoteReqId, listId);
+        RfqList list = new RfqList(listId, sessionId, quoteReqId, requesterCompId,
+                requesterCompId.isEmpty() ? 0 : participantId(requesterCompId), wholeListInvitation, lineIds,
+                instruments, sides);
+        ContextLog log = contextLog;
+        if (log != null) {
+            log.list(list);
+        }
+        remember(list);
+        return list;
+    }
+
+    /// T-0355: the session's own list named by its QuoteReqID.
+    ///
+    /// @param sessionId the requester's session
+    /// @param quoteReqId its QuoteReqID
+    /// @return the list, or `null` if the QuoteReqID names no list of the session's
+    public @Nullable RfqList requesterList(final int sessionId, final String quoteReqId) {
+        Map<String, Long> own = requesterRfqs.get(sessionId);
+        Long id = own != null ? own.get(quoteReqId) : null;
+        return id != null ? lists.get(id) : null;
+    }
+
+    /// T-0355: the list a dealer names by the list's id.
+    ///
+    /// @param venueListId `L` and digits
+    /// @return the list, or `null` if there is no such list
+    public @Nullable RfqList dealerList(final String venueListId) {
+        long listId = parse(LIST_PREFIX, venueListId);
+        return listId > 0 ? lists.get(listId) : null;
+    }
+
+    /// T-0355: the list with the venue's id.
+    ///
+    /// @param listId the list's id
+    /// @return the list, or `null` if it is not remembered
+    public @Nullable RfqList list(final long listId) {
+        return listId > 0 ? lists.get(listId) : null;
+    }
+
+    /// T-0355: the QuoteReqID a dealer sees for an RFQ: the list's id for a line of a list whose
+    /// dealers were invited with one QuoteRequest, else the RFQ's id.
+    ///
+    /// @param rfqId the RFQ's id
+    /// @return the QuoteReqID
+    public String dealerQuoteReqId(final long rfqId) {
+        if (lists.containsKey(rfqId)) {
+            return venueListId(rfqId);
+        }
+        Rfq rfq = rfqs.get(rfqId);
+        RfqList list = rfq != null ? list(rfq.listId()) : null;
+        return list != null && list.wholeListInvitation() ? venueListId(list.listId()) : venueRfqId(rfqId);
+    }
+
+    /// T-0355: the venue's id of an RFQ or of a list: `L` and digits for a list (an answer to a message
+    /// that named one), else `R` and digits.
+    ///
+    /// @param id the RFQ's or the list's id
+    /// @return the id as clients see it
+    public String venueIdOf(final long id) {
+        return lists.containsKey(id) ? venueListId(id) : venueRfqId(id);
     }
 
     /// Opens an RFQ for the requester's QuoteReqID.
@@ -426,6 +685,45 @@ public final class RfqIds {
                 rfq.requesterParticipantId()));
     }
 
+    /// T-0355: a list read back from the context log at start-up, with its lines' RFQs; like
+    /// [#restoreRfq], it has no requester session.
+    ///
+    /// @param list the list as logged
+    public void restoreList(final RfqList list) {
+        RfqList restored = new RfqList(list.listId(), 0, list.quoteReqId(), list.requesterCompId(),
+                list.requesterParticipantId(), list.wholeListInvitation(), lineIds(list), lineInstruments(list),
+                lineSides(list));
+        for (int i = 0; i < list.lineCount(); i++) {
+            nextRfqId = Math.max(nextRfqId, list.lineRfqId(i));
+        }
+        nextRfqId = Math.max(nextRfqId, list.listId());
+        remember(restored);
+    }
+
+    private static long[] lineIds(final RfqList list) {
+        long[] ids = new long[list.lineCount()];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = list.lineRfqId(i);
+        }
+        return ids;
+    }
+
+    private static int[] lineInstruments(final RfqList list) {
+        int[] ids = new int[list.lineCount()];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = list.lineInstrument(i);
+        }
+        return ids;
+    }
+
+    private static int[] lineSides(final RfqList list) {
+        int[] sides = new int[list.lineCount()];
+        for (int i = 0; i < sides.length; i++) {
+            sides[i] = list.lineSide(i);
+        }
+        return sides;
+    }
+
     /// ADR 048: a quote read back from the context log at start-up; the dealer's QuoteID stays its own.
     ///
     /// @param quote the quote as logged
@@ -458,6 +756,22 @@ public final class RfqIds {
     private void remember(final Rfq rfq) {
         rfqs.put(rfq.rfqId(), rfq);
         rfqOrder.addLast(rfq.rfqId());
+        while (rfqOrder.size() > capacity) {
+            forget(rfqOrder.pollFirst());
+        }
+    }
+
+    /// T-0355: a list and its lines' RFQs, each line counted against the capacity; the list is
+    /// forgotten whole when its oldest line would be.
+    private void remember(final RfqList list) {
+        lists.put(list.listId(), list);
+        for (int i = 0; i < list.lineCount(); i++) {
+            Rfq line = new Rfq(list.lineRfqId(i), list.requesterSessionId(), list.quoteReqId(),
+                    list.lineInstrument(i), list.lineSide(i), list.requesterCompId(),
+                    list.requesterParticipantId(), list.listId());
+            rfqs.put(line.rfqId(), line);
+            rfqOrder.addLast(line.rfqId());
+        }
         while (rfqOrder.size() > capacity) {
             forget(rfqOrder.pollFirst());
         }
@@ -503,11 +817,29 @@ public final class RfqIds {
         if (rfqId == null) {
             return;
         }
+        Rfq rfq = rfqs.get(rfqId);
+        if (rfq != null && rfq.listId() != 0L) {
+            RfqList list = lists.remove(rfq.listId());
+            if (list != null) {
+                for (int i = 0; i < list.lineCount(); i++) {
+                    forgetOne(list.lineRfqId(i));
+                }
+                Map<String, Long> own = requesterRfqs.get(list.requesterSessionId());
+                if (own != null) {
+                    own.remove(list.quoteReqId());
+                }
+                return;
+            }
+        }
+        forgetOne(rfqId);
+    }
+
+    private void forgetOne(final long rfqId) {
         Rfq rfq = rfqs.remove(rfqId);
         List<String> respIds = responsesByRfq.remove(rfqId);
         if (rfq != null) {
             Map<String, Long> own = requesterRfqs.get(rfq.requesterSessionId());
-            if (own != null) {
+            if (own != null && rfq.listId() == 0L) {
                 own.remove(rfq.quoteReqId());
             }
             Set<String> used = usedRespIds.get(rfq.requesterSessionId());
