@@ -19,6 +19,7 @@ import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
@@ -212,12 +213,38 @@ class InstrumentGroupConfigurationTest {
         assertThat(defaults.effective(2).rfqAnonymousMinDealers()).isEqualTo(1);
 
         RfqProperties venue = new RfqProperties(false, 0, 0, null, null, null,
-                new RfqProperties.Anonymization(RfqDisclosure.POST_TRADE, 3), null, 0, false);
+                new RfqProperties.Anonymization(RfqDisclosure.POST_TRADE, 3), null, 0, null);
         InstrumentEffectiveConfigResolver set = cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, venue, 1,
                 null);
         assertThat(set.effective(2).rfqDisclosure()).isEqualTo(RfqDisclosure.POST_TRADE);
         assertThat(set.effective(2).rfqAnonymousMinDealers()).isEqualTo(3);
         assertThat(set.effective(1).rfqDisclosure()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
+    }
+
+    /// T-0314 (MR review): the venue's `market.rfq.dealer-feedback` is the resolver's venue tier, which
+    /// the RFQ engine reads in production; a group's level wins over it; left out, TRADED_AWAY.
+    @Test
+    @DisplayName("the venues dealer feedback level is the resolvers venue tier")
+    void theVenuesDealerFeedbackLevelIsTheResolversVenueTier() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig("COVERED", "COVERED", null, null, null,
+                        null, null, null, null, null, null, null, null, null, null, RfqDealerFeedback.COVER)));
+        instSvc.applyInstrumentCreated(new Instrument(1, "IN", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "COVERED", 0L, 0L), Principal.SYSTEM);
+        instSvc.applyInstrumentCreated(new Instrument(2, "OUT", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+
+        InstrumentEffectiveConfigResolver defaults =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
+        assertThat(defaults.effective(2).rfqDealerFeedback()).isEqualTo(RfqDealerFeedback.TRADED_AWAY);
+
+        RfqProperties venue = new RfqProperties(false, 0, 0, null, null, null, null, null, 0,
+                RfqDealerFeedback.NONE);
+        InstrumentEffectiveConfigResolver set = cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, venue, 1,
+                null);
+        assertThat(set.effective(2).rfqDealerFeedback()).isEqualTo(RfqDealerFeedback.NONE);
+        assertThat(set.effective(1).rfqDealerFeedback()).as("the group's").isEqualTo(RfqDealerFeedback.COVER);
     }
 
     /// T-0313: an instrument restored outside the anonymous minimum's range fails start-up too.
@@ -295,6 +322,6 @@ class InstrumentGroupConfigurationTest {
 
     /// Disabled RFQ block — venue defaults only (15s fallback window).
     private static RfqProperties disabledRfq() {
-        return new RfqProperties(false, 0, 0, null, null, null, null, null, 0, false);
+        return new RfqProperties(false, 0, 0, null, null, null, null, null, 0, null);
     }
 }

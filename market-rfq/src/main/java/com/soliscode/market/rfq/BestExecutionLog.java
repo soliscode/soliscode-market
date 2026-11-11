@@ -3,6 +3,8 @@ package com.soliscode.market.rfq;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.RfqBestExecutionView;
 
@@ -322,14 +324,18 @@ final class BestExecutionLog implements RfqBestExecutionView {
         }
     }
 
-    /// The RFQ traded: the trade, its quote [#END_EXECUTED], and the end.
+    /// The RFQ traded: the trade, its quote [#END_EXECUTED], the end, and the cover (Rule BX-3), worked
+    /// out here from the quotes standing at the trade (T-0314: the engine tells the cover dealer from it,
+    /// so the dealer told and the record agree). Allocates nothing.
     ///
     /// @param id the quote traded
     /// @param trade the trade's id
     /// @param price the trade's price
     /// @param qty the trade's quantity
     /// @param timeMs the trade's command time
-    void executed(final long id, final long trade, final long price, final long qty, final long timeMs) {
+    /// @param collector the RFQ's quotes, still intact
+    void executed(final long id, final long trade, final long price, final long qty, final long timeMs,
+                  final QuoteCollector collector) {
         quoteEnded(id, END_EXECUTED, timeMs);
         this.tradeId = trade;
         this.executedQuoteId = id;
@@ -339,6 +345,14 @@ final class BestExecutionLog implements RfqBestExecutionView {
         this.endText = "";
         this.endTimeMs = timeMs;
         this.endKnown = true;
+        cover(collector);
+    }
+
+    /// T-0314: the cover's quote id, from the trade on (0 when there is none, or no trade).
+    ///
+    /// @return the venue's id of the cover quote, or 0
+    long coverAtTrade() {
+        return coverQuoteId;
     }
 
     /// The RFQ ended with no trade, as the requester was told.
@@ -374,7 +388,6 @@ final class BestExecutionLog implements RfqBestExecutionView {
             endKnown = true;
         }
         int standingCount = 0;
-        int executedSlot = -1;
         for (int k = 0; k < used; k++) {
             int s = order[k];
             bidRank[s] = 0;
@@ -382,18 +395,17 @@ final class BestExecutionLog implements RfqBestExecutionView {
             strategyRank[s] = 0;
             quoteParticipant[s] = participantOf.applyAsInt(quoteDealer[s]);
             if (end[s] == END_EXECUTED) {
-                executedSlot = s;
                 standing[standingCount++] = s;
                 continue;
             }
             if (end[s] != END_STANDING) {
                 continue;
             }
-            QuoteEntry entry = collector.getByQuoteId(quoteId[s]);
-            if (entry == null || !entry.isActive() || entry.dealerSessionId() != quoteDealer[s]) {
+            QuoteEntry entry = liveEntry(collector, s);
+            if (entry == null) {
                 continue;
             }
-            if (validUntil[s] != 0L && validUntil[s] <= endTimeMs) {
+            if (pastValidity(s)) {
                 // Rule Q-S-6: its expiry can still be queued; it is not standing, whatever the collector says.
                 end[s] = END_EXPIRED;
                 ended[s] = validUntil[s];
@@ -406,7 +418,7 @@ final class BestExecutionLog implements RfqBestExecutionView {
         rankOffers(standingCount);
         rankBids(standingCount);
         rankByStrategy(collector, selector, sideWire, sizeCap, standingCount);
-        cover(executedSlot, standingCount);
+        // T-0314: the cover was worked out at the trade ([#executed]) and is kept.
 
         dealersQuoting = 0;
         dealersPassing = 0;
@@ -495,23 +507,24 @@ final class BestExecutionLog implements RfqBestExecutionView {
         }
     }
 
-    /// The cover: on the side the requester traded, the best price of a standing quote other than the
-    /// one executed; none without a trade.
-    private void cover(final int executedSlot, final int standingCount) {
+    /// The cover (Rule BX-3): on the side the requester traded, the best price of a quote standing at
+    /// the trade (firm, live, its ValidUntilTime not passed) other than the one executed, ties as the
+    /// price ranks break them ([#before]: receipt, then arrival); none when no other quote stands.
+    private void cover(final QuoteCollector collector) {
         coverPrice = 0L;
         coverQuoteId = 0L;
-        if (outcome != OUTCOME_TRADED) {
-            return;
-        }
         boolean buy = side == 0;
         int best = -1;
-        for (int k = 0; k < standingCount; k++) {
-            int s = standing[k];
-            if (s == executedSlot) {
+        for (int k = 0; k < used; k++) {
+            int s = order[k];
+            if (end[s] != END_STANDING || pastValidity(s)) {
                 continue;
             }
-            int rank = buy ? offerRank[s] : bidRank[s];
-            if (rank > 0 && (best < 0 || rank < (buy ? offerRank[best] : bidRank[best]))) {
+            QuoteEntry entry = liveEntry(collector, s);
+            if (entry == null || !entry.isTradeable() || (buy ? offer[s] : bid[s]) <= 0L) {
+                continue;
+            }
+            if (best < 0 || before(s, best, buy)) {
                 best = s;
             }
         }
@@ -519,6 +532,17 @@ final class BestExecutionLog implements RfqBestExecutionView {
             coverPrice = buy ? offer[best] : bid[best];
             coverQuoteId = quoteId[best];
         }
+    }
+
+    /// The collector's entry for slot `s`, when it is still that dealer's live quote; else `null`.
+    private @Nullable QuoteEntry liveEntry(final QuoteCollector collector, final int s) {
+        QuoteEntry entry = collector.getByQuoteId(quoteId[s]);
+        return entry != null && entry.isActive() && entry.dealerSessionId() == quoteDealer[s] ? entry : null;
+    }
+
+    /// Whether slot `s`'s ValidUntilTime is at or before the end (Rule Q-S-6).
+    private boolean pastValidity(final int s) {
+        return validUntil[s] != 0L && validUntil[s] <= endTimeMs;
     }
 
     /// Clears the log for the next RFQ; the run's strategy and start stay.

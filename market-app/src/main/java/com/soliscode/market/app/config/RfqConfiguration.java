@@ -353,8 +353,8 @@ public class RfqConfiguration {
     /// @param dealerIdMap the shared CompID → dealer-id map
     /// @param relationships the firms' relationships
     /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
-    /// @param rfq the RFQ settings (`max-dealers`, the venue's window type, the venue's disclosure model
-    ///            and anonymous minimum)
+    /// @param rfq the RFQ settings (`max-dealers`, the venue's window type, the venue's disclosure model,
+    ///            anonymous minimum and dealer-feedback level)
     /// @param venueMin `market.rfq.dealers-per-request.min`
     /// @param venueMax `market.rfq.dealers-per-request.max`; 0 when left out, meaning `max-dealers`
     /// @return the policy
@@ -372,7 +372,7 @@ public class RfqConfiguration {
                 ? rfq.anonymization() : RfqProperties.Anonymization.defaults();
         return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
                 venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType, anonymization.strategy(),
-                anonymization.minDealers());
+                anonymization.minDealers(), Objects.requireNonNull(rfq.dealerFeedback()));
     }
 
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
@@ -483,7 +483,6 @@ public class RfqConfiguration {
         int maxRfqs = rfq.maxConcurrentRfqs();
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
         boolean allowNegotiation = rfq.allowNegotiation();
-        boolean doneAwayNotification = rfq.doneAwayNotification();
         // T-0304 (Rule TE-4): 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM (was always EXACT).
         int quantityMatchingPolicy = switch (Objects.requireNonNull(rfq.quantityMatching())) {
             case EXACT           -> 0;
@@ -520,7 +519,6 @@ public class RfqConfiguration {
                 maxRfqs,
                 allowDealerQuoteUpdate,
                 allowNegotiation,
-                doneAwayNotification,
                 quantityMatchingPolicy,
                 executionMode,
                 selectionTimeoutSeconds,

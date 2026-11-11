@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqBestExecution.QuoteLine;
 import com.soliscode.market.api.RfqBestExecutionView;
+import com.soliscode.market.api.RfqDealerFeedback;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
@@ -100,12 +102,12 @@ class RfqProcessorBestExecutionTest {
         assertThat(r.coverPrice()).isEqualTo(99_000L);
     }
 
-    /// Acceptance box 2 (Rule BX-3): the cover is captured whatever losing dealers are told; with
-    /// done-away notices off they are told nothing of the trade, and the record is the same.
+    /// Acceptance box 2 (Rule BX-3): the cover is captured whatever losing dealers are told; under
+    /// dealer-feedback NONE they are told nothing of the trade, and the record is the same.
     @Test
     @DisplayName("the cover is captured whatever losing dealers are told")
     void theCoverIsCapturedWhateverLosingDealersAreTold() {
-        f.doneAwayNotification = false;
+        f.feedback = RfqDealerFeedback.NONE;
         f.engine();
         f.request(1, 1 /* sell */, START);
         f.quote(1, DEALER_A, 11, 99_000L, 0L, START + 1_000L);
@@ -118,6 +120,28 @@ class RfqProcessorBestExecutionTest {
         assertThat(r.coverQuoteId()).isEqualTo(11L);
         assertThat(r.coverPrice()).isEqualTo(99_000L);
         assertThat(r.quotes()).extracting(QuoteLine::bidRank).containsExactly(2, 1, 3);
+    }
+
+    /// T-0314 (RQ-14): the dealer told it was the cover is the record's cover dealer, the notice and the
+    /// record sharing one computation at the trade.
+    @Test
+    @DisplayName("the dealer told it was the cover is the records cover")
+    void theDealerToldItWasTheCoverIsTheRecordsCover() {
+        f.feedback = RfqDealerFeedback.COVER;
+        f.engine();
+        f.request(1, 1 /* sell */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 0L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 0L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 98_000L, 0L, START + 3_000L);
+
+        f.accept(1, 12, START + 4_000L);
+
+        RfqBestExecution r = f.record();
+        assertThat(f.journal.all().stream().filter(e -> e.eventType() == RfqEvent.DEALER_NOTICE
+                        && e.status() == 4).toList())
+                .singleElement()
+                .satisfies(e -> assertThat(e.quoteId()).isEqualTo(r.coverQuoteId()));
+        assertThat(r.coverQuoteId()).isEqualTo(11L);
     }
 
     @Test

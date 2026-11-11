@@ -290,6 +290,15 @@ Feature 011 design "Lists", Rule RF-LS; api-contracts "RFQ over FIX 4.4", "Lists
 - **Outbound.** `ArtioRfqResponsePoller.setPerLineListId(boolean)`: a `PER_LINE` invitation of a list's line carries RFQReqID (644) `L<n>`; every message to a dealer about a line of a list opened under `WHOLE_LIST` carries `L<n>` as QuoteReqID.
 
 
+## What losing dealers learn (T-0314)
+
+Feature 011 design "What losing dealers learn"; api-contracts "What losing dealers learn". The RFQ
+engine decides who is told what; the session layer writes it. `ArtioRfqResponsePoller.buildDealerNotice`
+writes a cover or done-away notice (QuoteRespType 4 or 5, `QUOTE_RESP_COVER`, `QUOTE_RESP_DONE_AWAY`)
+with the event's price, when above 0, as Price (44), the traded price under dealer-feedback `BEST`,
+and never BidPx or OfferPx; a counter (2) keeps its prices as BidPx (132) and OfferPx (133). Entries
+written before T-0314 carry no price on 4 or 5, so a resent or restart-read notice is as it was sent.
+
 ## RFQ disclosure (T-0313)
 
 Feature 011 design "Disclosure models", Rule RF-AN; api-contracts "Who is named".

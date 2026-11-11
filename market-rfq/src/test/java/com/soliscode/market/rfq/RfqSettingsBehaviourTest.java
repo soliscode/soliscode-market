@@ -62,7 +62,7 @@ class RfqSettingsBehaviourTest {
         return new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), selection,
                 router, tradeReporter, null, timerPublisher,
-                new QuoteTypeEnforcer(false, 1), 4, true, allowNegotiation, true, quantityPolicy,
+                new QuoteTypeEnforcer(false, 1), 4, true, allowNegotiation, quantityPolicy,
                 autoBest ? 1 : 0, 0, 0, 120L, clock);
     }
 

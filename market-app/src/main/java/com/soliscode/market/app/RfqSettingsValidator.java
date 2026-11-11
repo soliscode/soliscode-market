@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.app.config.FirmsProperties;
@@ -67,8 +68,8 @@ public final class RfqSettingsValidator {
                     + "while the venue remembers their RFQ (its most recent RFQs, ADR 044)"),
             Map.entry("market.rfq.recovery-timeout-seconds", "is not built: RFQ state is not recovered after "
                     + "a restart until RQ-10 (T-0310); remove it"),
-            Map.entry("market.rfq.dealer-feedback", "is not built until RQ-14 (T-0314); what losing dealers "
-                    + "are told is market.rfq.done-away-notification"),
+            Map.entry("market.rfq.done-away-notification", "was replaced by market.rfq.dealer-feedback (T-0314): "
+                    + "true is TRADED_AWAY (the default), false is NONE"),
             Map.entry("market.rfq.show-size-to-dealers", "is not built until RQ-12 (T-0312); the invitation "
                     + "always carries the quantity"),
             Map.entry("market.rfq.lease.etcd.lease-key", "is not built: the RFQ engine holds no etcd lease "
@@ -225,6 +226,21 @@ public final class RfqSettingsValidator {
         InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
         RfqDisclosure ofGroup = group != null ? group.rfqAnonymizationStrategy() : null;
         return ofGroup != null ? ofGroup : venueAnonymization().strategy();
+    }
+
+    /// T-0314: the instrument's dealer-feedback level as it resolves (instrument, then group, then venue).
+    private RfqDealerFeedback dealerFeedback(final InstrumentsProperties.InstrumentConfig inst) {
+        RfqDealerFeedback own = inst.rfq() != null ? inst.rfq().dealerFeedback() : null;
+        if (own != null) {
+            return own;
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        RfqDealerFeedback ofGroup = group != null ? group.rfqDealerFeedback() : null;
+        if (ofGroup != null) {
+            return ofGroup;
+        }
+        RfqDealerFeedback venue = rfq.dealerFeedback();
+        return venue != null ? venue : RfqDealerFeedback.TRADED_AWAY;
     }
 
     /// T-0313: the instrument's anonymous minimum as it resolves (instrument, then group, then venue).
@@ -483,7 +499,6 @@ public final class RfqSettingsValidator {
 
     private void warnPerInstrument(final boolean autoBest, final List<String> warnings) {
         int minDealers = window().minDealers();
-        boolean doneAway = rfq.doneAwayNotification();
         int everyDealer = dealerCapableSessions();
         for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
             if (!tradesByRfq(inst)) {
@@ -515,23 +530,23 @@ public final class RfqSettingsValidator {
                         perRequestMax));
             }
             boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
-            if (!doneAway && multiDealer) {
-                warnings.add(fmt("done-away-notification=false for multi-dealer RFQ instrument {} — non-winning "
-                        + "dealers will not be notified of the done-away trade. This is a non-standard configuration: "
-                        + "Bloomberg TSOX and Tradeweb both default to done-away notifications enabled. Dealer "
-                        + "risk systems that rely on post-trade done-away messages for position reconciliation "
-                        + "will show stale open quotes until session disconnect. Set done-away-notification=true "
-                        + "for MiFID II RTS 27 best-execution reporting compliance.", id));
+            // T-0314: each instrument's own resolved dealer-feedback level.
+            if (dealerFeedback(inst) == RfqDealerFeedback.NONE && multiDealer) {
+                warnings.add(fmt("dealer-feedback=NONE for multi-dealer RFQ instrument {} — losing dealers are "
+                        + "told only that their quote was removed, not that the RFQ traded elsewhere. Dealer risk "
+                        + "systems that rely on post-trade done-away messages for position reconciliation cannot "
+                        + "tell a lost RFQ from a withdrawn quote. Consider dealer-feedback=TRADED_AWAY (the "
+                        + "default) or COVER.", id));
                 if (anonymization == RfqDisclosure.FULL_DISCLOSURE) {
-                    warnings.add(fmt("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false for "
+                    warnings.add(fmt("anonymization.strategy=FULL_DISCLOSURE with dealer-feedback=NONE for "
                             + "instrument {} — dealer identities are disclosed to the requester during selection, "
-                            + "but non-selected dealers are not notified of the done-away trade. Consider "
-                            + "done-away-notification=true for symmetric post-trade disclosure.", id));
+                            + "but non-selected dealers are not told the RFQ traded elsewhere. Consider "
+                            + "dealer-feedback=TRADED_AWAY for symmetric post-trade disclosure.", id));
                 } else if (anonymization == RfqDisclosure.POST_TRADE) {
-                    warnings.add(fmt("anonymization.strategy=POST_TRADE with done-away-notification=false for "
+                    warnings.add(fmt("anonymization.strategy=POST_TRADE with dealer-feedback=NONE for "
                             + "instrument {} — the winning dealer's identity is revealed to the requester after "
-                            + "the trade, but non-selected dealers receive no done-away notification. Consider "
-                            + "done-away-notification=true so that non-winning dealers can reconcile their open "
+                            + "the trade, but non-selected dealers are not told the RFQ traded elsewhere. Consider "
+                            + "dealer-feedback=TRADED_AWAY so that non-winning dealers can reconcile their open "
                             + "quote records.", id));
                 }
             }

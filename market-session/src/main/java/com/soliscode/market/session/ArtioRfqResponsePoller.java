@@ -85,6 +85,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     static final int PARTY_ROLE_ORDER_ORIGINATION_FIRM = 13;
     static final int PARTY_ROLE_CONTRA_FIRM = 17;
     static final int PARTY_ROLE_LIQUIDITY_PROVIDER = 35;
+    /// T-0314: the QuoteRespTypes of the venue's notices that can carry the traded price.
+    static final int QUOTE_RESP_COVER = 4;
+    /// T-0314: see [#QUOTE_RESP_COVER].
+    static final int QUOTE_RESP_DONE_AWAY = 5;
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioRfqResponsePoller.class);
     private static final long IDLE_PARK_NANOS = 100_000L;
@@ -1110,6 +1114,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0351: no QuoteReqID, which FIX 4.4's QuoteResponse does not have: the dealer's QuoteID names
     /// the quote, and so the RFQ. The engine tells a dealer without a quote by QuoteStatusReport
     /// instead; should a notice still name no quote, its QuoteID is the RFQ's id.
+    /// T-0314: a cover or done-away notice (QuoteRespType 4 or 5) carries the event's price as Price
+    /// (44), the traded price under dealer-feedback BEST; a counter's prices are BidPx and OfferPx.
     QuoteResponseEncoder buildDealerNotice(final RfqEvent event) {
         QuoteResponseEncoder enc = new QuoteResponseEncoder();
         // ADR 048: numbered by the notice's journal position, the same in every run.
@@ -1118,11 +1124,18 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.quoteID(quoteId != null ? quoteId : RfqIds.venueRfqId(event.rfqId()));
         enc.quoteRespType(event.status());
         instrument(enc.instrument(), event.instrumentId());
-        if (event.price() > 0) {
-            enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-        }
-        if (event.offerPrice() > 0) {
-            enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+        if (event.status() == QUOTE_RESP_COVER || event.status() == QUOTE_RESP_DONE_AWAY) {
+            // T-0314 (RQ-14): under dealer-feedback BEST, the traded price, as Price (44); nothing else.
+            if (event.price() > 0) {
+                enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            }
+        } else {
+            if (event.price() > 0) {
+                enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            }
+            if (event.offerPrice() > 0) {
+                enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+            }
         }
         if (!event.text().isEmpty()) {
             enc.text(event.text());

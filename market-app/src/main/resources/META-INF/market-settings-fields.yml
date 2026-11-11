@@ -89,6 +89,9 @@ lists:
         description: "Which messages of the instrument's RFQs name the other side (T-0313, RQ-13): FULL_DISCLOSURE each side to the other while quoting and on the fill, POST_TRADE each on the fill only, ANONYMOUS neither. Left out: the group's rfq-anonymization-strategy, else market.rfq.anonymization.strategy. Each RFQ keeps the model it opened under. POST and PATCH /admin/instruments rfqAnonymizationStrategy change it at runtime."
       - key: rfq.anonymization-min-dealers
         description: "The fewest dealer firms an ANONYMOUS request on the instrument must reach, from 1 to market.rfq.max-dealers (T-0313, RQ-13); a request reaching fewer is refused (658=8). It applies under ANONYMOUS only. Left out: the group's rfq-anonymization-min-dealers, else market.rfq.anonymization.min-dealers. Start-up and every change refuse a minimum below 1 or above market.rfq.max-dealers, and one above 1 for an ANONYMOUS instrument under a FIRST_RESPONSE window (Rule W-4). POST and PATCH /admin/instruments rfqAnonymizationMinDealers change it at runtime."
+      - key: rfq.dealer-feedback
+        values: [NONE, TRADED_AWAY, COVER, BEST]
+        description: "What the losing dealers of the instrument's RFQs learn when one trades (T-0314, RQ-14): NONE only that their quote was removed, TRADED_AWAY that it was done away, COVER as TRADED_AWAY with the cover dealer told it was the cover, BEST as COVER with the traded price. Left out: the group's rfq-dealer-feedback, else market.rfq.dealer-feedback. Each RFQ keeps the level it opened under. POST and PATCH /admin/instruments rfqDealerFeedback change it at runtime."
       - key: schedule-mode
         values: [DAILY, CONTINUOUS]
         description: "DAILY or CONTINUOUS, matched in any case (T-0256); start-up refuses any other value. Left out: market.trading-schedule.mode."

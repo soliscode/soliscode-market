@@ -56,7 +56,7 @@ class RfqLifecycleTest {
         RfqTradeReporter tradeReporter = RfqTradeReporter.none();
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, window, new BestPriceStrategy(), dealerRouter, tradeReporter, null, timerPublisher,
-                new QuoteTypeEnforcer(false, 1), 4, true, false, true, 0, autoBest ? 1 : 0,
+                new QuoteTypeEnforcer(false, 1), 4, true, false, 0, autoBest ? 1 : 0,
                 selectionTimeoutSeconds, 0, MAX_TIMER_SECONDS, clock);
         return e;
     }

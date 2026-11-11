@@ -57,7 +57,7 @@ class RfqSystemTest extends TopologyASystemTest {
                 "MSFT", Duration.ofSeconds(13), TIMEOUT);
     }
 
-    /// AC-RFQ-36, AC-RFQ-38: with `done-away-notification=true` the other dealer is told it was done
+    /// AC-RFQ-36, AC-RFQ-38: under dealer-feedback TRADED_AWAY (the default) the other dealer is told it was done
     /// away (QuoteResponse 694=5, ADR 047); the winner only gets its fill.
     @Test
     @DisplayName("rfq done away response handled")

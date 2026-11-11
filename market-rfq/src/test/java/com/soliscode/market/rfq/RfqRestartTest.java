@@ -55,7 +55,7 @@ class RfqRestartTest {
                 new RfqCommandConsumer(new MpscArrayQueue<>(16)), publisher,
                 new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(),
                 dealerRouter, tradeReporter, null, new RfqTimerCommandPublisher(new CapturingTransport()),
-                new QuoteTypeEnforcer(false, 1), 4, true, false, true, 0, 0, 0, 0, 120, clock);
+                new QuoteTypeEnforcer(false, 1), 4, true, false, 0, 0, 0, 0, 120, clock);
         e.setCommandLog(commandLog);
         return e;
     }

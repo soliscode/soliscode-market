@@ -7,6 +7,7 @@ import org.agrona.collections.IntHashSet;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.InstrumentEffectiveConfig;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
@@ -26,6 +27,7 @@ import com.soliscode.market.session.SessionRegistry;
 ///   opens, so a runtime change applies to the next RFQ.
 /// - **The disclosure model and the anonymous minimum** (T-0313, RQ-13) likewise: the instrument's
 ///   resolved ones, read when each RFQ opens.
+/// - **The dealer-feedback level** (T-0314, RQ-14) likewise.
 ///
 /// Thread safety: called on the RFQ engine thread only. Allocates only after a change of the
 /// registry, or on meeting a dealer id for the first time.
@@ -42,12 +44,13 @@ public final class RfqDealerPolicy implements DealerPolicy {
     private final boolean venueSingleDealer;
     private final RfqDisclosure venueDisclosure;
     private final int venueAnonymousMin;
+    private final RfqDealerFeedback venueFeedback;
 
     private final Int2IntHashMap firmByDealer = new Int2IntHashMap(UNKNOWN);
     private final IntHashSet dealerFirms = new IntHashSet();
     private long seenVersion = -1L;
 
-    /// Creates the policy.
+    /// Creates the policy, with the venue's default dealer-feedback level (TRADED_AWAY).
     ///
     /// @param sessionsArg the session registry
     /// @param dealerIdsArg the venue's shared CompID → dealer-id map
@@ -64,6 +67,29 @@ public final class RfqDealerPolicy implements DealerPolicy {
                            final int venueMinArg, final int venueMaxArg,
                            final @Nullable RfqWindowType venueWindowType,
                            final RfqDisclosure venueDisclosureArg, final int venueAnonymousMinArg) {
+        this(sessionsArg, dealerIdsArg, relationshipsArg, resolverArg, venueMinArg, venueMaxArg, venueWindowType,
+                venueDisclosureArg, venueAnonymousMinArg, RfqDealerFeedback.TRADED_AWAY);
+    }
+
+    /// Creates the policy.
+    ///
+    /// @param sessionsArg the session registry
+    /// @param dealerIdsArg the venue's shared CompID → dealer-id map
+    /// @param relationshipsArg the firms' relationships
+    /// @param resolverArg the instrument → group → venue configuration, when wired
+    /// @param venueMinArg `market.rfq.dealers-per-request.min`, for a venue without the resolver
+    /// @param venueMaxArg `market.rfq.dealers-per-request.max`, for a venue without the resolver
+    /// @param venueWindowType `market.rfq.quote-window.default-type`, for a venue without the resolver
+    /// @param venueDisclosureArg `market.rfq.anonymization.strategy`, for a venue without the resolver
+    /// @param venueAnonymousMinArg `market.rfq.anonymization.min-dealers`, for a venue without the resolver
+    /// @param venueFeedbackArg `market.rfq.dealer-feedback`, for a venue without the resolver
+    public RfqDealerPolicy(final SessionRegistry sessionsArg, final Map<String, Integer> dealerIdsArg,
+                           final RfqDealerRelationships relationshipsArg,
+                           final @Nullable InstrumentEffectiveConfigResolver resolverArg,
+                           final int venueMinArg, final int venueMaxArg,
+                           final @Nullable RfqWindowType venueWindowType,
+                           final RfqDisclosure venueDisclosureArg, final int venueAnonymousMinArg,
+                           final RfqDealerFeedback venueFeedbackArg) {
         this.sessions = sessionsArg;
         this.dealerIds = dealerIdsArg;
         this.relationships = relationshipsArg;
@@ -73,6 +99,7 @@ public final class RfqDealerPolicy implements DealerPolicy {
         this.venueSingleDealer = venueWindowType == RfqWindowType.FIRST_RESPONSE;
         this.venueDisclosure = venueDisclosureArg;
         this.venueAnonymousMin = venueAnonymousMinArg;
+        this.venueFeedback = venueFeedbackArg;
     }
 
     @Override
@@ -133,6 +160,12 @@ public final class RfqDealerPolicy implements DealerPolicy {
     public int anonymousMinDealers(final int instrumentId) {
         InstrumentEffectiveConfig ec = effective(instrumentId);
         return ec != null ? ec.rfqAnonymousMinDealers() : venueAnonymousMin;
+    }
+
+    @Override
+    public RfqDealerFeedback dealerFeedback(final int instrumentId) {
+        InstrumentEffectiveConfig ec = effective(instrumentId);
+        return ec != null ? ec.rfqDealerFeedback() : venueFeedback;
     }
 
     private @Nullable InstrumentEffectiveConfig effective(final int instrumentId) {

@@ -40,7 +40,6 @@ market:
     max-concurrent-rfqs-per-requester-instrument: 0
     quote-type:
       default-value: TRADEABLE
-    done-away-notification: true
   instruments:
     - id: 1
       symbol: AAPL

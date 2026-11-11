@@ -39,8 +39,69 @@ class BestExecutionLogTest {
     /// The quote accepted by the collector and the log, as the processor does.
     private void quote(final int dealer, final long id, final long bid, final long offer, final long validUntil,
                        final long timeMs) {
-        collector.addOrReplace(dealer, id, bid, offer, 10L, 1, validUntil, true);
-        log.quoteAccepted(dealer, id, 1, bid, offer, 10L, validUntil, timeMs);
+        quote(dealer, id, 1, bid, offer, validUntil, timeMs);
+    }
+
+    /// As [#quote(int, long, long, long, long, long)], of the QuoteType given (1 tradeable, 0 indicative).
+    private void quote(final int dealer, final long id, final int kind, final long bid, final long offer,
+                       final long validUntil, final long timeMs) {
+        collector.addOrReplace(dealer, id, bid, offer, 10L, kind, validUntil, true);
+        log.quoteAccepted(dealer, id, kind, bid, offer, 10L, validUntil, timeMs);
+    }
+
+    @Test
+    @DisplayName("the cover is worked out at the trade as the best ranked standing quote other than the executed one "
+            + "and finish keeps it")
+    void theCoverIsWorkedOutAtTheTradeAsTheBestRankedStandingQuoteOtherThanTheExecutedOneAndFinishKeepsIt() {
+        open();                                         // a buy: offers
+        quote(A, 1L, 0, 0L, 97L, 0L, 1_001L);           // indicative: never the cover
+        quote(C, 3L, 0L, 101L, 0L, 1_003L);             // the executed quote
+        quote(D, 4L, 0L, 102L, 0L, 1_004L);
+
+        log.executed(3L, 77L, 101L, 10L, 1_030L, collector);
+
+        assertThat(log.coverAtTrade()).as("worked out at the trade").isEqualTo(4L);
+        log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);
+        assertThat(log.coverQuoteId()).isEqualTo(4L);
+        assertThat(log.coverPrice()).isEqualTo(102L);
+        assertThat(log.offerRank(2)).as("the cover is the best ranked of the others").isEqualTo(2);
+        assertThat(log.offerRank(1)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("on a sell the cover is the best other bid and a tie goes to the quote received first")
+    void onASellTheCoverIsTheBestOtherBidAndATieGoesToTheQuoteReceivedFirst() {
+        log.open(5L, 100, 1, 10L, 1, 11, 900, 7, RfqBestExecutionView.MODE_EXPLICIT,
+                RfqBestExecutionView.PRESENTATION_LIVE, 2, 1_000L);
+        log.invite(A, 501);
+        log.invite(B, 502);
+        log.invite(C, 501);
+        quote(A, 1L, 99L, 0L, 0L, 1_001L);
+        quote(B, 2L, 98L, 0L, 0L, 1_002L);
+        quote(C, 3L, 98L, 0L, 0L, 1_003L);
+
+        log.executed(1L, 77L, 99L, 10L, 1_030L, collector);
+
+        assertThat(log.coverAtTrade()).isEqualTo(2L);
+        log.finish(collector, selector, 1, Long.MAX_VALUE, PARTICIPANT, 9_999L);
+        assertThat(log.coverPrice()).isEqualTo(98L);
+        assertThat(log.bidRank(1)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("with no other firm quote standing there is no cover")
+    void withNoOtherFirmQuoteStandingThereIsNoCover() {
+        open();
+        quote(A, 1L, 0L, 100L, 0L, 1_001L);
+        quote(B, 2L, 0, 0L, 99L, 0L, 1_002L);           // indicative
+        quote(C, 3L, 0L, 98L, 1_030L, 1_003L);          // its ValidUntilTime is the trade's time: not standing
+
+        log.executed(1L, 77L, 100L, 10L, 1_030L, collector);
+
+        assertThat(log.coverAtTrade()).isZero();
+        log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);
+        assertThat(log.coverQuoteId()).isZero();
+        assertThat(log.coverPrice()).isZero();
     }
 
     @Test
@@ -133,7 +194,7 @@ class BestExecutionLogTest {
         quote(B, 2L, 95L, 101L, 0L, 1_002L);
         log.quotingClosed(1_010L);
         log.quotingClosed(1_020L);
-        log.executed(1L, 77L, 100L, 10L, 1_030L);
+        log.executed(1L, 77L, 100L, 10L, 1_030L, collector);
         log.ended(RfqBestExecutionView.OUTCOME_EXPIRED, "late", 1_040L);
 
         log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);

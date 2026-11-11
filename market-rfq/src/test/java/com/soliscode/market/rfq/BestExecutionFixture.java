@@ -11,6 +11,7 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingTransport;
@@ -49,9 +50,8 @@ final class BestExecutionFixture {
         @Override public boolean singleDealerWindow(final int instrumentId) { return false; }
     };
 
-    /// Whether losing dealers are told they were done away (`market.rfq.done-away-notification`); set
-    /// before the engine is made.
-    boolean doneAwayNotification = true;
+    /// What losing dealers learn (`market.rfq.dealer-feedback`, T-0314); set before an RFQ opens.
+    RfqDealerFeedback feedback = RfqDealerFeedback.TRADED_AWAY;
 
     final AtomicLong now = new AtomicLong(START);
     final VenueClock clock = new VenueClock() {
@@ -104,8 +104,20 @@ final class BestExecutionFixture {
                 new TimerWindowStrategy(WINDOW_SECONDS, null, clock), strategy,
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B, DEALER_C}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, true,
-                doneAwayNotification, quantityPolicy, autoBest ? 1 : 0, 60, 60, 120L, clock);
-        engine.setDealerPolicy(FIRMS);
+                quantityPolicy, autoBest ? 1 : 0, 60, 60, 120L, clock);
+        engine.setDealerPolicy(new DealerPolicy() {
+            @Override public int firmOf(final int dealerId) { return FIRMS.firmOf(dealerId); }
+            @Override public boolean isDealerFirm(final int firmId) { return FIRMS.isDealerFirm(firmId); }
+            @Override public boolean mayAsk(final int requester, final int dealer) {
+                return FIRMS.mayAsk(requester, dealer);
+            }
+            @Override public int minDealers(final int instrumentId) { return FIRMS.minDealers(instrumentId); }
+            @Override public int maxDealers(final int instrumentId) { return FIRMS.maxDealers(instrumentId); }
+            @Override public boolean singleDealerWindow(final int instrumentId) {
+                return FIRMS.singleDealerWindow(instrumentId);
+            }
+            @Override public RfqDealerFeedback dealerFeedback(final int instrumentId) { return feedback; }
+        });
         engine.configureBestExecution(16, "BEST_PRICE", START - 1_000L);
         return engine;
     }

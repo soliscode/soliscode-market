@@ -290,7 +290,8 @@ public record MarketProperties(
         QuoteSelection quoteSelection,
         Anonymization anonymization,
         ExecutionMode executionMode,
-        int selectionTimeoutSeconds
+        int selectionTimeoutSeconds,
+        RfqDealerFeedback dealerFeedback       // market-api enum; default TRADED_AWAY (T-0314)
     ) {
         public enum ExecutionMode { EXPLICIT, AUTO_BEST }
 

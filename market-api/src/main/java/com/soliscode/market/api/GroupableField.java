@@ -88,6 +88,11 @@ public final class GroupableField<T> {
     public static final GroupableField<Integer> RFQ_ANONYMOUS_MIN_DEALERS =
             new GroupableField<>("RFQ_ANONYMOUS_MIN_DEALERS", Integer.class);
 
+    /// What losing dealers learn when an RFQ trades: NONE, TRADED_AWAY, COVER or BEST (T-0314,
+    /// RQ-14).
+    public static final GroupableField<RfqDealerFeedback> RFQ_DEALER_FEEDBACK =
+            new GroupableField<>("RFQ_DEALER_FEEDBACK", RfqDealerFeedback.class);
+
     private final String name;
     private final Class<T> type;
 

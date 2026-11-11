@@ -48,7 +48,7 @@ class RfqAuthorizationTest {
         engine = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60), new BestPriceStrategy(),
                 dealerRouter, tradeReporter, null, new RfqTimerCommandPublisher(new NoopTransport()),
-                new QuoteTypeEnforcer(false, 1), 4, false, false, false, 0, 0, 0, 0, 60L);
+                new QuoteTypeEnforcer(false, 1), 4, false, false, 0, 0, 0, 0, 60L);
     }
 
     private void open(final long rfqId) {

@@ -198,7 +198,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
                 new RfqProperties.QuoteWindow(
                         RfqProperties.QuoteWindow.WindowType.TIMER,
                         venueWindowSeconds, 1),
-                null, null, null, null, 30, false);
+                null, null, null, null, 30, null);
         InstrumentGroupsProperties ig = groups.isEmpty()
                 ? new InstrumentGroupsProperties(null, null, null)
                 : new InstrumentGroupsProperties(null, null, groups);

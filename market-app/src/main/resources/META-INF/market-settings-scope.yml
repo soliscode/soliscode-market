@@ -293,6 +293,8 @@ scopes:
     applies: "Every topology's session-active role (the order-entry translator and the RFQ response poller) and its rfq-active and rfq-standby roles (the RFQ engine), where market.rfq.enabled=true (T-0355)."
   - prefix: market.rfq.dealers-per-request
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults and the checks on instrument and group changes), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
+  - prefix: market.rfq.dealer-feedback
+    applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.anonymization
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults and the checks on instrument and group changes), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.quote-presentation

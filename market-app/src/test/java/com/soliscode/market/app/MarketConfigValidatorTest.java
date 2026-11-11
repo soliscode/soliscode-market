@@ -137,7 +137,7 @@ class MarketConfigValidatorTest {
         private TradingScheduleProperties tradingSchedule = new TradingScheduleProperties(
                 null, null, null, null, null, null, null, null, null, null);
         private RfqProperties rfq = new RfqProperties(
-                false, 0, 0, null, null, null, null, null, 0, false);
+                false, 0, 0, null, null, null, null, null, 0, null);
         private AdminProperties admin = new AdminProperties(
                 false, null, null, null, 0, null);
         private DropCopyProperties dropCopy = new DropCopyProperties(false, 0, 0, null);
@@ -639,7 +639,7 @@ class MarketConfigValidatorTest {
         // T-0280: left out, it takes its default rather than refusing start-up.
         Cfg cfg = new Cfg();
         cfg.rfq = new RfqProperties(
-                true, 0, 5, null, null, null, null, null, 30, false);
+                true, 0, 5, null, null, null, null, null, 30, null);
         assertThat(cfg.rfq.maxConcurrentRfqs()).isEqualTo(RfqProperties.DEFAULT_MAX_CONCURRENT_RFQS);
         assertValidates(cfg);
     }

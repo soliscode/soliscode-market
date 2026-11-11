@@ -151,7 +151,7 @@ public class RfqEngine {
     // Configuration
     private final boolean allowDealerQuoteUpdate;
     private final boolean allowNegotiation;
-    private final boolean doneAwayNotification;
+    // T-0314: what losing dealers learn is per RFQ, from DealerPolicy.dealerFeedback(instrumentId)
     private final int quantityMatchingPolicy;  // EXACT, DEALER_QUANTITY, MINIMUM
     private final int executionMode;            // EXPLICIT, AUTO_BEST
 
@@ -172,7 +172,6 @@ public class RfqEngine {
             /* config values */
             boolean allowDealerQuoteUpdate,
             boolean allowNegotiation,
-            boolean doneAwayNotification,
             int quantityMatchingPolicy,
             int executionMode,
             int selectionTimeoutSeconds,
@@ -392,8 +391,7 @@ public class RfqProcessor {
      * Handles HIT_LIFT from the requester.
      */
     public void onHitLift(long quoteId, RfqEventPublisher publisher,
-                          RfqTradeReporter reporter,
-                          boolean doneAwayNotification) {
+                          RfqTradeReporter reporter) {
         if (state != RfqSessionState.QUOTES_PRESENTED
                 && state != RfqSessionState.NEGOTIATING) {
             publisher.publishQuoteReject(requesterSessionId, rfqId,
@@ -434,7 +432,7 @@ public class RfqProcessor {
         reporter.reportTrade(instrumentId, execPrice, execQty);
 
         // Notify non-selected dealers
-        notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
+        notifyNonWinners(quote.dealerSessionId(), execPrice, publisher);
     }
 
     /**
@@ -619,18 +617,24 @@ public class RfqProcessor {
             publisher.publishQuoteStatusExpired(dealerSessionId, rfqId));
     }
 
-    private void notifyNonWinners(int winnerSessionId,
-                                  RfqEventPublisher publisher,
-                                  boolean doneAwayNotification) {
-        quoteCollector.forEachActiveDealer(dealerSessionId -> {
-            if (dealerSessionId != winnerSessionId) {
-                if (doneAwayNotification) {
-                    publisher.publishDoneAway(dealerSessionId, rfqId);
-                } else {
-                    publisher.publishQuoteStatusExpired(dealerSessionId, rfqId);
-                }
+    // T-0314 (Feature 011 design "What losing dealers learn"): by the RFQ's dealer-feedback level,
+    // kept from prepare. The cover is the best-execution log's, worked out at the trade.
+    private void notifyNonWinners(int winnerSessionId, long tradedPrice,
+                                  RfqEventPublisher publisher) {
+        long cover = feedback.namesTheCover() ? bestExecution.coverAtTrade() : 0L;
+        long price = feedback.givesThePrice() ? tradedPrice : 0L;
+        for (each invited dealer that is not the winner and not done) {
+            QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
+            if (!feedback.toldDoneAway()) {          // NONE
+                if (quote != null) publisher.publishQuoteStatusUpdate(dealer, rfqId, quote.quoteId(), 6, null);
+            } else if (quote == null) {              // never quoted
+                publisher.publishDealerRfqEnded(dealer, rfqId, instrumentId, 6, "Done away");
+            } else if (quote.quoteId() == cover) {   // COVER, BEST
+                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId, 4, price, 0, "Cover");
+            } else {
+                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId, 5, price, 0, "Done away");
             }
-        });
+        }
     }
 
     private long resolveExecPrice(QuoteEntry quote) {
@@ -1008,7 +1012,10 @@ public class RfqEventPublisher {
     public void publishQuoteExpired(int targetSessionId, long rfqId,
             long quoteId) { /* ... */ }
 
-    public void publishDoneAway(int targetSessionId, long rfqId) { /* ... */ }
+    // T-0302, T-0314: a QuoteResponse to a dealer (counter 2, expired 3, cover 4, done away 5, pass 6);
+    // on 4 and 5 `bid` is the traded price under dealer-feedback BEST (Price 44), else 0.
+    public void publishDealerNotice(int dealer, long rfqId, long quoteId, int instrumentId,
+            int quoteRespType, long bid, long offer, String text) { /* ... */ }
 
     public void publishCounterReceived(int targetSessionId, long rfqId,
             long quoteId, long bidPrice, long askPrice, long quantity) { /* ... */ }
@@ -1701,7 +1708,7 @@ market:
     allow-negotiation: false
     negotiation-timeout-seconds: 0        # 0 = disabled
     selection-timeout-seconds: 0          # 0 = disabled
-    done-away-notification: false
+    dealer-feedback: TRADED_AWAY          # NONE, TRADED_AWAY, COVER, BEST (T-0314)
 
   instruments:
     - id: 1
@@ -1735,7 +1742,7 @@ market:
 | `market.rfq.allow-negotiation` | boolean | `false` | Enable single-round counter-quote |
 | `market.rfq.negotiation-timeout-seconds` | int | `0` | 0 = disabled; positive = per-counter timeout |
 | `market.rfq.selection-timeout-seconds` | int | `0` | 0 = disabled; positive = max seconds in QUOTES_PRESENTED |
-| `market.rfq.done-away-notification` | boolean | `false` | true = QuoteResponse DONE_AWAY to non-winners |
+| `market.rfq.dealer-feedback` | enum | `TRADED_AWAY` | What losing dealers learn: `NONE`, `TRADED_AWAY`, `COVER`, `BEST`; per group and instrument too (T-0314). Replaces `done-away-notification`, refused at start-up |
 
 ---
 

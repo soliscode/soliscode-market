@@ -23,15 +23,27 @@ replaces this section with the release's own.
 - **Anonymous RFQ drop copy (T-0313).** Under `ANONYMOUS`, each firm's TradeCaptureReport of an RFQ trade leaves out the other side's ClOrdID and Account. OrderID and Side stay. RFQ trades journaled before this release are copied the same way. Order-book drop copy is unchanged (#382).
 - **SBE schema version 13 (T-0313).** RfqEvent carries `counterpartyId` (offset 112; block 120). Entries of versions 10 to 12 are read by their own 112-byte block and name no one. A reader older than this release cannot read a schema 13 entry. Don't roll the venue back over an RFQ event journal that holds schema 13 entries, and upgrade the event feed together with the venue. From this release, the codec refuses an entry of a newer version, naming the version.
 - **Database migration V17 (T-0313)** under persistence with a database: adds `rfq_anonymization_strategy` and `rfq_anonymization_min_dealers` to `market_instrument_groups`.
+- **What losing dealers learn is a level per venue, group or instrument (T-0314, RQ-14).** When an RFQ trades, each other invited dealer is told by `market.rfq.dealer-feedback`, resolved when the RFQ opens and kept for its life:
+  - **`NONE`:** a dealer with a live quote gets QuoteStatusReport 297=6 (Removed from Market), no Text; one that never quoted gets nothing.
+  - **`TRADED_AWAY`, the default:** QuoteResponse 694=5 (Done Away), Text "Done away"; a dealer that never quoted gets QuoteStatusReport 297=6, Text "Done away".
+  - **`COVER`:** the cover dealer gets QuoteResponse 694=4 (Cover), Text "Cover"; the others as `TRADED_AWAY`. The cover dealer is the dealer of the best-execution record's cover quote: the best other firm quote standing at the trade on the side traded, ties to the first received. With no such quote every loser gets 5.
+  - **`BEST`:** as `COVER`, and each QuoteResponse 4 and 5 carries Price (44), the traded price.
+  - **No level names the winner.** A dealer that passed, withdrew or let its quote expire is told nothing more, as before.
+- **The default changed (T-0314).** Before, with `done-away-notification` left out (default `false`), a losing dealer with a live quote got QuoteStatusReport 297=6 and one that never quoted got nothing. Now the default `TRADED_AWAY` sends QuoteResponse 694=5 and QuoteStatusReport 297=6 "Done away". Set `market.rfq.dealer-feedback=NONE` for the old behaviour.
+- **A cover or done-away QuoteResponse never carries BidPx or OfferPx (T-0314)**; a counter's are unchanged.
+- **Database migration V18 (T-0314)** under persistence with a database: adds `rfq_dealer_feedback` to `market_instrument_groups`.
 
 ### Settings
 
-- **Changed** `market.rfq.anonymization.strategy` (`FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE`; default `ANONYMOUS`): T-0313: decides which RFQ messages name the other side (above). Groups (`market.instrument-groups.groups[*].rfq-anonymization-strategy`) and instruments (`market.instruments[*].rfq.anonymization-strategy`; admin `POST` and `PATCH /admin/instruments/{id}` `rfqAnonymizationStrategy`) override it. Start-up warnings about `done-away-notification` now use each instrument's own model.
+- **Changed** `market.rfq.anonymization.strategy` (`FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE`; default `ANONYMOUS`): T-0313: decides which RFQ messages name the other side (above). Groups (`market.instrument-groups.groups[*].rfq-anonymization-strategy`) and instruments (`market.instruments[*].rfq.anonymization-strategy`; admin `POST` and `PATCH /admin/instruments/{id}` `rfqAnonymizationStrategy`) override it. Start-up warnings about losing dealers told nothing (now `dealer-feedback=NONE`, T-0314) use each instrument's own model.
 - **Added** `market.rfq.anonymization.min-dealers` (1 to `market.rfq.max-dealers`, default 1): T-0313: the fewest dealer firms an `ANONYMOUS` request must reach. Groups set `rfq-anonymization-min-dealers` and instruments `rfq.anonymization-min-dealers` (admin `rfqAnonymizationMinDealers`). Start-up and every instrument or group change refuse a minimum out of range, and one above 1 under `ANONYMOUS` with a FIRST_RESPONSE window. Start-up warns of an anonymous minimum above the dealer firms an instrument could reach, or above its `dealers-per-request.max`.
+- **Added** `market.rfq.dealer-feedback` (`NONE`, `TRADED_AWAY`, `COVER`, `BEST`; default `TRADED_AWAY`): T-0314: what losing dealers learn (above). Groups set `market.instrument-groups.groups[*].rfq-dealer-feedback` and instruments `market.instruments[*].rfq.dealer-feedback` (admin `POST` and `PATCH /admin/instruments` `rfqDealerFeedback`; `null` on a PATCH clears it).
+- **Retired** `market.rfq.done-away-notification`: T-0314: start-up refuses it, naming `market.rfq.dealer-feedback` (`true` is `TRADED_AWAY`, `false` is `NONE`), whether or not RFQ is enabled.
 
 ### Tasks
 
 - T-0313: RFQ disclosure models (RQ-13)
+- T-0314: What losing dealers learn (RQ-14)
 
 ## 0.1.30 — 2026-11-10
 

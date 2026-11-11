@@ -106,7 +106,7 @@ Two new messages are added to `market-transport/src/main/resources/market-messag
 | 4 | `QUOTE_EXPIRED_EARLY` | QuoteStatusReport (35=AI, QuoteStatus=7 Expired) to dealer |
 | 5 | `QUOTES_PRESENTED` | QuoteStatusReport (35=AI) per quote to requester |
 | 6 | `TRADE_EXECUTED` | ExecutionReport (35=8, ExecType=Trade) to requester or dealer |
-| 7 | `NON_WINNER_NOTIFY` | `QuoteStatusReport (35=AI, QuoteStatus=17 Canceled)` when `done-away-notification=true`; `QuoteStatusReport (35=AI, QuoteStatus=7 Expired)` when disabled. **FIX 4.4 note:** `QuoteResponse (35=AJ)` is client→server only and must not be used for server-initiated notifications |
+| 7 | `NON_WINNER_NOTIFY` | By the RFQ's dealer-feedback level (T-0314): `NONE` QuoteStatusReport 297=6 to a dealer with a live quote; `TRADED_AWAY` QuoteResponse 694=5; `COVER` 694=4 to the cover dealer (the best-execution record's cover), 5 to the others; `BEST` the same with Price (44) the traded price. A dealer that never quoted gets QuoteStatusReport 6 "Done away" except under `NONE`. No notice names the winner. |
 | 8 | `RFQ_EXPIRED` | QuoteStatusReport (35=AI) to requester |
 | 9 | `RFQ_CANCELLED` | QuoteStatusReport (35=AI, QuoteStatus=7) to requester and active dealers |
 | 10 | `RFQ_ACCEPTED_ACK` | QuoteStatusReport (35=AI, QuoteStatus=16) to requester on RFQ open |
@@ -207,7 +207,7 @@ The disclosure model is not a strategy class: it is the `RfqDisclosure` enum, re
   - `QUOTE_REJECTED` → `QuoteStatusReport (35=AI, QuoteStatus=5)` to dealer
   - `QUOTES_PRESENTED` → one `QuoteStatusReport (35=AI)` per quote to requester (echoes `QuoteReqID` tag 131)
   - `TRADE_EXECUTED` → `ExecutionReport (35=8, ExecType=F Trade)` to requester and winning dealer
-  - `NON_WINNER_NOTIFY` → `QuoteStatusReport (35=AI, QuoteStatus=17 Canceled)` when `done-away-notification=true`, or `QuoteStatusReport (35=AI, QuoteStatus=7 Expired)` when disabled. Done-away messages never name the winner, under any disclosure model (T-0313, Rule RF-AN)
+  - `NON_WINNER_NOTIFY` → by the RFQ's dealer-feedback level (T-0314; Feature 011 design "What losing dealers learn"): QuoteStatusReport 6 (`NONE`), QuoteResponse 5 (`TRADED_AWAY`), 4 to the cover dealer and 5 to the others (`COVER`), the same with Price (44) the traded price (`BEST`). Done-away messages never name the winner.
   - `RFQ_EXPIRED`, `RFQ_CANCELLED` → `QuoteStatusReport (35=AI)` to affected sessions
   - `RFQ_ACCEPTED_ACK` → `QuoteStatusReport (35=AI, QuoteStatus=16)` to requester
   - `COUNTER_RECEIVED` → `QuoteResponse (35=AJ, QuoteRespType=2)` to targeted dealer
@@ -309,7 +309,7 @@ Requester FIX Client
   QuoteResponse (35=AJ, QuoteRespType=1 HIT_LIFT) ──► RfqCommand(QUOTE_RESPONSE)
                                               │
   RfqEngine.onCommand(QUOTE_RESPONSE) → onHitLift
-    RfqProcessor.onHitLift(quoteId, publisher, filter, reporter, doneAway)
+    RfqProcessor.onHitLift(quoteId, publisher, reporter, nowMs, responseRef, risk)
       QuoteEntry.isTradeable() check
       resolveExecPrice(quote), resolveExecQuantity(quote)
       state = EXECUTED
@@ -318,7 +318,7 @@ Requester FIX Client
       RfqTradeReporter.reportTrade(instrumentId, price, qty)
         fillEventQueue.offer(fillEvent [source=RFQ])    → market-data consumer
         lastTradePriceUpdateQueue.offer(priceUpdate)    → session layer RFQ slot
-      notifyNonWinners([DONE_AWAY or Expired])
+      notifyNonWinners(winner, tradedPrice)  // by the RFQ's dealer-feedback level
     releaseProcessor(processor)
 
 Market Data Layer
@@ -403,8 +403,8 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.negotiation-timeout-seconds` | int | 0 | Any other value FATAL until RQ-18 (#318) |
 | `market.rfq.selection-timeout-seconds` | int | 0 | WARN if below `negotiation-timeout-seconds` |
 | `market.rfq.timer-batch-size`, `.expiry-batch-size` | int | 50 | Timers, and quote expiries, fired per `RfqTimerThread` tick; 0 or less means 50 |
-| `market.rfq.done-away-notification` | boolean | `false` | WARN per multi-dealer RFQ instrument if false (also with `FULL_DISCLOSURE` or `POST_TRADE`) |
-| `market.rfq.recovery-timeout-seconds`, `.dealer-feedback`, `.show-size-to-dealers` | — | — | Not built; FATAL naming the task (RQ-10, RQ-14, RQ-12) |
+| `market.rfq.dealer-feedback` (group `rfq-dealer-feedback`, instrument `rfq.dealer-feedback`) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | WARN per multi-dealer RFQ instrument whose resolved level is `NONE` (also with `FULL_DISCLOSURE` or `POST_TRADE`). Replaces `done-away-notification`, refused at start-up (T-0314) |
+| `market.rfq.recovery-timeout-seconds`, `.show-size-to-dealers` | — | — | Not built; FATAL naming the task (RQ-10, RQ-12) |
 | `market.rfq.dealers-per-request.min`, `.max` | int | 1, `max-dealers` | T-0311: read by `@Value` (venue defaults of the group-able fields `RFQ_DEALERS_PER_REQUEST_MIN`/`MAX`). FATAL below 1, a max above `max-dealers`, an instrument's resolved min above its max, or above 1 under FIRST_RESPONSE; the Feature 033 services refuse the same on every change |
 | `market.instrument-groups.groups[].rfq-dealers-per-request-min`, `-max` | Integer | (venue) | T-0311: `GroupConfig`; projected into `market_instrument_groups` (V13) |
 | `market.instruments[].rfq.dealers-per-request-min`, `-max` | Integer | (group, then venue) | T-0311: `RfqInstrumentConfig`, seeded into the instrument's overrides |
@@ -474,8 +474,8 @@ All error responses and the class responsible for producing them:
 | `AUTO_BEST` + `allow-negotiation=true` | FATAL at startup | `MarketConfigValidator` |
 | `AUTO_BEST` + `quote-type.default-value=INDICATIVE` | FATAL at startup | `MarketConfigValidator` |
 | `WEIGHTED` strategy without weight keys | FATAL at startup | `MarketConfigValidator` |
-| `done-away-notification=false` + multi-dealer instrument | WARN at startup: "done-away-notification=false for multi-dealer RFQ instrument {instrumentId} — non-winning dealers will not be notified. Set done-away-notification=true for MiFID II RTS 27 best-execution compliance" | `MarketConfigValidator` |
-| `FULL_DISCLOSURE` or `POST_TRADE` (an instrument's resolved model) + `done-away-notification=false` | WARN at startup | `RfqSettingsValidator` |
+| `dealer-feedback=NONE` (an instrument's resolved level) + multi-dealer instrument | WARN at startup: "dealer-feedback=NONE for multi-dealer RFQ instrument {instrumentId} — losing dealers are told only that their quote was removed …" | `RfqSettingsValidator` |
+| `FULL_DISCLOSURE` or `POST_TRADE` (an instrument's resolved model) + `dealer-feedback=NONE` | WARN at startup | `RfqSettingsValidator` |
 | Resolved anonymous minimum below 1 or above `max-dealers`, or above 1 for an `ANONYMOUS` instrument under a FIRST_RESPONSE window | FATAL at startup and on every instrument or group change (T-0313) | `RfqDealerBoundsCheck` |
 | `ANONYMOUS` request reaching fewer dealer firms than the anonymous minimum | `QuoteRequestReject (35=AG, 658=8, Text="Too few dealers for an anonymous request: k can be asked, at least m are needed")` | `RfqProcessor` |
 | List whose lines resolve to different models | `QuoteRequestReject (35=AG, 658=99, Text="Line k: lines j and k have different disclosure models")` | `RfqEngine.onQuoteList` |
@@ -520,7 +520,7 @@ All 90 ACs are covered. The table below maps each AC to the implementing class(e
 | AC-RFQ-33 | TE-1 HIT_LIFT → ExecutionReport | `RfqProcessor.onHitLift()`, `SessionHandler` (builds FIX ExecReport) |
 | AC-RFQ-34 | TE-3 withdrawn quote | `RfqProcessor.onHitLift()` |
 | AC-RFQ-35 | TE-2 AUTO_BEST | `RfqEngine.autoExecute()`, `RfqProcessor.autoExecuteBest()` |
-| AC-RFQ-36..38 | TE-5 done-away / non-winner notify | `RfqProcessor.notifyNonWinners()`, `RfqEventPublisher` |
+| AC-RFQ-36..38, 148..150 | TE-5 non-winner notify by dealer-feedback level (T-0314) | `RfqProcessor.notifyNonWinners()`, `BestExecutionLog.executed()` (the cover), `RfqEventPublisher`, `ArtioRfqResponsePoller.buildDealerNotice()` (Price 44) |
 | AC-RFQ-39..41 | TE-6 requester PASS / QuoteCancel | `RfqProcessor.onRequesterPass()`, `RfqProcessor.onRequesterCancel()` |
 | AC-RFQ-42 | TE-7 COVER | `RfqProcessor.onQuoteResponse()` (COVER branch) |
 | AC-RFQ-43..44 | NEG negotiation, second counter | `RfqProcessor.onCounter()` |

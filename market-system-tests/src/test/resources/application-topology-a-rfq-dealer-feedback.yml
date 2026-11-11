@@ -1,0 +1,121 @@
+# T-0314 (RQ-14): topology-a for RfqDealerFeedbackSystemTest. Firms of its own (this list replaces
+# topology-a's): Alpha (1) requests; Beta (2), Epsilon (5) and Gamma (3) deal. The venue's level is
+# BEST, not the default, so FBBEST tests the venue tier; the others set their own or take their group's.
+market:
+  rfq:
+    dealer-feedback: BEST
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      request-default: TRADEABLE
+    quote-window:
+      timer-seconds: 2
+      max-timer-seconds: 4
+  instrument-groups:
+    groups:
+      # The cover level, by its group.
+      - group-id: FBGRP
+        name: "Cover"
+        rfq-dealer-feedback: COVER
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: REQUESTER
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Gamma"
+      id: 3
+      sessions:
+        - target-comp-id: CODCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: ARTIOCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+  instruments:
+    # TRADED_AWAY, by the instrument's own setting.
+    - id: 71
+      symbol: FBTA
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3, CODCLIENT1]
+        dealer-feedback: TRADED_AWAY
+    # Nothing beyond the quote's removal, by the instrument's own setting.
+    - id: 72
+      symbol: FBNONE
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3, CODCLIENT1]
+        dealer-feedback: NONE
+    # The cover level, by its group.
+    - id: 73
+      symbol: FBCOVER
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: FBGRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3, CODCLIENT1]
+    # The cover and the traded price, the venue's level.
+    - id: 74
+      symbol: FBBEST
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3, CODCLIENT1]
+    # TRADED_AWAY at start-up, by its own setting, changed at runtime by the test.
+    - id: 75
+      symbol: FBRUN
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3, CODCLIENT1]
+        dealer-feedback: TRADED_AWAY

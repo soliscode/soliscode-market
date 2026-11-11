@@ -36,6 +36,7 @@ import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -122,7 +123,8 @@ public class AdminInstrumentRestController {
     /// `rfqDealersPerRequestMax` (T-0311) set the instrument's RFQ bounds; left out, the group's apply.
     /// `rfqAnonymizationStrategy` (`FULL_DISCLOSURE`, `ANONYMOUS` or `POST_TRADE`) and
     /// `rfqAnonymizationMinDealers` (T-0313) set its RFQ disclosure model and anonymous minimum; left
-    /// out, the group's apply.
+    /// out, the group's apply. `rfqDealerFeedback` (`NONE`, `TRADED_AWAY`, `COVER` or `BEST`, T-0314)
+    /// sets what its RFQs' losing dealers learn; left out, the group's applies.
     ///
     /// @param body    JSON body
     /// @param request HTTP request (for principal)
@@ -193,6 +195,16 @@ public class AdminInstrumentRestController {
                 return badRequest("INVALID", unknownDisclosure(disclosureStr));
             }
         }
+        // T-0314: the RFQ dealer-feedback level, absent or null for the group's.
+        RfqDealerFeedback feedback = null;
+        String feedbackStr = optString(body, "rfqDealerFeedback");
+        if (feedbackStr != null) {
+            try {
+                feedback = RfqDealerFeedback.valueOf(feedbackStr);
+            } catch (final IllegalArgumentException ex) {
+                return badRequest("INVALID", unknownFeedback(feedbackStr));
+            }
+        }
         NewInstrumentRequest req;
         try {
             // Feature 041: optional reference data.
@@ -207,9 +219,9 @@ public class AdminInstrumentRestController {
             Integer anonymousMin = body.hasNonNull("rfqAnonymizationMinDealers")
                     ? body.get("rfqAnonymizationMinDealers").asInt() : null;
             InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
-                    || disclosure != null || anonymousMin != null
+                    || disclosure != null || anonymousMin != null || feedback != null
                     ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
-                            perRequestMin, perRequestMax, disclosure, anonymousMin)
+                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback)
                     : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
@@ -347,6 +359,21 @@ public class AdminInstrumentRestController {
             }
         }
 
+        // T-0314: what the instrument's RFQs' losing dealers learn.
+        FieldOverride<RfqDealerFeedback> rfqDealerFeedback;
+        if (body == null || !body.has("rfqDealerFeedback")) {
+            rfqDealerFeedback = FieldOverride.keep();
+        } else if (body.get("rfqDealerFeedback").isNull()) {
+            rfqDealerFeedback = FieldOverride.clear();
+        } else {
+            String level = body.get("rfqDealerFeedback").asString();
+            try {
+                rfqDealerFeedback = FieldOverride.set(RfqDealerFeedback.valueOf(level));
+            } catch (final IllegalArgumentException ex) {
+                return badRequest("INVALID", unknownFeedback(level));
+            }
+        }
+
         FieldOverride<Set<TradingMode>> sessionTypeEligibility;
         if (body == null || !body.has("sessionTypeEligibility")) {
             sessionTypeEligibility = FieldOverride.keep();
@@ -402,7 +429,7 @@ public class AdminInstrumentRestController {
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
                 priceBasis, contractMultiplier, reference, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqAnonymizationStrategy,
-                rfqAnonymizationMinDealers);
+                rfqAnonymizationMinDealers, rfqDealerFeedback);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");
@@ -410,6 +437,10 @@ public class AdminInstrumentRestController {
         CompletableFuture<Instrument> future =
                 instrumentService.updateInstrument(id, update, principal, reason);
         return awaitEntity(future, "instrument " + id);
+    }
+
+    private static String unknownFeedback(final String value) {
+        return "unknown rfqDealerFeedback: " + value + " (NONE, TRADED_AWAY, COVER or BEST)";
     }
 
     private static String unknownDisclosure(final String value) {

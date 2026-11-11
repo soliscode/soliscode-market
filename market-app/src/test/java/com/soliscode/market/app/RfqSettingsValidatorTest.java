@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RfqWindowType;
@@ -38,7 +39,7 @@ class RfqSettingsValidatorTest {
     private RfqProperties.@Nullable QuoteSelection selection;
     private RfqProperties.@Nullable Anonymization anonymization;
     private RfqProperties.ExecutionMode mode = RfqProperties.ExecutionMode.EXPLICIT;
-    private boolean doneAway = true;
+    private RfqDealerFeedback feedback = RfqDealerFeedback.TRADED_AWAY;
     private boolean negotiation;
     private int negotiationTimeout;
     private RfqProperties.QuantityMatching quantity = RfqProperties.QuantityMatching.EXACT;
@@ -52,7 +53,7 @@ class RfqSettingsValidatorTest {
 
     private void run() {
         RfqProperties rfq = new RfqProperties(enabled, 0, maxDealers, window, quoteType, selection, anonymization,
-                mode, 0, doneAway, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList);
+                mode, 0, feedback, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList);
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", keys));
         new RfqSettingsValidator(rfq, new InstrumentsProperties(instruments),
@@ -81,7 +82,7 @@ class RfqSettingsValidatorTest {
     void eachRetiredOrUnbuiltKeyIsRefusedNamingIt() {
         for (final String key : List.of("market.rfq.fix-port", "market.artio.session.rfq-port",
                 "market.rfq.quote-window.min-dealer-count", "market.rfq.id-retention",
-                "market.rfq.recovery-timeout-seconds", "market.rfq.dealer-feedback",
+                "market.rfq.recovery-timeout-seconds", "market.rfq.done-away-notification",
                 "market.rfq.show-size-to-dealers", "market.rfq.lease.etcd.lease-key",
                 "market.rfq.window-timeout-max-seconds")) {
             keys.put(key, "1");
@@ -96,7 +97,8 @@ class RfqSettingsValidatorTest {
                 .startsWith("market.rfq.quote-window.min-dealer-count is not a setting")
                 .contains("market.rfq.quote-window.min-dealers"));
         assertThat(errors).anySatisfy(e -> assertThat(e)
-                .startsWith("market.rfq.dealer-feedback is not built until RQ-14 (T-0314)"));
+                .startsWith("market.rfq.done-away-notification was replaced by market.rfq.dealer-feedback (T-0314)")
+                .contains("true is TRADED_AWAY", "false is NONE"));
     }
 
     @Test
@@ -278,34 +280,34 @@ class RfqSettingsValidatorTest {
     // --- WARN rules ---
 
     @Test
-    @DisplayName("no done away notices on a multi dealer instrument warns naming it")
-    void noDoneAwayNoticesOnAMultiDealerInstrumentWarnsNamingIt() {
-        doneAway = false;
+    @DisplayName("dealer feedback none on a multi dealer instrument warns naming it")
+    void dealerFeedbackNoneOnAMultiDealerInstrumentWarnsNamingIt() {
+        feedback = RfqDealerFeedback.NONE;
         rfqInstrument("UST10Y", List.of("D1", "D2"), null, null);
         rfqInstrument("UST2Y", List.of("D1"), null, null);
         run();
 
         assertThat(errors).isEmpty();
         assertThat(warnings).singleElement().satisfies(w -> assertThat(w)
-                .startsWith("done-away-notification=false for multi-dealer RFQ instrument UST10Y (id 1)"));
+                .startsWith("dealer-feedback=NONE for multi-dealer RFQ instrument UST10Y (id 1)"));
     }
 
     @Test
-    @DisplayName("no done away notices with post trade or full disclosure warns of that too")
-    void noDoneAwayNoticesWithPostTradeOrFullDisclosureWarnsOfThatToo() {
-        doneAway = false;
+    @DisplayName("dealer feedback none with post trade or full disclosure warns of that too")
+    void dealerFeedbackNoneWithPostTradeOrFullDisclosureWarnsOfThatToo() {
+        feedback = RfqDealerFeedback.NONE;
         anonymization = new RfqProperties.Anonymization(RfqDisclosure.POST_TRADE);
         rfqInstrument("UST10Y", List.of("D1", "D2"), null, null);
         run();
         assertThat(warnings).anySatisfy(w -> assertThat(w)
-                .startsWith("anonymization.strategy=POST_TRADE with done-away-notification=false for instrument "
+                .startsWith("anonymization.strategy=POST_TRADE with dealer-feedback=NONE for instrument "
                         + "UST10Y"));
 
         warnings.clear();
         anonymization = new RfqProperties.Anonymization(RfqDisclosure.FULL_DISCLOSURE);
         run();
         assertThat(warnings).anySatisfy(w -> assertThat(w)
-                .startsWith("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false"));
+                .startsWith("anonymization.strategy=FULL_DISCLOSURE with dealer-feedback=NONE"));
     }
 
     @Test
@@ -352,7 +354,7 @@ class RfqSettingsValidatorTest {
     @Test
     @DisplayName("an instrument that does not trade by rfq is not warned of")
     void anInstrumentThatDoesNotTradeByRfqIsNotWarnedOf() {
-        doneAway = false;
+        feedback = RfqDealerFeedback.NONE;
         instruments.add(new InstrumentsProperties.InstrumentConfig(1, "AAPL", 1, null, null, null, null, null,
                 null, null, 0, "ORDER", new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                         List.of("D1", "D2")), null, null, null, null, null, null, null, null, null));
@@ -507,11 +509,43 @@ class RfqSettingsValidatorTest {
                 null, null, model, anonymousMin);
     }
 
-    /// The done-away warnings follow each instrument's resolved model, not the venue's.
+    /// T-0314: the NONE warning follows each instrument's resolved level: its own, its group's, then the
+    /// venue's.
     @Test
-    @DisplayName("the done away warnings follow each instruments resolved model")
-    void theDoneAwayWarningsFollowEachInstrumentsResolvedModel() {
-        doneAway = false;
+    @DisplayName("the dealer feedback none warning follows each instruments resolved level")
+    void theDealerFeedbackNoneWarningFollowsEachInstrumentsResolvedLevel() {
+        groups.add(new InstrumentGroupsProperties.GroupConfig("SILENT", "SILENT", null, null, null, null, null, null,
+                null, null, null, null, null, null, null, RfqDealerFeedback.NONE));
+        feedbackInstrument("VENUE", null, null);
+        feedbackInstrument("GROUP", null, "SILENT");
+        feedbackInstrument("OWN", RfqDealerFeedback.COVER, "SILENT");
+        run();
+
+        assertThat(warnings).filteredOn(w -> w.startsWith("dealer-feedback=NONE")).singleElement()
+                .satisfies(w -> assertThat(w).contains("GROUP (id 2)"));
+
+        warnings.clear();
+        feedback = RfqDealerFeedback.NONE;
+        run();
+        assertThat(warnings).filteredOn(w -> w.startsWith("dealer-feedback=NONE"))
+                .hasSize(2)
+                .noneSatisfy(w -> assertThat(w).contains("OWN (id 3)"));
+    }
+
+    private void feedbackInstrument(final String symbol, final @Nullable RfqDealerFeedback level,
+                                    final @Nullable String group) {
+        instruments.add(new InstrumentsProperties.InstrumentConfig(instruments.size() + 1, symbol, 1, null, null,
+                null, null, null, null, null, 0, "RFQ",
+                new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(List.of("D1", "D2"), null, null, null,
+                        null, null, null, null, level),
+                group, null, null, null, null, null, null, null, null));
+    }
+
+    /// The dealer-feedback warnings follow each instrument's resolved model, not the venue's.
+    @Test
+    @DisplayName("the dealer feedback warnings follow each instruments resolved model")
+    void theDealerFeedbackWarningsFollowEachInstrumentsResolvedModel() {
+        feedback = RfqDealerFeedback.NONE;
         anonymization = new RfqProperties.Anonymization(RfqDisclosure.FULL_DISCLOSURE);
         groups.add(disclosedGroup("PT", RfqDisclosure.POST_TRADE, null));
         disclosedInstrument("VENUE", "RFQ", null, null, null, List.of("D1", "D2"), null, null);
@@ -521,10 +555,10 @@ class RfqSettingsValidatorTest {
 
         assertThat(errors).isEmpty();
         assertThat(warnings).anySatisfy(w -> assertThat(w)
-                .startsWith("anonymization.strategy=FULL_DISCLOSURE with done-away-notification=false for "
+                .startsWith("anonymization.strategy=FULL_DISCLOSURE with dealer-feedback=NONE for "
                         + "instrument VENUE (id 1)"));
         assertThat(warnings).anySatisfy(w -> assertThat(w)
-                .startsWith("anonymization.strategy=POST_TRADE with done-away-notification=false for "
+                .startsWith("anonymization.strategy=POST_TRADE with dealer-feedback=NONE for "
                         + "instrument GROUP (id 2)"));
         assertThat(warnings).noneSatisfy(w -> assertThat(w).startsWith("anonymization.strategy=")
                 .contains("OWN (id 3)"));

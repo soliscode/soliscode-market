@@ -43,6 +43,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqDisclosure            resolved RFQ disclosure model (T-0313); ANONYMOUS by default
 /// @param rfqAnonymousMinDealers   resolved fewest dealer firms an anonymous RFQ must reach (T-0313);
 ///                                 1 by default
+/// @param rfqDealerFeedback        resolved RFQ dealer-feedback level (T-0314); TRADED_AWAY by default
 /// @param sourceTier               per-field origin metadata for
 ///                                 introspection
 public record InstrumentEffectiveConfig(
@@ -63,6 +64,7 @@ public record InstrumentEffectiveConfig(
         int rfqDealersPerRequestMax,
         RfqDisclosure rfqDisclosure,
         int rfqAnonymousMinDealers,
+        RfqDealerFeedback rfqDealerFeedback,
         Map<GroupableField<?>, ResolutionTier> sourceTier
 ) {
 
@@ -75,6 +77,44 @@ public record InstrumentEffectiveConfig(
     /// The dealers-per-request maximum of a config built without one (T-0311): the default of
     /// `market.rfq.max-dealers`.
     public static final int DEFAULT_DEALERS_PER_REQUEST_MAX = 64;
+
+    /// The config before T-0314: the dealer-feedback level is TRADED_AWAY.
+    ///
+    /// @param instrumentIdArg the instrument this snapshot describes
+    /// @param groupIdArg the group the instrument is assigned to
+    /// @param tradingScheduleJsonArg resolved schedule (opaque JSON), or null
+    /// @param rfqQuoteWindowArg resolved RFQ quote-window duration
+    /// @param rfqDealersArg resolved RFQ dealer allow-list
+    /// @param priceBandJsonArg resolved price-band config (opaque JSON)
+    /// @param riskLimitsArg resolved risk-limit overrides
+    /// @param sessionTypeEligibilityArg resolved session-type eligibility
+    /// @param rfqQuoteWindowTypeArg resolved RFQ quote-window type
+    /// @param rfqMinDealersArg resolved minimum dealer count required
+    /// @param priceBasisArg resolved price basis for the notional (T-0289); PER_UNIT by default
+    /// @param contractMultiplierArg resolved contract multiplier for the notional (T-0289); 1 by default
+    /// @param rfqQuotePresentationArg resolved RFQ quote presentation (T-0303); LIVE by default
+    /// @param rfqDealersPerRequestMinArg resolved fewest dealer firms an RFQ must reach (T-0311); 1 by default
+    /// @param rfqDealersPerRequestMaxArg resolved most dealer firms an RFQ may name (T-0311)
+    /// @param rfqDisclosureArg resolved RFQ disclosure model (T-0313); ANONYMOUS by default
+    /// @param rfqAnonymousMinDealersArg resolved fewest dealer firms an anonymous RFQ must reach (T-0313)
+    /// @param sourceTierArg per-field origin metadata
+    public InstrumentEffectiveConfig(final int instrumentIdArg, final String groupIdArg,
+                                     final @Nullable String tradingScheduleJsonArg, final Duration rfqQuoteWindowArg,
+                                     final Set<String> rfqDealersArg, final @Nullable String priceBandJsonArg,
+                                     final RiskLimitsConfig riskLimitsArg,
+                                     final Set<TradingMode> sessionTypeEligibilityArg,
+                                     final RfqWindowType rfqQuoteWindowTypeArg, final int rfqMinDealersArg,
+                                     final PriceBasis priceBasisArg, final long contractMultiplierArg,
+                                     final QuotePresentation rfqQuotePresentationArg,
+                                     final int rfqDealersPerRequestMinArg, final int rfqDealersPerRequestMaxArg,
+                                     final RfqDisclosure rfqDisclosureArg, final int rfqAnonymousMinDealersArg,
+                                     final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
+        this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg,
+                RfqDealerFeedback.TRADED_AWAY, sourceTierArg);
+    }
 
     /// The config before T-0313: the disclosure model is ANONYMOUS and the anonymous minimum 1.
     ///
@@ -292,6 +332,9 @@ public record InstrumentEffectiveConfig(
         }
         if (field == GroupableField.RFQ_ANONYMOUS_MIN_DEALERS) {
             return (T) Integer.valueOf(rfqAnonymousMinDealers);
+        }
+        if (field == GroupableField.RFQ_DEALER_FEEDBACK) {
+            return (T) rfqDealerFeedback;
         }
         throw new IllegalArgumentException("unknown GroupableField: " + field);
     }

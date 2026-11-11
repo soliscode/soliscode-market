@@ -19,6 +19,7 @@ import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
@@ -148,6 +149,32 @@ class InstrumentGroupBroadcastTailerTest {
         InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
         assertThat(read.rfqDisclosure()).isNull();
         assertThat(read.rfqAnonymousMinDealers()).isNull();
+        assertThat(read.name()).isEqualTo("G1");
+    }
+
+    /// T-0314: a group's dealer-feedback level is part of its broadcast form; a form written before
+    /// T-0314 reads back with none.
+    @Test
+    @DisplayName("dealer feedback level propagates to relay")
+    void dealerFeedbackLevelPropagatesToRelay() throws Exception {
+        primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, RfqDealerFeedback.COVER), OPERATOR, "create").get();
+        while (reader.poll(tailer)) { /* drain */ }
+        assertThat(relayInner.findGroup("G1").orElseThrow().rfqDealerFeedback()).isEqualTo(RfqDealerFeedback.COVER);
+
+        primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.set(RfqDealerFeedback.NONE)), OPERATOR, "feedback").get();
+        while (reader.poll(tailer)) { /* drain */ }
+
+        InstrumentGroup relayed = relayInner.findGroup("G1").orElseThrow();
+        assertThat(relayed.rfqDealerFeedback()).isEqualTo(RfqDealerFeedback.NONE);
+        String old = mapper.writeValueAsString(relayed).replace(",\"rfqDealerFeedback\":\"NONE\"", "");
+        assertThat(old).doesNotContain("rfqDealerFeedback");
+        InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
+        assertThat(read.rfqDealerFeedback()).isNull();
         assertThat(read.name()).isEqualTo("G1");
     }
 

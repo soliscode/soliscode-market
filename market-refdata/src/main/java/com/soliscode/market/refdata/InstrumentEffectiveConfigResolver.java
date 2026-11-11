@@ -23,6 +23,7 @@ import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.ResolutionTier;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -92,6 +93,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param rfqDealersPerRequestMax instrument-level dealers-per-request maximum (T-0311)
     /// @param rfqDisclosure         instrument-level RFQ disclosure model (T-0313)
     /// @param rfqAnonymousMinDealers instrument-level anonymous minimum (T-0313)
+    /// @param rfqDealerFeedback     instrument-level RFQ dealer-feedback level (T-0314)
     public record InstrumentOverrides(
             String groupId,
             @Nullable String tradingScheduleJson,
@@ -108,8 +110,49 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             @Nullable Integer rfqDealersPerRequestMin,
             @Nullable Integer rfqDealersPerRequestMax,
             @Nullable RfqDisclosure rfqDisclosure,
-            @Nullable Integer rfqAnonymousMinDealers
+            @Nullable Integer rfqAnonymousMinDealers,
+            @Nullable RfqDealerFeedback rfqDealerFeedback
     ) {
+
+        /// The overrides before T-0314: no dealer-feedback level.
+        ///
+        /// @param groupIdArg                the assigned group id
+        /// @param tradingScheduleJsonArg    schedule override
+        /// @param rfqQuoteWindowArg         RFQ window override
+        /// @param rfqDealersArg             RFQ dealer override
+        /// @param priceBandJsonArg          price-band override
+        /// @param riskLimitsArg             risk-limit override
+        /// @param sessionTypeEligibilityArg eligibility override
+        /// @param rfqQuoteWindowTypeArg     RFQ window-type override
+        /// @param rfqMinDealersArg          MIN_DEALER threshold override
+        /// @param priceBasisArg             price basis
+        /// @param contractMultiplierArg     contract multiplier
+        /// @param rfqQuotePresentationArg   RFQ quote presentation
+        /// @param rfqDealersPerRequestMinArg dealers-per-request minimum
+        /// @param rfqDealersPerRequestMaxArg dealers-per-request maximum
+        /// @param rfqDisclosureArg          RFQ disclosure model
+        /// @param rfqAnonymousMinDealersArg anonymous minimum
+        public InstrumentOverrides(final String groupIdArg,
+                                   final @Nullable String tradingScheduleJsonArg,
+                                   final @Nullable Duration rfqQuoteWindowArg,
+                                   final @Nullable Set<String> rfqDealersArg,
+                                   final @Nullable String priceBandJsonArg,
+                                   final @Nullable RiskLimitsConfig riskLimitsArg,
+                                   final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                   final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                   final @Nullable Integer rfqMinDealersArg,
+                                   final @Nullable PriceBasis priceBasisArg,
+                                   final @Nullable Long contractMultiplierArg,
+                                   final @Nullable QuotePresentation rfqQuotePresentationArg,
+                                   final @Nullable Integer rfqDealersPerRequestMinArg,
+                                   final @Nullable Integer rfqDealersPerRequestMaxArg,
+                                   final @Nullable RfqDisclosure rfqDisclosureArg,
+                                   final @Nullable Integer rfqAnonymousMinDealersArg) {
+            this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                    contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                    rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, null);
+        }
 
         /// The overrides before T-0313: no disclosure model or anonymous minimum.
         ///
@@ -263,7 +306,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                     o.rfqDealers(), o.priceBandJson(), o.riskLimits(), o.sessionTypeEligibility(),
                     o.rfqQuoteWindowType(), o.rfqMinDealers(), o.priceBasis(), o.contractMultiplier(),
                     o.rfqQuotePresentation(), o.rfqDealersPerRequestMin(), o.rfqDealersPerRequestMax(),
-                    o.rfqDisclosure(), o.rfqAnonymousMinDealers());
+                    o.rfqDisclosure(), o.rfqAnonymousMinDealers(), o.rfqDealerFeedback());
         }
     }
 
@@ -363,6 +406,14 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         /// @return the venue-default anonymous minimum
         default int rfqAnonymousMinDealers() {
             return InstrumentEffectiveConfig.DEFAULT_ANONYMOUS_MIN_DEALERS;
+        }
+
+        /// T-0314: venue-default RFQ dealer-feedback level (resolution floor),
+        /// `market.rfq.dealer-feedback`: TRADED_AWAY.
+        ///
+        /// @return the venue-default dealer-feedback level
+        default RfqDealerFeedback rfqDealerFeedback() {
+            return RfqDealerFeedback.TRADED_AWAY;
         }
     }
 
@@ -641,12 +692,18 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.rfqAnonymousMinDealers() : null,
                 venueDefaults.rfqAnonymousMinDealers(),
                 GroupableField.RFQ_ANONYMOUS_MIN_DEALERS, tier);
+        // T-0314: the dealer-feedback level, instrument → group → venue.
+        RfqDealerFeedback feedback = pickNonNull(
+                overrides != null ? overrides.rfqDealerFeedback() : null,
+                group != null ? group.rfqDealerFeedback() : null,
+                venueDefaults.rfqDealerFeedback(),
+                GroupableField.RFQ_DEALER_FEEDBACK, tier);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
-                perRequestMin, perRequestMax, disclosure, anonymousMin,
+                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback,
                 Map.copyOf(tier));
     }
 
@@ -707,6 +764,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 oldEc.rfqDisclosure(), newEc.rfqDisclosure(), source);
         fireIfChanged(instrumentId, GroupableField.RFQ_ANONYMOUS_MIN_DEALERS,
                 oldEc.rfqAnonymousMinDealers(), newEc.rfqAnonymousMinDealers(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_DEALER_FEEDBACK,
+                oldEc.rfqDealerFeedback(), newEc.rfqDealerFeedback(), source);
     }
 
     private void fireIfChanged(final int instrumentId, final GroupableField<?> field,

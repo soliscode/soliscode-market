@@ -19,6 +19,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -132,6 +133,31 @@ class CommandLogInstrumentServiceTest {
             InMemoryInstrumentService relay = new InMemoryInstrumentService();
             assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
             assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(bounds);
+        }
+    }
+
+    /// T-0314: an instrument's dealer-feedback level goes in its broadcast form (and so in
+    /// `instrument_json`), and a form written before T-0314 reads back with none.
+    @Test
+    @DisplayName("dealer feedback level propagates to relay")
+    void dealerFeedbackLevelPropagatesToRelay(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+            CommandLogInstrumentService primary =
+                    new CommandLogInstrumentService(new InMemoryInstrumentService(), writer, mapper);
+            InstrumentConfigOverrides feedback = new InstrumentConfigOverrides(null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, RfqDealerFeedback.BEST);
+            primary.createInstrument(new NewInstrumentRequest(5, "UST", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ, 1L,
+                    0L, false, null, 0, 0L, null, null, feedback), VENUE, "list").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
+            assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(feedback);
+
+            String json = mapper.writeValueAsString(feedback).replace(",\"rfqDealerFeedback\":\"BEST\"", "");
+            assertThat(json).doesNotContain("rfqDealerFeedback");
+            assertThat(mapper.readValue(json, InstrumentConfigOverrides.class).rfqDealerFeedback()).isNull();
         }
     }
 

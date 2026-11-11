@@ -64,7 +64,7 @@ class RfqEngineListDealersTest {
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(),
                 new DealerRouter(lists, every), RfqTradeReporter.none(), null, timers,
-                new QuoteTypeEnforcer(false, 1), POOL, true, false, true, 0, 0, 0, 0, 120, clock);
+                new QuoteTypeEnforcer(false, 1), POOL, true, false, 0, 0, 0, 0, 120, clock);
         e.setDealerPolicy(new Policy());
         return e;
     }

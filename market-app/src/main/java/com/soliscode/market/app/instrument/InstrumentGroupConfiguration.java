@@ -22,6 +22,7 @@ import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -104,7 +105,7 @@ public class InstrumentGroupConfiguration {
                         null, null,
                         g.priceBasis(), g.contractMultiplier(), g.rfqQuotePresentation(),
                         g.rfqDealersPerRequestMin(), g.rfqDealersPerRequestMax(),
-                        g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers());
+                        g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers(), g.rfqDealerFeedback());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -331,6 +332,13 @@ public class InstrumentGroupConfiguration {
         @Override
         public int rfqAnonymousMinDealers() {
             return anonymization().minDealers();
+        }
+
+        // T-0314: the venue's dealer-feedback level, `market.rfq.dealer-feedback`.
+        @Override
+        public RfqDealerFeedback rfqDealerFeedback() {
+            RfqDealerFeedback f = rfq.dealerFeedback();
+            return f != null ? f : RfqDealerFeedback.TRADED_AWAY;
         }
 
         private RfqProperties.Anonymization anonymization() {

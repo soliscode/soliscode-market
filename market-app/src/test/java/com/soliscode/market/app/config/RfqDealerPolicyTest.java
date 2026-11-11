@@ -10,6 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RfqWindowType;
@@ -122,6 +123,29 @@ class RfqDealerPolicyTest {
         assertThat(policy.anonymousMinDealers(1)).isEqualTo(4);
         assertThat(policy.disclosure(2)).as("the resolver's venue tier").isEqualTo(RfqDisclosure.ANONYMOUS);
         assertThat(policy.anonymousMinDealers(2)).isEqualTo(2);
+    }
+
+    /// T-0314: the dealer-feedback level, the venue's without the resolver, each instrument's resolved one
+    /// with it.
+    @Test
+    @DisplayName("the dealer feedback level is the venues without the resolver and each instruments with it")
+    void theDealerFeedbackLevelIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
+        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+                RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE).dealerFeedback(1))
+                .isEqualTo(RfqDealerFeedback.NONE);
+        assertThat(policy(RfqDealerRelationships.NONE).dealerFeedback(1)).as("the venue's default")
+                .isEqualTo(RfqDealerFeedback.TRADED_AWAY);
+
+        InstrumentEffectiveConfigResolver resolver = new InstrumentEffectiveConfigResolver(
+                id -> id == 1 ? new InstrumentEffectiveConfigResolver.InstrumentOverrides("DEFAULT", null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        RfqDealerFeedback.BEST) : null,
+                new InMemoryInstrumentGroupService().catalog(), venue());
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+                1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE);
+
+        assertThat(policy.dealerFeedback(1)).isEqualTo(RfqDealerFeedback.BEST);
+        assertThat(policy.dealerFeedback(2)).as("the resolver's venue tier").isEqualTo(RfqDealerFeedback.TRADED_AWAY);
     }
 
     private static InstrumentEffectiveConfigResolver.VenueDefaultsLookup venue() {

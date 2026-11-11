@@ -35,6 +35,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqDealersPerRequestMax instrument-level most dealer firms an RFQ may name (T-0311)
 /// @param rfqDisclosure          instrument-level RFQ disclosure model (T-0313)
 /// @param rfqAnonymousMinDealers instrument-level fewest dealer firms an anonymous RFQ must reach (T-0313)
+/// @param rfqDealerFeedback      instrument-level RFQ dealer-feedback level (T-0314)
 public record InstrumentConfigOverrides(
         @Nullable String tradingScheduleJson,
         @Nullable Duration rfqQuoteWindow,
@@ -50,7 +51,8 @@ public record InstrumentConfigOverrides(
         @Nullable Integer rfqDealersPerRequestMin,
         @Nullable Integer rfqDealersPerRequestMax,
         @Nullable RfqDisclosure rfqDisclosure,
-        @Nullable Integer rfqAnonymousMinDealers
+        @Nullable Integer rfqAnonymousMinDealers,
+        @Nullable RfqDealerFeedback rfqDealerFeedback
 ) {
 
     /// The empty override set — every field `null` (no instrument-level
@@ -60,6 +62,44 @@ public record InstrumentConfigOverrides(
     public static final InstrumentConfigOverrides NONE =
             new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null, null, null,
                     null, null);
+
+    /// The override set before T-0314: no dealer-feedback level.
+    ///
+    /// @param tradingScheduleJsonArg instrument-level trading-schedule override
+    /// @param rfqQuoteWindowArg instrument-level RFQ quote-window override
+    /// @param rfqDealersArg instrument-level RFQ dealer allow-list override
+    /// @param priceBandJsonArg instrument-level price-band override
+    /// @param riskLimitsArg instrument-level risk-limit override
+    /// @param sessionTypeEligibilityArg instrument-level session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg instrument-level RFQ window-type override (T-0161 field set)
+    /// @param rfqMinDealersArg instrument-level MIN_DEALER threshold override (T-0161 field set)
+    /// @param priceBasisArg instrument-level price basis for the notional (T-0289)
+    /// @param contractMultiplierArg instrument-level contract multiplier for the notional (T-0289)
+    /// @param rfqQuotePresentationArg instrument-level RFQ quote presentation, LIVE or SEALED (T-0303)
+    /// @param rfqDealersPerRequestMinArg instrument-level fewest dealer firms an RFQ must reach (T-0311)
+    /// @param rfqDealersPerRequestMaxArg instrument-level most dealer firms an RFQ may name (T-0311)
+    /// @param rfqDisclosureArg instrument-level RFQ disclosure model (T-0313)
+    /// @param rfqAnonymousMinDealersArg instrument-level fewest dealer firms an anonymous RFQ must reach (T-0313)
+    public InstrumentConfigOverrides(final @Nullable String tradingScheduleJsonArg,
+                                     final @Nullable Duration rfqQuoteWindowArg,
+                                     final @Nullable Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final @Nullable RiskLimitsConfig riskLimitsArg,
+                                     final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                     final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                     final @Nullable Integer rfqMinDealersArg,
+                                     final @Nullable PriceBasis priceBasisArg,
+                                     final @Nullable Long contractMultiplierArg,
+                                     final @Nullable QuotePresentation rfqQuotePresentationArg,
+                                     final @Nullable Integer rfqDealersPerRequestMinArg,
+                                     final @Nullable Integer rfqDealersPerRequestMaxArg,
+                                     final @Nullable RfqDisclosure rfqDisclosureArg,
+                                     final @Nullable Integer rfqAnonymousMinDealersArg) {
+        this(tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg, riskLimitsArg,
+                sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, null);
+    }
 
     /// The override set before T-0313: no disclosure model or anonymous minimum.
     ///
@@ -192,6 +232,7 @@ public record InstrumentConfigOverrides(
                 && rfqDealersPerRequestMin == null
                 && rfqDealersPerRequestMax == null
                 && rfqDisclosure == null
-                && rfqAnonymousMinDealers == null;
+                && rfqAnonymousMinDealers == null
+                && rfqDealerFeedback == null;
     }
 }

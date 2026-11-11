@@ -6,6 +6,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 
 /// `market.rfq.*` RFQ engine settings (T-0145 — formerly the
@@ -25,7 +26,9 @@ import com.soliscode.market.api.RfqDisclosure;
 /// @param executionMode execution mode: EXPLICIT (the default), the requester accepts a quote, or AUTO_BEST,
 ///        the venue executes the best tradeable quote when quoting closes
 /// @param selectionTimeoutSeconds selection timeout
-/// @param doneAwayNotification whether to notify done-away dealers
+/// @param dealerFeedback T-0314 (RQ-14): what losing dealers learn when an RFQ trades, the venue's level:
+///        `NONE`, `TRADED_AWAY` (the default), `COVER` or `BEST`; an instrument or its group may override
+///        it. Replaces `done-away-notification`, which start-up refuses
 /// @param quotePresentation T-0303: when requesters are shown the quotes, `LIVE` (the default, as each
 ///        arrives) or `SEALED` (together when quoting closes); an instrument or its group may override it
 /// @param allowNegotiation T-0304 (Feature 011 Rule NEG-0): whether a requester may counter a quote
@@ -55,7 +58,7 @@ public record RfqProperties(
         @Nullable Anonymization anonymization,
         @Nullable ExecutionMode executionMode,
         int selectionTimeoutSeconds,
-        boolean doneAwayNotification,
+        @Nullable RfqDealerFeedback dealerFeedback,
         @Nullable QuotePresentation quotePresentation,
         boolean allowNegotiation,
         int negotiationTimeoutSeconds,
@@ -82,6 +85,7 @@ public record RfqProperties(
         timerBatchSize = timerBatchSize > 0 ? timerBatchSize : DEFAULT_BATCH_SIZE;
         expiryBatchSize = expiryBatchSize > 0 ? expiryBatchSize : DEFAULT_BATCH_SIZE;
         noDealerList = noDealerList != null ? noDealerList : NoDealerList.EVERYONE;
+        dealerFeedback = dealerFeedback != null ? dealerFeedback : RfqDealerFeedback.TRADED_AWAY;
     }
 
     /// The settings before T-0352: an instrument with no dealer list is quoted by every dealer.
@@ -95,7 +99,7 @@ public record RfqProperties(
     /// @param anonymizationArg           anonymization strategy settings
     /// @param executionModeArg           execution mode
     /// @param selectionTimeoutSecondsArg selection timeout
-    /// @param doneAwayNotificationArg    whether to notify done-away dealers
+    /// @param dealerFeedbackArg          what losing dealers learn; null for the default
     /// @param quotePresentationArg       when requesters are shown the quotes
     /// @param allowNegotiationArg        whether a requester may counter a quote
     /// @param negotiationTimeoutSecondsArg seconds a counter may wait for the dealer's answer
@@ -107,13 +111,13 @@ public record RfqProperties(
                          final @Nullable QuoteSelection quoteSelectionArg,
                          final @Nullable Anonymization anonymizationArg,
                          final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
-                         final boolean doneAwayNotificationArg,
+                         final @Nullable RfqDealerFeedback dealerFeedbackArg,
                          final @Nullable QuotePresentation quotePresentationArg, final boolean allowNegotiationArg,
                          final int negotiationTimeoutSecondsArg,
                          final @Nullable QuantityMatching quantityMatchingArg, final int timerBatchSizeArg,
                          final int expiryBatchSizeArg) {
         this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
-                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, dealerFeedbackArg,
                 quotePresentationArg, allowNegotiationArg, negotiationTimeoutSecondsArg, quantityMatchingArg,
                 timerBatchSizeArg, expiryBatchSizeArg, null);
     }
@@ -129,17 +133,17 @@ public record RfqProperties(
     /// @param anonymizationArg           anonymization strategy settings
     /// @param executionModeArg           execution mode
     /// @param selectionTimeoutSecondsArg selection timeout
-    /// @param doneAwayNotificationArg    whether to notify done-away dealers
+    /// @param dealerFeedbackArg          what losing dealers learn; null for the default
     /// @param quotePresentationArg       when requesters are shown the quotes
     public RfqProperties(final boolean enabledArg, final int maxConcurrentRfqsArg, final int maxDealersArg,
                          final @Nullable QuoteWindow quoteWindowArg, final @Nullable QuoteType quoteTypeArg,
                          final @Nullable QuoteSelection quoteSelectionArg,
                          final @Nullable Anonymization anonymizationArg,
                          final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
-                         final boolean doneAwayNotificationArg,
+                         final @Nullable RfqDealerFeedback dealerFeedbackArg,
                          final @Nullable QuotePresentation quotePresentationArg) {
         this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
-                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, dealerFeedbackArg,
                 quotePresentationArg, false, 0, null, 0, 0);
     }
 
@@ -154,15 +158,15 @@ public record RfqProperties(
     /// @param anonymizationArg           anonymization strategy settings
     /// @param executionModeArg           execution mode
     /// @param selectionTimeoutSecondsArg selection timeout
-    /// @param doneAwayNotificationArg    whether to notify done-away dealers
+    /// @param dealerFeedbackArg          what losing dealers learn; null for the default
     public RfqProperties(final boolean enabledArg, final int maxConcurrentRfqsArg, final int maxDealersArg,
                          final @Nullable QuoteWindow quoteWindowArg, final @Nullable QuoteType quoteTypeArg,
                          final @Nullable QuoteSelection quoteSelectionArg,
                          final @Nullable Anonymization anonymizationArg,
                          final @Nullable ExecutionMode executionModeArg, final int selectionTimeoutSecondsArg,
-                         final boolean doneAwayNotificationArg) {
+                         final @Nullable RfqDealerFeedback dealerFeedbackArg) {
         this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
-                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, doneAwayNotificationArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, dealerFeedbackArg,
                 (QuotePresentation) null);
     }
 

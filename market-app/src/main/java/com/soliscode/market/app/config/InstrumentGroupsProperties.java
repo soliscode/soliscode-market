@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 
 /// `market.instrument-groups.*` — Feature 033 instrument-groups
@@ -85,6 +86,9 @@ public record InstrumentGroupsProperties(
     /// @param rfqAnonymizationMinDealers optional fewest dealer firms an anonymous RFQ on the group's
     ///                              instruments must reach, from 1 to `market.rfq.max-dealers` (T-0313);
     ///                              absent = `market.rfq.anonymization.min-dealers`
+    /// @param rfqDealerFeedback     optional level of what the losing dealers of RFQs on the group's
+    ///                              instruments learn (T-0314): `NONE`, `TRADED_AWAY`, `COVER` or `BEST`;
+    ///                              absent = `market.rfq.dealer-feedback`
     public record GroupConfig(
             String groupId,
             String name,
@@ -100,13 +104,51 @@ public record InstrumentGroupsProperties(
             @Nullable Integer rfqDealersPerRequestMin,
             @Nullable Integer rfqDealersPerRequestMax,
             @Nullable RfqDisclosure rfqAnonymizationStrategy,
-            @Nullable Integer rfqAnonymizationMinDealers
+            @Nullable Integer rfqAnonymizationMinDealers,
+            @Nullable RfqDealerFeedback rfqDealerFeedback
     ) {
 
         /// Canonical constructor: `@ConstructorBinding` is required because the record declares a
         /// convenience constructor; without it Spring binds nothing.
         @ConstructorBinding
         public GroupConfig { }
+
+        /// The group before T-0314: no dealer-feedback level.
+        ///
+        /// @param groupIdArg                group identifier
+        /// @param nameArg                   operator-readable group name
+        /// @param tradingScheduleJsonArg    optional schedule override
+        /// @param rfqQuoteWindowArg         optional RFQ quote-window override
+        /// @param rfqDealersArg             optional RFQ dealer allow-list
+        /// @param priceBandJsonArg          optional price-band override
+        /// @param riskLimitsArg             optional risk-limit overrides
+        /// @param sessionTypeEligibilityArg optional session-type eligibility filter
+        /// @param priceBasisArg             optional price basis
+        /// @param contractMultiplierArg     optional contract multiplier
+        /// @param rfqQuotePresentationArg   optional RFQ quote presentation
+        /// @param rfqDealersPerRequestMinArg optional dealers-per-request minimum
+        /// @param rfqDealersPerRequestMaxArg optional dealers-per-request maximum
+        /// @param rfqAnonymizationStrategyArg optional disclosure model
+        /// @param rfqAnonymizationMinDealersArg optional anonymous minimum
+        public GroupConfig(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsYaml riskLimitsArg,
+                           final @Nullable Set<String> sessionTypeEligibilityArg,
+                           final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg,
+                           final @Nullable QuotePresentation rfqQuotePresentationArg,
+                           final @Nullable Integer rfqDealersPerRequestMinArg,
+                           final @Nullable Integer rfqDealersPerRequestMaxArg,
+                           final @Nullable RfqDisclosure rfqAnonymizationStrategyArg,
+                           final @Nullable Integer rfqAnonymizationMinDealersArg) {
+            this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                    riskLimitsArg, sessionTypeEligibilityArg, priceBasisArg, contractMultiplierArg,
+                    rfqQuotePresentationArg, rfqDealersPerRequestMinArg, rfqDealersPerRequestMaxArg,
+                    rfqAnonymizationStrategyArg, rfqAnonymizationMinDealersArg, null);
+        }
 
         /// The group before T-0313: no disclosure model or anonymous minimum.
         ///

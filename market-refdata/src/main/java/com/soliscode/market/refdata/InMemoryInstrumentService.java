@@ -603,7 +603,8 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 pick(update.rfqDealersPerRequestMin(), ex.rfqDealersPerRequestMin()),
                 pick(update.rfqDealersPerRequestMax(), ex.rfqDealersPerRequestMax()),
                 pick(update.rfqDisclosure(), ex.rfqDisclosure()),
-                pick(update.rfqAnonymousMinDealers(), ex.rfqAnonymousMinDealers()));
+                pick(update.rfqAnonymousMinDealers(), ex.rfqAnonymousMinDealers()),
+                pick(update.rfqDealerFeedback(), ex.rfqDealerFeedback()));
 
         return new Instrument(
                 existing.id(), existing.symbol(),

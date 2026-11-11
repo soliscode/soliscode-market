@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqSessionState;
@@ -94,6 +95,8 @@ public class RfqProcessor {
     private int requesterParticipantId;
     /// T-0313 (RQ-13): the RFQ's disclosure model, resolved when it opens and kept for its life.
     private RfqDisclosure disclosure = RfqDisclosure.ANONYMOUS;
+    /// T-0314 (RQ-14): what the RFQ's losing dealers learn, resolved when it opens and kept for its life.
+    private RfqDealerFeedback feedback = RfqDealerFeedback.TRADED_AWAY;
     private int refusalReason;
     private String refusalText = "";
     /// T-0379: whether [#prepare]'s refusal is the list's, for a line of a list naming dealers.
@@ -278,6 +281,7 @@ public class RfqProcessor {
         this.requestedExpireTimeMs = command.expireTimeMs();
         this.requesterParticipantId = command.participantId();
         this.disclosure = policy.disclosure(command.instrumentId());
+        this.feedback = policy.dealerFeedback(command.instrumentId());
         this.refusalReason = 0;
         this.refusalText = "";
         this.refusalIsTheLists = false;
@@ -793,10 +797,9 @@ public class RfqProcessor {
     /// @param quoteId the quote to execute against
     /// @param publisher outbound event publisher
     /// @param reporter trade fill reporter
-    /// @param doneAwayNotification whether to notify losing dealers
     public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
-                          final RfqTradeReporter reporter, final boolean doneAwayNotification) {
-        onHitLift(quoteId, publisher, reporter, doneAwayNotification, 0L, 0L);
+                          final RfqTradeReporter reporter) {
+        onHitLift(quoteId, publisher, reporter, 0L, 0L);
     }
 
     /// Handles HIT_LIFT from the requester (QuoteResponse with EXEC type).
@@ -807,16 +810,15 @@ public class RfqProcessor {
     /// @param quoteId the quote to execute against
     /// @param publisher outbound event publisher
     /// @param reporter trade fill reporter
-    /// @param doneAwayNotification whether to notify losing dealers
     /// @param nowMs the venue's time (epoch ms), or 0 not to check the quote's validity
     /// @param responseRef the session layer's reference of the acceptance, echoed on its answer
     public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
-                          final RfqTradeReporter reporter, final boolean doneAwayNotification,
+                          final RfqTradeReporter reporter,
                           final long nowMs, final long responseRef) {
-        onHitLift(quoteId, publisher, reporter, doneAwayNotification, nowMs, responseRef, NO_RISK);
+        onHitLift(quoteId, publisher, reporter, nowMs, responseRef, NO_RISK);
     }
 
-    /// As [#onHitLift(long, RfqEventPublisher, RfqTradeReporter, boolean, long, long)], with both
+    /// As [#onHitLift(long, RfqEventPublisher, RfqTradeReporter, long, long)], with both
     /// sides' risk checked before the trade (T-0308, Rule RK). A refusal answers the acceptance and
     /// nothing trades; a quote whose dealer can't trade (or, under `WITHDRAW_QUOTE`, whose trade the
     /// dealer's limits refuse) is then withdrawn by the venue.
@@ -824,12 +826,11 @@ public class RfqProcessor {
     /// @param quoteId the quote to execute against
     /// @param publisher outbound event publisher
     /// @param reporter trade fill reporter
-    /// @param doneAwayNotification whether to notify losing dealers
     /// @param nowMs the venue's time (epoch ms), or 0 not to check the quote's validity
     /// @param responseRef the session layer's reference of the acceptance, echoed on its answer
     /// @param risk the risk check and the engine's list of blocked dealers
     public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
-                          final RfqTradeReporter reporter, final boolean doneAwayNotification,
+                          final RfqTradeReporter reporter,
                           final long nowMs, final long responseRef, final RfqRisk risk) {
         if (autoBest) {
             refuseAcceptance(quoteId, responseRef, "The venue executes against the best quote (AUTO_BEST)", publisher);
@@ -885,7 +886,7 @@ public class RfqProcessor {
             }
             return;
         }
-        execute(quote, execPrice, publisher, reporter, doneAwayNotification, responseRef, risk);
+        execute(quote, execPrice, publisher, reporter, responseRef, risk);
     }
 
     /// Handles COUNTER from the requester (single-round negotiation).
@@ -1129,27 +1130,25 @@ public class RfqProcessor {
     /// @param selector quote selector for ranking
     /// @param reporter trade fill reporter
     /// @param publisher outbound event publisher
-    /// @param doneAwayNotification whether to notify losing dealers
     public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
-                                final RfqEventPublisher publisher, final boolean doneAwayNotification) {
-        autoExecuteBest(selector, reporter, publisher, doneAwayNotification, 0L);
+                                final RfqEventPublisher publisher) {
+        autoExecuteBest(selector, reporter, publisher, 0L);
     }
 
-    /// As [#autoExecuteBest(QuoteSelector, RfqTradeReporter, RfqEventPublisher, boolean)]; a quote
+    /// As [#autoExecuteBest(QuoteSelector, RfqTradeReporter, RfqEventPublisher)]; a quote
     /// whose ValidUntilTime has passed by `nowMs` expires first and is not executed (T-0303).
     ///
     /// @param selector quote selector for ranking
     /// @param reporter trade fill reporter
     /// @param publisher outbound event publisher
-    /// @param doneAwayNotification whether to notify losing dealers
     /// @param nowMs the venue's time (epoch ms), or 0 not to check validity
     public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
-                                final RfqEventPublisher publisher, final boolean doneAwayNotification,
+                                final RfqEventPublisher publisher,
                                 final long nowMs) {
-        autoExecuteBest(selector, reporter, publisher, doneAwayNotification, nowMs, NO_RISK);
+        autoExecuteBest(selector, reporter, publisher, nowMs, NO_RISK);
     }
 
-    /// As [#autoExecuteBest(QuoteSelector, RfqTradeReporter, RfqEventPublisher, boolean, long)], with
+    /// As [#autoExecuteBest(QuoteSelector, RfqTradeReporter, RfqEventPublisher, long)], with
     /// both sides' risk checked (T-0308, Rule RK-7): the ranked quotes are tried in turn and the first
     /// whose trade passes executes. A quote whose dealer can't trade (or, under `WITHDRAW_QUOTE`, whose
     /// trade the dealer's limits refuse) is withdrawn by the venue on the way; a requester that can't
@@ -1158,11 +1157,10 @@ public class RfqProcessor {
     /// @param selector quote selector for ranking
     /// @param reporter trade fill reporter
     /// @param publisher outbound event publisher
-    /// @param doneAwayNotification whether to notify losing dealers
     /// @param nowMs the venue's time (epoch ms), or 0 not to check validity
     /// @param risk the risk check and the engine's list of blocked dealers
     public void autoExecuteBest(final QuoteSelector selector, final RfqTradeReporter reporter,
-                                final RfqEventPublisher publisher, final boolean doneAwayNotification,
+                                final RfqEventPublisher publisher,
                                 final long nowMs, final RfqRisk risk) {
         if (state != RfqSessionState.QUOTES_PRESENTED) {
             return;
@@ -1239,7 +1237,7 @@ public class RfqProcessor {
                 NO_QUOTE_WITHIN_LIMITS);
             return;
         }
-        execute(best, resolveExecPrice(best), publisher, reporter, doneAwayNotification, 0L, risk);
+        execute(best, resolveExecPrice(best), publisher, reporter, 0L, risk);
     }
 
     /// T-0308 (Rule RK-5): withdraws by the venue each live quote of this RFQ whose dealer the risk
@@ -1400,6 +1398,7 @@ public class RfqProcessor {
         this.requestedExpireTimeMs = 0;
         this.requesterParticipantId = 0;
         this.disclosure = RfqDisclosure.ANONYMOUS;
+        this.feedback = RfqDealerFeedback.TRADED_AWAY;
         this.refusalReason = 0;
         this.refusalIsTheLists = false;
         this.refusalText = "";
@@ -1505,14 +1504,14 @@ public class RfqProcessor {
     }
 
     private void execute(final QuoteEntry quote, final long execPrice, final RfqEventPublisher publisher,
-                         final RfqTradeReporter reporter, final boolean doneAwayNotification,
+                         final RfqTradeReporter reporter,
                          final long responseRef, final RfqRisk risk) {
         long execQty = resolveExecQuantity(quote);
         this.state = RfqSessionState.EXECUTED;
 
         // ADR 048: one trade id on both legs, numbered under the command that executed.
         long tradeId = publisher.nextTradeId();
-        bestExecution.executed(quote.quoteId(), tradeId, execPrice, execQty, publisher.commandTimeMs());
+        bestExecution.executed(quote.quoteId(), tradeId, execPrice, execQty, publisher.commandTimeMs(), quoteCollector);
         // T-0308 (design "Trades in flight"): counted toward later checks before its first event is
         // published, since the journal append is synchronous and the poller may count it at once. Not
         // without the lease: its events are suppressed, and nothing would settle it.
@@ -1533,7 +1532,7 @@ public class RfqProcessor {
         // T-0307 (Rule MD-1): the trade print, once, after both legs are journaled.
         reporter.reportTrade(instrumentId, tradeId, execPrice, execQty, side == 0, publisher.commandTimeMs());
 
-        notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
+        notifyNonWinners(quote.dealerSessionId(), execPrice, publisher);
     }
 
     /// T-0302: a QuoteResponse to every invited dealer, naming its live quote.
@@ -1558,30 +1557,43 @@ public class RfqProcessor {
         }
     }
 
-    /// T-0302 (api-contracts "The end of an RFQ"): when the RFQ trades, each other invited dealer is
-    /// told it was done away (QuoteResponse 5; T-0351: QuoteStatus 6, Text "Done away", without a
-    /// quote) or, with done-away notices off (the feedback level
-    /// `NONE`), a dealer with a live quote is told only that it was removed (QuoteStatus 6).
-    /// T-0303: a dealer that is done is not told again.
-    private void notifyNonWinners(final int winnerSessionId,
-                                  final RfqEventPublisher publisher,
-                                  final boolean doneAwayNotification) {
+    /// T-0302 (api-contracts "The end of an RFQ"), T-0314 (RQ-14, "What losing dealers learn"): when the
+    /// RFQ trades, each other invited dealer is told by the RFQ's dealer-feedback level:
+    /// - `NONE`: a dealer with a live quote is told only that it was removed (QuoteStatus 6); one
+    ///   without is told nothing;
+    /// - `TRADED_AWAY`: QuoteResponse 5 (Done Away), naming its live quote;
+    /// - `COVER`: QuoteResponse 4 (Cover) to the dealer of the cover quote (the best-execution record's,
+    ///   Rule BX-3), 5 to the others;
+    /// - `BEST`: as `COVER`, each QuoteResponse carrying the traded price.
+    ///
+    /// T-0351: under every level but `NONE`, a dealer without a live quote is told by QuoteStatusReport
+    /// (QuoteStatus 6, Text "Done away"), since FIX 4.4's QuoteResponse names a quote. T-0303: a dealer
+    /// that is done is not told again. No notice names the winner (T-0313).
+    private void notifyNonWinners(final int winnerSessionId, final long tradedPrice,
+                                  final RfqEventPublisher publisher) {
+        long coverQuoteId = feedback.namesTheCover() ? bestExecution.coverAtTrade() : 0L;
+        long price = feedback.givesThePrice() ? tradedPrice : 0L;
         for (int i = 0; i < invitedCount; i++) {
             int dealer = invitedDealers[i];
             if (dealer == winnerSessionId || dealerDone[i]) {
                 continue;
             }
             QuoteEntry quote = quoteCollector.liveQuoteOf(dealer);
-            if (doneAwayNotification && quote != null) {
-                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId,
-                    RfqEventPublisher.RESP_DONE_AWAY, 0, 0, "Done away");
-            } else if (doneAwayNotification) {
+            if (!feedback.toldDoneAway()) {
+                if (quote != null) {
+                    publisher.publishQuoteStatusUpdate(dealer, rfqId, quote.quoteId(),
+                        RfqEventPublisher.QS_REMOVED_FROM_MARKET, null);
+                }
+            } else if (quote == null) {
                 // T-0351: a dealer without a quote is told by QuoteStatusReport (see noticeToEveryDealer).
                 publisher.publishDealerRfqEnded(dealer, rfqId, instrumentId,
                     RfqEventPublisher.QS_REMOVED_FROM_MARKET, "Done away");
-            } else if (quote != null) {
-                publisher.publishQuoteStatusUpdate(dealer, rfqId, quote.quoteId(),
-                    RfqEventPublisher.QS_REMOVED_FROM_MARKET, null);
+            } else if (coverQuoteId != 0L && quote.quoteId() == coverQuoteId) {
+                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId,
+                    RfqEventPublisher.RESP_COVER, price, 0, "Cover");
+            } else {
+                publisher.publishDealerNotice(dealer, rfqId, quote.quoteId(), instrumentId,
+                    RfqEventPublisher.RESP_DONE_AWAY, price, 0, "Done away");
             }
         }
     }

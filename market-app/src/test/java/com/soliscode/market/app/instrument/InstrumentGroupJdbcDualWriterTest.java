@@ -21,6 +21,7 @@ import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -67,7 +68,8 @@ class InstrumentGroupJdbcDualWriterTest {
                         rfq_dealers_per_request_min    INT              NULL,
                         rfq_dealers_per_request_max    INT              NULL,
                         rfq_anonymization_strategy     VARCHAR(32)      NULL,
-                        rfq_anonymization_min_dealers  INT              NULL
+                        rfq_anonymization_min_dealers  INT              NULL,
+                        rfq_dealer_feedback            VARCHAR(32)      NULL
                     )""");
         }
     }
@@ -169,6 +171,34 @@ class InstrumentGroupJdbcDualWriterTest {
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.clear(), FieldOverride.set(4)),
                 OPERATOR, "model").get();
         assertThat(readDisclosure("G1")).containsExactly(null, 4);
+    }
+
+    /// T-0314 (V18): a group's dealer-feedback level is written, and cleared to NULL.
+    @Test
+    void theDealerFeedbackLevelIsWrittenAndCleared() throws Exception {
+        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
+        writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
+        writer.register(svc);
+
+        svc.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, RfqDealerFeedback.BEST), OPERATOR, "create").get();
+        assertThat(readFeedback("G1")).isEqualTo("BEST");
+        svc.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.clear()), OPERATOR, "feedback").get();
+        assertThat(readFeedback("G1")).isNull();
+    }
+
+    private @Nullable String readFeedback(final String groupId) throws Exception {
+        try (Connection conn = ds.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT rfq_dealer_feedback FROM market_instrument_groups"
+                     + " WHERE group_id = '" + groupId + "'")) {
+            assertThat(rs.next()).isTrue();
+            return rs.getString(1);
+        }
     }
 
     private @Nullable Object[] readDisclosure(final String groupId) throws Exception {

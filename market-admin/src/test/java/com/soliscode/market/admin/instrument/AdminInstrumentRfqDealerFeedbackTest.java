@@ -1,0 +1,128 @@
+package com.soliscode.market.admin.instrument;
+
+import java.util.Map;
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.api.InstrumentConfigOverrides;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqDealerFeedback;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0314: `rfqDealerFeedback` on `POST` and `PATCH /admin/instruments`: set, kept, cleared, and an
+/// unknown level answered with 400 naming the levels.
+@Tag("unit")
+class AdminInstrumentRfqDealerFeedbackTest {
+
+    @SuppressWarnings("NullAway")
+    private InMemoryInstrumentService instruments;
+    @SuppressWarnings("NullAway")
+    private AdminInstrumentRestController controller;
+    @SuppressWarnings("NullAway")
+    private HttpServletRequest request;
+
+    @BeforeEach
+    void setUp() {
+        instruments = new InMemoryInstrumentService();
+        controller = new AdminInstrumentRestController(instruments, 1000L);
+        request = Mockito.mock(HttpServletRequest.class);
+        Mockito.when(request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE))
+                .thenReturn(new Principal("test-op", Set.of("VENUE_OPERATOR"), "test"));
+    }
+
+    private static ObjectNode createBody() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", 1);
+        body.put("symbol", "UST10Y");
+        body.put("tick", "0.01");
+        body.put("lotSize", 1L);
+        body.put("tradingMode", "RFQ");
+        body.put("reason", "listing");
+        return body;
+    }
+
+    private static ObjectNode patch() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("reason", "feedback");
+        return body;
+    }
+
+    private InstrumentConfigOverrides overrides() {
+        return instruments.findInstrument(1).orElseThrow().configOverrides();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String reason(final ResponseEntity<?> response) {
+        return String.valueOf(((Map<String, Object>) response.getBody()).get("reason"));
+    }
+
+    @Test
+    void postSetsTheLevel() {
+        ObjectNode body = createBody();
+        body.put("rfqDealerFeedback", "COVER");
+        assertThat(controller.createInstrument(body, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(overrides().rfqDealerFeedback()).isEqualTo(RfqDealerFeedback.COVER);
+    }
+
+    @Test
+    void postWithoutItLeavesItToTheGroup() {
+        ObjectNode body = createBody();
+        body.putNull("rfqDealerFeedback");
+        assertThat(controller.createInstrument(body, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(overrides()).isEqualTo(InstrumentConfigOverrides.NONE);
+    }
+
+    @Test
+    void postRefusesAnUnknownLevel() {
+        ObjectNode body = createBody();
+        body.put("rfqDealerFeedback", "LOUD");
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(reason(response)).isEqualTo("unknown rfqDealerFeedback: LOUD (NONE, TRADED_AWAY, COVER or BEST)");
+        assertThat(instruments.findInstrument(1)).isEmpty();
+    }
+
+    @Test
+    void patchSetsKeepsAndClearsTheLevel() {
+        assertThat(controller.createInstrument(createBody(), request).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ObjectNode set = patch();
+        set.put("rfqDealerFeedback", "BEST");
+        assertThat(controller.updateInstrument(1, set, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(overrides().rfqDealerFeedback()).isEqualTo(RfqDealerFeedback.BEST);
+
+        ObjectNode other = patch();
+        other.put("rfqMinDealers", 2);
+        assertThat(controller.updateInstrument(1, other, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(overrides().rfqDealerFeedback()).as("kept").isEqualTo(RfqDealerFeedback.BEST);
+
+        ObjectNode clear = patch();
+        clear.putNull("rfqDealerFeedback");
+        assertThat(controller.updateInstrument(1, clear, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(overrides().rfqDealerFeedback()).isNull();
+    }
+
+    @Test
+    void patchRefusesAnUnknownLevel() {
+        assertThat(controller.createInstrument(createBody(), request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        ObjectNode body = patch();
+        body.put("rfqDealerFeedback", "cover");
+        ResponseEntity<?> response = controller.updateInstrument(1, body, request);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(reason(response)).startsWith("unknown rfqDealerFeedback: cover");
+    }
+}

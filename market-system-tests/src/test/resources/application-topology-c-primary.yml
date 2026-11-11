@@ -140,7 +140,6 @@ market:
     selection-timeout-seconds: 0
     quote-type:
       default-value: TRADEABLE
-    done-away-notification: true
   eod:
     output-dir: /tmp/market-test-c-primary-eod
     admin-cut-time: "23:59"

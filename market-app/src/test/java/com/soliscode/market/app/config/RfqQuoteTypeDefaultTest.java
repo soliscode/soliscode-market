@@ -79,7 +79,7 @@ class RfqQuoteTypeDefaultTest {
     }
 
     private static RfqProperties rfq(final RfqProperties.QuoteType quoteType) {
-        return new RfqProperties(true, 0, 0, null, quoteType, null, null, null, 0, false);
+        return new RfqProperties(true, 0, 0, null, quoteType, null, null, null, 0, null);
     }
 
     private static RfqCommand quote(final int quoteType) {

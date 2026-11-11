@@ -203,7 +203,6 @@ public class RfqEngine {
     // Configuration
     private boolean allowDealerQuoteUpdate;
     private final boolean allowNegotiation;
-    private final boolean doneAwayNotification;
     private final int quantityMatchingPolicy;  // 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
     private final int executionMode;           // 0=EXPLICIT, 1=AUTO_BEST
 
@@ -223,7 +222,6 @@ public class RfqEngine {
     /// @param maxConcurrentRfqs registry capacity
     /// @param allowDealerQuoteUpdateArg allow quote replacement
     /// @param allowNegotiationArg enable counter-offer negotiation
-    /// @param doneAwayNotificationArg notify losing dealers
     /// @param quantityMatchingPolicyArg 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
     /// @param executionModeArg 0=EXPLICIT, 1=AUTO_BEST
     /// @param selectionTimeoutSeconds selection phase timeout (0 disables)
@@ -243,7 +241,6 @@ public class RfqEngine {
             final int maxConcurrentRfqs,
             final boolean allowDealerQuoteUpdateArg,
             final boolean allowNegotiationArg,
-            final boolean doneAwayNotificationArg,
             final int quantityMatchingPolicyArg,
             final int executionModeArg,
             final int selectionTimeoutSeconds,
@@ -252,7 +249,7 @@ public class RfqEngine {
         this(processorPoolArg, commandConsumerArg, eventPublisherArg, windowStrategy, selectionStrategy,
                 dealerRouterArg, tradeReporterArg, leaseHolderArg, timerCommandPublisherArg,
                 quoteTypeEnforcerArg, maxConcurrentRfqs, allowDealerQuoteUpdateArg, allowNegotiationArg,
-                doneAwayNotificationArg, quantityMatchingPolicyArg, executionModeArg, selectionTimeoutSeconds,
+                quantityMatchingPolicyArg, executionModeArg, selectionTimeoutSeconds,
                 negotiationTimeoutSeconds, maxTimerSeconds, VenueClock.SYSTEM);
     }
 
@@ -271,7 +268,6 @@ public class RfqEngine {
     /// @param maxConcurrentRfqs see the constructor without a clock
     /// @param allowDealerQuoteUpdateArg see the constructor without a clock
     /// @param allowNegotiationArg see the constructor without a clock
-    /// @param doneAwayNotificationArg see the constructor without a clock
     /// @param quantityMatchingPolicyArg see the constructor without a clock
     /// @param executionModeArg see the constructor without a clock
     /// @param selectionTimeoutSeconds see the constructor without a clock
@@ -292,7 +288,6 @@ public class RfqEngine {
             final int maxConcurrentRfqs,
             final boolean allowDealerQuoteUpdateArg,
             final boolean allowNegotiationArg,
-            final boolean doneAwayNotificationArg,
             final int quantityMatchingPolicyArg,
             final int executionModeArg,
             final int selectionTimeoutSeconds,
@@ -320,7 +315,6 @@ public class RfqEngine {
         this.quoteTypeEnforcer = quoteTypeEnforcerArg;
         this.allowDealerQuoteUpdate = allowDealerQuoteUpdateArg;
         this.allowNegotiation = allowNegotiationArg;
-        this.doneAwayNotification = doneAwayNotificationArg;
         this.quantityMatchingPolicy = quantityMatchingPolicyArg;
         this.executionMode = executionModeArg;
 
@@ -1129,7 +1123,7 @@ public class RfqEngine {
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
-                    tradeReporter, doneAwayNotification, clock.millis(), command.requestRef(), risk);
+                    tradeReporter, clock.millis(), command.requestRef(), risk);
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
             case 6 -> processor.onRequesterPass(eventPublisher);
             default -> LOG.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
@@ -1342,7 +1336,7 @@ public class RfqEngine {
     private void afterCommand(final RfqProcessor processor) {
         if (!processor.isTerminal() && processor.state() == RfqSessionState.QUOTES_PRESENTED) {
             if (executionMode == 1 /* AUTO_BEST */) {
-                processor.autoExecuteBest(quoteSelector, tradeReporter, eventPublisher, doneAwayNotification,
+                processor.autoExecuteBest(quoteSelector, tradeReporter, eventPublisher,
                     clock.millis(), risk);
             } else if (processor.armSelectionOnce()) {
                 int listTimeout = listSettings.selectionTimeoutSeconds();

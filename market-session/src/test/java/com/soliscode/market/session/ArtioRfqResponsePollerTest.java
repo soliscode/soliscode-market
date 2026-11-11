@@ -592,6 +592,64 @@ class ArtioRfqResponsePollerTest {
         assertThat(fix).contains("|35=AJ|", "|117=DLR-Q|", "|694=5|", "|55=1|").doesNotContain("|131=");
     }
 
+    /// A dealer notice of the QuoteRespType given, with these prices.
+    private static RfqEvent notice(final int respType, final long rfqId, final long quoteId, final long price,
+                                   final long offer) {
+        RfqEvent base = event(RfqEvent.DEALER_NOTICE, 7, respType, rfqId, quoteId);
+        return new RfqEvent() {
+            @Override public int eventType()       { return base.eventType(); }
+            @Override public int targetSessionId() { return base.targetSessionId(); }
+            @Override public int status()          { return base.status(); }
+            @Override public long rfqId()          { return base.rfqId(); }
+            @Override public long quoteId()        { return base.quoteId(); }
+            @Override public int instrumentId()    { return base.instrumentId(); }
+            @Override public int side()            { return 0; }
+            @Override public long price()          { return price; }
+            @Override public long quantity()       { return 0L; }
+            @Override public long offerPrice()     { return offer; }
+            @Override public long bidSize()        { return 0L; }
+            @Override public long offerSize()      { return 0L; }
+            @Override public long expireTimeMs()   { return 0L; }
+            @Override public int quoteType()       { return 0; }
+            @Override public String text()         { return respType == 4 ? "Cover" : "Done away"; }
+        };
+    }
+
+    /// T-0314 (RQ-14): under dealer-feedback BEST a cover or done-away notice carries the traded price
+    /// as Price (44), and never BidPx or OfferPx.
+    @Test
+    @DisplayName("a cover or done away notice carries the traded price as price and no bid or offer")
+    void aCoverOrDoneAwayNoticeCarriesTheTradedPriceAsPriceAndNoBidOrOffer() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        ArtioRfqResponsePoller poller = pollerWith(ids);
+
+        String cover = fix(poller.buildDealerNotice(notice(4, rfqId, quoteId, 100_000_000_000L, 0L)));
+        String doneAway = fix(poller.buildDealerNotice(notice(5, rfqId, quoteId, 100_000_000_000L, 0L)));
+
+        assertThat(cover).contains("|694=4|", "|44=100|", "|58=Cover|").doesNotContain("|132=", "|133=");
+        assertThat(doneAway).contains("|694=5|", "|44=100|", "|58=Done away|").doesNotContain("|132=", "|133=");
+    }
+
+    /// T-0314: without a price (every level but BEST) the notice has no Price; a counter keeps its prices as
+    /// BidPx and OfferPx.
+    @Test
+    @DisplayName("a notice with no price has no price field and a counter keeps bid and offer")
+    void aNoticeWithNoPriceHasNoPriceFieldAndACounterKeepsBidAndOffer() {
+        RfqIds ids = new RfqIds(4);
+        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        ArtioRfqResponsePoller poller = pollerWith(ids);
+
+        String cover = fix(poller.buildDealerNotice(notice(4, rfqId, quoteId, 0L, 0L)));
+        String counter = fix(poller.buildDealerNotice(notice(2, rfqId, quoteId, 100_000_000_000L,
+                101_000_000_000L)));
+
+        assertThat(cover).contains("|694=4|").doesNotContain("|44=", "|132=", "|133=");
+        assertThat(counter).contains("|694=2|", "|132=100|", "|133=101|").doesNotContain("|44=");
+    }
+
     /// T-0351: a notice naming no quote (the engine sends none) still carries a QuoteID: the RFQ's.
     @Test
     @DisplayName("a dealer notice without a quote carries the rfqs id as quote id")

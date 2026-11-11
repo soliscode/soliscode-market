@@ -170,8 +170,9 @@ the side is fixed at acceptance. The request's size shown to dealers, or not.
 anonymous with a minimum number of responders, or revealed after the trade; per instrument or
 group. A side is named by its firm in Parties (453); a list has one model.
 
-**RQ-14. What losing dealers learn.** None, traded away, cover price, or best price, configurable
-per instrument or group; the cover captured either way (RQ-9).
+**RQ-14. What losing dealers learn.** Built by T-0314 (Feature 011 Rule TE-5 as built). None,
+traded away, the cover, or the traded price, by `dealer-feedback` per instrument, group or venue;
+the cover dealer is the best-execution record's (RQ-9), the cover captured either way.
 
 **RQ-15. Acceptance by order.** A NewOrderSingle with OrdType=D (previously quoted) and the QuoteID
 accepts a quote, as FXall and 360T do, besides QuoteResponse; the race between an acceptance and a

@@ -50,7 +50,7 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
                     "price_band_json", "risk_max_order_notional", "risk_max_daily_notional",
                     "risk_max_order_rate", "session_type_eligibility_csv", "created_at_nanos",
                     "updated_at_nanos", "rfq_dealers_per_request_min", "rfq_dealers_per_request_max",
-                    "rfq_anonymization_strategy", "rfq_anonymization_min_dealers"));
+                    "rfq_anonymization_strategy", "rfq_anonymization_min_dealers", "rfq_dealer_feedback"));
 
     private static final String GROUP_DELETE_SQL =
             "DELETE FROM market_instrument_groups WHERE group_id = ?";
@@ -151,7 +151,9 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
                     Value.integer(group.rfqDealersPerRequestMax()),
                     // T-0313 (V17): the RFQ disclosure model and anonymous minimum.
                     Value.text(group.rfqDisclosure() != null ? group.rfqDisclosure().name() : null),
-                    Value.integer(group.rfqAnonymousMinDealers())));
+                    Value.integer(group.rfqAnonymousMinDealers()),
+                    // T-0314 (V18): the RFQ dealer-feedback level.
+                    Value.text(group.rfqDealerFeedback() != null ? group.rfqDealerFeedback().name() : null)));
         } catch (final SQLException ex) {
             LOG.error("instrument-group.jdbc.dual-writer.upsert-failed groupId={}",
                     group.groupId(), ex);

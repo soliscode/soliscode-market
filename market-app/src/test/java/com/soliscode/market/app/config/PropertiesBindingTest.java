@@ -16,6 +16,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
@@ -138,6 +139,27 @@ class PropertiesBindingTest {
             assertThat(venue).isNotNull();
             assertThat(venue.strategy()).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
             assertThat(venue.minDealers()).isEqualTo(RfqProperties.Anonymization.DEFAULT_MIN_DEALERS);
+        }
+    }
+
+    /// T-0314: `market.instruments[*].rfq.dealer-feedback` binds in the nested RFQ record,
+    /// `market.instrument-groups.groups[*].rfq-dealer-feedback` on the group, and the venue's
+    /// `market.rfq.dealer-feedback` from the command line beside the YAML `rfq` block; left out, the
+    /// venue's is TRADED_AWAY.
+    @Test
+    @DisplayName("rfq dealer feedback binds per instrument per group and for the venue")
+    void rfqDealerFeedbackBindsPerInstrumentPerGroupAndForTheVenue() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rfq.dealer-feedback=NONE")) {
+            assertThat(ctx.getBean(InstrumentsProperties.class).instruments())
+                    .extracting(i -> i.rfq() == null ? null : i.rfq().dealerFeedback())
+                    .containsExactly(null, null, RfqDealerFeedback.BEST);
+            assertThat(ctx.getBean(InstrumentGroupsProperties.class).groups())
+                    .extracting(InstrumentGroupsProperties.GroupConfig::rfqDealerFeedback)
+                    .containsExactly(RfqDealerFeedback.COVER);
+            assertThat(ctx.getBean(RfqProperties.class).dealerFeedback()).isEqualTo(RfqDealerFeedback.NONE);
+        }
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            assertThat(ctx.getBean(RfqProperties.class).dealerFeedback()).isEqualTo(RfqDealerFeedback.TRADED_AWAY);
         }
     }
 

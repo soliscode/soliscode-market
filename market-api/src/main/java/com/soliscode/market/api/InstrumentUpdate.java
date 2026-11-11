@@ -51,6 +51,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqDealersPerRequestMax three-state instrument-level dealers-per-request maximum override (T-0311)
 /// @param rfqDisclosure          three-state instrument-level RFQ disclosure-model override (T-0313)
 /// @param rfqAnonymousMinDealers three-state instrument-level anonymous-minimum override (T-0313)
+/// @param rfqDealerFeedback      three-state instrument-level RFQ dealer-feedback override (T-0314)
 public record InstrumentUpdate(
         @Nullable Long tickSize,
         @Nullable Long minPrice,
@@ -80,8 +81,70 @@ public record InstrumentUpdate(
         FieldOverride<Integer> rfqDealersPerRequestMin,
         FieldOverride<Integer> rfqDealersPerRequestMax,
         FieldOverride<RfqDisclosure> rfqDisclosure,
-        FieldOverride<Integer> rfqAnonymousMinDealers
+        FieldOverride<Integer> rfqAnonymousMinDealers,
+        FieldOverride<RfqDealerFeedback> rfqDealerFeedback
 ) {
+
+    /// The update before T-0314: the dealer-feedback level is kept.
+    ///
+    /// @param tickSizeArg new tick size (fixed-point × 10,000); null = unchanged
+    /// @param minPriceArg new minimum price; null = unchanged
+    /// @param maxPriceArg new maximum price; null = unchanged
+    /// @param lotSizeArg new lot size; null = unchanged
+    /// @param maxOrderSizeArg new maximum order size; null = unchanged
+    /// @param tradingModeArg new trading mode; null = unchanged
+    /// @param minQtyArg new minimum quantity; null = unchanged
+    /// @param maxQtyArg new maximum quantity; null = unchanged
+    /// @param priceBandEnabledArg new price-band flag; null = unchanged
+    /// @param priceBandReferenceArg new price-band reference; null = unchanged
+    /// @param priceBandWidthBpsArg new price-band width in bps; null = unchanged
+    /// @param minDisplayQtyArg new minimum display quantity; null = unchanged
+    /// @param groupIdArg new group assignment (Feature 033); null = unchanged
+    /// @param tradingScheduleJsonArg three-state instrument-level schedule override
+    /// @param rfqQuoteWindowArg three-state instrument-level RFQ quote-window override
+    /// @param rfqDealersArg three-state instrument-level RFQ dealer allow-list override
+    /// @param priceBandJsonArg three-state instrument-level price-band override
+    /// @param riskLimitsArg three-state instrument-level risk-limit override
+    /// @param sessionTypeEligibilityArg three-state instrument-level session-type eligibility override
+    /// @param rfqQuoteWindowTypeArg three-state instrument-level RFQ window-type override
+    /// @param rfqMinDealersArg three-state instrument-level MIN_DEALER threshold override
+    /// @param priceBasisArg three-state instrument-level price-basis override (T-0289)
+    /// @param contractMultiplierArg three-state instrument-level contract-multiplier override (T-0289)
+    /// @param referenceArg three-state reference data (Feature 041, T-0294): keep, clear
+    /// @param rfqQuotePresentationArg three-state instrument-level RFQ quote-presentation override (T-0303)
+    /// @param rfqDealersPerRequestMinArg three-state instrument-level dealers-per-request minimum override (T-0311)
+    /// @param rfqDealersPerRequestMaxArg three-state instrument-level dealers-per-request maximum override (T-0311)
+    /// @param rfqDisclosureArg three-state instrument-level RFQ disclosure-model override (T-0313)
+    /// @param rfqAnonymousMinDealersArg three-state instrument-level anonymous-minimum override (T-0313)
+    public InstrumentUpdate(final @Nullable Long tickSizeArg, final @Nullable Long minPriceArg,
+                            final @Nullable Long maxPriceArg, final @Nullable Long lotSizeArg,
+                            final @Nullable Long maxOrderSizeArg, final @Nullable TradingMode tradingModeArg,
+                            final @Nullable Long minQtyArg, final @Nullable Long maxQtyArg,
+                            final @Nullable Boolean priceBandEnabledArg, final @Nullable String priceBandReferenceArg,
+                            final @Nullable Integer priceBandWidthBpsArg, final @Nullable Long minDisplayQtyArg,
+                            final @Nullable String groupIdArg, final FieldOverride<String> tradingScheduleJsonArg,
+                            final FieldOverride<Duration> rfqQuoteWindowArg,
+                            final FieldOverride<Set<String>> rfqDealersArg,
+                            final FieldOverride<String> priceBandJsonArg,
+                            final FieldOverride<RiskLimitsConfig> riskLimitsArg,
+                            final FieldOverride<Set<TradingMode>> sessionTypeEligibilityArg,
+                            final FieldOverride<RfqWindowType> rfqQuoteWindowTypeArg,
+                            final FieldOverride<Integer> rfqMinDealersArg,
+                            final FieldOverride<PriceBasis> priceBasisArg,
+                            final FieldOverride<Long> contractMultiplierArg,
+                            final FieldOverride<InstrumentReference> referenceArg,
+                            final FieldOverride<QuotePresentation> rfqQuotePresentationArg,
+                            final FieldOverride<Integer> rfqDealersPerRequestMinArg,
+                            final FieldOverride<Integer> rfqDealersPerRequestMaxArg,
+                            final FieldOverride<RfqDisclosure> rfqDisclosureArg,
+                            final FieldOverride<Integer> rfqAnonymousMinDealersArg) {
+        this(tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg, minQtyArg,
+                maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg, minDisplayQtyArg,
+                groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, referenceArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, FieldOverride.keep());
+    }
 
     /// The update before T-0313: the disclosure model and anonymous minimum are kept.
     ///
@@ -403,6 +466,7 @@ public record InstrumentUpdate(
                 && rfqDealersPerRequestMin.isKeep()
                 && rfqDealersPerRequestMax.isKeep()
                 && rfqDisclosure.isKeep()
-                && rfqAnonymousMinDealers.isKeep();
+                && rfqAnonymousMinDealers.isKeep()
+                && rfqDealerFeedback.isKeep();
     }
 }

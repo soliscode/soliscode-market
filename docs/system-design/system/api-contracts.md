@@ -604,8 +604,8 @@ Where the venue still differs:
   of a trade carry one trade id in SecondaryExecID (527). RFQ ids, quote ids and ExecIDs never repeat across
   restarts of a venue with persistence (Topology B/C); Topology A starts afresh (T-0306, ADR 048).
 - The QuoteRespIDs the venue sends dealers are `R<n>-N<p>`, `p` the notice's journal position.
-- Dealers are told "Done Away" (5) or nothing, by `done-away-notification`; the feedback levels
-  are RQ-14.
+- What losing dealers are told when an RFQ trades is the instrument's `dealer-feedback` level
+  (T-0314, "What losing dealers learn" below).
 
 ##### Sessions and roles
 
@@ -672,7 +672,7 @@ sequenceDiagram
     Rq->>V: QuoteResponse 35=AJ, QuoteRespType 1 (hit or lift)
     V->>Rq: ExecutionReport 35=8, ExecType F
     V->>D: ExecutionReport 35=8, ExecType F
-    V->>D: QuoteResponse 35=AJ to each other dealer, QuoteRespType 5 (done away)
+    V->>D: to each other dealer, by dealer-feedback, QuoteResponse 35=AJ 694=5 (done away) by default
 ```
 
 **1. Request** (requester → venue: QuoteRequest 35=R) [RQ-1, RQ-2]
@@ -825,20 +825,34 @@ reached it after it ended (see "Refusals"). To a dealer, the QuoteID is its own 
 about its quote, and the RFQ's id for one about the RFQ.
 
 A QuoteResponse to a dealer carries QuoteRespID (the venue's), QuoteID (the dealer's),
-QuoteRespType, the instrument, and Price (44) where the feedback level gives one. It carries no
+QuoteRespType, the instrument, and Text: "Done away" (5), "Cover" (4), or the reason the RFQ
+ended (3, 6). A counter (2) carries its prices as BidPx (132) and OfferPx (133); a cover or done-away notice
+carries Price (44), the traded price, under `BEST` only, and never BidPx or OfferPx. It carries no
 QuoteReqID: the dealer's QuoteID names the quote, and so the RFQ (T-0351).
 
-**What losing dealers learn** (`market.rfq.dealer-feedback`, per instrument, group or venue;
-replaces `done-away-notification`) [RQ-14]:
+**What losing dealers learn** (`market.rfq.dealer-feedback`, per instrument, group or venue,
+resolved when the RFQ opens and kept for its life; replaces `done-away-notification`, which start-up
+refuses) [RQ-14, T-0314]:
 
-| Level | The cover dealer (second best) | Other losing dealers |
-|-------|-------------------------------|----------------------|
-| `NONE` | QuoteStatusReport, QuoteStatus 6 (Removed from Market) | the same |
-| `TRADED_AWAY` (default) | QuoteResponse, QuoteRespType 5 (Done Away) | the same |
-| `COVER` | QuoteResponse, QuoteRespType 4 (Cover) | QuoteResponse 5 |
-| `BEST` | QuoteResponse 4, Price the traded price | QuoteResponse 5, Price the traded price |
+| Level | The cover dealer | Every other losing dealer with a live quote | A losing dealer with no live quote |
+|-------|------------------|---------------------------------------------|------------------------------------|
+| `NONE` | QuoteStatusReport, QuoteStatus 6 (Removed from Market), no Text | the same | nothing |
+| `TRADED_AWAY` (default) | QuoteResponse, QuoteRespType 5 (Done Away) | the same | QuoteStatusReport 6, Text "Done away" |
+| `COVER` | QuoteResponse, QuoteRespType 4 (Cover) | QuoteResponse 5 | QuoteStatusReport 6, Text "Done away" |
+| `BEST` | QuoteResponse 4, Price (44) the traded price | QuoteResponse 5, Price (44) the traded price | QuoteStatusReport 6, Text "Done away" |
 
-The cover price is recorded whatever the level (RQ-9).
+- **The cover dealer** is the dealer of the best-execution record's cover quote (Feature 011 Rule
+  BX-3): of the firm quotes standing at the trade (live, ValidUntilTime after the trade) other than
+  the executed one, the best price on the side the requester traded (offers for a buy, bids for a
+  sell or a two-way request), ties to the quote received first. With no such quote there is no cover,
+  and under `COVER` and `BEST` every losing dealer with a live quote is told 5. When the requester
+  takes a quote that is not the best, the best is the cover.
+- **The traded price** is the price on both fills.
+- **No level names the winner**, its firm or, under `COVER`, its price. A dealer that passed,
+  withdrew or let its quote expire has had its answer and is told nothing more.
+- **A list** (T-0355): each line keeps its own instrument's level, so lines may differ.
+
+The cover is recorded whatever the level (RQ-9), and the dealer told "Cover" is the record's.
 
 **The requester passes** (requester → venue: QuoteResponse 35=AJ): QuoteRespID, QuoteID (the
 venue's QuoteID of a quote of the RFQ it was shown), QuoteRespType 6 (Pass). It ends the RFQ.
@@ -1154,8 +1168,8 @@ The reason is always in Text (58), in the words of Feature 011.
 | `market.rfq.allow-negotiation` | boolean | `false` | Whether a requester may counter (8. Counter) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Whether a Quote without QuoteType (537) is refused |
 | `market.rfq.quote-type.request-default` | `TRADEABLE`, `INDICATIVE` | `TRADEABLE` | What a QuoteRequest without QuoteType (537) asks for, and its invitation carries: firm quotes only, or indicative ones as well (T-0342) |
-| `market.rfq.done-away-notification` | boolean | `false` | What losing dealers learn until `dealer-feedback` is built: QuoteResponse 5 (Done Away), or QuoteStatusReport 6. On, a dealer that never quoted is told QuoteStatusReport 6, Text "Done away"; off, it is told nothing |
-| `market.rfq.dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn [RQ-14]. Not built: start-up refuses it |
+| `dealer-feedback` (venue `market.rfq.dealer-feedback`, group `market.instrument-groups.groups[*].rfq-dealer-feedback`, instrument `market.instruments[*].rfq.dealer-feedback`; an instrument's changeable through `POST` and `PATCH /admin/instruments/{id}` `rfqDealerFeedback`, a group's through the group service) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn ("What losing dealers learn", T-0314) [RQ-14] |
+| `market.rfq.done-away-notification` | — | — | Retired by T-0314: start-up refuses it, naming `dealer-feedback` (`true` is `TRADED_AWAY`, `false` is `NONE`) |
 | `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12]. Not built: start-up refuses it, and the invitation always carries OrderQty |
 | `market.rfq.dealers-per-request.min`, `.max` (group `market.instrument-groups.groups[*].rfq-dealers-per-request-min`, `-max`; instrument `market.instruments[*].rfq.dealers-per-request-min`, `-max`; an instrument's changeable through `PATCH /admin/instruments/{id}`, a group's through the group service, not the admin API) | integers, 1 or more; the maximum at most `max-dealers` | 1, `market.rfq.max-dealers` (64) | The minimum: the fewest dealer firms a request must reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps). The maximum: the most dealer firms a request may name; asking all is bounded only by `max-dealers` (T-0311) |
 | `market.firms[*].rfq-dealer-firms` (JDBC: `market_firm_rfq_dealer_firms`) | firm ids | none: any dealer | The dealer firms the firm's sessions may ask, named or by asking all (T-0311) |

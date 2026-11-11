@@ -19,6 +19,7 @@ import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.QuotePresentation;
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.SecurityIdSource;
@@ -782,6 +783,9 @@ public record InstrumentsProperties(
         /// @param anonymizationMinDealers optional fewest dealer firms an anonymous RFQ on the instrument
         ///                    must reach, from 1 to `market.rfq.max-dealers` (T-0313); wins over the
         ///                    group's and the venue's `market.rfq.anonymization.min-dealers`
+        /// @param dealerFeedback optional level of what the losing dealers of the instrument's RFQs learn
+        ///                    (T-0314): `NONE`, `TRADED_AWAY`, `COVER` or `BEST`; wins over the group's and
+        ///                    the venue's `market.rfq.dealer-feedback`
         public record RfqInstrumentConfig(
                 @Nullable List<String> dealers,
                 @Nullable Duration quoteWindow,
@@ -790,7 +794,8 @@ public record InstrumentsProperties(
                 @Nullable Integer dealersPerRequestMin,
                 @Nullable Integer dealersPerRequestMax,
                 @Nullable RfqDisclosure anonymizationStrategy,
-                @Nullable Integer anonymizationMinDealers
+                @Nullable Integer anonymizationMinDealers,
+                @Nullable RfqDealerFeedback dealerFeedback
         ) {
 
             /// Canonical constructor — must be `@ConstructorBinding` per the
@@ -799,6 +804,28 @@ public record InstrumentsProperties(
             /// nested fields to null without it.
             @ConstructorBinding
             public RfqInstrumentConfig {}
+
+            /// The configuration before T-0314: no dealer-feedback level.
+            ///
+            /// @param dealersArg              CompIDs of dealers eligible for this instrument
+            /// @param quoteWindowArg          per-instrument RFQ quote-window override, or null
+            /// @param quotePresentationArg    per-instrument quote presentation, or null
+            /// @param quoteWindowTypeArg      per-instrument quote window type, or null
+            /// @param dealersPerRequestMinArg per-instrument dealers-per-request minimum, or null
+            /// @param dealersPerRequestMaxArg per-instrument dealers-per-request maximum, or null
+            /// @param anonymizationStrategyArg per-instrument disclosure model, or null
+            /// @param anonymizationMinDealersArg per-instrument anonymous minimum, or null
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg,
+                                       final @Nullable Duration quoteWindowArg,
+                                       final @Nullable QuotePresentation quotePresentationArg,
+                                       final @Nullable RfqWindowType quoteWindowTypeArg,
+                                       final @Nullable Integer dealersPerRequestMinArg,
+                                       final @Nullable Integer dealersPerRequestMaxArg,
+                                       final @Nullable RfqDisclosure anonymizationStrategyArg,
+                                       final @Nullable Integer anonymizationMinDealersArg) {
+                this(dealersArg, quoteWindowArg, quotePresentationArg, quoteWindowTypeArg, dealersPerRequestMinArg,
+                        dealersPerRequestMaxArg, anonymizationStrategyArg, anonymizationMinDealersArg, null);
+            }
 
             /// Legacy constructor preserving the pre-T-0012 single-arg shape
             /// so existing call sites and tests don't break. Defaults

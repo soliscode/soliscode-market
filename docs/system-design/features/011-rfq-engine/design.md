@@ -20,7 +20,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - Three configurable quote selection/ranking strategies: best-price, best-price-and-size, weighted
 - Three disclosure models, per instrument, group or venue: full disclosure, anonymous (with a minimum of dealers), post-trade (T-0313, "Disclosure models")
 - Two execution modes: explicit requester acceptance and auto-best
-- Configurable DONE_AWAY notification to non-selected dealers
+- What losing dealers learn, by a dealer-feedback level per instrument, group or venue (T-0314)
 - Requester PASS (QuoteRespType=6) and COVER (QuoteRespType=4) handling
 - Optional single-round negotiation (counter-quote)
 - Trade print publication to market data feed; quote prices remain private
@@ -46,7 +46,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 | QuoteType default | Configurable per `market.rfq.quote-type.default-value` (TRADEABLE or INDICATIVE) | A venue may prefer conservative default (INDICATIVE) or assume firm quotes (TRADEABLE) depending on the participant base |
 | Dealer pass | Explicit PASS via `Quote` with `QuoteStatus=11` | Standard FIX mechanism; avoids the ambiguity of a dealer who simply does not respond -- PASS is recorded and the dealer is definitively excluded from the RFQ |
 | ValidUntilTime cap | Dealer-supplied expiry accepted only if <= window close time | Allows dealers to post short-lived firm quotes within a longer window; but a quote that outlives the window would leave the engine in an inconsistent state |
-| DONE_AWAY notification | Configurable; default off | Informing non-winners is a courtesy that not all markets offer; making it optional avoids unnecessary messages in high-volume markets |
+| DONE_AWAY notification | Configurable; default off. *T-0314:* four dealer-feedback levels, default `TRADED_AWAY` ("What losing dealers learn") | Informing non-winners is a courtesy that not all markets offer; making it optional avoids unnecessary messages in high-volume markets |
 | COVER | Supported as informational only; no state change | Cover notification is a market convention; implementing it as a trade-creating event would require multi-party settlement logic out of scope |
 | Quote window strategy pluggability | `QuoteWindowStrategy` interface with four implementations; configured globally with per-instrument override | Markets differ in how they run RFQs; a pluggable strategy keeps the engine core independent of window logic |
 | Quote selection pluggability | `QuoteSelectionStrategy` interface with three implementations | Ranking criterion varies by asset class; pluggable allows A/B testing without engine changes |
@@ -123,7 +123,7 @@ market:
     selection-timeout-seconds: 0     # 0 = disabled; no timer in QUOTES_PRESENTED. Positive value = max seconds requester may hold quotes before forced EXPIRED
     timer-batch-size: 50             # RFQ timers fired per timer tick
     expiry-batch-size: 50            # quote expiries fired per timer tick
-    done-away-notification: false    # true = QuoteResponse 5 (Done Away) to the losing dealers
+    dealer-feedback: TRADED_AWAY     # what losing dealers learn: NONE, TRADED_AWAY, COVER or BEST (T-0314)
   instrument-groups:
     groups:
       - group-id: UST
@@ -278,7 +278,7 @@ flowchart LR
   refused at start-up). That needs the decisions to read the logged time, timers re-armed but not
   fired on replay, and the configuration an RFQ opened under logged with it (since T-0311 that
   includes its dealer bounds, the relationships and the dealer-to-firm map; since T-0313 its
-  disclosure model and anonymous minimum).
+  disclosure model and anonymous minimum; since T-0314 its dealer-feedback level).
 
 ## Dealer selection (T-0311, RQ-11)
 
@@ -978,7 +978,7 @@ Every other RFQ message names no one:
   the notices (QuoteResponse: a counter, done away, expired). A counter restates the requester's
   side of the negotiation, but under `FULL_DISCLOSURE` the dealer was told who asked by the
   invitation, and under the others it must not be. Losing dealers are never told the winner (what
-  they learn is RQ-14, #314).
+  they learn is the dealer-feedback level, "What losing dealers learn", T-0314).
 
 Every fill carries the model's answer, however it is delivered: on the live session, held for an
 offline session and sent at its next logon, resent, or read back after a restart.
@@ -1115,7 +1115,7 @@ configuration's `strategy` value reads as before.
   - an `ANONYMOUS` RFQ instrument whose anonymous minimum exceeds the dealer firms it could ever
     reach (those on its list, or every dealer firm if it has none), as T-0311 warns of its minimum;
   - an `ANONYMOUS` instrument whose anonymous minimum is above its `dealers-per-request.max`;
-  - `FULL_DISCLOSURE` or `POST_TRADE` with `done-away-notification=false`, as today. Under
+  - `FULL_DISCLOSURE` or `POST_TRADE` with `done-away-notification=false` (T-0314: `dealer-feedback=NONE`), as today. Under
     `POST_TRADE` the requester's fill now does name the dealer, so that warning becomes accurate.
 
 ### What else changes
@@ -1175,6 +1175,185 @@ configuration's `strategy` value reads as before.
   The existing `rfqQuoteAnonymization` tests stay, checking the default. The anonymous drop copy is
   checked at unit level, and an offline fill by the poller's unit test, since the profile has no
   drop-copy session and a fill reaching an offline dealer needs `rfq-cancel-on-disconnect` off.
+
+## What losing dealers learn (T-0314, RQ-14)
+
+As built (T-0314). When an RFQ trades, each other invited dealer is told the RFQ went elsewhere.
+How much it is told is the instrument's **dealer-feedback level**, `market.rfq.dealer-feedback`.
+Before T-0314 there were two choices, `done-away-notification` on (QuoteResponse 5) or off
+(QuoteStatusReport 6); T-0314 replaces that boolean with four levels, set per instrument, group or
+venue (api-contracts "What losing dealers learn").
+
+| Level | The cover dealer | Every other losing dealer with a live quote | A losing dealer with no live quote |
+|-------|------------------|---------------------------------------------|------------------------------------|
+| `NONE` | QuoteStatusReport, QuoteStatus 6 (Removed from Market) | the same | nothing |
+| `TRADED_AWAY` (the default) | QuoteResponse, QuoteRespType 5 (Done Away) | the same | QuoteStatusReport 6, Text "Done away" |
+| `COVER` | QuoteResponse, QuoteRespType 4 (Cover) | QuoteResponse 5 | QuoteStatusReport 6, Text "Done away" |
+| `BEST` | QuoteResponse 4, Price (44) the traded price | QuoteResponse 5, Price (44) the traded price | QuoteStatusReport 6, Text "Done away" |
+
+Dealer-to-client venues differ here: some tell the cover dealer it was the cover and every other
+dealer it was traded away, some tell every dealer the level the trade was done at, and some tell
+losers nothing beyond the quote's removal. The default is `TRADED_AWAY`, what the contract has
+always sent with `done-away-notification` on.
+
+### Terms
+
+- **The winner** is the dealer of the executed quote. **The losing dealers** are every other
+  invited dealer that is not done: a dealer that passed, withdrew its quote or let it expire has had
+  its answer and is told nothing more (T-0303), as now.
+- **The cover quote** is the best-execution record's cover (Rule BX-3): of the quotes standing at the
+  trade (firm, live, ValidUntilTime after the trade's command time) other than the executed one, the best price on the
+  side the requester traded (offers for a buy; bids for a sell or a two-way request, which trades at
+  the bid), ties by receipt then arrival (BX-2). **The cover dealer** is its dealer. A dealer has
+  at most one live quote, so it is the cover dealer at most once.
+- There is no cover when no other firm quote stands: an RFQ with one quote, or whose other quotes are
+  indicative or expired. Under `COVER` and `BEST` every losing dealer with a live quote is then told
+  done away (5).
+- When the requester accepts a quote that is not the best (EXPLICIT, QP-3), or AUTO_BEST skips the
+  best because its trade fails the dealer's risk limits and the quote stays live (`KEEP_QUOTE`, Rule
+  RK-7), the cover is still the best of the others, which may be better than the traded price. The cover is a fact about the
+  competition, not a ranking below the winner.
+- **The traded price** is the trade's price, the one on both fills (on a two-way request the bid,
+  which it trades at).
+
+### On the wire
+
+- **QuoteResponse 4 (Cover)** to the cover dealer: QuoteRespID (the venue's), QuoteID (the dealer's
+  own), QuoteRespType 4, the instrument, Text "Cover"; under `BEST` also Price (44).
+- **QuoteResponse 5 (Done Away)**: as today, Text "Done away"; under `BEST` also Price (44).
+- Price is a QuoteResponse field of FIX 4.4, its usual place for a price that is not one side of a
+  quote. BidPx and OfferPx stay a counter's (QuoteRespType 2) only.
+- **A losing dealer with no live quote** (invited, never quoted) is told by QuoteStatusReport, as
+  T-0351 has it, under every level but `NONE`, where it is told nothing; a QuoteStatusReport carries
+  no price, so it learns no more under `BEST`. It took no part in the competition.
+- **Under `NONE`** a dealer with a live quote is told only that it was removed: QuoteStatusReport 6,
+  its own QuoteID, no Text, as with `done-away-notification=false` before T-0314.
+- An indicative live quote is never the cover; its dealer is told as any other losing dealer.
+- No level names the winner, its firm or its price under `COVER` (T-0313: losing dealers are never
+  told the winner).
+- The requester's messages are unchanged.
+
+### Resolution
+
+- The level is a group-able field (Feature 033), `RFQ_DEALER_FEEDBACK`, resolved from the
+  instrument, then its group, then the venue, when each RFQ opens, through the dealer policy
+  (`DealerPolicy.dealerFeedback(instrumentId)`), as the disclosure model is (T-0313). The RFQ keeps it
+  for its life: a change applies to the next RFQ.
+- **A list** (T-0355): each line is its own RFQ and keeps its own instrument's level. Unlike the
+  disclosure model, the level names no one, so a list may mix levels; a dealer losing two lines is
+  told each line's way.
+- An RFQ open at a restart is ended (ADR 048), so no level has to survive one. The REBUILD list
+  (#310) gains it. The notices already journaled carry what they said (below).
+
+### Where each part runs
+
+- **The engine** decides. `RfqProcessor` keeps the level from `prepare`. `execute` (EXPLICIT
+  acceptance and AUTO_BEST alike) records the trade in the best-execution log, which now works out
+  the cover there and then and keeps it for the record: `BestExecutionLog.executed` takes the RFQ's
+  quote collector and decides which quotes stand with the same test `finish` uses (one shared method:
+  the collector's entry is live and still that dealer's, firm, its ValidUntilTime after the end), and
+  picks the best by the same order the price ranks use (`before`: price, then receipt, then arrival).
+  `finish` no longer recomputes the cover. Nothing touches the collector between the trade and
+  `finish`: both run in the one command that executed, and EXECUTED is terminal. The processor reads the cover's
+  quote id back and tells each losing dealer by the table above: the cover dealer's live quote is the
+  cover quote. One computation serves the notice and the record, so the dealer told "Cover" is the
+  record's cover dealer.
+- **The event** carries it, with no schema change. A `DEALER_NOTICE` already has a price
+  (`price`, which a counter uses for its bid); on QuoteRespType 4 and 5 it is the traded price under
+  `BEST`, else 0. Entries written before T-0314 have 0 there: no price, as they were sent.
+- **The session layer** writes it. The RFQ response poller writes Price (44) from `price` on a
+  QuoteResponse 4 or 5 when it is above 0, and BidPx and OfferPx on a counter as now. A resent or
+  restart-read notice says what its event says.
+- **Allocation (N-10).** The level is an enum read once per RFQ at `prepare`. The cover is one pass
+  over the log's slots at the trade, which `finish` made later until now; nothing new is allocated.
+
+### Replaced
+
+`market.rfq.done-away-notification` is retired: start-up refuses it, naming the key and its
+replacement ("was replaced by market.rfq.dealer-feedback (T-0314): true is TRADED_AWAY, false is
+NONE"), as T-0304 refused its retired keys. Its default was `false`, so a venue that never set it
+told losing dealers with a quote only that it was removed, and those without one nothing; under
+the new default, `TRADED_AWAY`, they are told done away. RELEASES says so. The engine's constructor
+and the processor's acceptance and AUTO_BEST methods lose their `doneAwayNotification` parameter.
+`market.rfq.dealer-feedback` leaves the "not built" list.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.dealer-feedback` | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | The venue's level |
+| `market.instrument-groups.groups[*].rfq-dealer-feedback` | as above | the venue's | The group's |
+| `market.instruments[*].rfq.dealer-feedback` | as above | the group's, else the venue's | The instrument's |
+
+- **Runtime changes**, as for the disclosure model: per instrument through the instrument service
+  (admin API `POST` and `PATCH /admin/instruments/{id}`, `rfqDealerFeedback`; `null` on a PATCH
+  clears it; kept in `instrument_json`), per group through `InstrumentGroupService` create and update
+  (its broadcast form, and a new column of the `market_instrument_groups` projection,
+  `rfq_dealer_feedback`, migration V18).
+- **No cross-checks.** Every level is valid with every other setting, so a change is never refused
+  for its level. An unknown value is refused where it is read: start-up (binding), the admin API
+  (400, naming the values).
+- **Start-up warnings (WARN)**, by each instrument's resolved level (`RfqSettingsValidator`), replacing
+  the three `done-away-notification=false` warnings: a multi-dealer RFQ instrument under `NONE`, and
+  under `NONE` with `FULL_DISCLOSURE` or `POST_TRADE`, worded as before with the new key.
+
+### What else changes
+
+- api-contracts "RFQ over FIX 4.4": "What losing dealers learn" as built (the column for dealers
+  with no live quote, the Text, Price under `BEST`), the QuoteResponse field list (Price, Text), the
+  "Traded" row of "The end of an RFQ", the line on done-away notices under "Identifiers and timing",
+  the settings rows (`dealer-feedback` built, `done-away-notification` retired).
+- Feature 011 requirements: Rule TE-5 as built (its tables and notes describe QuoteStatus 17 and the
+  boolean), TE-7's and TE-9's notes on QuoteRespType 4 and 5 sent by the venue, BX-3's "whatever
+  losing dealers are told" (now one computation), the three start-up warnings, acceptance rows, the
+  settings table; the roadmap's RQ-14.
+- This design: the data-flow and component text naming `done-away-notification`, the settings
+  sample, the REBUILD list; Feature 033's group-able field table.
+- The settings catalog and metadata, the market-rfq, market-session and market-app module docs,
+  the admin UI's instrument definitions.
+- Other documents that describe `done-away-notification` as current: `architecture.md` (its RFQ
+  settings), `deployment-view.md` (its sample), Feature 039's design (its list of RFQ settings), the
+  tech-design feature doc `docs/tech-design/features/011-rfq-engine.md` (its message table, data flow,
+  settings and warnings, which still say QuoteStatus 17 and 7), `market-rfq-tests.md`; and in this
+  design the derivation row on done-away, the summary, the SQL settings sample and the error-handling
+  WARN row.
+- System-test profiles that set `done-away-notification` move to `dealer-feedback` (`true` drops the
+  key, `false` becomes `NONE`), and tests that relied on its default of `false` are told done away.
+  `JdbcConfigSourceSystemTest` pins the latest migration, 17, which becomes 18.
+- RELEASES "Unreleased": the four levels, the new settings, the retired key and the changed default.
+
+### Tests
+
+- **Unit:**
+  - `RfqProcessor`/`RfqEngine` under each level (`RfqEngineDealerFeedbackTest`): each losing dealer's
+    message, by EXPLICIT acceptance and by AUTO_BEST; the cover chosen by BX-3: the best other price
+    on the traded side for a buy, a sell and a two-way request, a tie broken by receipt, an
+    indicative or expired quote passed over, none with one quote (5 to all); an acceptance of a
+    non-best quote (the best becomes the cover); a dealer that passed told nothing; a dealer with no
+    quote told by QuoteStatusReport except under `NONE`; the record's cover the notified cover;
+    the level kept for an RFQ's life across a change; two lines of a list with different levels;
+  - the best-execution log: the cover computed at `executed` and kept by `finish`, and it is the
+    best-ranked standing quote on the traded side other than the executed one (its `offerRank` or
+    `bidRank` the lowest of the others); the existing record tests unchanged;
+  - AUTO_BEST skipping the best quote for the dealer's limits under `KEEP_QUOTE`: the skipped dealer
+    is the cover, and under `BEST` it is told 4 with the traded price;
+  - the poller: Price (44) on QuoteResponse 4 and 5 from a non-zero price, none at 0; a counter's
+    BidPx and OfferPx unchanged;
+  - the resolver's new field; the policy; the binding of the three keys; the retired key refused;
+    the validator's warnings by resolved level; the group projection's column and broadcast form;
+    the admin `POST` and `PATCH`.
+- **System:** `RfqDealerFeedbackSystemTest` (Topology A, its own profile: one requester and three
+  dealer firms; an instrument per level, set on the instrument, by its group and by the venue's
+  default; ForkGroup3Suite). Under each level three dealers quote, the requester accepts the best,
+  and each losing dealer's message is checked: the cover dealer's, the third dealer's, and their
+  Price under `BEST`. Then:
+  - an RFQ where one invited dealer never quotes: it gets QuoteStatusReport 6 "Done away", or nothing
+    under `NONE` (shown by its next message being the invitation of the next RFQ, not by a wait);
+  - under `COVER`, the requester accepts the second-best quote: the best dealer is told Cover;
+  - a runtime change of an instrument's level through the admin API applies to the next RFQ.
+
+  The existing done-away scenarios (`RfqSystemTest`, `RfqMessagesSystemTest`, `TopologyCRfqSystemTest`,
+  the list tests) stay, under the default.
 
 ## RFQ trades downstream (T-0307, RQ-7, ADR 049)
 
@@ -1859,7 +2038,9 @@ API exports it for one RFQ or for a date. Decided with the user on 2026-11-08 (#
    venue's `market.rfq.quote-selection.strategy` puts it in, as AUTO_BEST would try it).
 2. **The cover is by price**: the best price, on the side the requester traded, of a standing quote
    other than the one executed. It is captured whatever losing dealers are told
-   (`market.rfq.dealer-feedback`, RQ-14): the record is the venue's, not the dealers'.
+   (`market.rfq.dealer-feedback`): the record is the venue's, not the dealers'. T-0314: it is worked
+   out once, at the trade (`BestExecutionLog.executed`), and under `COVER` and `BEST` its dealer is
+   the one told it was the cover ("What losing dealers learn").
 3. **The quote history is capped** (`market.rfq.best-execution.max-quotes`); once it is full, a new
    quote takes the place of the oldest one no longer standing, so a quote that could trade or be the
    cover is always listed, and the record says how many were left out.
@@ -2297,7 +2478,7 @@ INSERT INTO market_config_properties VALUES ('market.rfq.allow-dealer-quote-upda
 INSERT INTO market_config_properties VALUES ('market.rfq.allow-negotiation', 'false');
 INSERT INTO market_config_properties VALUES ('market.rfq.negotiation-timeout-seconds', '0');
 INSERT INTO market_config_properties VALUES ('market.rfq.selection-timeout-seconds', '0');
-INSERT INTO market_config_properties VALUES ('market.rfq.done-away-notification', 'false');
+INSERT INTO market_config_properties VALUES ('market.rfq.dealer-feedback', 'TRADED_AWAY');
 ```
 
 ## Error Handling
@@ -2320,7 +2501,7 @@ INSERT INTO market_config_properties VALUES ('market.rfq.done-away-notification'
 | `execution-mode=AUTO_BEST` + `quote-type.default-value=INDICATIVE`, or + `allow-negotiation=true` | `MarketConfigValidator` rejects startup (QT-1, NEG-0) | AUTO_BEST would never execute, or no quote could be countered |
 | A retired key, or one whose feature is not built (requirements, "Configuration") | `MarketConfigValidator` rejects startup, naming the key and what to do instead | A key the venue would ignore must not look as if it worked |
 | `quote-selection.strategy=WEIGHTED` with `price-weight` or `size-weight` absent | `MarketConfigValidator` rejects startup: `"market.rfq.quote-selection.weighted.price-weight and size-weight are required when strategy=WEIGHTED"` | WEIGHTED score has no defined behaviour without weights |
-| `done-away-notification=false` (default) with a multi-dealer instrument (allowlist > 1 entry, or `min-dealers > 1`) | `MarketConfigValidator` logs a startup WARN: `'done-away-notification=false for multi-dealer RFQ instrument {instrumentId} — non-winning dealers will not be notified; this diverges from Bloomberg TSOX/Tradeweb convention and may cause reconciliation issues for dealer risk systems.'` Does not block startup. | Operators running multi-dealer RFQs may not notice they are running a non-standard configuration; the WARN surfaces the divergence from industry convention (Bloomberg TSOX, Tradeweb default to done-away notifications enabled) without forcing a config change |
+| `dealer-feedback=NONE` (T-0314; was `done-away-notification=false`) for a multi-dealer instrument, by its resolved level (allowlist > 1 entry, or `min-dealers > 1`) | `MarketConfigValidator` logs a startup WARN: `'dealer-feedback=NONE for multi-dealer RFQ instrument {instrumentId} — losing dealers are told only that their quote was removed, not that the RFQ traded elsewhere. …'` Does not block startup. | Operators running multi-dealer RFQs may not notice they are running a non-standard configuration; the WARN surfaces the divergence from industry convention (Bloomberg TSOX, Tradeweb default to done-away notifications enabled) without forcing a config change |
 | `execution-mode=AUTO_BEST` with `quantity-matching=DEALER_QUANTITY` | `MarketConfigValidator` logs a startup WARN: `'execution-mode=AUTO_BEST with quantity-matching=DEALER_QUANTITY for instrument {instrumentId} — auto-execution will occur at the dealer''s quoted quantity even if less than the requested quantity, producing partial fills without requester confirmation. Consider quantity-matching=EXACT if partial auto-execution is not intended.'` Does not block startup. | Rule TE-4 documents that AUTO_BEST executes at the quoted quantity under DEALER_QUANTITY; for large institutional orders this can produce unexpected partial fills without requester confirmation; the WARN prompts operators to reconsider the combination |
 | `RfqProcessorPool` exhausted on `NEW_RFQ` | `QuoteRequestReject` (35=AG), `QuoteReqRejReason=99`, `Text="RFQ capacity exceeded"` | Pool is sized by `market.rfq.max-concurrent-rfqs`; exhaustion indicates capacity misconfiguration |
 

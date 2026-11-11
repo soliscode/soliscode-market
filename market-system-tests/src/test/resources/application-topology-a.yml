@@ -119,7 +119,6 @@ market:
     max-concurrent-rfqs-per-requester-instrument: 0
     quote-type:
       default-value: TRADEABLE
-    done-away-notification: true
   eod:
     # One directory per test JVM (java.io.tmpdir is per fork): forks share the test clock, so
     # their settlement files would have the same names, and the first one written would stay.

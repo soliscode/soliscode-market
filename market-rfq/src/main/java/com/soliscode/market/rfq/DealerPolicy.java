@@ -1,5 +1,6 @@
 package com.soliscode.market.rfq;
 
+import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 
 /// T-0311 (RQ-11, Feature 011 design "Dealer selection"): what the engine needs to know of firms when
@@ -106,5 +107,15 @@ public interface DealerPolicy {
     /// @return the minimum, 1 or more
     default int anonymousMinDealers(final int instrumentId) {
         return 1;
+    }
+
+    /// T-0314 (RQ-14): what the instrument's losing dealers learn when an RFQ on it trades
+    /// (`dealer-feedback`, resolved from the instrument, its group, then the venue). The default is
+    /// [RfqDealerFeedback#TRADED_AWAY].
+    ///
+    /// @param instrumentId the instrument
+    /// @return the level an RFQ opening on it is under
+    default RfqDealerFeedback dealerFeedback(final int instrumentId) {
+        return RfqDealerFeedback.TRADED_AWAY;
     }
 }

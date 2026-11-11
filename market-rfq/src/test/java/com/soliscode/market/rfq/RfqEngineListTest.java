@@ -60,7 +60,7 @@ class RfqEngineListTest {
         RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 dealerRouter, RfqTradeReporter.none(), null, timerPublisher,
-                new QuoteTypeEnforcer(false, 1), POOL, true, false, true, 0, 0, 0, 0, 120, clock);
+                new QuoteTypeEnforcer(false, 1), POOL, true, false, 0, 0, 0, 0, 120, clock);
         TestRfqCommand closed = new TestRfqCommand();
         closed.commandType = 9;
         closed.instrumentId = CLOSED;

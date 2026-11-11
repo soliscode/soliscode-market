@@ -28,6 +28,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqDealersPerRequestMax optional most dealer firms an RFQ may name (T-0311)
 /// @param rfqDisclosure         optional RFQ disclosure model (T-0313)
 /// @param rfqAnonymousMinDealers optional fewest dealer firms an anonymous RFQ must reach (T-0313)
+/// @param rfqDealerFeedback      optional RFQ dealer-feedback level (T-0314)
 public record NewGroupRequest(
         String groupId,
         String name,
@@ -45,8 +46,47 @@ public record NewGroupRequest(
         @Nullable Integer rfqDealersPerRequestMin,
         @Nullable Integer rfqDealersPerRequestMax,
         @Nullable RfqDisclosure rfqDisclosure,
-        @Nullable Integer rfqAnonymousMinDealers
+        @Nullable Integer rfqAnonymousMinDealers,
+        @Nullable RfqDealerFeedback rfqDealerFeedback
 ) {
+
+    /// The request before T-0314: no dealer-feedback level.
+    ///
+    /// @param groupIdArg unique non-blank group identifier
+    /// @param nameArg operator-readable group name
+    /// @param tradingScheduleJsonArg optional schedule override (opaque JSON)
+    /// @param rfqQuoteWindowArg optional RFQ quote-window override
+    /// @param rfqDealersArg optional RFQ dealer allow-list
+    /// @param priceBandJsonArg optional price-band override (opaque JSON)
+    /// @param riskLimitsArg optional risk-limit overrides
+    /// @param sessionTypeEligibilityArg optional session-type eligibility
+    /// @param rfqQuoteWindowTypeArg optional RFQ window-type override (T-0161)
+    /// @param rfqMinDealersArg optional MIN_DEALER threshold override (T-0161)
+    /// @param priceBasisArg optional price basis for the notional (T-0289)
+    /// @param contractMultiplierArg optional contract multiplier for the notional (T-0289)
+    /// @param rfqQuotePresentationArg optional RFQ quote presentation, LIVE or SEALED (T-0303)
+    /// @param rfqDealersPerRequestMinArg optional fewest dealer firms an RFQ must reach (T-0311)
+    /// @param rfqDealersPerRequestMaxArg optional most dealer firms an RFQ may name (T-0311)
+    /// @param rfqDisclosureArg optional RFQ disclosure model (T-0313)
+    /// @param rfqAnonymousMinDealersArg optional fewest dealer firms an anonymous RFQ must reach (T-0313)
+    public NewGroupRequest(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg, final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg, final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                           final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                           final @Nullable Integer rfqMinDealersArg, final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg,
+                           final @Nullable QuotePresentation rfqQuotePresentationArg,
+                           final @Nullable Integer rfqDealersPerRequestMinArg,
+                           final @Nullable Integer rfqDealersPerRequestMaxArg,
+                           final @Nullable RfqDisclosure rfqDisclosureArg,
+                           final @Nullable Integer rfqAnonymousMinDealersArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, null);
+    }
 
     /// The request before T-0313: no disclosure model or anonymous minimum.
     ///

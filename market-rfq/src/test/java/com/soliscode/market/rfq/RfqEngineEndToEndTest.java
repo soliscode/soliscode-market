@@ -84,7 +84,6 @@ class RfqEngineEndToEndTest {
                 /* maxConcurrentRfqs */ 4,
                 /* allowDealerQuoteUpdate */ false,
                 /* allowNegotiation */ false,
-                /* doneAwayNotification */ false,
                 /* quantityMatchingPolicy = EXACT */ 0,
                 /* executionMode = EXPLICIT */ 0,
                 /* selectionTimeoutSeconds */ 0,
@@ -369,7 +368,7 @@ class RfqEngineEndToEndTest {
                 null,
                 new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1),
-                4, false, false, false, 0, 0,
+                4, false, false, 0, 0,
                 /* selectionTimeoutSeconds */ 10,
                 /* negotiationTimeoutSeconds */ 0,
                 60L);
@@ -447,7 +446,7 @@ class RfqEngineEndToEndTest {
                 null,
                 new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1),
-                4, false, false, false, 0,
+                4, false, false, 0,
                 /* executionMode = AUTO_BEST */ 1,
                 0, 0, 60L);
 

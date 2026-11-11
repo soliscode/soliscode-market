@@ -7,7 +7,6 @@
 market:
   rfq:
     max-concurrent-rfqs-per-requester-instrument: 0
-    done-away-notification: true
     list:
       max-lines: 5
       quote-window-seconds: 2

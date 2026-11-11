@@ -28,4 +28,4 @@ market:
     selection-timeout-seconds: 0
     quote-type:
       default-value: TRADEABLE
-    done-away-notification: false
+    dealer-feedback: NONE

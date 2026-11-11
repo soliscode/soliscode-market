@@ -77,7 +77,7 @@
 - `tradeExecutedEvents()` — list of (targetSessionId, rfqId, instrumentId, side, price, qty)
 - `rfqExpiredEvents()` — list of (targetSessionId, rfqId, text)
 - `rfqCancelledEvents()` — list of (targetSessionId, rfqId)
-- `doneAwayEvents()` — list of (targetSessionId, rfqId)
+- `eventsByMethod("DealerNotice")` — the QuoteResponses to dealers (T-0314: `RfqEngineDealerFeedbackTest` reads them by QuoteRespType, price and text)
 - `counterReceivedEvents()` — list of (targetSessionId, rfqId, quoteId, bidPx, askPx, qty)
 - `rejectEvents()` — list of (targetSessionId, rfqId, text)
 - `reset()` — clears all captured events
@@ -146,8 +146,8 @@
 | `should_return_to_quotes_presented_on_negotiation_timeout_with_quotes_remaining` | `onNegotiationTimeout()`, other ACTIVE_TRADEABLE quotes exist | State == QUOTES_PRESENTED |
 | `should_expire_individual_quote_on_quote_expiry_timer` | `onQuoteExpired(quoteId)` for ACTIVE_TRADEABLE quote | QuoteCollector entry marked QUOTE_EXPIRED; dealer notified |
 | `should_expire_rfq_when_last_tradeable_quote_expires_in_quotes_presented` | All tradeable quotes expired in QUOTES_PRESENTED | State == EXPIRED |
-| `should_notify_done_away_to_non_winning_dealers` | doneAwayNotification=true, trade executes | Non-winner dealer receives DONE_AWAY; winner does not |
-| `should_notify_expired_to_non_winning_dealers_when_done_away_disabled` | doneAwayNotification=false, trade executes | Non-winner dealer receives QuoteStatusExpired; winner does not |
+| `should_notify_done_away_to_non_winning_dealers` | dealer-feedback TRADED_AWAY (T-0314; was doneAwayNotification=true), trade executes | Non-winner dealer receives DONE_AWAY; winner does not |
+| `should_notify_expired_to_non_winning_dealers_when_done_away_disabled` | dealer-feedback NONE (T-0314; was doneAwayNotification=false), trade executes | Non-winner dealer receives QuoteStatusReport 6 (was: Expired); winner does not. As built: `RfqEngineDealerFeedbackTest` covers every level |
 | `should_withdraw_dealer_quotes_on_dealer_disconnect_cod_enabled` | `onDealerWithdrawAll(dealerSessionId)` | Dealer's quotes marked WITHDRAWN; tradeableCount decremented |
 | `should_expire_rfq_when_sole_dealer_withdraws_in_quotes_presented` | Dealer disconnect, last ACTIVE_TRADEABLE quote | State == EXPIRED |
 | `should_return_to_quotes_presented_when_counter_dealer_disconnects` | Counter dealer disconnects, other quotes remain | State == QUOTES_PRESENTED; counterTargetDealerSessionId reset |
@@ -428,7 +428,7 @@
 | `should_fail_startup_when_auto_best_with_indicative_default` | `AUTO_BEST` + `quote-type.default-value=INDICATIVE` | Config validation throws FATAL with exact error message text |
 | `should_fail_startup_when_auto_best_with_negotiation_enabled` | `AUTO_BEST` + `allow-negotiation=true` | Config validation throws FATAL |
 | `should_fail_startup_when_auto_best_with_requester_close_window` | `AUTO_BEST` + any instrument using `REQUESTER_CLOSE` | Config validation throws FATAL |
-| `should_warn_but_not_fail_done_away_false_with_multi_dealer` | `done-away-notification=false`, multi-dealer instrument | WARN logged; validation succeeds |
+| `should_warn_but_not_fail_done_away_false_with_multi_dealer` | `dealer-feedback=NONE` (T-0314; was `done-away-notification=false`), multi-dealer instrument | WARN logged; validation succeeds |
 | `should_warn_but_not_fail_auto_best_with_dealer_quantity` | `AUTO_BEST` + `DEALER_QUANTITY` | WARN logged; validation succeeds |
 | `should_detect_requester_close_in_per_instrument_override` | Global strategy is TIMER, one instrument overrides to REQUESTER_CLOSE, mode=AUTO_BEST | FATAL; validator scans per-instrument overrides |
 
@@ -580,7 +580,7 @@ market:
     allow-negotiation: false
     selection-timeout-seconds: 0
     negotiation-timeout-seconds: 0
-    done-away-notification: false
+    dealer-feedback: TRADED_AWAY
   instruments:
     - id: 1
       symbol: AAPL

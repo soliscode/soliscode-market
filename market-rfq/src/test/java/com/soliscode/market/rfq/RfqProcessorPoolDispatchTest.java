@@ -66,7 +66,6 @@ class RfqProcessorPoolDispatchTest {
                 POOL_SIZE,
                 false,
                 false,
-                false,
                 0, 0, 0, 0, 60L);
     }
 
