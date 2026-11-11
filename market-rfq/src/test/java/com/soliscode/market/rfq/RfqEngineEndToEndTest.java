@@ -383,6 +383,7 @@ class RfqEngineEndToEndTest {
         timerCmd.commandType = 5;
         timerCmd.rfqId = rfqId;
         timerCmd.timerType = 3; // SELECTION_TIMEOUT
+        timerCmd.quoteId = 1L;  // T-0357: the RFQ's first selection generation
         engineWithTimeout.onCommand(timerCmd);
 
         assertThat(pool2.available()).isEqualTo(4);

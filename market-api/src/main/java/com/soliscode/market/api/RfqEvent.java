@@ -227,4 +227,13 @@ public interface RfqEvent {
     default int counterpartyId() {
         return 0;
     }
+
+    /// T-0357 (RQ-18, Feature 011 design "Counters"): on a dealer's status answer about its countered
+    /// quote ([#STATUS_REPORT]), the counter's price, sent as Price (44), since [#price] and
+    /// [#offerPrice] are the quote's own there; 0 on every other event.
+    ///
+    /// @return the counter's price (fixed-point, `PriceScale`), or 0
+    default long counterPrice() {
+        return 0L;
+    }
 }

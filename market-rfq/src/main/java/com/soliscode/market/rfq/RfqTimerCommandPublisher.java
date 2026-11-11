@@ -64,7 +64,17 @@ public class RfqTimerCommandPublisher {
     /// @param rfqId the RFQ identifier
     /// @param deadlineEpochMs absolute deadline in epoch milliseconds
     public void scheduleSelectionTimeout(final long rfqId, final long deadlineEpochMs) {
-        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,
+        scheduleSelectionTimeout(rfqId, deadlineEpochMs, 0L);
+    }
+
+    /// T-0357: schedules a selection-timeout timer of the RFQ's selection generation, which its command
+    /// carries in its quote id: a timer of an older generation is stale ([RfqProcessor#onSelectionTimeout]).
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    /// @param generation the RFQ's selection generation
+    public void scheduleSelectionTimeout(final long rfqId, final long deadlineEpochMs, final long generation) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, generation,
             3 /* SELECTION_TIMEOUT */));
     }
 
@@ -73,7 +83,17 @@ public class RfqTimerCommandPublisher {
     /// @param rfqId the RFQ identifier
     /// @param deadlineEpochMs absolute deadline in epoch milliseconds
     public void scheduleNegotiationTimeout(final long rfqId, final long deadlineEpochMs) {
-        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,
+        scheduleNegotiationTimeout(rfqId, deadlineEpochMs, 0L);
+    }
+
+    /// T-0357: schedules a counter's reply window, its command carrying the countered quote's id: a timer
+    /// for a quote whose counter has ended is stale ([RfqProcessor#onNegotiationTimeout]).
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    /// @param quoteId the countered quote
+    public void scheduleNegotiationTimeout(final long rfqId, final long deadlineEpochMs, final long quoteId) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, quoteId,
             4 /* NEGOTIATION_TIMEOUT */));
     }
 

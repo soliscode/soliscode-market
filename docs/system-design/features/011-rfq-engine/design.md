@@ -52,11 +52,11 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 | Quote selection pluggability | `QuoteSelectionStrategy` interface with three implementations | Ranking criterion varies by asset class; pluggable allows A/B testing without engine changes |
 | Disclosure models | An enum, `RfqDisclosure`, resolved per instrument when an RFQ opens; the engine marks the counterparty on each event, the session layer names it (T-0313) | Regulatory and commercial requirements vary across market structures |
 | Execution mode configurability | `EXPLICIT` and `AUTO_BEST` both supported; configured globally | Some markets require requester confirmation; others are fully automated |
-| Negotiation | Single round only; optional; disabled by default | Full multi-round negotiation is disproportionate complexity for the common case |
-| Negotiation timer | Configurable (`market.rfq.negotiation-timeout-seconds`, default `0` = disabled); original window timer is always the absolute backstop | Venues that need tight counter-response deadlines set a positive value; venues that prefer simplicity leave it at 0 and let the window timer govern |
+| Negotiation | Single round only; optional; disabled by default. As built (T-0357, "Counters"): the dealer accepts, re-quotes or declines a counter | Full multi-round negotiation is disproportionate complexity for the common case |
+| Negotiation timer | Configurable (`market.rfq.negotiation-timeout-seconds`, default `0`, which takes the selection timeout's); when it passes the counter ends and the quote stands (T-0357, "Counters"). The window timer is no backstop: a counter comes only once its quote is shown | Venues that need tight counter-response deadlines set a positive value; the selection timeout bounds the rest |
 | Selection timeout in QUOTES_PRESENTED | Configurable (`market.rfq.selection-timeout-seconds`, default `0` = disabled); when positive, a per-RFQ timer is started on entering QUOTES_PRESENTED; expiry moves the RFQ to EXPIRED | Without a selection timeout an unresponsive requester holds dealer quotes locked until individual `ValidUntilTime` values expire; a venue with tight quote-validity windows may want to bound this |
 | NEGOTIATING -> EXECUTED (direct HitLift) | Allowed against any non-countered dealer's ACTIVE_TRADEABLE quote | The counter targets only one dealer; other quotes remain live and are still executable by the requester |
-| NEGOTIATING -> CANCELLED | QuoteCancel (35=Z) or QuoteRespType=Pass while NEGOTIATING cancels the RFQ | Consistent with cancel semantics in all other non-terminal states |
+| NEGOTIATING -> CANCELLED | QuoteRespType=Pass while NEGOTIATING cancels the RFQ (a requester's QuoteCancel is refused, ADR 047) | Consistent with cancel semantics in all other non-terminal states |
 | Pre-trade validation | Shared `PreTradeValidator` pipeline; RF-1..RF-6 added as new section | Avoids duplicating participation and authorization logic |
 
 ## Implementation Approach
@@ -119,7 +119,7 @@ market:
     quantity-matching: EXACT         # EXACT | DEALER_QUANTITY | MINIMUM
     allow-dealer-quote-update: true
     allow-negotiation: false
-    negotiation-timeout-seconds: 0   # only 0 is accepted until RQ-18 (#318) arms the negotiation timer
+    negotiation-timeout-seconds: 0   # a counter's reply window; 0 takes the selection timeout's (T-0357)
     selection-timeout-seconds: 0     # 0 = disabled; no timer in QUOTES_PRESENTED. Positive value = max seconds requester may hold quotes before forced EXPIRED
     timer-batch-size: 50             # RFQ timers fired per timer tick
     expiry-batch-size: 50            # quote expiries fired per timer tick
@@ -808,9 +808,11 @@ cannot bound what a client puts in a line. A message longer than the receiver bu
 framed: Artio reads nothing more from the connection, and the session stalls until its heartbeat
 times out. An operator taking long lists sizes the buffer for them.
 
-The two unset settings appear in the settings metadata with their inherited defaults stated. The
-start-up warning for a selection timeout below the negotiation timeout covers
-`list.selection-timeout-seconds` too.
+The two unset settings appear in the settings metadata with their inherited defaults stated. (The
+start-up warning for a selection timeout below the negotiation timeout, which covered
+`list.selection-timeout-seconds` too, is retired by T-0357: the selection timer is suspended while a
+counter is outstanding. A line's own selection timeout is its counters' reply window when
+`negotiation-timeout-seconds` is 0.)
 
 ### Where each part runs
 
@@ -1355,6 +1357,343 @@ and the processor's acceptance and AUTO_BEST methods lose their `doneAwayNotific
   The existing done-away scenarios (`RfqSystemTest`, `RfqMessagesSystemTest`, `TopologyCRfqSystemTest`,
   the list tests) stay, under the default.
 
+## Counters (T-0357, RQ-18)
+
+A requester shown a quote may **counter** it: propose its own price to that dealer, who then
+**accepts** (the trade is done at the counter's price), **re-quotes** (a new quote, which the
+requester may accept or pass on as any other), or **declines** (its quote stands as it was). This is
+how dealer-to-client platforms negotiate, mostly in credit and off-the-run bonds. T-0357 builds it to
+FIX 4.4 and folds in #318 (RQ-18, Rule NEG): before it, a counter reached the dealer, but the
+dealer had no way to answer it, the negotiation timer was never armed, and its timeout would have
+expired the RFQ instead of reverting it.
+
+Negotiation stays off by default (`market.rfq.allow-negotiation`, T-0304). With it off, a counter
+is refused by BusinessMessageReject (Rule NEG-0).
+
+### Terms
+
+- **The counter** is the requester's QuoteResponse 694=2 naming one quote it was shown. The
+  **countered quote** is that quote; its dealer is the **countered dealer**. The counter is firm: the
+  requester is bound by it until the dealer answers or it ends.
+- **The counter's price** is the price it would trade at: for a buy request its offer, for a sell
+  request its bid. A two-way request trades at the bid (the requester sells) until RQ-12 (#312)
+  lets the requester choose, so a two-way counter's price is its bid. Its offer, when sent, is
+  passed on to the dealer, so a counter can carry both prices (#318).
+- **Outstanding**: from the counter until the dealer answers, withdraws or passes, the quote expires,
+  the reply window passes, or the RFQ ends. While it is, the RFQ is `NEGOTIATING`.
+- **One round** (Rule NEG items 2 and 5): one counter may be outstanding on an RFQ at a time, and a
+  dealer is countered at most once per RFQ. A re-quote cannot be countered again.
+- **The reply window** is how long the dealer has to answer: `market.rfq.negotiation-timeout-seconds`
+  when above 0, else the selection timeout (`selection-timeout-seconds`, or a line's own, Rule LS-4).
+  With both 0 there is none, as an RFQ in `QUOTES_PRESENTED` has no bound then either. The fallback
+  keeps the venue's bound on how long a requester holds quotes. The selection timer is suspended
+  while negotiating, so without it an unanswered counter would hold the other dealers' quotes for the
+  rest of the session. Rule NEG item 6 gave the quote window timer as the "absolute backstop", but a
+  counter comes only after quotes are shown, and under `SEALED` only after quoting has closed, so that
+  timer is no bound on it.
+
+### On the wire
+
+**The counter** (requester → venue: QuoteResponse 35=AJ):
+
+| Tag | Field | Req | Use |
+|-----|-------|-----|-----|
+| 693 | QuoteRespID | Y | The requester's id; one id space with its ClOrdIDs and QuoteIDs, as on a hit. The fill, if the dealer accepts, echoes it as ClOrdID and QuoteRespID, and a re-quote shown to the requester carries it in QuoteRespID. |
+| 117 | QuoteID | Y | The venue's QuoteID of a quote the requester was shown |
+| 694 | QuoteRespType | Y | 2 (Counter) |
+| 44 | Price | C | The counter's price (on a two-way request, its bid). Or, instead: |
+| 132 / 133 | BidPx / OfferPx | C | The price on the side the counter trades at: OfferPx for a buy request, BidPx for a sell or a two-way request. On a two-way request OfferPx may be sent as well, and is passed on. Where both Price and the side's own field are sent they must agree, else the counter is refused (BusinessMessageReject 380=0, "Price (44) and BidPx (132) disagree", or OfferPx). |
+| 54 | Side | N | If sent: 1 (Buy) on a buy request, 2 (Sell) on a sell or two-way request |
+| 38 | OrderQty | N | If sent: the size the quote trades (partial sizes are #358) |
+| 55 / 48, 22 | Instrument | Y | As FIX 4.4 requires |
+
+Every price must be above 0 and on the instrument's tick (T-0288), or the counter is refused as a
+QuoteResponse with a bad price is today. A counter is not checked against the quote's own price: a
+counter at a worse price than the quote is pointless but harmless, and is passed on.
+
+**The counter passed on** (venue → the countered dealer: QuoteResponse 35=AJ): QuoteRespID (the
+venue's, `R<rfq>-N<n>` as on every notice), QuoteID (the dealer's own), QuoteRespType 2, the
+instrument, Price (44) the counter's price, Side (54) the side the requester trades, OrderQty (38) the
+size, BidPx and OfferPx on a two-way request as the requester sent them, Text "Counter". It names no
+one under any disclosure model (T-0313: notices name no one).
+
+**The dealer's answer** (dealer → venue):
+
+| Answer | Message | Effect |
+|--------|---------|--------|
+| Accept | QuoteResponse 35=AJ, QuoteRespType 1 (Hit/Lift), QuoteID its own QuoteID, QuoteRespID its own; Price (44) optional and, if sent, the counter's price | The trade is done at the counter's price: both fills, the losers told by the dealer-feedback level (RQ-14), the trade print |
+| Re-quote | Quote 35=S on the RFQ (QuoteReqID the venue's), a new QuoteID, QuoteType 1 (Tradeable) or 3 (Counter), QuoteRespID (693) optional | The new quote replaces the countered one, whatever `allow-dealer-quote-update` says: the requester is told the old one was removed (QuoteStatusReport 6, "Quote revised by the dealer") and shown the new one |
+| Decline | QuoteResponse 35=AJ, QuoteRespType 6 (Pass), QuoteID its own | The counter ends; the dealer's quote stands at its own price |
+| Withdraw | QuoteCancel 35=Z, as any withdrawal | The quote is withdrawn and the counter ends with it |
+| No answer | — | When the reply window passes the counter ends and the quote stands |
+
+FIX 4.4 has no QuoteRespType for a respondent ending a negotiation (FIX 5.0 adds 7, End). Pass is the
+4.4 value that declines what was offered. QuoteType 3 (Counter) is FIX 4.4's type for a quote that
+answers a counter, and the venue takes it only as one: a Quote with QuoteType 3 that does not answer
+an outstanding counter is refused (QuoteStatusReport 5, "QuoteType 3 (Counter) answers a counter").
+A re-quote is firm, whether sent as 1, 2 (Restricted Tradeable, taken as tradeable as today) or 3; an
+indicative one (0) is refused, since the counter needs a firm answer. The requester is shown it with
+the QuoteType the dealer sent. The dealer's QuoteRespID (693) on a re-quote is taken and not checked:
+the venue knows which counter a quote from the countered dealer answers. A re-quote refused for any
+reason (its side unpriced, its size, its type) leaves the counter outstanding.
+
+A dealer's accept or decline may carry QuoteReqID (131), as a requester's QuoteResponse may (T-0351);
+if sent it must be the venue's QuoteReqID of the RFQ the quote is on, else the answer is refused as
+unknown (380=1).
+
+**What the requester is told:**
+
+| Outcome | Message |
+|---------|---------|
+| Accepted | ExecutionReport, the fill at the counter's price; ClOrdID and QuoteRespID its counter's QuoteRespID |
+| Re-quoted | QuoteStatusReport 6 on the countered quote, Text "Quote revised by the dealer"; then the new Quote (35=S), QuoteRespID (693) its counter's QuoteRespID |
+| Declined | QuoteStatusReport, QuoteID the venue's QuoteID of the countered quote, QuoteStatus 0, Text "Counter declined: the quote stands" |
+| Reply window passed | The same, Text "Counter expired: the quote stands"; the dealer is sent the same about its quote (its own QuoteID) |
+| Accept refused by the risk check | The same, Text "Counter ended: " and the requester's own refusal, or "Counter ended: the counter could not be traded" when the dealer's side refused |
+| Withdrawn, expired, passed | As today for that quote (QuoteStatusReport 6 or 7) |
+
+QuoteStatus 0 is the venue's "live" in every status answer (api-contracts 9). Here it says the quote
+named is still live and the counter on it has ended. So that a client need not read Text to tell
+these from a status answer (ADR 047 §1), every QuoteStatusReport to the requester about its counter,
+these and the engine's refusals of a counter below, carries QuoteRespID (693), the counter's own,
+which FIX 4.4's QuoteStatusReport has. A status answer carries none.
+
+**Refusals.** The session layer refuses what it can see in the message, by BusinessMessageReject
+echoing the QuoteRespID: negotiation off (380=0, "Negotiation is not enabled for this venue", Rule
+NEG-0; replacing T-0304's QuoteStatusReport), a missing price (380=5), a Side or Price that does not
+agree (380=0), a QuoteRespType a dealer may not send (380=0, "QuoteRespType n is not supported from a
+dealer (1 or 6)"), an unknown QuoteID (380=1), and a QuoteID that both readings resolve (380=0,
+"QuoteID names both a quote shown to this session and one of its own: send QuoteReqID (131)"; see
+"Where each part runs"). A dealer killed or suspended (Rule RK-2) is refused, its accept being a
+trade, by QuoteStatusReport 5 naming its quote, the way every refusal of a dealer's answer is sent. The
+engine refuses what depends on the RFQ by QuoteStatusReport 5 (Rejected), the reason in Text. To the
+requester it is about the RFQ, as T-0304's counter refusals are (with QuoteRespID, above), and to a
+dealer about its own quote (its QuoteID):
+
+| Refused | To | Text |
+|---------|----|------|
+| A counter while one is outstanding | requester | "Counter already outstanding" |
+| A second counter to the same dealer | requester | "A dealer is countered once per RFQ" |
+| A counter on a quote not live, indicative, or past its ValidUntilTime | requester | "Quote no longer active", "Cannot counter an indicative quote" (the expired quote is then expired, as on a hit) |
+| A counter before the quote was shown (`SEALED` while quoting is open) | requester | "Quotes are shown when quoting closes" |
+| A counter whose OrderQty is not the quote's size | requester | "OrderQty (38) must be the size the quote trades, n" |
+| A counter on an RFQ that has ended, or under AUTO_BEST | requester | "The RFQ has ended", "Negotiation not enabled" (as today) |
+| A dealer's accept or decline with no counter outstanding on its quote | dealer | "No counter outstanding on this quote" |
+| A dealer's accept whose Price is not the counter's | dealer | "Price (44) is not the counter's price" |
+| A dealer's accept or decline on an RFQ that has ended | dealer | "The RFQ has ended" |
+| An accept after the countered quote's ValidUntilTime | dealer | "Quote no longer active: its ValidUntilTime has passed"; the quote is expired and the counter ends with it, as on a hit (`RfqProcessor.onHitLift`'s check) |
+| An accept whose trade the dealer's side of the risk check refuses (Rule RK) | dealer | the check's refusal, its own |
+| An accept whose trade the requester's side refuses | dealer | "The counter could not be traded" (after Rule RK-4: the other side's reason is not told) |
+
+**The risk check on an accept** is the hit's (Rule RK): both sides at the counter's price and the
+quote's size, just before the trade. Whichever side refuses, nothing trades and the counter ends.
+The requester is told as in the table above. Then, as on a hit:
+
+- **RK-5:** a dealer the check finds unable to trade (a kill switch, a suspension) has its quote
+  withdrawn by the venue (RK-6) and is added to the engine's blocked list.
+- **RK-4:** under `WITHDRAW_QUOTE` a refusal for the dealer's own limits withdraws its quote by the
+  venue (RK-6).
+- In every other case the quote stands, and the RFQ returns as for a decline.
+
+A hit on the countered quote while its counter is outstanding is refused as today (ExecutionReport
+150=8, Text "The quote is countered: await the dealer's answer").
+
+### The state machine
+
+```mermaid
+stateDiagram-v2
+    OPEN --> NEGOTIATING : "counter (LIVE, a quote shown)"
+    QUOTES_PRESENTED --> NEGOTIATING : counter
+    NEGOTIATING --> OPEN : "counter ends, quoting still open"
+    NEGOTIATING --> QUOTES_PRESENTED : "counter ends, quoting closed"
+    NEGOTIATING --> EXECUTED : "dealer accepts, or the requester hits another quote"
+    NEGOTIATING --> CANCELLED : "requester passes or disconnects, venue ends it"
+    NEGOTIATING --> EXPIRED : "no tradeable quote left"
+```
+
+- **A counter while quoting is open.** Under `LIVE` presentation (the default) a requester may hit a
+  quote it was shown while quoting is open (T-0303), so it may counter one then too. The processor
+  keeps whether quoting is still open (`quotingOpen`) apart from the state. When the window closes
+  during a counter (its timer, or Rule W-2's threshold reached by another dealer's quote), the
+  quoting-closed steps run (the best-execution record's time, the RFQ ends if no tradeable quote is
+  left), the presentation under `SEALED` does not arise (a counter needs a quote shown), and the RFQ
+  stays `NEGOTIATING`. (Under W-4 the first quote closes quoting, so no counter comes before it.)
+  When the counter ends, the RFQ returns to `OPEN` while quoting is open, else to
+  `QUOTES_PRESENTED`. Under `SEALED` a counter is taken only once quoting has closed, as a hit is.
+  As built (T-0303), a `REQUESTER_CLOSE` window (Rule W-3) runs to its cap unless the RFQ ends; a
+  counter does not close it.
+- **Where "quoting open" replaces the state.** Each place that asks `state == OPEN` to mean quoting
+  is open asks `quotingOpen` instead: `onWindowExpired` (it closes quoting while negotiating too),
+  `endIfNoDealerLeft` and `afterQuoteGone` (eager expiry while quoting is open, the tradeable count
+  after), `reportStatus`'s ExpireTime, and the W-2 check in `onQuote`. `quotesVisibleToRequester`
+  keeps its meaning (`SEALED` shows nothing while quoting is open). The four places that end a counter
+  today by setting `QUOTES_PRESENTED` (`withdraw`, `withdrawByVenue`, `onDealerPass`,
+  `onQuoteExpired`) call `endCounter`, which returns to `OPEN` while quoting is open.
+- **Nothing but the countered quote left.** When every other quote is gone the countered one is still
+  tradeable, so the RFQ stays `NEGOTIATING` until the dealer answers or the reply window passes.
+  Rule Q-S-1's "expires if nothing but the countered quote remains" (requirements line 327) is not
+  built: the dealer may still accept.
+- **Quotes while negotiating.** While quoting is open the other dealers quote, revise and withdraw as
+  in `OPEN`. Once it has closed only the countered dealer may quote, and only to answer the counter.
+  Rule Q-S-1's "a dealer whose quote is not countered may update it during NEGOTIATING", which would
+  reopen quoting to every dealer when one is countered, is not built. Withdrawals and passes are taken in every state, as today.
+- **The other dealers' quotes** stay acceptable throughout (Rule NEG item 7): the requester may hit
+  any other live quote, which ends the counter. The countered dealer is then a losing dealer and is
+  told by the dealer-feedback level (TE-5 as built) like the others.
+- **The selection timer** (TE-8) is suspended while negotiating and re-armed for its full duration
+  when the RFQ returns to `QUOTES_PRESENTED` (Rule NEG item 4, "On re-entry"). The processor keeps a
+  selection generation, raised on each arming and on entering `NEGOTIATING`; the timer command carries
+  it (in its quote id), and a timer of an older generation is ignored. Since the selection timer
+  cannot fire while negotiating, the rule's simultaneous-fire order has nothing to order.
+- **The reply window** is armed when the counter is taken, its timer command carrying the countered
+  quote's id. A timer for a quote whose counter has already ended is ignored, so a stale timer cannot
+  end a later counter to another dealer.
+- **The countered quote expiring** (its ValidUntilTime) ends the counter, as today; the RFQ returns or
+  ends by the quotes left. A dealer's disconnect with `rfq-cancel-on-disconnect` withdraws its quote and
+  so ends the counter. Without it the counter stays outstanding until it ends some other way.
+- **Status.** A QuoteStatusRequest answer about the countered quote, to the requester or to the
+  dealer, carries Text "Counter outstanding". To the dealer it also carries the counter's price in
+  Price (44), which FIX 4.4's QuoteStatusReport has, so that a dealer that reconnects learns what it
+  is asked to accept (the requirement's COUNTERED note). BidPx and OfferPx stay the quote's own, so a
+  two-way counter's offer is not restated.
+
+### Where each part runs
+
+- **The session layer** (`ArtioFixTranslator.translateQuoteResponse`) finds who is answering. A
+  QuoteID naming a quote the session was shown on its own RFQ is a requester's response, as today. A
+  QuoteID naming one of the session's own quotes as a dealer (`RfqIds.dealerQuote`) is a dealer's
+  answer, taken from a session whose RFQ role may quote and sent to the engine under its dealer id. A
+  session that is both requester and dealer (`rfq-role` BOTH, the default) could have a QuoteID of its
+  own equal to a venue QuoteID it was shown (`Q` and digits). When both readings resolve and no
+  QuoteReqID (131) settles it, the answer is refused (380=0, above), not guessed, since one reading
+  trades or ends a different RFQ. A QuoteReqID settles it: the requester's own QuoteReqID is the
+  requester's reading, the venue's RFQ id the dealer's. The decoder gains Price (44) and Side (54). The translator gains the negotiation
+  setting (NEG-0), checks a counter's prices and Side and puts its price on the command
+  (`bidPrice` for a sell or two-way, `askPrice` for a buy, a two-way's offer in `askPrice`), and
+  registers the QuoteRespID of a counter, as of a hit (`RfqIds.registerResponse`, durable), and of a
+  dealer's accept. A dealer's accept is a trade, so a dealer killed or suspended is refused as a hit
+  is (Rule RK-2). `translateQuote` reads QuoteRespID (693) and passes nothing on: it is not checked.
+- **The command** is the existing QUOTE_RESPONSE (4), no schema change. Its `side` carries the
+  engine's code. Today's are 0 hit, 1 counter and 6 pass, and the new ones are 2, the dealer accepts,
+  and 3, the dealer declines. A dealer's accept carries its Price in `bidPrice` and its QuoteRespID's
+  reference in `requestRef`.
+- **The engine** (`RfqEngine.onQuoteResponse`) routes codes 2 and 3 to the processor as the dealer's
+  (`onCounterAccepted`, `onCounterDeclined`), which checks the dealer is the countered quote's.
+  `RfqProcessor` keeps the counter: the quote, its price, its offer, the requester's response
+  reference and `quotingOpen`, and clears them in `reset`. `onCounter` refuses by the table and
+  enters `NEGOTIATING`. The counter's end (`endCounter`) returns the state and re-arms the selection
+  timer. `onQuote` takes the countered dealer's quote as its answer, and `execute` takes the price
+  (the counter's on an accept) and the requester's reference. A trade by counter is recorded in the
+  best-execution record as any trade (RQ-9): the executed quote is the countered one, and the
+  executed price the counter's. The record lists that quote at its own price, so the record shows the
+  difference. No field is added.
+- **Timers.** `NegotiationTimeoutMonitor` arms the reply window through `RfqTimerCommandPublisher`
+  with the quote id, for the reply window's length (its own setting, else the RFQ's selection
+  timeout, else none). `onNegotiationTimeout(quoteId)` ends the counter and leaves the RFQ open; it no
+  longer expires the RFQ. The selection timer carries its generation.
+- **The RFQ response poller** writes the counter's notice (Price, Side, OrderQty, BidPx and OfferPx on a
+  two-way request, Text), a presented quote's QuoteRespID (from the event's `requestRef`) and a
+  dealer fill's QuoteRespID (its accept's). A `DEALER_NOTICE` already has `price`, `offerPrice`,
+  `side` and `quantity`, and a `QUOTE_PRESENTED`, a `QUOTE_STATUS` and a fill have `requestRef`. One
+  event field is new: `counterPrice`, the counter's price on the dealer's status answer about its
+  countered quote (Price, 44), since a status answer's `price` and `offerPrice` are the quote's own.
+  It takes RfqEvent's schema to version 14 (offset 120, block 128), read by each entry's version as
+  T-0313 did: entries of versions 10 to 13 read it as 0, and a reader of version 13 or before cannot
+  read a version 14 entry (no rollback over them; the event feed upgrades with the venue).
+- **Allocation (N-10).** The counter is a few fields of the pooled processor; the refusal texts are
+  constants, except the one naming the size; nothing is allocated for a counter beyond the events every RFQ command
+  publishes today (#369).
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.allow-negotiation` | boolean | `false` | Whether a requester may counter (as T-0304) |
+| `market.rfq.negotiation-timeout-seconds` | 0 or more | `0` | The dealer's reply window; 0 takes the selection timeout's. Start-up refused any other value until now; it is now taken |
+
+- `allow-negotiation` with `execution-mode` AUTO_BEST is still refused at start-up (Rule NEG-0).
+- The warning "selection timeout shorter than the negotiation timeout" is retired: the selection
+  timer is suspended while negotiating, so the hazard it named cannot arise. In its place, with
+  `allow-negotiation` on, `negotiation-timeout-seconds` and `selection-timeout-seconds` 0, start-up
+  warns (and, when a list's own `list.selection-timeout-seconds` is not 0, says lines use it) that a counter the dealer never answers
+  holds the RFQ until the requester acts.
+- Both are venue-wide, not group-able. The settings metadata
+  (`additional-spring-configuration-metadata.json`, which #357's acceptance list calls
+  `META-INF/market-settings.json`; both keys already have entries there, to be updated) and the
+  catalog list both with their defaults.
+
+### Lists
+
+Each line of a list is its own RFQ with its own quotes (T-0355), so a requester counters a quote on
+a line, and the dealer answers it, as on a single request. The counter names the quote by its QuoteID
+(a line's id names no quote, so a counter by it is refused as today). Only that line negotiates; the
+others are unaffected.
+
+### What else changes
+
+- api-contracts "RFQ over FIX 4.4": "8. Counter" as built (above); the dealer's QuoteResponse in the
+  message tables; the Quote's QuoteRespID and QuoteType 3; the presented quote's QuoteRespID; the status
+  answer's Text and Price; §6 Fills (the requester's ClOrdID and QuoteRespID the counter's on a counter
+  trade, the dealer's QuoteRespID its accept's); the line on dealer notices (a counter's notice now
+  carries Price, Side and OrderQty, BidPx and OfferPx only on a two-way request); the refusal rows
+  (the "Negotiation not enabled" and ended-RFQ rows, the new ones); the settings rows.
+- Feature 011 requirements, as built:
+  - Rule NEG-0 and NEG: the dealer's answers, the counter's messages, the reply window, its fallback,
+    and that it reverts; item 6's window-timer backstop; a withdrawal allowed while countered.
+  - The COUNTERED status note (line 49).
+  - Q-S-1's notes (lines 317 and 327).
+  - TE-10 under `LIVE`, and W-3's note (a counter does not close the window).
+  - Rule TC items 1, 4 and 6, and DC-2 item 4: what the countered dealer is told is the table above,
+    and a late answer gets QuoteStatusReport 5.
+  - The acceptance rows 29a, 29b, 43 to 45, 51 to 56 (54a, 55a, 55b), with new rows for the dealer's
+    answers.
+  - The roadmap's RQ-18.
+- This design: the key-decision rows on negotiation, the negotiation timer and selection timeout
+  (lines 56 to 59); the settings sample (line 122); the error-handling rows on TE-10 and the second
+  counter; the state table and the rules summary where they say negotiation is not wired.
+- The settings catalog, the market-rfq and market-session module docs, the tech-design feature doc.
+- RELEASES "Unreleased":
+  - counters and the dealer's answers;
+  - the negotiation timeout taken, and its fallback;
+  - NEG-0's BusinessMessageReject replacing the QuoteStatusReport;
+  - the counter notice's new fields;
+  - QuoteType 3 refused outside a counter;
+  - the retired warning.
+- **The best-execution record** (RQ-9) is unchanged: it records the quotes and the trade. A counter
+  that ends without a trade leaves no trace there; a counter's history is the event journal's (each
+  notice is journaled). A field for it would be a record schema change, beyond this task.
+
+### Tests
+
+- **Unit:**
+  - `RfqEngineCounterTest` (market-rfq): a counter passed on with its price, side and size for a
+    buy, a sell and a two-way request (both prices); each refusal of the table; the dealer's accept
+    trading at the counter's price (both fills, the losers told by the feedback level, the
+    best-execution record's executed price), re-quote (the requester told and shown, QuoteRespID
+    referenced, the quote countable no more), decline and the reply window (the quote stands, the
+    selection timer re-armed for its full duration, a stale selection or reply timer ignored); a
+    withdrawal, a pass and an expiry of the countered quote; a hit on another quote while negotiating
+    (the countered dealer told as a loser); a counter while quoting is open under `LIVE` and the
+    window closing during it; the risk check refusing an accept; a line of a list countered.
+  - `ArtioFixTranslator`: a counter by Price and by BidPx/OfferPx, Side and Price checks, NEG-0's
+    BusinessMessageReject, a dealer's accept and decline routed by its own QuoteID, a dealer
+    QuoteRespType refused, a requester-only session's answer refused, a QuoteID both readings resolve
+    refused and settled by QuoteReqID, a dealer's QuoteReqID checked.
+  - The engine: the reply window falling back to the selection timeout; an accept past the quote's
+    ValidUntilTime; the risk refusals' texts (the requester's reason never told the dealer) and RK-5/6;
+    QuoteRespID on the counter's reports to the requester; the dealer's status answer's Price.
+  - `ArtioRfqResponsePoller`: the counter's notice fields, a presented re-quote's QuoteRespID, a dealer
+    fill's QuoteRespID.
+  - The validator: a reply window taken; the existing T-0304 refusal test changed.
+- **System:** `RfqCounterSystemTest` (Topology A, its own profile `topology-a-rfq-counter`:
+  `allow-negotiation` on, a short reply window, one requester and three dealer firms; ForkGroup3Suite),
+  each message checked against the standard FIX 4.4 dictionary (`StandardFix44`): a counter accepted
+  (the fills at the counter's price, the other dealers told done away), one re-quoted and the
+  re-quote accepted, one declined and another quote then accepted, one left to the reply window, a
+  second counter to the same dealer refused, a counter on a quote no longer live refused, a two-way
+  counter with both prices, a line of a list countered. Negotiation off (the default) refusing a
+  counter by BusinessMessageReject is checked in the existing RFQ system tests' profile.
+
 ## RFQ trades downstream (T-0307, RQ-7, ADR 049)
 
 An RFQ trade reaches audit, settlement, drop copy, the trade print and last price, the event feed
@@ -1823,7 +2162,7 @@ trade is). RF-WT-1 stays as written and unbuilt.
 dealer's quotes the moment the kill switch fires, stays unbuilt. Under RK a killed requester can't
 accept, and a killed dealer's quotes are withdrawn when an acceptance or AUTO_BEST reaches one. A
 counter (negotiation, off by default) trades nothing by itself, and is not checked at the session
-layer.
+layer; the dealer's accept of one is a trade, checked as a hit is (T-0357, "Counters").
 
 **Accounts.** Positions and daily volume are kept per account and instrument (Feature 018 Rule
 PS-1). A side with no account counts in account 0, as an order without one does.
@@ -2488,11 +2827,11 @@ INSERT INTO market_config_properties VALUES ('market.rfq.dealer-feedback', 'TRAD
 | QuoteRequest for ORDER-mode instrument | Rejected (RF-1) before reaching engine | Trading mode mismatch; clear separation of order and RFQ instruments |
 | Quote submitted after window closes | `QuoteStatusReport` (35=AI, `QuoteStatus=5 (Rejected)`, `QuoteRejectReason=0 (Other)`, `Text="Quote window has closed"`) | `QuoteRequestReject (35=AG)` is a response to `QuoteRequest (35=R)`, not to `Quote (35=S)`; `QuoteStatusReport` with `QuoteStatus=5` is the correct FIX 4.4 rejection for a dealer's Quote message; FIX 4.4 tag 300 value `4`=InsufficientCredit — not TooLateToEnter |
 | Quote submitted or updated while QUOTES_PRESENTED | `QuoteStatusReport` (35=AI, `QuoteStatus=5 (Rejected)`, `QuoteRejectReason=0 (Other)`, `Text="Quote window has closed"`) | Quotes are frozen at window-close values; no updates permitted until next RFQ (Q-S-1) |
-| HIT_LIFT or COUNTER received while OPEN (W-1, W-2, W-4 strategies) | `BusinessMessageReject` (35=j), `BusinessRejectReason=0 (Other)`, `Text="Quotes have not been presented — HIT_LIFT/COUNTER not permitted while OPEN"` | Quotes have not been ranked or presented; no valid QuoteID has been delivered to the requester (TE-10) |
+| HIT_LIFT or COUNTER received while OPEN (W-1, W-2, W-4 strategies) | As built (T-0303, T-0357): taken under `LIVE` on a quote shown; under `SEALED` refused, an ExecutionReport reject for a hit and `QuoteStatusReport` 297=5 "Quotes are shown when quoting closes" for a counter | Under `SEALED` no QuoteID has been delivered to the requester (TE-10) |
 | HIT_LIFT on withdrawn/passed/expired quote | `QuoteStatusReport` rejection; `Text="Quote no longer active"` | Quote is no longer executable |
 | HIT_LIFT on indicative quote | `QuoteStatusReport` rejection; `Text="Quote is indicative only"` | Indicative quotes are non-binding |
 | Unsupported QuoteRespType (3, 7, 5 inbound) | `BusinessMessageReject` (35=j) | Server-managed expiry; client cannot unilaterally end quoting |
-| Second COUNTER while NEGOTIATING | `BusinessMessageReject`; `Text="Counter already outstanding"` | Only one counter outstanding at a time |
+| Second COUNTER while NEGOTIATING | As built (T-0357): `QuoteStatusReport` 297=5, `Text="Counter already outstanding"`, the counter's QuoteRespID | Only one counter outstanding at a time |
 | Dealer resubmit after PASS | `QuoteStatusReport` rejection | PASS is irrevocable for this RFQ |
 | ValidUntilTime > window close time | `QuoteStatusReport` rejection | Quote cannot outlive its containing window |
 | Requester disconnect | RFQ moves to CANCELLED; all active-quote dealers notified | No requester to execute with |

@@ -154,8 +154,8 @@ All classes are new (new module). The complete class inventory is specified in `
 | `QuoteTypeEnforcer` | Reads `require-dealer-specification` and `default` from injected config. When `default=INDICATIVE` and `execution-mode=AUTO_BEST`, startup is rejected by `MarketConfigValidator` (Rule QT-1 FATAL). |
 | `QuoteWindowManager` | Holds the `QuoteWindowStrategy`. Calls `timerPublisher.scheduleWindowExpiry(rfqId, deadlineMs)`. For W-4 (`FIRST_RESPONSE`) combined with `AUTO_BEST`, window close and execution are handled in a single atomic step by `RfqEngine.onQuote()` without a synthetic `TIMER_EXPIRY` command. |
 | `PerQuoteExpiryMonitor` | `PriorityQueue<TimerEntry>` on `rfq-timer` thread (T13). On `ValidUntilTime` expiry fires `QUOTE_EXPIRED` synthetic command via `RfqTimerCommandPublisher`. On window close, `QuoteWindowManager` cancels all outstanding per-quote timers for the closing RFQ (removes from the priority queue by `rfqId`) before invoking `QuoteCollector.snapshotActiveQuotes()` to prevent spurious `QUOTE_EXPIRED` events for quotes whose `ValidUntilTime == windowCloseTime`. |
-| `SelectionTimeoutMonitor` | Arms a per-RFQ selection timer on entering `QUOTES_PRESENTED` (when `selection-timeout-seconds > 0`). When re-entering `QUOTES_PRESENTED` from `NEGOTIATING`, resets the timer from scratch (Rule NEG item 4). Cancels when any `HIT_LIFT`, `PASS`, `QuoteCancel`, or `NEGOTIATION_TIMEOUT` transition closes the RFQ. |
-| `NegotiationTimeoutMonitor` | Arms a per-RFQ negotiation timer on entering `NEGOTIATING` (when `negotiation-timeout-seconds > 0`). On fire, the countered dealer's quote reverts from `COUNTERED` to `ACTIVE_TRADEABLE`. If `selection-timeout-seconds > 0` and both timers are live, whichever fires first cancels the other before producing its synthetic command (Rule NEG item 6). |
+| `SelectionTimeoutMonitor` | Arms a per-RFQ selection timer on entering `QUOTES_PRESENTED` (when `selection-timeout-seconds > 0`). T-0357: armed again, for its full length, each time the RFQ returns from `NEGOTIATING` (Rule NEG item 4); the timer command carries the RFQ's selection generation (`RfqProcessor.selectionGeneration`) in its quote id, so a timer armed before a counter is stale. `timeoutMs()` is a counter's reply window when `negotiation-timeout-seconds` is 0. |
+| `NegotiationTimeoutMonitor` | T-0357: arms a counter's reply window (`negotiation-timeout-seconds`, else the RFQ's selection timeout) through `arm(rfqId, quoteId, timeoutMs)`, the timer command carrying the countered quote's id. On fire, `RfqProcessor.onNegotiationTimeout(quoteId)` ends that counter if still outstanding: the quote stands, both sides told 297=0 "Counter expired: the quote stands". The selection timer is suspended while negotiating, so the two never race. |
 | `DealerPolicy` | The engine's view of an instrument's dealer bounds. T-0313: `disclosure(instrumentId)` and `anonymousMinDealers(instrumentId)`, resolved instrument → group → venue by `RfqDealerPolicy` (market-app). `RfqProcessor` keeps the RFQ's model from `prepare` and passes the counterparty on invitations, presented quotes, status answers restating them, and fills. Under `ANONYMOUS` a request reaching fewer dealer firms than the minimum is refused (658=8). `RfqEngine.onQuoteList` refuses a list mixing models (658=99). |
 | `DealerRouter` | Two forms (T-0304). Fixed: `Map<Integer, int[]>` (instrumentId → dealer ids) with a fallback list, for tests. Resolved: asks a `DealerRouter.Resolver` on every QuoteRequest; `market-app` wires `RfqDealerLists`, which reads the instrument's `RFQ_DEALERS` from `InstrumentEffectiveConfigResolver` (instrument, then the `rfq_dealer_allowlist` rows, then group), caches the ids per instrument until its effective config object changes, and answers `EVERY_DEALER` when none is named (or `NO_DEALER_LIST` with `market.rfq.no-dealer-list: REJECT`, T-0352, which `RfqProcessor.open` refuses 658=8, "No dealer list for this instrument"); `RfqEngine` reads `EVERY_DEALER` as every dealer logged on (its `SESSION_UP` set). CompIDs become dealer ids through `DealerListLoader.dealerIdFor`, shared with the acceptor, which gives every session whose RFQ role may quote a dealer id at logon. |
 | `RfqTradeReporter` | On `TRADE_EXECUTED`: claims a pre-allocated `FillEvent` from its pool, populates `source=RFQ`, `instrumentId`, `price`, `quantity`, and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drop + increment `rfq.fill.dropped` on full). Also emits `LastTradePriceUpdate` (updates the RFQ venue slot in `LastTradePriceCache` for the session layer). Does not update the CLOB slot. |
@@ -400,8 +400,8 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.quantity-matching` | enum | `EXACT` | WARN per RFQ instrument if `AUTO_BEST` + `DEALER_QUANTITY` |
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | — |
 | `market.rfq.allow-negotiation` | boolean | `false` | FATAL with `AUTO_BEST` |
-| `market.rfq.negotiation-timeout-seconds` | int | 0 | Any other value FATAL until RQ-18 (#318) |
-| `market.rfq.selection-timeout-seconds` | int | 0 | WARN if below `negotiation-timeout-seconds` |
+| `market.rfq.negotiation-timeout-seconds` | int | 0 | A counter's reply window; 0 takes the selection timeout's. FATAL if negative; WARN with `allow-negotiation` and both it and `selection-timeout-seconds` 0 (T-0357) |
+| `market.rfq.selection-timeout-seconds` | int | 0 | (T-0357: the WARN against `negotiation-timeout-seconds` is retired) |
 | `market.rfq.timer-batch-size`, `.expiry-batch-size` | int | 50 | Timers, and quote expiries, fired per `RfqTimerThread` tick; 0 or less means 50 |
 | `market.rfq.dealer-feedback` (group `rfq-dealer-feedback`, instrument `rfq.dealer-feedback`) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | WARN per multi-dealer RFQ instrument whose resolved level is `NONE` (also with `FULL_DISCLOSURE` or `POST_TRADE`). Replaces `done-away-notification`, refused at start-up (T-0314) |
 | `market.rfq.recovery-timeout-seconds`, `.show-size-to-dealers` | — | — | Not built; FATAL naming the task (RQ-10, RQ-12) |
@@ -462,9 +462,9 @@ All error responses and the class responsible for producing them:
 | `HIT_LIFT` on `ACTIVE_INDICATIVE` quote (QT-2) | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="Quote is indicative only")` | `RfqProcessor.onHitLift()` |
 | `HIT_LIFT` on withdrawn/passed/expired quote (TE-3) | `QuoteStatusReport (35=AI, Text="Quote no longer active")` | `RfqProcessor.onHitLift()` |
 | `HIT_LIFT` while `OPEN` (W-1/W-2/W-4) (TE-10) | `BusinessMessageReject (35=j, BusinessRejectReason=4, Text="Quotes have not been presented...")` | `RfqProcessor.onHitLift()` |
-| `COUNTER` while `NEGOTIATING` (NEG) | `BusinessMessageReject (35=j, Text="Counter already outstanding")` | `RfqProcessor.onCounter()` |
+| `COUNTER` while `NEGOTIATING` (NEG) | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="Counter already outstanding")`, the counter's QuoteRespID (T-0357) | `RfqProcessor.onCounter()` |
 | `COUNTER` on `ACTIVE_INDICATIVE` quote (NEG) | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="Cannot counter an indicative quote")` | `RfqProcessor.onCounter()` |
-| `COUNTER` while negotiation disabled (NEG-0) | `BusinessMessageReject (35=j, BusinessRejectReason=4, Text="Negotiation is not enabled...")` | `RfqProcessor.onCounter()` |
+| `COUNTER` while negotiation disabled (NEG-0) | `BusinessMessageReject (35=j, BusinessRejectReason=0, Text="Negotiation is not enabled for this venue")` (T-0357) | `ArtioQuoteResponseTranslator.refuseCounter()`; the engine's check (`RfqProcessor.onCounter()`, QuoteStatusReport 5) is the backstop |
 | `COVER` while `NEGOTIATING` (NEG-9) | `BusinessMessageReject (35=j, BusinessRejectReason=5, Text="COVER not permitted while NEGOTIATING")` | `RfqProcessor.onQuoteResponse()` |
 | `QuoteRespType=3` (Expired) inbound (TE-9) | `BusinessMessageReject (35=j, BusinessRejectReason=0, Text="QuoteRespType=3 not supported...")` | `FIXTranslator` |
 | `QuoteRespType=5` (Done Away) inbound (TE-9) | `BusinessMessageReject (35=j)` | `FIXTranslator` |
@@ -480,7 +480,7 @@ All error responses and the class responsible for producing them:
 | `ANONYMOUS` request reaching fewer dealer firms than the anonymous minimum | `QuoteRequestReject (35=AG, 658=8, Text="Too few dealers for an anonymous request: k can be asked, at least m are needed")` | `RfqProcessor` |
 | List whose lines resolve to different models | `QuoteRequestReject (35=AG, 658=99, Text="Line k: lines j and k have different disclosure models")` | `RfqEngine.onQuoteList` |
 | `AUTO_BEST` + `quantity-matching=DEALER_QUANTITY` | WARN at startup | `MarketConfigValidator` |
-| `selection-timeout-seconds < negotiation-timeout-seconds` | WARN at startup | `MarketConfigValidator` |
+| `allow-negotiation=true` with `negotiation-timeout-seconds` and `selection-timeout-seconds` both 0 (T-0357; replaces the retired "selection below negotiation" WARN) | WARN at startup | `RfqSettingsValidator` |
 | `min-dealer-count` > eligible dealers for any instrument | WARN at startup | `MarketConfigValidator` |
 | RFQ inbound queue full | `BusinessMessageReject (35=j, BusinessRejectReason=4, Text="RFQ queue full")` | `SessionHandler` |
 
@@ -566,6 +566,32 @@ As built; the rules are in Feature 011 design, "Dealer selection".
 | market-app | `RfqDealerPolicy` | Dealer id → firm on a miss (the shared CompID → dealer-id map, then the registry), the dealer firms rebuilt on the registry's version, the bounds and window type from `InstrumentEffectiveConfigResolver` |
 | market-app | `RfqDealerRelationships` | From `market.firms[*].rfq-dealer-firms`, or the `market_firm_rfq_dealer_firms` table on the JDBC source |
 | market-app | `RfqSettingsValidator` | The FATAL and WARN rules above |
+
+## Counters (T-0357, RQ-18)
+
+Feature 011 design "Counters"; api-contracts "8. Counter".
+
+- **Session layer.** `ArtioQuoteResponseTranslator` (split out of `ArtioFixTranslator`, which was at its
+  2,000-line limit) translates every QuoteResponse. A QuoteID naming one of the session's own quotes as a
+  dealer (`RfqIds.dealerQuote`) is a dealer's answer: 1 accepts, 6 declines, sent as QUOTE_RESPONSE with
+  `side` `RfqCommand.RESPONSE_DEALER_ACCEPTS` (2) or `RESPONSE_DEALER_DECLINES` (3) under the dealer id, the
+  accept's Price in `bidPrice` and its QuoteRespID's reference in `requestRef`. A QuoteID both readings
+  resolve is refused unless QuoteReqID settles it. A counter is refused while `allow-negotiation` is off
+  (`ArtioFixTranslator.setAllowNegotiation`, wired in `SessionConfiguration`), and its price is checked and
+  put on the command: `askPrice` for a buy, `bidPrice` for a sell or two-way, a two-way's OfferPx in
+  `askPrice`. Every counter's QuoteRespID is registered (`RfqIds.registerResponse`).
+- **Engine.** `RfqProcessor` keeps the counter (`counterDealer`, `counterQuoteId`, `counterPrice`,
+  `counterOffer`, `counterRef`) and `quotingOpen` apart from the state; `onCounter`, `onCounterAccepted`,
+  `onCounterDeclined`, `onNegotiationTimeout(quoteId)`, and `endCounter`, which returns the RFQ to `OPEN`
+  or `QUOTES_PRESENTED`. `onQuote` takes the countered dealer's quote as its re-quote. `execute` takes the
+  requester's and the dealer's references. `RfqEngine.afterCommand` arms the selection timer
+  (`takeSelectionDue`, with the generation) and the reply window (`takeReplyWindowDue`).
+- **Events.** `RfqEventPublisher.publishCounter` (DEALER_NOTICE 2: price, side, quantity, a two-way's
+  offer), `publishCounterStatus` (QUOTE_STATUS with the counter's reference), `publishQuotePresented` with
+  a reference, `publishStatusReport` with `counterPrice` (RfqEvent schema 14).
+- **Poller.** `buildDealerNotice` writes a counter's Price, Side, OrderQty, and BidPx and OfferPx on a
+  two-way request; `buildPresentedQuote` and `buildQuoteStatus` the counter's QuoteRespID; `buildTradeExecuted`
+  the dealer's accept's QuoteRespID; `buildStatusReport` Price from `counterPrice`.
 
 ## Concurrency Notes
 

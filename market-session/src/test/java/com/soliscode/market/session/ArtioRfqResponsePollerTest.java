@@ -632,11 +632,12 @@ class ArtioRfqResponsePollerTest {
         assertThat(doneAway).contains("|694=5|", "|44=100|", "|58=Done away|").doesNotContain("|132=", "|133=");
     }
 
-    /// T-0314: without a price (every level but BEST) the notice has no Price; a counter keeps its prices as
-    /// BidPx and OfferPx.
+    /// T-0314: without a price (every level but BEST) the notice has no Price. T-0357: a counter on a buy
+    /// request carries its price as Price (44) and the side, not BidPx and OfferPx (those only on a two-way
+    /// request, ArtioRfqResponsePollerCounterTest).
     @Test
-    @DisplayName("a notice with no price has no price field and a counter keeps bid and offer")
-    void aNoticeWithNoPriceHasNoPriceFieldAndACounterKeepsBidAndOffer() {
+    @DisplayName("a notice with no price has no price field and a counter carries its price")
+    void aNoticeWithNoPriceHasNoPriceFieldAndACounterCarriesItsPrice() {
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
@@ -647,7 +648,7 @@ class ArtioRfqResponsePollerTest {
                 101_000_000_000L)));
 
         assertThat(cover).contains("|694=4|").doesNotContain("|44=", "|132=", "|133=");
-        assertThat(counter).contains("|694=2|", "|132=100|", "|133=101|").doesNotContain("|44=");
+        assertThat(counter).contains("|694=2|", "|44=100|", "|54=1|").doesNotContain("|132=", "|133=");
     }
 
     /// T-0351: a notice naming no quote (the engine sends none) still carries a QuoteID: the RFQ's.

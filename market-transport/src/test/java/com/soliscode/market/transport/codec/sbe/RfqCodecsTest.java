@@ -259,6 +259,41 @@ class RfqCodecsTest {
         assertThat(record.endText()).isEqualTo("first");
     }
 
+    /// T-0357: a counter's price round-trips at schema 14.
+    @Test
+    @DisplayName("an events counter price round trips")
+    void anEventsCounterPriceRoundTrips() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.STATUS_REPORT, 7, 0, 11L, 3L, 9,
+                0, 0L, 10L, 101L, 0L, 10L, 0L, -1, 5L, 4, 0L, "Counter outstanding", 0, 0L,
+                RfqEventCodec.SCHEMA_VERSION, 0, 0, 0, 100L);
+
+        codec.encode(in, buffer, 0);
+        RfqEvent out = codec.decode(buffer, 0);
+
+        assertThat(RfqEventCodec.SCHEMA_VERSION).isEqualTo(RfqEventCodec.COUNTER_PRICE_VERSION);
+        assertThat(out.counterPrice()).isEqualTo(100L);
+        assertThat(out).isEqualTo(in);
+    }
+
+    /// T-0357: an entry of schema 13 has the 120-byte block and its text right after it; it reads whole,
+    /// its counterparty kept and no counter's price.
+    @Test
+    @DisplayName("a version 13 entry with text reads whole with no counter price")
+    void aVersion13EntryWithTextReadsWholeWithNoCounterPrice() {
+        RfqEventCodec codec = new RfqEventCodec();
+        RfqEventCodec.Journaled in = new RfqEventCodec.Journaled(RfqEvent.STATUS_REPORT, 5, 0, 11L, 3L, 9,
+                0, 0L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 4, 0L, "Quote window closed", 0, 1_700_000_000_000L,
+                RfqEventCodec.SCHEMA_VERSION, 0, 0, 12, 100L);
+
+        RfqEvent old = codec.decode(olderEntry(codec, in, 13, RfqEventCodec.VERSION_13_BLOCK_LENGTH), 0);
+
+        assertThat(old.schemaVersion()).isEqualTo(13);
+        assertThat(old.text()).isEqualTo("Quote window closed");
+        assertThat(old.counterpartyId()).isEqualTo(12);
+        assertThat(old.counterPrice()).isZero();
+    }
+
     /// T-0313: an entry of a schema version above the codec's own is refused, naming the version.
     @Test
     @DisplayName("an entry of a newer schema version is refused")
@@ -343,16 +378,23 @@ class RfqCodecsTest {
     /// @param version the schema version, 10 to 12
     /// @return the entry
     static UnsafeBuffer version12Entry(final RfqEventCodec codec, final RfqEvent event, final int version) {
+        return olderEntry(codec, event, version, RfqEventCodec.VERSION_10_BLOCK_LENGTH);
+    }
+
+    /// T-0357: `event` as an entry of schema `version` whose block is `blockLength` bytes: the current
+    /// block cut to it, then the text (or a best-execution body) right after.
+    static UnsafeBuffer olderEntry(final RfqEventCodec codec, final RfqEvent event, final int version,
+                                   final int blockLength) {
         UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
         int length = codec.encode(event, encoded, 0);
         int block = RfqEventCodec.PREFIX_LENGTH;
         int text = block + com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder.BLOCK_LENGTH;
         int rest = length - text;
-        UnsafeBuffer old = new UnsafeBuffer(new byte[block + RfqEventCodec.VERSION_10_BLOCK_LENGTH + rest]);
+        UnsafeBuffer old = new UnsafeBuffer(new byte[block + blockLength + rest]);
         old.putByte(0, (byte) RfqEventCodec.MARKER);
         old.putByte(1, (byte) version);
-        old.putBytes(block, encoded, block, RfqEventCodec.VERSION_10_BLOCK_LENGTH);
-        old.putBytes(block + RfqEventCodec.VERSION_10_BLOCK_LENGTH, encoded, text, rest);
+        old.putBytes(block, encoded, block, blockLength);
+        old.putBytes(block + blockLength, encoded, text, rest);
         return old;
     }
 }

@@ -9,8 +9,8 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.transport.codec.sbe.generated.RfqEventDecoder;
 import com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder;
 
-/// ADR 048 (T-0306): the SBE form of an `RfqEvent` as the RFQ event journal keeps it (schema
-/// version 10, template 6).
+/// ADR 048 (T-0306): the SBE form of an `RfqEvent` as the RFQ event journal keeps it (template 6,
+/// schema version [#SCHEMA_VERSION]; T-0357: version 14 adds a counter's price).
 ///
 /// T-0307 (ADR 049): an entry has no message header, and the text follows the block, so a block that
 /// grows would read an older entry's text as its new fields. An entry written from version 10 on
@@ -44,6 +44,11 @@ public final class RfqEventCodec {
     public static final int COUNTERPARTY_VERSION = 13;
     /// T-0313: the block length of an entry written under schema version 10, 11 or 12.
     public static final int VERSION_10_BLOCK_LENGTH = 112;
+    /// T-0357: the schema version of the first entries that carry a counter's price, and whose block
+    /// is [RfqEventEncoder#BLOCK_LENGTH]; version 13 has the shorter [#VERSION_13_BLOCK_LENGTH].
+    public static final int COUNTER_PRICE_VERSION = 14;
+    /// T-0357: the block length of an entry written under schema version 13.
+    public static final int VERSION_13_BLOCK_LENGTH = 120;
     /// T-0355: the schema version this codec writes.
     public static final int SCHEMA_VERSION = RfqEventEncoder.SCHEMA_VERSION;
     /// The longest encoding of an entry without a best-execution body (T-0309: the longest of
@@ -103,7 +108,8 @@ public final class RfqEventCodec {
                 .groupIndex(event.groupIndex())
                 .groupSize(event.groupSize())
                 .transactTimeMs(event.transactTimeMs())
-                .counterpartyId(event.counterpartyId());
+                .counterpartyId(event.counterpartyId())
+                .counterPrice(event.counterPrice());
         String text = event.text();
         if (text.length() * 3 > MAX_TEXT_BYTES) {
             text = text.substring(0, MAX_TEXT_BYTES / 3);
@@ -140,7 +146,8 @@ public final class RfqEventCodec {
                 .groupIndex(0)
                 .groupSize(0)
                 .transactTimeMs(record.endTimeMs())
-                .counterpartyId(0);
+                .counterpartyId(0)
+                .counterPrice(0L);
         encoder.putText(buffer, 0, 0);
         int body = encoder.limit();
         return body - offset + bestExecution.encode(record, buffer, body);
@@ -162,8 +169,8 @@ public final class RfqEventCodec {
                         + ", newer than this release reads (" + SCHEMA_VERSION + ")");
             }
             // T-0313: entries carry no header, so each is read by its own version's block length.
-            int blockLength = version >= COUNTERPARTY_VERSION ? RfqEventDecoder.BLOCK_LENGTH
-                    : VERSION_10_BLOCK_LENGTH;
+            int blockLength = version >= COUNTER_PRICE_VERSION ? RfqEventDecoder.BLOCK_LENGTH
+                    : version >= COUNTERPARTY_VERSION ? VERSION_13_BLOCK_LENGTH : VERSION_10_BLOCK_LENGTH;
             decoder.wrap(buffer, offset + PREFIX_LENGTH, blockLength, version);
         } else {
             // T-0307: written under version 9, without the marker: the old block, then the text.
@@ -191,11 +198,14 @@ public final class RfqEventCodec {
         }
         // T-0313: the counterparty, after the block of version 12 and before, is 0 before version 13.
         int counterpartyId = version >= COUNTERPARTY_VERSION ? decoder.counterpartyId() : 0;
+        // T-0357: the counter's price, after the block of version 13 and before, is 0 before version 14.
+        long counterPrice = version >= COUNTER_PRICE_VERSION ? decoder.counterPrice() : 0L;
         return new Journaled(decoder.eventType(), decoder.targetSessionId(), decoder.status(), decoder.rfqId(),
                 decoder.quoteId(), decoder.instrumentId(), decoder.side(), decoder.price(), decoder.quantity(),
                 decoder.offerPrice(), decoder.bidSize(), decoder.offerSize(), decoder.expireTimeMs(),
                 decoder.quoteType(), decoder.requestRef(), decoder.participantId(), decoder.tradeId(),
-                decoder.text(), accountId, transactTimeMs, version, groupIndex, groupSize, counterpartyId);
+                decoder.text(), accountId, transactTimeMs, version, groupIndex, groupSize, counterpartyId,
+                counterPrice);
     }
 
     /// An event read back from the RFQ event journal.
@@ -225,12 +235,52 @@ public final class RfqEventCodec {
     /// @param groupIndex the event's place in its group (T-0355), 0 when not grouped
     /// @param groupSize its group's size (T-0355), 0 when not grouped
     /// @param counterpartyId the counterparty the message names (T-0313), 0 when none
+    /// @param counterPrice a counter's price on a dealer's status answer (T-0357), 0 when none
     public record Journaled(int eventType, int targetSessionId, int status, long rfqId, long quoteId,
                             int instrumentId, int side, long price, long quantity, long offerPrice, long bidSize,
                             long offerSize, long expireTimeMs, int quoteType, long requestRef, int participantId,
                             long tradeId, String text, int accountId, long transactTimeMs, int schemaVersion,
-                            int groupIndex, int groupSize, int counterpartyId)
+                            int groupIndex, int groupSize, int counterpartyId, long counterPrice)
             implements RfqEvent {
+
+        /// An event carrying no counter's price (before T-0357).
+        ///
+        /// @param eventTypeArg the event type
+        /// @param targetSessionIdArg the target
+        /// @param statusArg the FIX code
+        /// @param rfqIdArg the RFQ
+        /// @param quoteIdArg the quote
+        /// @param instrumentIdArg the instrument
+        /// @param sideArg the side
+        /// @param priceArg the bid or single price
+        /// @param quantityArg the quantity
+        /// @param offerPriceArg the offer
+        /// @param bidSizeArg the bid size
+        /// @param offerSizeArg the offer size
+        /// @param expireTimeMsArg the expiry
+        /// @param quoteTypeArg the QuoteType, or -1
+        /// @param requestRefArg the reference of the request answered
+        /// @param participantIdArg the target's participant id
+        /// @param tradeIdArg the trade id
+        /// @param textArg the text
+        /// @param accountIdArg a fill leg's account, 0 when none
+        /// @param transactTimeMsArg a fill's venue time, 0 when not known
+        /// @param schemaVersionArg the schema version the entry was written under
+        /// @param groupIndexArg the event's place in its group, 0 when not grouped
+        /// @param groupSizeArg its group's size, 0 when not grouped
+        /// @param counterpartyIdArg the counterparty the message names, 0 when none
+        public Journaled(final int eventTypeArg, final int targetSessionIdArg, final int statusArg,
+                final long rfqIdArg, final long quoteIdArg, final int instrumentIdArg, final int sideArg,
+                final long priceArg, final long quantityArg, final long offerPriceArg, final long bidSizeArg,
+                final long offerSizeArg, final long expireTimeMsArg, final int quoteTypeArg,
+                final long requestRefArg, final int participantIdArg, final long tradeIdArg, final String textArg,
+                final int accountIdArg, final long transactTimeMsArg, final int schemaVersionArg,
+                final int groupIndexArg, final int groupSizeArg, final int counterpartyIdArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
+                    requestRefArg, participantIdArg, tradeIdArg, textArg, accountIdArg, transactTimeMsArg,
+                    schemaVersionArg, groupIndexArg, groupSizeArg, counterpartyIdArg, 0L);
+        }
 
         /// An event naming no counterparty (before T-0313).
         ///

@@ -1033,7 +1033,8 @@ public class RfqEngine {
                 "ValidUntilTime (62) has passed");
             return;
         }
-        if (validUntil > 0 && processor.state() == RfqSessionState.OPEN
+        // T-0357: while quoting is open, also during a counter.
+        if (validUntil > 0 && processor.quotingOpen()
                 && validUntil > processor.windowCloseTimeEpochMs()) {
             eventPublisher.publishQuoteStatusUpdate(command.sessionId(), command.rfqId(), command.quoteId(), 5,
                 "ValidUntilTime (62) is after the RFQ's ExpireTime");
@@ -1097,16 +1098,35 @@ public class RfqEngine {
 
     private void onQuoteResponse(final RfqCommand command) {
         RfqProcessor processor = registry.get(command.rfqId());
+        int code = command.side(); // the engine's code, below
+        boolean dealerAnswer = code == RfqCommand.RESPONSE_DEALER_ACCEPTS
+                || code == RfqCommand.RESPONSE_DEALER_DECLINES;
         if (processor == null) {
             // T-0303 (api-contracts "RFQ over FIX 4.4", Refusals): the RFQ has ended (traded, expired,
             // passed or ended by the venue); an acceptance is answered with an ExecutionReport reject
             // that echoes its QuoteRespID.
-            if (command.side() == 0 /* hit/lift */) {
+            if (code == 0 /* hit/lift */) {
                 eventPublisher.publishResponseRejected(command.sessionId(), command.rfqId(), command.quoteId(),
                     command.instrumentId(), -1, "Quote no longer active: the RFQ has ended", command.requestRef());
+            } else if (dealerAnswer) {
+                // T-0357: a dealer's answer to a counter, about its own quote.
+                RfqProcessor.refuseAnswerOnEnded(eventPublisher, command.sessionId(), command.rfqId(),
+                    command.quoteId());
             } else {
-                eventPublisher.publishQuoteReject(command.sessionId(), command.rfqId(), "The RFQ has ended");
+                eventPublisher.publishCounterStatus(command.sessionId(), command.rfqId(), 0L,
+                    RfqEventPublisher.QS_REJECTED, "The RFQ has ended", command.requestRef());
             }
+            return;
+        }
+        // T-0357 (Feature 011 design "Counters"): the countered dealer accepts (2) or declines (3).
+        if (dealerAnswer) {
+            if (code == RfqCommand.RESPONSE_DEALER_ACCEPTS) {
+                processor.onCounterAccepted(command.sessionId(), command.quoteId(), command.bidPrice(),
+                    command.requestRef(), clock.millis(), eventPublisher, tradeReporter, risk);
+            } else {
+                processor.onCounterDeclined(command.sessionId(), command.quoteId(), eventPublisher);
+            }
+            afterCommand(processor);
             return;
         }
         // T-0301: only the RFQ's requester may hit, counter or pass.
@@ -1119,12 +1139,12 @@ public class RfqEngine {
         // QuoteRespType determines action:
         // 0=HIT/LIFT (execute), 1=COUNTER, 6=PASS (T-0302: DoneAway is never a requester's pass;
         // the session layer refuses QuoteRespTypes other than 1, 2 and 6)
-        int quoteRespType = command.side(); // reused field for QuoteRespType wire value
+        int quoteRespType = code;
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
                     tradeReporter, clock.millis(), command.requestRef(), risk);
-            case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation);
+            case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation, clock.millis());
             case 6 -> processor.onRequesterPass(eventPublisher);
             default -> LOG.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
         }
@@ -1141,8 +1161,9 @@ public class RfqEngine {
         switch (timerType) {
             case 1 -> processor.onWindowExpired(eventPublisher);
             case 2 -> processor.onQuoteExpired(command.quoteId(), eventPublisher);
-            case 3 -> processor.onSelectionTimeout(eventPublisher);
-            case 4 -> processor.onNegotiationTimeout(eventPublisher);
+            // T-0357: a selection timer carries its selection generation, a reply window its countered quote.
+            case 3 -> processor.onSelectionTimeout(command.quoteId(), eventPublisher);
+            case 4 -> processor.onNegotiationTimeout(command.quoteId(), eventPublisher);
             default -> LOG.warn("Unknown timer type: {} for rfqId={}", timerType, command.rfqId());
         }
         afterCommand(processor);
@@ -1338,15 +1359,18 @@ public class RfqEngine {
             if (executionMode == 1 /* AUTO_BEST */) {
                 processor.autoExecuteBest(quoteSelector, tradeReporter, eventPublisher,
                     clock.millis(), risk);
-            } else if (processor.armSelectionOnce()) {
-                int listTimeout = listSettings.selectionTimeoutSeconds();
-                if (processor.listId() != 0 && listTimeout >= 0) {
-                    // T-0355 (Rule LS-4): a line's own selection timeout; 0 sets none.
-                    selectionTimeoutMonitor.arm(processor.rfqId(), listTimeout * 1000L);
-                } else {
-                    selectionTimeoutMonitor.arm(processor.rfqId());
-                }
+            } else if (processor.takeSelectionDue()) {
+                // T-0357: armed on each entry to QUOTES_PRESENTED, for its full duration, its generation
+                // carried so that one armed before a counter is stale.
+                selectionTimeoutMonitor.arm(processor.rfqId(), selectionTimeoutMs(processor),
+                    processor.selectionGeneration());
             }
+        }
+        if (!processor.isTerminal() && processor.takeReplyWindowDue()) {
+            // T-0357 (design "Counters"): the reply window, else the RFQ's selection timeout.
+            long reply = negotiationTimeoutMonitor.timeoutMs();
+            negotiationTimeoutMonitor.arm(processor.rfqId(), processor.counterQuoteId(),
+                reply > 0 ? reply : selectionTimeoutMs(processor));
         }
         if (processor.isTerminal() && isRegistered(processor)) {
             releaseProcessor(processor);
@@ -1381,6 +1405,20 @@ public class RfqEngine {
     /// @param allow `true` to let a dealer's new quote replace its live one
     public void setAllowDealerQuoteUpdate(final boolean allow) {
         this.allowDealerQuoteUpdate = allow;
+    }
+
+    /// T-0357: a live RFQ's processor, for tests; `null` when it has ended.
+    ///
+    /// @param rfqId the RFQ
+    /// @return its processor, or `null`
+    @Nullable RfqProcessor processorOf(final long rfqId) {
+        return registry.get(rfqId);
+    }
+
+    /// T-0355 (Rule LS-4): a line's own selection timeout (0 sets none), else the venue's; in milliseconds.
+    private long selectionTimeoutMs(final RfqProcessor processor) {
+        int listTimeout = listSettings.selectionTimeoutSeconds();
+        return processor.listId() != 0 && listTimeout >= 0 ? listTimeout * 1000L : selectionTimeoutMonitor.timeoutMs();
     }
 
     /// T-0309 (RQ-9): every RFQ that opened passes here when it ends; its best-execution record is

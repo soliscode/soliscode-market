@@ -71,7 +71,7 @@ com.soliscode.market.rfq/
 | `QuoteWindowManager` | Holds the active `QuoteWindowStrategy`. Records timer deadlines as absolute epoch timestamps. Fires window-close signals via `RfqTimerCommandPublisher`. |
 | `PerQuoteExpiryMonitor` | `PriorityQueue<(validUntilEpochMs, quoteId, rfqId)>` on the timer thread. Fires `QUOTE_EXPIRED` synthetic commands via `RfqTimerCommandPublisher` when a quote's `ValidUntilTime` elapses before the window closes. |
 | `SelectionTimeoutMonitor` | Arms a per-RFQ timer on entering `QUOTES_PRESENTED` when `selection-timeout-seconds > 0`. Fires `SELECTION_TIMEOUT` synthetic command via `RfqTimerCommandPublisher`. |
-| `NegotiationTimeoutMonitor` | Arms a per-RFQ timer on entering `NEGOTIATING` when `negotiation-timeout-seconds > 0`. Fires `NEGOTIATION_TIMEOUT` synthetic command. Window timer is always the absolute backstop. |
+| `NegotiationTimeoutMonitor` | T-0357: arms a counter's reply window (`negotiation-timeout-seconds`, else the RFQ's selection timeout) when a counter is taken, its `NEGOTIATION_TIMEOUT` command carrying the countered quote's id; on fire the counter ends and the quote stands (section 5.11a). |
 | `DealerPolicy` | Interface the engine asks for an instrument's dealer bounds when an RFQ opens. T-0313: `disclosure(instrumentId)` (default `ANONYMOUS`) and `anonymousMinDealers(instrumentId)` (default 1). Implemented in `market-app` by `RfqDealerPolicy`. |
 | `DealerRouter` | Resolves eligible dealers from per-instrument allowlist or global DEALER participant set. Returns a list of dealer session IDs to invite. |
 | `RfqTradeReporter` | On `TRADE_EXECUTED`, claims a pre-allocated `FillEvent` from its pool, populates it (source=RFQ), and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drops and increments `rfq.fill.dropped` if the queue is full). Also emits `LastTradePriceUpdate` to the session layer (updates RFQ venue slot in `LastTradePriceCache`). |
@@ -436,7 +436,8 @@ public class RfqProcessor {
     }
 
     /**
-     * Handles COUNTER from the requester (NEG rules).
+     * Handles COUNTER from the requester (NEG rules). (A sketch from before T-0357; the counter as
+     * built, with the dealer's answers and the reply window, is section 5.11a.)
      */
     public void onCounter(RfqCommand command, RfqEventPublisher publisher,
                           boolean allowNegotiation) {
@@ -1281,6 +1282,20 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
 - **Allocation.** One enum read per RFQ at `prepare`, one more int on the event. No map.
 
 The session layer turns the counterparty into Parties (453) (market-session.md).
+
+### 5.11a Counters (T-0357, RQ-18)
+
+Feature 011 design "Counters". `RfqProcessor` keeps the counter outstanding (the countered quote and
+dealer, its price, a two-way counter's offer, the requester's reference) and whether quoting is still
+open (`quotingOpen`), apart from the state. A counter (`onCounter`) moves OPEN (under `LIVE`) or
+QUOTES_PRESENTED to NEGOTIATING; the dealer's accept (`onCounterAccepted`, the trade at the counter's
+price after the risk check), re-quote (`onQuote` from the countered dealer), decline (`onCounterDeclined`)
+or the reply window (`onNegotiationTimeout(quoteId)`) end it, as do a withdrawal, a pass or an expiry of
+the countered quote (`endCounter`): the RFQ returns to OPEN while quoting is open, else to
+QUOTES_PRESENTED, where the selection timer is armed again with a new selection generation
+(`takeSelectionDue`, `selectionGeneration`). The engine arms the reply window (`takeReplyWindowDue`) for
+`negotiation-timeout-seconds`, else the RFQ's selection timeout. The commands are QUOTE_RESPONSE, the
+dealer's answers by `RfqCommand.RESPONSE_DEALER_ACCEPTS` and `RESPONSE_DEALER_DECLINES`.
 
 ### 5.12 (removed)
 

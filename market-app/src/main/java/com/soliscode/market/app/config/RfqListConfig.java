@@ -114,12 +114,10 @@ public record RfqListConfig(int maxLines, boolean rejectWholeList, boolean whole
     ///
     /// @param environment the environment
     /// @param maxTimerSeconds `market.rfq.quote-window.max-timer-seconds`
-    /// @param negotiationTimeoutSeconds `market.rfq.negotiation-timeout-seconds`
     /// @param errors the start-up refusals so far
     /// @param warnings the warnings so far
     public static void validateLists(final Environment environment, final long maxTimerSeconds,
-                                     final int negotiationTimeoutSeconds, final List<String> errors,
-                                     final List<String> warnings) {
+                                     final List<String> errors, final List<String> warnings) {
         Integer maxLines = integer(environment, MAX_LINES_KEY, errors);
         if (maxLines != null) {
             checkRange(MAX_LINES_KEY, maxLines, 1, MAX_LINES, errors);
@@ -133,12 +131,10 @@ public record RfqListConfig(int maxLines, boolean rejectWholeList, boolean whole
         }
         Integer selection = integer(environment, SELECTION_TIMEOUT_KEY, errors);
         if (selection != null) {
+            // T-0357: no warning against the negotiation timeout: the selection timer is suspended while a
+            // counter is outstanding.
             if (selection < 0) {
                 errors.add(SELECTION_TIMEOUT_KEY + "=" + selection + " must be 0 or more");
-            } else if (selection > 0 && selection < negotiationTimeoutSeconds) {
-                warnings.add(SELECTION_TIMEOUT_KEY + "=" + selection + " < market.rfq.negotiation-timeout-seconds="
-                        + negotiationTimeoutSeconds + ": a COUNTER initiated near the selection timeout may expire "
-                        + "before the negotiation timer fires");
             }
         }
         RfqListConfig config = from(environment);

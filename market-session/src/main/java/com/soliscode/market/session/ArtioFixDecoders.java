@@ -35,6 +35,8 @@ final class ArtioFixDecoders {
     static final int TAG_ACCOUNT          = 1;
     static final int TAG_ORDER_QTY        = 38;
     static final int TAG_SIDE             = 54;
+    /// T-0357: Price (44), a counter's price on a QuoteResponse.
+    static final int TAG_PRICE            = 44;
     static final int TAG_SYMBOL           = 55;
     /// Feature 041: SecurityID (48) and SecurityIDSource (22), alternatives to Symbol.
     static final int TAG_SECURITY_ID      = 48;
@@ -1097,10 +1099,22 @@ final class ArtioFixDecoders {
         long offerPx;
         boolean orderQtySet;
         long orderQty;
-
+        /// T-0357: a counter's Price (44), and Side (54) as its digit. A Price the venue cannot hold exactly
+        /// is kept in `priceProblem`, not `inexact`, so that it refuses only a message that uses Price (a
+        /// counter, a dealer's accept), not a hit, which never read it.
+        boolean priceSet;
+        long price;
+        @Nullable String priceProblem;
+        boolean sideSet;
+        int side;
 
         void reset() {
             resetInexact();
+            priceSet = false;
+            price = 0L;
+            priceProblem = null;
+            sideSet = false;
+            side = 0;
             quoteReqIdLen = 0;
             quoteIdSet = false;
             quoteIdLen = 0;
@@ -1155,6 +1169,22 @@ final class ArtioFixDecoders {
                 case TAG_OFFER_PX -> {
                     offerPx = price("OfferPx", buffer, offset, length);
                     offerPxSet = true;
+                }
+                case TAG_PRICE -> {
+                    String before = inexact;
+                    boolean beforeTooLarge = inexactTooLarge;
+                    price = price("Price", buffer, offset, length);
+                    if (inexact != null && before == null) {
+                        priceProblem = inexact;
+                        inexact = null;
+                        inexactTooLarge = beforeTooLarge;
+                    }
+                    priceSet = true;
+                }
+                case TAG_SIDE -> {
+                    // A FIX Side is one character; any other value is kept as -1, which no check accepts.
+                    side = length == 1 ? buffer.getByte(offset) - '0' : -1;
+                    sideSet = true;
                 }
                 case TAG_ORDER_QTY -> {
                     orderQty = quantity("OrderQty", buffer, offset, length);

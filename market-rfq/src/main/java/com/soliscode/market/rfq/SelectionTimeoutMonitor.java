@@ -52,6 +52,28 @@ public class SelectionTimeoutMonitor {
         return selectionTimeoutMs > 0;
     }
 
+    /// T-0357: the venue's selection timeout, in milliseconds; 0 when none.
+    ///
+    /// @return the timeout
+    public long timeoutMs() {
+        return selectionTimeoutMs;
+    }
+
+    /// T-0357 (Feature 011 design "Counters"): arms a selection timeout of `timeoutMs` for the RFQ's
+    /// selection generation `generation`, which the timer's command carries.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param timeoutMs the timeout; 0 or less arms none
+    /// @param generation the RFQ's selection generation
+    public void arm(final long rfqId, final long timeoutMs, final long generation) {
+        if (timeoutMs <= 0) {
+            return;
+        }
+        long deadline = clock.millis() + timeoutMs;
+        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
+        timerPublisher.scheduleSelectionTimeout(rfqId, deadline, generation);
+    }
+
     /// Arms a selection timeout for the given RFQ. Called when the window closes
     /// (transition to QUOTES_PRESENTED).
     ///

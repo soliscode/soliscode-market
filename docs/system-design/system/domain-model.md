@@ -323,14 +323,16 @@ stateDiagram-v2
     OPEN --> QUOTES_PRESENTED: Quote window closes
     OPEN --> CANCELLED: CANCEL_RFQ received
     OPEN --> EXPIRED: Timer expiry
+    OPEN --> NEGOTIATING: "COUNTER_QUOTE on a quote shown (LIVE)"
     QUOTES_PRESENTED --> NEGOTIATING: COUNTER_QUOTE received
     QUOTES_PRESENTED --> EXECUTED: ACCEPT_QUOTE received
     QUOTES_PRESENTED --> CANCELLED: CANCEL_RFQ received
     QUOTES_PRESENTED --> EXPIRED: Timer expiry
-    NEGOTIATING --> QUOTES_PRESENTED: dealer updates quote
-    NEGOTIATING --> EXECUTED: ACCEPT_QUOTE received
+    NEGOTIATING --> OPEN: "counter ends, quoting still open"
+    NEGOTIATING --> QUOTES_PRESENTED: "counter ends: re-quote, decline, reply window"
+    NEGOTIATING --> EXECUTED: "dealer accepts the counter, or another quote accepted"
     NEGOTIATING --> CANCELLED: CANCEL_RFQ received
-    NEGOTIATING --> EXPIRED: Timer expiry
+    NEGOTIATING --> EXPIRED: no tradeable quote left
     EXECUTED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
@@ -342,14 +344,15 @@ stateDiagram-v2
 | OPEN → QUOTES_PRESENTED | Quote window closes | At least one quote collected | Quotes presented to requester |
 | OPEN → CANCELLED | CANCEL_RFQ received | RFQ is active | All participants notified |
 | OPEN → EXPIRED | Timer expiry | Quote window expired with no action | All participants notified |
-| QUOTES_PRESENTED → NEGOTIATING | COUNTER_QUOTE received | Requester counters a presented quote | Counter sent to dealer |
+| OPEN → NEGOTIATING | COUNTER_QUOTE received | Under `LIVE`, the requester counters a quote shown while quoting is open (T-0357) | Counter sent to that dealer only |
+| QUOTES_PRESENTED → NEGOTIATING | COUNTER_QUOTE received | Requester counters a presented quote | Counter sent to that dealer only |
 | QUOTES_PRESENTED → EXECUTED | ACCEPT_QUOTE received | Requester accepts a quote | Trade executed, both parties notified |
 | QUOTES_PRESENTED → CANCELLED | CANCEL_RFQ received | RFQ is active | All participants notified |
 | QUOTES_PRESENTED → EXPIRED | Timer expiry | No acceptance within deadline | All participants notified |
-| NEGOTIATING → QUOTES_PRESENTED | Dealer updates quote in response to counter | Dealer submits updated quote while COUNTERED | Updated quotes re-presented to requester |
-| NEGOTIATING → EXECUTED | ACCEPT_QUOTE received | Dealer or requester accepts | Trade executed, both parties notified |
-| NEGOTIATING → CANCELLED | CANCEL_RFQ received | RFQ is active | All participants notified |
-| NEGOTIATING → EXPIRED | Timer expiry | No acceptance within deadline | All participants notified |
+| NEGOTIATING → QUOTES_PRESENTED (or OPEN while quoting is open) | The counter ends: the dealer re-quotes, declines or withdraws, the countered quote expires, or the reply window passes (T-0357) | — | A re-quote is presented; on a decline or the reply window the quote stands and the requester is told |
+| NEGOTIATING → EXECUTED | The dealer accepts the counter, or the requester accepts another quote | Both sides' risk passes | Trade executed at the counter's price (or the quote's), both parties notified |
+| NEGOTIATING → CANCELLED | CANCEL_RFQ received (the requester's pass, or the venue) | RFQ is active | All participants notified |
+| NEGOTIATING → EXPIRED | The last tradeable quote goes | — | All participants notified. The reply window does not expire the RFQ (T-0357) |
 
 ---
 

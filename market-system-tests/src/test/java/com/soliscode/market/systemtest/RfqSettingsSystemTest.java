@@ -100,11 +100,14 @@ class RfqSettingsSystemTest extends RfqVenueSupport {
         dealer.send(quoteOf(venueRfq, GROUP_ONLY, id("Q"), 100));
         String venueQuote = awaitWith(requester, "S", FixTags.QUOTE_ID, null).getString(FixTags.QUOTE_ID);
 
-        requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(id("CTR")).quoteReqId(quoteReqId)
+        String counterId = id("CTR");
+        requester.send(ArtioQuoteResponseBuilder.create().quoteRespId(counterId).quoteReqId(quoteReqId)
                 .quoteId(venueQuote).quoteRespType(2).build());
 
-        FixView refused = requester.awaitQuoteStatus(quoteReqId, "5", TIMEOUT);
-        assertThat(refused.getString(FixTags.TEXT)).isEqualTo("Negotiation not enabled");
+        // T-0357 (Rule NEG-0): a BusinessMessageReject, BusinessRejectReason 0, echoing the QuoteRespID.
+        FixView refused = awaitWith(requester, "j", 379, counterId);
+        assertThat(refused.getString(380)).isEqualTo("0");
+        assertThat(refused.getString(FixTags.TEXT)).isEqualTo("Negotiation is not enabled for this venue");
         assertThat(dealer.capturedMessages()).noneMatch(m -> "AJ".equals(m.msgType()));
     }
 

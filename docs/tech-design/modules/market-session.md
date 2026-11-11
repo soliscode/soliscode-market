@@ -296,8 +296,21 @@ Feature 011 design "What losing dealers learn"; api-contracts "What losing deale
 engine decides who is told what; the session layer writes it. `ArtioRfqResponsePoller.buildDealerNotice`
 writes a cover or done-away notice (QuoteRespType 4 or 5, `QUOTE_RESP_COVER`, `QUOTE_RESP_DONE_AWAY`)
 with the event's price, when above 0, as Price (44), the traded price under dealer-feedback `BEST`,
-and never BidPx or OfferPx; a counter (2) keeps its prices as BidPx (132) and OfferPx (133). Entries
+and never BidPx or OfferPx; a counter (2), since T-0357, carries Price (44), Side (54) and OrderQty (38),
+and BidPx (132) and OfferPx (133) on a two-way request only. Entries
 written before T-0314 carry no price on 4 or 5, so a resent or restart-read notice is as it was sent.
+
+## Counters (T-0357)
+
+Feature 011 design "Counters". `ArtioQuoteResponseTranslator` translates QuoteResponse (35=AJ) for
+`ArtioFixTranslator` (whose `translateQuoteResponse` delegates to it; `ArtioMarketAcceptor` passes the
+session's RFQ dealer id): a requester's hit, counter or pass, or a dealer's answer to a counter on its own
+quote (1 accepts, 6 declines). It refuses a counter while `allow-negotiation` is off, and a counter's price
+or side that does not agree, by BusinessMessageReject; a dealer's answer refused for its own state
+(killed, a used QuoteRespID) by QuoteStatusReport 5 about its quote. `ArtioFixDecoders.QuoteResponseAcceptor`
+reads Price (44) and Side (54). `ArtioRfqResponsePoller` writes the counter's notice, a re-quote's and the
+counter reports' QuoteRespID (693), the dealer's accept's QuoteRespID on its fill, and Price (44) on the
+dealer's status answer about its countered quote.
 
 ## RFQ disclosure (T-0313)
 

@@ -102,13 +102,30 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
-    @DisplayName("a negotiation timeout is refused until the timer is built")
-    void aNegotiationTimeoutIsRefusedUntilTheTimerIsBuilt() {
+    @DisplayName("a negotiation timeout is taken and a negative one refused")
+    void aNegotiationTimeoutIsTakenAndANegativeOneRefused() {
+        negotiation = true;
         negotiationTimeout = 5;
         run();
+        assertThat(errors).isEmpty();
+        assertThat(warnings).noneSatisfy(w -> assertThat(w).contains("negotiation-timeout-seconds"));
 
+        negotiationTimeout = -1;
+        run();
         assertThat(errors).singleElement().satisfies(e -> assertThat(e)
-                .startsWith("market.rfq.negotiation-timeout-seconds=5 is not built until RQ-18 (T-0318)"));
+                .isEqualTo("market.rfq.negotiation-timeout-seconds=-1 must be 0 or more"));
+    }
+
+    @Test
+    @DisplayName("negotiation with neither a reply window nor a selection timeout warns")
+    void negotiationWithNeitherAReplyWindowNorASelectionTimeoutWarns() {
+        negotiation = true;
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).anySatisfy(w -> assertThat(w)
+                .startsWith("market.rfq.allow-negotiation=true with negotiation-timeout-seconds=0 and "
+                        + "selection-timeout-seconds=0"));
     }
 
     @Test

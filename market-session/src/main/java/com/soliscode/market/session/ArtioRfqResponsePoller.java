@@ -85,6 +85,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
     static final int PARTY_ROLE_ORDER_ORIGINATION_FIRM = 13;
     static final int PARTY_ROLE_CONTRA_FIRM = 17;
     static final int PARTY_ROLE_LIQUIDITY_PROVIDER = 35;
+    /// T-0357: QuoteRespType 2, a counter passed on to the countered dealer.
+    static final int QUOTE_RESP_COUNTER = 2;
     /// T-0314: the QuoteRespTypes of the venue's notices that can carry the traded price.
     static final int QUOTE_RESP_COVER = 4;
     /// T-0314: see [#QUOTE_RESP_COVER].
@@ -904,6 +906,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
         if (!event.text().isEmpty()) {
             enc.text(event.text());
         }
+        // T-0357: a report about the requester's counter carries the counter's QuoteRespID.
+        String counter = event.requestRef() != 0L ? rfqIds.response(event.requestRef()) : null;
+        if (counter != null) {
+            enc.quoteRespID(counter);
+        }
         return enc;
     }
 
@@ -960,6 +967,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
         if (event.expireTimeMs() > 0) {
             enc.expireTime(utc(event.expireTimeMs()));
         }
+        // T-0357: a dealer's answer about its countered quote restates the counter's price.
+        if (event.counterPrice() > 0) {
+            enc.price(PriceScale.mantissa(event.counterPrice()), PriceScale.exponent(event.counterPrice()));
+        }
         enc.quoteStatus(event.status());
         if (!event.text().isEmpty()) {
             enc.text(event.text());
@@ -995,6 +1006,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.validUntilTime(utc(event.expireTimeMs()));
         }
         enc.transactTime(utc(clock.millis()));
+        // T-0357: a re-quote answering the requester's counter carries the counter's QuoteRespID.
+        String counter = event.requestRef() != 0L ? rfqIds.response(event.requestRef()) : null;
+        if (counter != null) {
+            enc.quoteRespID(counter);
+        }
         // T-0313: the dealer, when the RFQ's model names it while quoting.
         nameCounterparty(enc.parties(), event, PARTY_ROLE_LIQUIDITY_PROVIDER);
         return enc;
@@ -1080,6 +1096,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
             if (quoteId != null) {
                 enc.clOrdID(quoteId);
             }
+            // T-0357: the dealer's fill from its accept of a counter carries that accept's QuoteRespID.
+            String accept = event.requestRef() != 0L ? rfqIds.response(event.requestRef()) : null;
+            if (accept != null) {
+                enc.quoteRespID(accept);
+            }
         }
         enc.execType('F');
         enc.ordStatus('2');
@@ -1115,7 +1136,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// the quote, and so the RFQ. The engine tells a dealer without a quote by QuoteStatusReport
     /// instead; should a notice still name no quote, its QuoteID is the RFQ's id.
     /// T-0314: a cover or done-away notice (QuoteRespType 4 or 5) carries the event's price as Price
-    /// (44), the traded price under dealer-feedback BEST; a counter's prices are BidPx and OfferPx.
+    /// (44), the traded price under dealer-feedback BEST. T-0357: a counter (2) carries its price as Price
+    /// (44), Side (54) and OrderQty (38), and on a two-way request BidPx and OfferPx.
     QuoteResponseEncoder buildDealerNotice(final RfqEvent event) {
         QuoteResponseEncoder enc = new QuoteResponseEncoder();
         // ADR 048: numbered by the notice's journal position, the same in every run.
@@ -1128,6 +1150,24 @@ public final class ArtioRfqResponsePoller implements Runnable {
             // T-0314 (RQ-14): under dealer-feedback BEST, the traded price, as Price (44); nothing else.
             if (event.price() > 0) {
                 enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            }
+        } else if (event.status() == QUOTE_RESP_COUNTER) {
+            // T-0357 (design "Counters"): the counter's price as Price (44), the side the requester trades,
+            // the size; on a two-way request its bid and offer as BidPx and OfferPx too.
+            if (event.price() > 0) {
+                enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            }
+            enc.side(event.side() == 0 ? '1' : '2');
+            if (event.quantity() > 0) {
+                enc.orderQtyData().orderQty(event.quantity(), 0);
+            }
+            if (event.side() == 2) {
+                if (event.price() > 0) {
+                    enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+                }
+                if (event.offerPrice() > 0) {
+                    enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+                }
             }
         } else {
             if (event.price() > 0) {

@@ -484,12 +484,14 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
         QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "RESP-2", RfqIds.venueQuoteId(quoted.quoteId()), 2);
-        enc.bidPx(995L, 1);
+        enc.offerPx(1005L, 1); // T-0357: the requester buys, so the counter's price is its offer
+        translator.setAllowNegotiation(true);
 
         RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER, enc));
 
         assertThat(cmd.side()).as("counter").isEqualTo(1);
-        assertThat(cmd.bidPrice()).isGreaterThan(0L);
+        assertThat(cmd.askPrice()).isGreaterThan(0L);
+        assertThat(cmd.bidPrice()).isZero();
     }
 
     @Test
@@ -805,6 +807,204 @@ class ArtioFixTranslatorRfqTest {
         return enc;
     }
 
+    // ---------------------------------------------------------------- T-0357: counters
+
+    /// A counter on DEALER's quote "DLR-Q-1" on the requester's buy: its venue QuoteID.
+    private String counteredQuote() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
+        translator.setAllowNegotiation(true);
+        return RfqIds.venueQuoteId(quoted.quoteId());
+    }
+
+    @Test
+    @DisplayName("a counter's price is its Price or its side's own field and its QuoteRespID is registered")
+    void aCountersPriceIsItsPriceOrItsSidesOwnFieldAndItsQuoteRespIdIsRegistered() {
+        String quoteId = counteredQuote();
+        QuoteResponseEncoder byPrice = standardResponse("C-1", quoteId, 2);
+        byPrice.price(1005L, 1);
+        RfqCommand a = Objects.requireNonNull(callQuoteResponse(REQUESTER, byPrice));
+        QuoteResponseEncoder byOffer = standardResponse("C-2", quoteId, 2);
+        byOffer.offerPx(1005L, 1);
+        byOffer.side('1');
+        RfqCommand b = Objects.requireNonNull(callQuoteResponse(REQUESTER, byOffer));
+
+        assertThat(rejections).isEmpty();
+        assertThat(a.side()).isEqualTo(RfqCommand.RESPONSE_COUNTER);
+        assertThat(a.askPrice()).as("the requester buys: its offer").isPositive().isEqualTo(b.askPrice());
+        assertThat(a.bidPrice()).isZero();
+        assertThat(translator.rfqIds().response(a.requestRef())).as("the counter's QuoteRespID").isEqualTo("C-1");
+    }
+
+    @Test
+    @DisplayName("a counter missing its price or with a disagreeing price or side is refused by business reject")
+    void aCounterMissingItsPriceOrWithADisagreeingPriceOrSideIsRefusedByBusinessReject() {
+        String quoteId = counteredQuote();
+        assertThat(callQuoteResponse(REQUESTER, standardResponse("C-1", quoteId, 2))).isNull();
+        QuoteResponseEncoder disagree = standardResponse("C-2", quoteId, 2);
+        disagree.price(1005L, 1);
+        disagree.offerPx(1004L, 1);
+        assertThat(callQuoteResponse(REQUESTER, disagree)).isNull();
+        QuoteResponseEncoder wrongSide = standardResponse("C-3", quoteId, 2);
+        wrongSide.price(1005L, 1);
+        wrongSide.side('2');
+        assertThat(callQuoteResponse(REQUESTER, wrongSide)).isNull();
+        QuoteResponseEncoder bidOnABuy = standardResponse("C-4", quoteId, 2);
+        bidOnABuy.bidPx(1005L, 1);
+        assertThat(callQuoteResponse(REQUESTER, bidOnABuy)).isNull();
+
+        assertThat(rejections).containsExactly(
+                "BMR:5:Price (44) is required on a counter, or OfferPx (133)",
+                "BMR:0:Price (44) and OfferPx (133) disagree",
+                "BMR:0:Side (54) must be 1 (Buy) on this request",
+                "BMR:5:Price (44) is required on a counter, or OfferPx (133)");
+    }
+
+    @Test
+    @DisplayName("a counter on a sell is its bid")
+    void aCounterOnASellIsItsBid() {
+        RfqCommand opened = Objects.requireNonNull(
+                callQuoteRequest(REQUESTER, quoteRequest("QR-S", "AAPL", '2', 5L)));
+        RfqCommand quoted = Objects.requireNonNull(
+                callQuote(DEALER, quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-Q-9", "100", "101", 10L, 10L)));
+        translator.setAllowNegotiation(true);
+        QuoteResponseEncoder enc = standardResponse("C-S", RfqIds.venueQuoteId(quoted.quoteId()), 2);
+        enc.bidPx(995L, 1);
+
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER, enc));
+
+        assertThat(cmd.bidPrice()).isPositive();
+        assertThat(cmd.askPrice()).isZero();
+    }
+
+    @Test
+    @DisplayName("with negotiation off a counter is refused by business reject")
+    void withNegotiationOffACounterIsRefusedByBusinessReject() {
+        String quoteId = counteredQuote();
+        translator.setAllowNegotiation(false);
+        QuoteResponseEncoder enc = standardResponse("C-1", quoteId, 2);
+        enc.price(1005L, 1);
+
+        assertThat(callQuoteResponse(REQUESTER, enc)).isNull();
+        assertThat(rejections).containsExactly("BMR:0:Negotiation is not enabled for this venue");
+    }
+
+    @Test
+    @DisplayName("the dealer accepts or declines by a QuoteResponse naming its own quote")
+    void theDealerAcceptsOrDeclinesByAQuoteResponseNamingItsOwnQuote() {
+        String venueQuoteId = counteredQuote();
+        QuoteResponseEncoder accept = standardResponse("D-1", "DLR-Q-1", 1);
+        accept.price(1005L, 1);
+
+        RfqCommand accepted = Objects.requireNonNull(callAnswer(DEALER, accept));
+        RfqCommand declined = Objects.requireNonNull(callAnswer(DEALER, standardResponse("D-2", "DLR-Q-1", 6)));
+
+        assertThat(rejections).isEmpty();
+        assertThat(accepted.side()).isEqualTo(RfqCommand.RESPONSE_DEALER_ACCEPTS);
+        assertThat(accepted.sessionId()).as("the dealer's id").isEqualTo(DEALER_ID);
+        assertThat(RfqIds.venueQuoteId(accepted.quoteId())).isEqualTo(venueQuoteId);
+        assertThat(accepted.bidPrice()).as("its Price").isPositive();
+        assertThat(translator.rfqIds().response(accepted.requestRef())).isEqualTo("D-1");
+        assertThat(declined.side()).isEqualTo(RfqCommand.RESPONSE_DEALER_DECLINES);
+        assertThat(declined.requestRef()).isZero();
+    }
+
+    @Test
+    @DisplayName("a dealer may answer only 1 or 6 and only with its rfq's QuoteReqID")
+    void aDealerMayAnswerOnly1Or6AndOnlyWithItsRfqsQuoteReqId() {
+        counteredQuote();
+        assertThat(callAnswer(DEALER, standardResponse("D-1", "DLR-Q-1", 2))).isNull();
+        assertThat(callAnswer(DEALER, quoteResponse("R999", "D-2", "DLR-Q-1", 1))).isNull();
+        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        assertThat(callAnswer(DEALER, quoteResponse(RfqIds.venueRfqId(rfqId), "D-3", "DLR-Q-1", 6))).isNotNull();
+
+        assertThat(rejections).containsExactly(
+                "BMR:0:QuoteRespType 2 is not supported from a dealer (1 or 6)",
+                "BMR:1:Unknown QuoteReqID: R999");
+    }
+
+    @Test
+    @DisplayName("a dealer only session may answer a counter")
+    void aDealerOnlySessionMayAnswerACounter() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        Objects.requireNonNull(callQuote(DEALER_ONLY, quote(RfqIds.venueRfqId(rfqId), "S-Q-1", "100", "101", 10L,
+                10L)));
+
+        RfqCommand cmd = callAnswer(DEALER_ONLY, standardResponse("S-1", "S-Q-1", 6));
+
+        assertThat(rejections).isEmpty();
+        assertThat(cmd).isNotNull().extracting(RfqCommand::side).isEqualTo(RfqCommand.RESPONSE_DEALER_DECLINES);
+    }
+
+    @Test
+    @DisplayName("a QuoteID both readings resolve is refused unless a QuoteReqID settles it")
+    void aQuoteIdBothReadingsResolveIsRefusedUnlessAQuoteReqIdSettlesIt() {
+        // DEALER requests RFQ Y and is shown OTHER's quote on it, venue QuoteID Qn.
+        Objects.requireNonNull(callQuoteRequest(DEALER, quoteRequest("QR-Y", "AAPL", '1', 5L)));
+        long y = Objects.requireNonNull(translator.rfqIds().requesterRfq(DEALER, "QR-Y")).rfqId();
+        RfqCommand shown = Objects.requireNonNull(
+                callQuote(OTHER, quote(RfqIds.venueRfqId(y), "O-Q-1", "100", "101", 10L, 10L)));
+        String qn = RfqIds.venueQuoteId(shown.quoteId());
+        // DEALER, as a dealer on REQUESTER's RFQ X, uses that same string as its own QuoteID.
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+        long x = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        Objects.requireNonNull(callQuote(DEALER, quote(RfqIds.venueRfqId(x), qn, "100", "101", 10L, 10L)));
+        rejections.clear();
+
+        assertThat(callAnswer(DEALER, standardResponse("A-1", qn, 6))).isNull();
+        RfqCommand asDealer = callAnswer(DEALER, quoteResponse(RfqIds.venueRfqId(x), "A-2", qn, 6));
+        RfqCommand asRequester = callAnswer(DEALER, quoteResponse("QR-Y", "A-3", qn, 6));
+
+        assertThat(rejections).containsExactly(
+                "BMR:0:QuoteID names both a quote shown to this session and one of its own: send QuoteReqID (131)");
+        assertThat(asDealer).isNotNull().satisfies(c -> {
+            assertThat(c.side()).isEqualTo(RfqCommand.RESPONSE_DEALER_DECLINES);
+            assertThat(c.rfqId()).isEqualTo(x);
+        });
+        assertThat(asRequester).isNotNull().satisfies(c -> {
+            assertThat(c.side()).as("the requester's pass").isEqualTo(RfqCommand.RESPONSE_PASS);
+            assertThat(c.rfqId()).isEqualTo(y);
+        });
+    }
+
+    @Test
+    @DisplayName("a killed dealer's accept is refused about its quote")
+    void aKilledDealersAcceptIsRefusedAboutItsQuote() {
+        counteredQuote();
+        killSwitch.blockSession(DEALER);
+
+        assertThat(callAnswer(DEALER, standardResponse("D-1", "DLR-Q-1", 1))).isNull();
+
+        assertThat(rejections).singleElement().asString().startsWith("QUOTE:5:Kill switch");
+    }
+
+    @Test
+    @DisplayName("a hit with an over precise Price is taken: only a counter or an accept reads Price")
+    void aHitWithAnOverPrecisePriceIsTakenOnlyACounterOrAnAcceptReadsPrice() {
+        String quoteId = counteredQuote();
+        QuoteResponseEncoder hit = standardResponse("H-1", quoteId, 1);
+        hit.price(100_123_456_789_1L, 13);
+        QuoteResponseEncoder counter = standardResponse("C-9", quoteId, 2);
+        counter.price(100_123_456_789_1L, 13);
+
+        assertThat(callQuoteResponse(REQUESTER, hit)).isNotNull();
+        assertThat(callQuoteResponse(REQUESTER, counter)).as("refused as inexact").isNull();
+        assertThat(rejections).singleElement().asString().startsWith("ORDER");
+    }
+
+    @Test
+    @DisplayName("a dealer only session naming no quote of its own is told the QuoteID is unknown")
+    void aDealerOnlySessionNamingNoQuoteOfItsOwnIsToldTheQuoteIdIsUnknown() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+
+        assertThat(callAnswer(DEALER_ONLY, standardResponse("S-1", "NOT-MINE", 6))).isNull();
+
+        assertThat(rejections).containsExactly("BMR:1:Unknown QuoteID: NOT-MINE (no quote of this dealer's)");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private @Nullable RfqCommand callQuoteRequest(final int sessionId, final Encoder enc) {
@@ -833,6 +1033,13 @@ class ArtioFixTranslatorRfqTest {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, firmId,
                 null, rejectCallback());
+    }
+
+    /// T-0357: a QuoteResponse from a session, with its dealer id, as the acceptor sends it.
+    private @Nullable RfqCommand callAnswer(final int sessionId, final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
+        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId,
+                dealerIdOf(sessionId), 0, null, rejectCallback());
     }
 
     private @Nullable RfqCommand callQuote(final int sessionId, final int firmId, final Encoder enc) {

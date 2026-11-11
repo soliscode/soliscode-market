@@ -6,11 +6,10 @@ import com.soliscode.market.api.VenueClock;
 
 /// Arms a per-RFQ timer on entering `NEGOTIATING` state.
 ///
-/// When `negotiation-timeout-seconds > 0` and the timer fires,
-/// submits a synthetic `NEGOTIATION_TIMEOUT` command via
-/// `RfqTimerCommandPublisher`. The `RfqProcessor` state machine
-/// transitions to `EXPIRED` if it is still in `NEGOTIATING`
-/// at that point.
+/// When the timer fires it submits a synthetic `NEGOTIATION_TIMEOUT` command via
+/// `RfqTimerCommandPublisher`, carrying the countered quote's id. T-0357 (Feature 011 design
+/// "Counters"): the counter on that quote, if still outstanding, ends and the quote stands; the RFQ
+/// stays open. The reply window is `negotiation-timeout-seconds`, else the RFQ's selection timeout.
 ///
 /// Thread safety: called from the RFQ timer thread only.
 public class NegotiationTimeoutMonitor {
@@ -56,12 +55,29 @@ public class NegotiationTimeoutMonitor {
     ///
     /// @param rfqId the RFQ identifier
     public void arm(final long rfqId) {
-        if (negotiationTimeoutMs <= 0) {
+        arm(rfqId, 0L, negotiationTimeoutMs);
+    }
+
+    /// T-0357: the venue's own reply window, in milliseconds; 0 when it falls back to the selection
+    /// timeout.
+    ///
+    /// @return the timeout
+    public long timeoutMs() {
+        return negotiationTimeoutMs;
+    }
+
+    /// T-0357: arms a counter's reply window of `timeoutMs` on the countered quote.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param quoteId the countered quote, which the timer's command carries
+    /// @param timeoutMs the reply window; 0 or less arms none
+    public void arm(final long rfqId, final long quoteId, final long timeoutMs) {
+        if (timeoutMs <= 0) {
             return;
         }
-        long deadline = clock.millis() + negotiationTimeoutMs;
+        long deadline = clock.millis() + timeoutMs;
         timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
-        timerPublisher.scheduleNegotiationTimeout(rfqId, deadline);
+        timerPublisher.scheduleNegotiationTimeout(rfqId, deadline, quoteId);
     }
 
     /// Cancels a pending negotiation timeout (RFQ reached terminal state).

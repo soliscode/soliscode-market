@@ -186,8 +186,11 @@ price per instrument: the CLOB's mid or last trade, an admin-set price, or a com
 first quote and may execute against them as against the quotes (CFTC §37.9(a)(3)); per instrument,
 off by default.
 
-**RQ-18. Negotiation.** The single counter round, wired as specified and off by default; a counter
-carries both prices. More rounds only if a market needs them (Bloomberg, EnLight).
+**RQ-18. Negotiation.** Built by T-0357, with #318 folded in (Feature 011 Rule NEG as built, design
+"Counters"). One counter round, off by default: the requester counters a quote shown (QuoteResponse
+694=2; a two-way counter carries both prices), and the dealer accepts (694=1, the trade at the counter's
+price), re-quotes, declines (694=6) or lets the reply window pass, the quote standing. More rounds only if
+a market needs them (Bloomberg, EnLight).
 
 **RQ-19. Blocks and reporting flags.** Size thresholds per instrument (block, large in scale) and
 the flags they set on trade reports and drop copy (deferral, size cap). The reporting adapters
@@ -278,7 +281,7 @@ Filed on 2026-10-29: one task per item for Phases 0 to 3, and one per phase for 
 | RQ-15 | #315 RFQ acceptance by order | #305 |
 | RQ-16 | #316 RFQ rules-based auto-execution | #305 |
 | RQ-17 | #317 RFQ with the order book | #305, #307 |
-| RQ-18 | #318 RFQ negotiation as specified | #305 |
+| RQ-18 | #318 RFQ negotiation as specified (built by #357) | #305 |
 | RQ-19 | #319 RFQ blocks and reporting flags | #305, #307 |
 | Phase 4 | #320 RFQ fixed-income breadth | #305, #307 |
 | Phase 5 | #321 RFQ FX and streaming | #305, #307 |

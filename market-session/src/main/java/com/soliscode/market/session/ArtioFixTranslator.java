@@ -50,7 +50,6 @@ import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteCancelAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteRequestAcceptor;
-import com.soliscode.market.session.ArtioFixDecoders.QuoteResponseAcceptor;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.dictionary.LongDictionary;
@@ -84,13 +83,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final int QRR_NO_MARKET = 8;
     private static final int[] NO_NAMED_DEALERS = new int[0];
     private static final int QRR_OTHER = 99;
-    private static final int BUSINESS_REJECT_OTHER = 0;
-    private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
-    /// T-0351: BusinessRejectReason 5, Conditionally Required Field Missing.
-    private static final int BUSINESS_REJECT_FIELD_MISSING = 5;
-    private static final int QUOTE_RESP_HIT_LIFT = 1;
-    private static final int QUOTE_RESP_COUNTER = 2;
-    private static final int QUOTE_RESP_PASS = 6;
     private static final int BUSINESS_REJECT_NOT_AUTHORIZED = 6;
     private static final int QUOTE_STATUS_REJECTED = 5;
     private static final int QUOTE_STATUS_NOT_FOUND = 9;
@@ -141,8 +133,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private RfqIds rfqIds = new RfqIds(RFQ_MAPPINGS);
     /// T-0311: see [#setMaxNamedDealers].
     private int maxNamedDealers = 64;
+    /// T-0357: `market.rfq.allow-negotiation` (Rule NEG-0).
+    private boolean allowNegotiation;
     /// T-0303: the dealer's pass and QuoteStatusRequest.
     private final ArtioRfqInboundTranslator rfqInbound = new ArtioRfqInboundTranslator(this);
+    /// T-0357: QuoteResponse (35=AJ), the requester's and, on a counter, the dealer's.
+    private final ArtioQuoteResponseTranslator quoteResponses = new ArtioQuoteResponseTranslator(this);
     /// T-0355: a QuoteRequest that is an RFQ list.
     private final ArtioRfqListTranslator rfqLists = new ArtioRfqListTranslator(this);
 
@@ -151,15 +147,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private final QuoteRequestAcceptor quoteRequestAcceptor = new QuoteRequestAcceptor();
     private final QuoteAcceptor quoteAcceptor = new QuoteAcceptor();
     private final QuoteCancelAcceptor quoteCancelAcceptor = new QuoteCancelAcceptor();
-    private final QuoteResponseAcceptor quoteResponseAcceptor = new QuoteResponseAcceptor();
 
     /// T-0355: read with the QuoteRequest's groups, so that a list's lines are kept apart.
     private final OtfParser quoteRequestParser =
             new OtfParser(quoteRequestAcceptor, FixGroupFields.of("QuoteRequest"));
     private final OtfParser quoteParser = new OtfParser(quoteAcceptor, new LongDictionary());
     private final OtfParser quoteCancelParser = new OtfParser(quoteCancelAcceptor, new LongDictionary());
-    private final OtfParser quoteResponseParser =
-            new OtfParser(quoteResponseAcceptor, new LongDictionary());
 
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
@@ -1067,6 +1060,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
         this.maxNamedDealers = Math.max(1, maxDealers);
     }
 
+    /// T-0357 (Feature 011 Rule NEG-0): whether a requester may counter, `market.rfq.allow-negotiation`;
+    /// off unless set. With it off a counter is refused by BusinessMessageReject.
+    ///
+    /// @param allow `true` to take counters
+    public void setAllowNegotiation(final boolean allow) {
+        this.allowNegotiation = allow;
+    }
+
     /// T-0301: the RFQ id store.
     ///
     /// @return the store
@@ -1104,6 +1105,26 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0355: whether the message is throttled (Feature 027); its reply is the session layer's.
     boolean throttled(final String msgType, final @Nullable SessionRateLimitContext rateLimitCtx) {
         return preTradeValidator.rateLimitStep(msgType, rateLimitCtx) != null;
+    }
+
+    /// T-0357: the pre-trade validator, for the RFQ translator parts.
+    PreTradeValidator preTradeValidator() {
+        return preTradeValidator;
+    }
+
+    /// T-0357: `market.rfq.allow-negotiation` (Rule NEG-0).
+    boolean allowNegotiation() {
+        return allowNegotiation;
+    }
+
+    /// T-0357: whether the session's id is used already as a ClOrdID.
+    boolean isClOrdIdUsed(final String id) {
+        return orderContextStore.isClOrdIdUsed(id);
+    }
+
+    /// T-0351: the session's own RFQ that a venue QuoteID (`Q` and digits) belongs to, for the RFQ parts.
+    RfqIds.@Nullable Rfq requesterRfqOf(final int sessionId, final String venueQuoteId) {
+        return requesterRfqOfQuote(sessionId, venueQuoteId);
     }
 
     /// T-0355: the venue clock's time, epoch ms.
@@ -1498,153 +1519,34 @@ public final class ArtioFixTranslator implements VenueClockAware {
     public @Nullable RfqCommand translateQuoteResponse(final DirectBuffer buffer, final int offset, final int length,
             final int sessionId, final int firmId, final @Nullable SessionRateLimitContext rateLimitCtx,
             final RejectionCallback rejectCallback) {
-        try {
-            quoteResponseAcceptor.reset();
-            quoteResponseParser.onMessage(buffer, offset, length);
-            QuoteResponseAcceptor a = quoteResponseAcceptor;
-            String quoteReqId = a.quoteReqId();
-            String quoteRespId = a.quoteRespId();
+        return translateQuoteResponse(buffer, offset, length, sessionId, sessionId, firmId, rateLimitCtx,
+                rejectCallback);
+    }
 
-            if (!rfqRole(sessionId).mayRequest()) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_NOT_AUTHORIZED, quoteRespId,
-                        "Session may not respond to quotes (its RFQ role is DEALER)");
-                return null;
-            }
-            String namedQuoteId = a.quoteIdSet ? a.quoteId() : "";
-            RfqIds.Rfq rfq;
-            boolean lineNamed = false; // T-0355: a line named by its own id, which only a pass may do
-            RfqIds.RfqList list = quoteReqId.isEmpty() ? null : rfqIds.requesterList(sessionId, quoteReqId);
-            if (list != null) {
-                // T-0355: a list's QuoteReqID names several RFQs: the QuoteID names the line's.
-                rfq = namedQuoteId.isEmpty() ? null : requesterRfqOfQuote(sessionId, namedQuoteId);
-                if (rfq == null) {
-                    rfq = rfqLists().lineNamed(list, namedQuoteId);
-                    lineNamed = rfq != null;
-                }
-                if (namedQuoteId.isEmpty()) {
-                    rejectCallback.rejectBusiness(BUSINESS_REJECT_FIELD_MISSING, quoteRespId,
-                            "QuoteID (117) is required for a list");
-                    return null;
-                }
-                if (rfq == null || rfq.listId() != list.listId()) {
-                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                            "Unknown QuoteID: " + namedQuoteId);
-                    return null;
-                }
-            } else if (!quoteReqId.isEmpty()) {
-                rfq = rfqIds.requesterRfq(sessionId, quoteReqId);
-                if (rfq == null) {
-                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                            "Unknown QuoteReqID: " + quoteReqId);
-                    return null;
-                }
-            } else if (!namedQuoteId.isEmpty()) {
-                rfq = requesterRfqOfQuote(sessionId, namedQuoteId);
-                if (rfq == null) {
-                    // A quote on another session's RFQ is answered as unknown: it names nothing to this one.
-                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                            "Unknown QuoteID: " + namedQuoteId);
-                    return null;
-                }
-            } else {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_FIELD_MISSING, quoteRespId,
-                        "QuoteID (117) is required: it names the quote responded to");
-                return null;
-            }
-            // T-0288: as on a Quote; a QuoteResponse becomes an order, so it is refused as one.
-            if (a.inexact != null) {
-                rejectWithCause(rejectCallback, 0,
-                        a.inexactTooLarge ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED, a.inexact);
-                return null;
-            }
-            String priceRefusal = rfqPriceRefusal(rfq.instrumentId(), a.bidPx, a.offerPx);
-            if (priceRefusal != null) {
-                rejectWithCause(rejectCallback, 0, ValidationCauses.infer(priceRefusal), priceRefusal);
-                return null;
-            }
-
-            // T-0302 (Feature 011 Rule TE-9): a requester hits/lifts (1), counters (2) or passes (6).
-            // Any other QuoteRespType, or none, is refused: it is never taken as a hit.
-            if (!a.quoteRespTypeSet) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRespId, "QuoteRespType (694) is required");
-                return null;
-            }
-            int quoteRespType = a.quoteRespType;
-            if (quoteRespType != QUOTE_RESP_HIT_LIFT && quoteRespType != QUOTE_RESP_COUNTER
-                    && quoteRespType != QUOTE_RESP_PASS) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRespId,
-                        "QuoteRespType " + quoteRespType + " is not supported from a requester (1, 2 or 6)");
-                return null;
-            }
-            if (lineNamed && quoteRespType != QUOTE_RESP_PASS) {
-                // A line's id names no quote to hit or counter: only a pass ends a line by it.
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                        "Unknown QuoteID: " + namedQuoteId);
-                return null;
-            }
-            // T-0308 (Rule RK-2): a requester killed or suspended may not accept (the engine checks its account).
-            String blocked = quoteRespType == QUOTE_RESP_HIT_LIFT
-                    ? preTradeValidator.validateRfqParty(sessionId, firmId, 0) : null;
-            if (blocked != null) {
-                rejectWithCause(rejectCallback, 0, ValidationCauses.infer(blocked), blocked);
-                return null;
-            }
-            long quoteId = 0L;
-            if (!namedQuoteId.isEmpty() && !lineNamed) {
-                RfqIds.Quote quote = rfqIds.requesterQuote(rfq.rfqId(), namedQuoteId);
-                if (quote == null) {
-                    // api-contracts "RFQ over FIX 4.4", Refusals: an id the venue does not know is 380=1.
-                    rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
-                            "Unknown QuoteID: " + namedQuoteId);
-                    return null;
-                }
-                quoteId = quote.quoteId();
-            }
-
-            if (preTradeValidator.rateLimitStep("AJ", rateLimitCtx) != null) {
-                return null; // throttled (Feature 027): its reply is the session layer's
-            }
-            // Claimed last, so that a refused response does not use up its id.
-            if (!quoteRespId.isEmpty()) {
-                if (orderContextStore.isClOrdIdUsed(quoteRespId)
-                        || !rfqIds.claimQuoteRespId(sessionId, participant(sessionId), quoteRespId, rfq.rfqId())) {
-                    rejectWithCause(rejectCallback, 0, RejectCause.DUPLICATE_CLORDID,
-                            "QuoteRespID " + quoteRespId + " has already been used");
-                    return null;
-                }
-            }
-
-            // The engine's codes: 0 hit/lift, 1 counter, 6 pass.
-            int engineSide = switch (quoteRespType) {
-                case QUOTE_RESP_HIT_LIFT -> 0;
-                case QUOTE_RESP_COUNTER -> 1;
-                default -> QUOTE_RESP_PASS;
-            };
-            // T-0303: the fill or the refusal that answers a hit echoes its own QuoteRespID.
-            long responseRef = quoteRespType == QUOTE_RESP_HIT_LIFT && !quoteRespId.isEmpty()
-                    ? rfqIds.registerResponse(quoteRespId) : 0L;
-
-            long bidPx = a.bidPxSet ? a.bidPx : 0L;
-            long askPx = a.offerPxSet ? a.offerPx : 0L;
-            long qty = a.orderQtySet ? a.orderQty : 0L;
-
-            MutableRfqCommand cmd = new MutableRfqCommand();
-            cmd.commandType(4)
-                    .sessionId(sessionId).participantId(rfqIds.participantId(participant(sessionId)))
-                    .rfqId(rfq.rfqId())
-                    .instrumentId(rfq.instrumentId())
-                    .quoteId(quoteId)
-                    .side(engineSide)
-                    .bidPrice(bidPx)
-                    .askPrice(askPx)
-                    .quantity(qty)
-                    .requestRef(responseRef);
-            return cmd;
-        } catch (final Exception e) {
-            LOG.error("Failed to translate QuoteResponse", e);
-            rejectCallback.rejectOrder(0, "Internal error");
-            return null;
-        }
+    /// As [#translateQuoteResponse(DirectBuffer, int, int, int, int, SessionRateLimitContext, RejectionCallback)].
+    ///
+    /// T-0357 (Feature 011 design "Counters"): a QuoteResponse whose QuoteID is one of the session's own
+    /// quotes as a dealer is the dealer's answer to a counter on it: 1 (Hit/Lift) accepts, 6 (Pass)
+    /// declines. One whose QuoteID is a quote the session was shown on its own RFQ is a requester's, as
+    /// before. When both readings resolve and no QuoteReqID (131) settles it, the answer is refused. A
+    /// counter (2) is refused while negotiation is off (Rule NEG-0); its price is Price (44), or the
+    /// side's own BidPx or OfferPx, and goes to the engine in `askPrice` for a buy and `bidPrice`
+    /// otherwise (a two-way counter's offer in `askPrice`).
+    ///
+    /// @param buffer body buffer
+    /// @param offset start offset
+    /// @param length body length
+    /// @param sessionId session identifier
+    /// @param dealerId the id the RFQ engine knows the session by as a dealer (its dealer id, or `sessionId`)
+    /// @param firmId the session's firm, 0 for none
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
+    /// @param rejectCallback rejection callback
+    /// @return a populated command, or `null` if rejected
+    public @Nullable RfqCommand translateQuoteResponse(final DirectBuffer buffer, final int offset, final int length,
+            final int sessionId, final int dealerId, final int firmId,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
+        return quoteResponses.translate(buffer, offset, length, sessionId, dealerId, firmId, rateLimitCtx,
+                rejectCallback);
     }
 
     /// T-0351: the session's own RFQ that a venue QuoteID (`Q` and digits) belongs to.
@@ -1693,7 +1595,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     }
 
     /// T-0288: why an RFQ price is refused ([PreTradeValidator#validateRfqPrice]), or `null`.
-    private @Nullable String rfqPriceRefusal(final int instrumentId, final long bidPx, final long offerPx) {
+    @Nullable String rfqPriceRefusal(final int instrumentId, final long bidPx, final long offerPx) {
         String bid = preTradeValidator.validateRfqPrice(instrumentId, true, bidPx);
         return bid != null ? bid : preTradeValidator.validateRfqPrice(instrumentId, false, offerPx);
     }
@@ -1702,7 +1604,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     // Private helpers (mirror of FIXTranslator's static helpers)
     // ==================================================================
 
-    private void rejectWithCause(
+    void rejectWithCause(
             final RejectionCallback rejectCallback,
             final long orderId,
             final RejectCause cause,

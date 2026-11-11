@@ -289,6 +289,8 @@ scopes:
     applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
   - prefix: market.rfq.restart
     applies: "Every topology's rfq-active role; has an effect only with market.persistence.enabled=true (Topology B and C), where RFQ's command log and event journal survive a restart (ADR 048)."
+  - prefix: market.rfq.allow-negotiation
+    applies: "Every topology's session-active role (the order-entry translator, which refuses a counter while it is off, Rule NEG-0) and its rfq-active and rfq-standby roles (the RFQ engine), where market.rfq.enabled=true (T-0357)."
   - prefix: market.rfq.list
     applies: "Every topology's session-active role (the order-entry translator and the RFQ response poller) and its rfq-active and rfq-standby roles (the RFQ engine), where market.rfq.enabled=true (T-0355)."
   - prefix: market.rfq.dealers-per-request

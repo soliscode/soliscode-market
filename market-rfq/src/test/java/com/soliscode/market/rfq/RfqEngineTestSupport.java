@@ -289,6 +289,32 @@ final class RfqEngineTestSupport {
         }
 
         @Override
+        public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
+                final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
+                final long validUntilMs, final int counterparty, final long responseRef) {
+            // T-0357: a re-quote answering a counter has " ref=<the counter's reference>" after the offer.
+            events.add(new CapturedEvent("QuotePresented", requester, rfqId, quoteId,
+                    instrumentId, 0, bid, size, quoteType,
+                    "offer=" + offer + (responseRef != 0 ? " ref=" + responseRef : ""), counterparty));
+        }
+
+        @Override
+        public void publishCounter(final int dealer, final long rfqId, final long quoteId, final int instrumentId,
+                final int side, final long price, final long offer, final long quantity) {
+            // T-0357: the counter passed on; its offer in `text` ("offer=<offer>").
+            events.add(new CapturedEvent("Counter", dealer, rfqId, quoteId, instrumentId, side, price, quantity, 2,
+                    "offer=" + offer));
+        }
+
+        @Override
+        public void publishCounterStatus(final int targetSessionId, final long rfqId, final long quoteId,
+                final int quoteStatus, final String text, final long responseRef) {
+            // T-0357: a report about a counter; the counter's reference in `quantity`.
+            events.add(new CapturedEvent("CounterStatus", targetSessionId, rfqId, quoteId, 0, 0, 0, responseRef,
+                    quoteStatus, text));
+        }
+
+        @Override
         public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int side, final long price, final long quantity,
                 final long responseRef, final long tradeId, final int accountId, final int counterparty) {
@@ -331,6 +357,18 @@ final class RfqEngineTestSupport {
             events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
                     size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
                             + (expireTimeMs > 0 ? " @" + expireTimeMs : ""), counterparty));
+        }
+
+        @Override
+        public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
+                final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
+                final long expireTimeMs, final String text, final long requestRef, final int counterparty,
+                final long counterPrice) {
+            // T-0357: as above, then " counter=<price>" when the answer carries a counter's price.
+            events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
+                    size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
+                            + (expireTimeMs > 0 ? " @" + expireTimeMs : "")
+                            + (counterPrice != 0 ? " counter=" + counterPrice : ""), counterparty));
         }
 
         @Override

@@ -2,11 +2,17 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="13"
+                   version="14"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 14 (T-0357, RQ-18): RfqEvent carries a counter's price (counterPrice, at
+       offset 120; block 128), on a dealer's status answer about its countered quote, where price and
+       offerPrice are the quote's own; 0 on every other event. RfqEventCodec reads each entry by its
+       own version's block length: 120 for version 13, 112 for versions 10 to 12, which read
+       counterPrice as 0. A reader of version 13 or before cannot read a version 14 entry. Other
+       messages are unchanged. -->
   <!-- Schema version 13 (T-0313, RQ-13): RfqEvent carries the counterparty a message names
        (counterpartyId, the other side's participant id, at offset 112; block 120), 0 when the RFQ's
        disclosure model names no one there. The RFQ event journal keeps no header, so RfqEventCodec
@@ -249,7 +255,7 @@
   <!--
     RfqEvent (templateId=6, blockLength=112; schema version 10, ADR 048, ADR 049)
   -->
-  <sbe:message name="RfqEvent" id="6" blockLength="120"
+  <sbe:message name="RfqEvent" id="6" blockLength="128"
                description="Event from RFQ engine to session layer, as the RFQ event journal keeps it">
     <field name="eventType"       id="1"  type="uint8"  offset="0"/>
     <field name="status"          id="3"  type="uint8"  offset="1"/>
@@ -273,6 +279,7 @@
     <field name="groupSize"       id="22" type="uint16" offset="102" sinceVersion="12"/>
     <field name="transactTimeMs"  id="20" type="int64"  offset="104" sinceVersion="10"/>
     <field name="counterpartyId"  id="23" type="int32"  offset="112" sinceVersion="13"/>
+    <field name="counterPrice"    id="24" type="int64"  offset="120" sinceVersion="14"/>
     <data  name="text"            id="14" type="varStringEncoding"/>
   </sbe:message>
 

@@ -1175,8 +1175,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     rateLimitCtx, rejectCallback);
             dispatchRfq(cmd, session, "Z");
         } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
+            // T-0357: a dealer's answer to a counter goes to the engine under its dealer id.
             RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
-                    buffer, offset, length, intSessionId, firmId, rateLimitCtx, rejectCallback);
+                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId), firmId,
+                    rateLimitCtx, rejectCallback);
             dispatchRfq(cmd, session, "AJ");
         } else if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
             RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(

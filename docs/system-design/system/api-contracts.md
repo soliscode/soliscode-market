@@ -369,8 +369,8 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | G | OrderCancelReplaceRequest | A (order entry) | Modify price or quantity of a resting order |
 | V | MarketDataRequest | B (market data) | Subscribe to or unsubscribe from market data for an instrument |
 | R | QuoteRequest | A (order entry) | Requester: open an RFQ. See "RFQ over FIX 4.4" (ADR 047) for every RFQ message |
-| S | Quote | A (order entry) | Dealer: quote, or revise a quote, on an RFQ it was invited to |
-| AJ | QuoteResponse | A (order entry) | Requester: accept (hit/lift), counter, or pass (end the RFQ) |
+| S | Quote | A (order entry) | Dealer: quote, or revise a quote, on an RFQ it was invited to; re-quote in answer to a counter (QuoteType 1 or 3, T-0357) |
+| AJ | QuoteResponse | A (order entry) | Requester: accept (hit/lift), counter, or pass (end the RFQ). Dealer: accept (1) or decline (6) a counter on its own quote (T-0357) |
 | Z | QuoteCancel | A (order entry) | Dealer: withdraw its quote, or all its quotes |
 | AG | QuoteRequestReject | A (order entry) | Dealer: decline to quote (QuoteRequestRejectReason 10, Pass) |
 | a | QuoteStatusRequest | A (order entry) | Requester or dealer: the status of its RFQs or quotes |
@@ -715,7 +715,8 @@ The venue answers with one of:
 | 131 | QuoteReqID | Y | The venue's RFQ id from the invitation. |
 | 117 | QuoteID | Y | The dealer's id; a new one for each revision. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | Y | As in the invitation. |
-| 537 | QuoteType | N | 1 Tradeable or 0 Indicative; absent: `market.rfq.quote-type.default-value`. An indicative quote on a request for tradeable quotes is refused (297=5). |
+| 537 | QuoteType | N | 1 Tradeable or 0 Indicative; absent: `market.rfq.quote-type.default-value`. An indicative quote on a request for tradeable quotes is refused (297=5). 3 (Counter) only on a re-quote answering a counter on the dealer's quote, taken as tradeable; otherwise refused (297=5, T-0357). |
+| 693 | QuoteRespID | N | On a re-quote answering a counter, the venue's QuoteRespID of the counter passed on; taken and not checked (T-0357, 8. Counter). |
 | 132 / 133 | BidPx / OfferPx | C | The side the requester can trade on is required: OfferPx for a buyer, BidPx for a seller, both for a two-way request. A quote without it is refused; a price of 0 is refused. |
 | 134 / 135 | BidSize / OfferSize | N | Absent: the requested quantity. |
 | 62 | ValidUntilTime | N | The quote's own expiry, no later than the RFQ's ExpireTime [RQ-3]. |
@@ -733,7 +734,8 @@ The venue answers with one of:
 | 131 | QuoteReqID | The requester's id. |
 | 117 | QuoteID | The venue's QuoteID for this revision. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | The instrument. |
-| 537 | QuoteType | As the dealer sent it. |
+| 537 | QuoteType | As the dealer sent it (3 on a re-quote answering a counter, T-0357). |
+| 693 | QuoteRespID | On a re-quote answering the requester's counter, the counter's QuoteRespID; else absent (T-0357). |
 | 132 / 133 / 134 / 135 | BidPx / OfferPx / BidSize / OfferSize | As the dealer sent them. |
 | 62 | ValidUntilTime | The quote's expiry: its own, or the RFQ's. |
 | 453 | NoPartyIDs | The dealer under `FULL_DISCLOSURE`: PartyID its firm id (the CompID of a session with no firm), PartyIDSource `D`, PartyRole 35 (Liquidity Provider), the role a request names a dealer by. Absent under `POST_TRADE` and `ANONYMOUS` ("Who is named", T-0313). |
@@ -769,8 +771,8 @@ Whichever of an acceptance and a withdrawal or expiry reaches the venue first de
 | Tag | Field | Requester's report | Dealer's report |
 |-----|-------|--------------------|-----------------|
 | 37 | OrderID | The venue's id for the requester's side of the trade | The venue's id for the dealer's side |
-| 11 | ClOrdID | The QuoteRespID (or the NewOrderSingle's ClOrdID); under AUTO_BEST, where the requester sends none, its QuoteReqID | The dealer's QuoteID |
-| 693 | QuoteRespID | The requester's QuoteRespID | absent |
+| 11 | ClOrdID | The QuoteRespID (or the NewOrderSingle's ClOrdID): of its hit, or of its counter the dealer accepted (T-0357); under AUTO_BEST, where the requester sends none, its QuoteReqID | The dealer's QuoteID |
+| 693 | QuoteRespID | The requester's QuoteRespID, as ClOrdID | The QuoteRespID of the dealer's accept of a counter (T-0357); else absent |
 | 17 | ExecID | Per report, from its journal position (ADR 048) | Per report |
 | 527 | SecondaryExecID | The trade's id, the same on both reports (T-0306; FIX 4.4's ExecutionReport has no TradeReportID) | The same |
 | 150 / 39 | ExecType / OrdStatus | F (Trade) / 2 (Filled) | F / 2 |
@@ -826,7 +828,8 @@ about its quote, and the RFQ's id for one about the RFQ.
 
 A QuoteResponse to a dealer carries QuoteRespID (the venue's), QuoteID (the dealer's),
 QuoteRespType, the instrument, and Text: "Done away" (5), "Cover" (4), or the reason the RFQ
-ended (3, 6). A counter (2) carries its prices as BidPx (132) and OfferPx (133); a cover or done-away notice
+ended (3, 6). A counter (2) carries its price as Price (44), Side (54), OrderQty (38) and Text "Counter", and
+BidPx (132) and OfferPx (133) on a two-way request only (T-0357); a cover or done-away notice
 carries Price (44), the traded price, under `BEST` only, and never BidPx or OfferPx. It carries no
 QuoteReqID: the dealer's QuoteID names the quote, and so the RFQ (T-0351).
 
@@ -861,12 +864,56 @@ nothing to pass on, and its request ends when quoting closes. (A client that sti
 RFQ's QuoteReqID may pass by it without a QuoteID; see 5.) A requester's QuoteCancel is refused: the
 QuoteCancel belongs to the quote's originator (ADR 047).
 
-**8. Counter** [RQ-18]
+**8. Counter** [RQ-18, T-0357]
 
-Where `market.rfq.allow-negotiation` is on (off by default):
-1. The requester sends QuoteResponse (35=AJ), QuoteRespType 2 (Counter), QuoteID (the venue's), and its price in Price (44), or BidPx/OfferPx for a two-way request.
-2. The venue passes it to that dealer as QuoteResponse, QuoteRespType 2, QuoteID (the dealer's), the same prices.
-3. The dealer accepts by sending a Quote at the counter price, QuoteType 1 and QuoteRespID (693) the venue's; the requester is shown it and may accept it. The dealer refuses by withdrawing (QuoteCancel), or by letting the negotiation timeout pass, after which its earlier quote stands.
+A requester shown a quote may counter it: propose its own price to that dealer, who accepts (the trade
+is done at the counter's price), re-quotes, or declines (its quote stands). Only where
+`market.rfq.allow-negotiation` is on (off by default; a counter is otherwise refused, BusinessMessageReject
+380 = 0, "Negotiation is not enabled for this venue"). One counter may be outstanding on an RFQ at a time,
+and a dealer is countered at most once per RFQ: a re-quote cannot be countered again. A counter is taken
+once quoting has closed, or under `LIVE` presentation while it is open, on a quote shown, as a hit is
+(Feature 011 design "Counters").
+
+*The counter* (requester → venue: QuoteResponse 35=AJ):
+
+| Tag | Field | Req | Use |
+|-----|-------|-----|-----|
+| 693 | QuoteRespID | Y | The requester's id, unique as on a hit. The fill, if the dealer accepts, echoes it as ClOrdID and QuoteRespID; a re-quote shown carries it in QuoteRespID; every QuoteStatusReport about the counter carries it |
+| 117 | QuoteID | Y | The venue's QuoteID of a quote the requester was shown |
+| 694 | QuoteRespType | Y | 2 (Counter) |
+| 44 | Price | C | The counter's price: what the requester would pay on a buy, receive on a sell. On a two-way request its bid: a two-way request trades at the bid (the requester sells) until RQ-12 |
+| 132 / 133 | BidPx / OfferPx | C | Instead of Price, the side's own: OfferPx on a buy, BidPx on a sell or two-way request; with Price, they must agree. A two-way counter may carry OfferPx as well, passed on to the dealer |
+| 54 | Side | N | If sent, the side the counter trades: 1 (Buy) on a buy request, 2 (Sell) on a sell or two-way request |
+| 38 | OrderQty | N | If sent, the size the quote trades (partial sizes are #358) |
+| 55 / 48, 22 | Instrument | Y | As FIX 4.4 requires |
+
+*The counter passed on* (venue → the countered dealer only: QuoteResponse 35=AJ): QuoteRespID (the
+venue's), QuoteID (the dealer's own), QuoteRespType 2, the instrument, Price (44) the counter's price,
+Side (54) the side the requester trades, OrderQty (38), on a two-way request BidPx (132) and OfferPx (133)
+as the requester sent them, Text "Counter". It names no one.
+
+*The dealer's answer* (dealer → venue), within the reply window (`market.rfq.negotiation-timeout-seconds`,
+else the selection timeout; none when both are 0):
+
+| Answer | Message | Effect |
+|--------|---------|--------|
+| Accept | QuoteResponse (35=AJ), QuoteRespType 1 (Hit/Lift), QuoteID its own, QuoteRespID its own; Price (44) optional and, if sent, the counter's | The trade at the counter's price, as any RFQ trade: both fills (the dealer's ClOrdID its QuoteID, QuoteRespID its accept's), the other dealers told by the dealer-feedback level ("What losing dealers learn"), the trade print |
+| Re-quote | Quote (35=S), QuoteReqID the venue's, a new QuoteID, QuoteType 1 (Tradeable) or 3 (Counter), QuoteRespID (693) optional and not checked | Its new quote replaces the countered one, whatever `allow-dealer-quote-update` says. The requester is told QuoteStatusReport 297 = 6 on the old one, "Quote revised by the dealer", and shown the new one (35=S, QuoteRespID its counter's, QuoteType as sent), which it may accept or pass on as any quote |
+| Decline | QuoteResponse, QuoteRespType 6 (Pass), QuoteID its own | The counter ends and the quote stands: the requester is told QuoteStatusReport, QuoteID the venue's QuoteID of the countered quote, 297 = 0, Text "Counter declined: the quote stands", QuoteRespID its counter's |
+| Withdraw | QuoteCancel (35=Z) | The quote is withdrawn, and the counter with it; the requester is told 297 = 6 as for any withdrawal |
+| No answer | — | When the reply window passes the counter ends and the quote stands: the requester and the dealer are each told QuoteStatusReport 297 = 0, Text "Counter expired: the quote stands" (the dealer about its own QuoteID) |
+
+A dealer's answer may carry QuoteReqID (131); if it does, it must be the venue's QuoteReqID of the RFQ.
+A QuoteID naming both a quote the session was shown on its own RFQ and one of its own quotes is refused
+unless a QuoteReqID settles it (BusinessMessageReject 380 = 0). QuoteType 3 is taken only on a quote
+answering a counter; a re-quote may not be indicative.
+
+While a counter is outstanding: the other dealers' quotes stay acceptable, and the requester may hit any
+of them (the countered dealer is then a losing dealer); a hit on the countered quote is refused
+(ExecutionReport 150 = 8, "The quote is countered: await the dealer's answer"); the requester may pass;
+quotes from the other dealers are taken only while quoting is open; the selection timer is suspended and
+runs its full length again when the counter ends. A QuoteStatusRequest answer about the countered quote
+carries Text "Counter outstanding" and, to the dealer, the counter's price in Price (44).
 
 **9. Status** (requester or dealer → venue: QuoteStatusRequest 35=a) [RQ-3]
 
@@ -890,9 +937,9 @@ The answer is one QuoteStatusReport (35=AI) per matching item, each echoing the 
 | Item | QuoteReqID (131) | QuoteID (117) | QuoteStatus (297) | Other fields |
 |------|------------------|---------------|-------------------|--------------|
 | An open RFQ the session requested | its own | the RFQ's id | 0 | ExpireTime (126): when quoting closes, while it is open |
-| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize; under `FULL_DISCLOSURE` the dealer in Parties (453), PartyRole 35 (T-0313) |
+| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize; under `FULL_DISCLOSURE` the dealer in Parties (453), PartyRole 35 (T-0313); Text "Counter outstanding" while its counter on the quote is (T-0357) |
 | An open RFQ it was invited to as a dealer | the RFQ's id | the RFQ's id | 0, or 11 (Pass) if it passed | ExpireTime while quoting is open; under `FULL_DISCLOSURE` the requester in Parties (453), PartyRole 13 (T-0313) |
-| Its live quote on one | the RFQ's id | its own QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize |
+| Its live quote on one | the RFQ's id | its own QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize; while a counter on it is outstanding, Text "Counter outstanding" and the counter's price in Price (44) (T-0357) |
 | An RFQ it requested that its disconnect ended (Rule DC-1) | its own | the RFQ's id | 6 (Removed from Market) | Text "Requester disconnected" |
 | A quote of its that its disconnect withdrew (`rfq-cancel-on-disconnect` on, Rule DC-2) | the RFQ's id | its own QuoteID | 6 (Removed from Market) | Text "Quote withdrawn: the dealer disconnected", the quote's prices |
 
@@ -1145,11 +1192,16 @@ The reason is always in Text (58), in the words of Feature 011.
 | Quote: the dealer is killed (session, firm or account) or its firm suspended, Text "Kill switch active" or "Firm suspended" (T-0308) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteRequest: the requester is killed on the account its NoRelatedSym names (T-0308; session, firm and suspension as before) | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
 | AUTO_BEST: no quote's trade passes both sides' risk checks (quotes of killed or suspended dealers, and under `WITHDRAW_QUOTE` those refused for the dealer's limits, are withdrawn on the way, 297 = 6 "Withdrawn by the venue") | QuoteStatusReport to the requester | 297 = 7 (Expired), Text "No quote within the risk limits: " and the requester's own first refusal (a kill switch or suspension before a limit), or "Refused by the dealer's risk limits" when it had none; each dealer not done is told as when an RFQ expires (QuoteResponse 3 with a live quote, else QuoteStatusReport 297 = 7), Text "No quote within the risk limits", no reason (T-0308, Rule RK-7) |
-| QuoteResponse: the session's RFQ role is `DEALER`; QuoteRespType 3, 4, 5 from a requester; QuoteRespType absent | BusinessMessageReject (35=j) | 380 = 6 (Not Authorized), or 0 (Other) for an unsupported type, BusinessRejectRefID the QuoteRespID |
+| QuoteResponse: from a session whose RFQ role is `DEALER`, naming a venue QuoteID (`Q` and digits) rather than one of its own quotes (380 = 6), or a QuoteID it never used (380 = 1, "Unknown QuoteID: *x* (no quote of this dealer's)", T-0357; a dealer's QuoteResponse on its own quote answers a counter, 8. Counter); QuoteRespType 3, 4, 5 from a requester; QuoteRespType absent | BusinessMessageReject (35=j) | 380 = 6 (Not Authorized), 1 (Unknown ID) as above, or 0 (Other) for an unsupported type, BusinessRejectRefID the QuoteRespID |
 | Any RFQ message naming a QuoteReqID or QuoteID the venue does not know for this session (a QuoteResponse's QuoteID on another session's RFQ among them) | BusinessMessageReject | 380 = 1 (Unknown ID) |
 | QuoteResponse with neither QuoteID nor QuoteReqID, or with a list's QuoteReqID and no QuoteID ("QuoteID (117) is required for a list", T-0355) | BusinessMessageReject | 380 = 5 (Conditionally Required Field Missing), BusinessRejectRefID the QuoteRespID (T-0351) |
-| QuoteResponse Counter or Pass on an RFQ that has ended | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, Text "The RFQ has ended" |
-| QuoteResponse Counter where `market.rfq.allow-negotiation` is off (the default) | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, Text "Negotiation not enabled" (T-0304; RQ-18 makes it a BusinessMessageReject) |
+| QuoteResponse Counter or Pass on an RFQ that has ended | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, Text "The RFQ has ended"; a counter's carries its QuoteRespID (T-0357) |
+| QuoteResponse Counter where `market.rfq.allow-negotiation` is off (the default) | BusinessMessageReject | 380 = 0 (Other), Text "Negotiation is not enabled for this venue", BusinessRejectRefID the QuoteRespID (Rule NEG-0; T-0304 sent QuoteStatusReport 5 until T-0357) |
+| QuoteResponse Counter without a price ("Price (44) is required on a counter, or OfferPx (133)" or BidPx (132)); with Price and the side's own field disagreeing ("Price (44) and OfferPx (133) disagree"), a price of 0, or a Side that is not the side it trades ("Side (54) must be 1 (Buy) on this request") (T-0357) | BusinessMessageReject | 380 = 5 for the missing price, else 0; BusinessRejectRefID the QuoteRespID |
+| QuoteResponse Counter: one already outstanding ("Counter already outstanding"), a dealer countered before on the RFQ ("A dealer is countered once per RFQ"), a quote not live ("Quote no longer active"), indicative ("Cannot counter an indicative quote") or past its ValidUntilTime, before the quotes are shown under `SEALED` ("Quotes are shown when quoting closes"), an OrderQty not the quote's size ("OrderQty (38) must be the size the quote trades, *n*"), under AUTO_BEST ("Negotiation not enabled") (T-0357) | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, QuoteRespID the counter's |
+| A dealer's QuoteResponse on its own quote: QuoteRespType other than 1 or 6 ("QuoteRespType *n* is not supported from a dealer (1 or 6)"), a QuoteReqID not its RFQ's (380 = 1), a QuoteID both the session's own and one it was shown, no QuoteReqID to settle it (T-0357) | BusinessMessageReject | 380 = 0, or 1 for the QuoteReqID; BusinessRejectRefID the QuoteRespID |
+| A dealer's accept or decline: no counter outstanding on its quote ("No counter outstanding on this quote"), an accept whose Price is not the counter's ("Price (44) is not the counter's price"), past the quote's ValidUntilTime, on an RFQ that has ended ("The RFQ has ended"), the dealer killed or suspended ("Kill switch active", "Firm suspended"), the trade refused by its own risk limits (the check's text) or the requester's ("The counter could not be traded"; the requester is told "Counter ended: " and its own reason), a QuoteRespID already used (T-0357) | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the dealer's own |
+| Quote: QuoteType 3 (Counter) not answering an outstanding counter ("QuoteType 3 (Counter) answers a counter"), or an indicative quote answering one ("A counter is answered by a firm quote: QuoteType 0 is refused") (T-0357) | QuoteStatusReport | 297 = 5 (Rejected) |
 | A requester's QuoteCancel | BusinessMessageReject | 380 = 6 (Not Authorized), Text "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)" |
 
 ##### Settings that change what is on the wire
@@ -1166,6 +1218,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | `market.rfq.allow-dealer-quote-update` | boolean | `true` | Whether a dealer may revise its quote |
 | `market.rfq.risk.dealer-limit-refusal` | `KEEP_QUOTE`, `WITHDRAW_QUOTE` | `KEEP_QUOTE` | What an acceptance refused for the dealer's risk limits does to its quote: leaves it live, or withdraws it (297 = 6 to the dealer) (T-0308) |
 | `market.rfq.allow-negotiation` | boolean | `false` | Whether a requester may counter (8. Counter) |
+| `market.rfq.negotiation-timeout-seconds` | 0 or more | `0` | The dealer's reply window on a counter; 0 takes the selection timeout's (8. Counter, T-0357) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Whether a Quote without QuoteType (537) is refused |
 | `market.rfq.quote-type.request-default` | `TRADEABLE`, `INDICATIVE` | `TRADEABLE` | What a QuoteRequest without QuoteType (537) asks for, and its invitation carries: firm quotes only, or indicative ones as well (T-0342) |
 | `dealer-feedback` (venue `market.rfq.dealer-feedback`, group `market.instrument-groups.groups[*].rfq-dealer-feedback`, instrument `market.instruments[*].rfq.dealer-feedback`; an instrument's changeable through `POST` and `PATCH /admin/instruments/{id}` `rfqDealerFeedback`, a group's through the group service) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn ("What losing dealers learn", T-0314) [RQ-14] |

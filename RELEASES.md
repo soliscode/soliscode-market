@@ -5,6 +5,39 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **RFQ counters (T-0357, RQ-18).** With `market.rfq.allow-negotiation` on (off by default), a requester counters a quote it was shown with QuoteResponse 694=2, its price in Price (44) or the side's own BidPx or OfferPx (a two-way counter carries both prices, and trades at its bid until RQ-12). It goes to that dealer alone, as QuoteResponse 694=2 with Price, Side, OrderQty and Text "Counter", and BidPx and OfferPx on a two-way request. One counter at a time, one per dealer per RFQ. The dealer:
+  - **accepts** with QuoteResponse 694=1 naming its own QuoteID: the trade is done at the counter's price. The requester's fill echoes its counter's QuoteRespID as ClOrdID and QuoteRespID, the dealer's fill its accept's QuoteRespID, and the other dealers are told by the dealer-feedback level.
+  - **re-quotes** with a Quote, QuoteType 1 or 3 (Counter): it replaces the countered quote whatever `allow-dealer-quote-update` says, and the requester is shown it with its counter's QuoteRespID.
+  - **declines** with QuoteResponse 694=6: the counter ends and the quote stands (QuoteStatusReport 297=0, "Counter declined: the quote stands", to the requester).
+  - **or lets the reply window pass**: the same, "Counter expired: the quote stands", to both sides.
+- **Before this, a counter reached the dealer but could not be answered (T-0357).** Its notice carried BidPx and OfferPx only; now Price, Side and OrderQty, with BidPx and OfferPx on a two-way request only. A counter's timeout no longer expires the RFQ. The contract's "the dealer accepts by sending a Quote at the counter price" is replaced by the accept above.
+- **Under `LIVE` presentation a counter may come while quoting is open (T-0357)**, on a quote shown, as a hit may; the RFQ returns to quoting when the counter ends. Under `SEALED` it is refused until quoting closes.
+- **A counter with negotiation off is refused by BusinessMessageReject (T-0357, Rule NEG-0)**, 380=0, "Negotiation is not enabled for this venue", in place of QuoteStatusReport 297=5 "Negotiation not enabled". The engine's other counter refusals (QuoteStatusReport 297=5) now carry the counter's QuoteRespID.
+- **QuoteType 3 (Counter) is refused on a Quote that does not answer a counter (T-0357)**: QuoteStatusReport 297=5, "QuoteType 3 (Counter) answers a counter". Before, it was taken as tradeable.
+- **A dealer's QuoteResponse on its own quote is its answer to a counter (T-0357).** A session of role BOTH whose QuoteID names both its own quote and one it was shown is refused (BusinessMessageReject 380=0) unless QuoteReqID (131) settles it.
+- **A dealer's QuoteResponse naming its own quote with no counter outstanding (T-0357)** is refused by QuoteStatusReport 297=5, "No counter outstanding on this quote", about its quote; before, it was refused by BusinessMessageReject 380=1 (Unknown ID). Nothing trades either way.
+- **While a counter is outstanding and quoting has closed, other dealers' quotes are refused (T-0357)**, QuoteStatusReport 297=5 "Quote window has closed"; before, any quote was taken while NEGOTIATING. While quoting is open they are taken as before.
+- **The selection timer runs its full length again each time an RFQ returns from a counter (T-0357)**, and is suspended while a counter is outstanding; before, it was armed once per RFQ.
+- **A QuoteStatusRequest answer about a countered quote (T-0357)** carries Text "Counter outstanding", and to the dealer the counter's price in Price (44).
+- **SBE schema version 14 (T-0357).** RfqEvent carries `counterPrice` (offset 120; block 128). Entries of version 13 are read by their own 120-byte block, and 10 to 12 by 112, with no counter's price. A reader older than this release cannot read a schema 14 entry: don't roll the venue back over an RFQ event journal that holds schema 14 entries, and upgrade the event feed together with the venue.
+
+### Settings
+
+- **Changed** `market.rfq.negotiation-timeout-seconds` (0 or more, default `0`): T-0357: the dealer's reply window on a counter. Start-up refused any value but 0 until now; it now takes any value of 0 or more and refuses a negative one. 0 takes the selection timeout's (`selection-timeout-seconds`, or a list's `list.selection-timeout-seconds` for its lines). With negotiation on and both 0, start-up warns that an unanswered counter holds the RFQ until the requester acts.
+- **Changed** `market.rfq.allow-negotiation`: T-0357: a counter is refused by BusinessMessageReject while it is off (above).
+- **Retired warning**: "selection-timeout-seconds < negotiation-timeout-seconds", for the venue and a list's selection timeout: T-0357: the selection timer is suspended while a counter is outstanding.
+
+### Tasks
+
+- T-0357: RFQ counters (RQ-18, with #318 folded in)
+
 ## 0.1.31 — 2026-11-11
 
 Commit `46dd710e`. Full system suite: Tests run: 769, Failures: 0, Errors: 0, Skipped: 7, Flakes: 3.

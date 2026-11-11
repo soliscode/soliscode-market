@@ -1,0 +1,91 @@
+# T-0357 (RQ-18): topology-a for RfqCounterSystemTest. Negotiation on, with a short reply window (2 s);
+# quoting closes after 2 s. Firms of its own (this list replaces topology-a's): Alpha (1) requests; Beta (2)
+# and Epsilon (5) deal.
+market:
+  rfq:
+    allow-negotiation: true
+    negotiation-timeout-seconds: 2
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      request-default: TRADEABLE
+    quote-window:
+      timer-seconds: 2
+      max-timer-seconds: 4
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: REQUESTER
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: ARTIOCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+  instruments:
+    # Buys and sells countered.
+    - id: 81
+      symbol: CTBUY
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # Two-way requests countered with both prices.
+    - id: 82
+      symbol: CTTWO
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # A list's two lines.
+    - id: 83
+      symbol: CTLA
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # The list's other line.
+    - id: 84
+      symbol: CTLB
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]

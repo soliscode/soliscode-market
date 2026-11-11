@@ -5,6 +5,19 @@ package com.soliscode.market.api;
 /// Implementations may be flyweights backed by a buffer or standalone POJOs.
 public interface RfqCommand {
 
+    /// T-0357: on a [RfqCommandType#QUOTE_RESPONSE], the engine's code in [#side]: the requester hits or
+    /// lifts the quote named.
+    int RESPONSE_HIT = 0;
+    /// T-0357: the requester counters the quote named.
+    int RESPONSE_COUNTER = 1;
+    /// T-0357 (Feature 011 design "Counters"): the countered dealer accepts the counter on its quote named,
+    /// its Price (44) in [#bidPrice] (0 when none), its QuoteRespID's reference in [#requestRef].
+    int RESPONSE_DEALER_ACCEPTS = 2;
+    /// T-0357: the countered dealer declines the counter on its quote named.
+    int RESPONSE_DEALER_DECLINES = 3;
+    /// T-0357: the requester passes, ending the RFQ.
+    int RESPONSE_PASS = 6;
+
     /// Command type discriminator: an [RfqCommandType] wire value.
     ///
     /// @return the command type wire value
@@ -15,7 +28,8 @@ public interface RfqCommand {
     /// @return the session ID
     int sessionId();
 
-    /// Side: 0=Buy, 1=Sell, 2=TwoWay.
+    /// Side: 0=Buy, 1=Sell, 2=TwoWay. T-0302: on a [RfqCommandType#QUOTE_RESPONSE] the engine's code
+    /// instead ([#RESPONSE_HIT] and the others).
     ///
     /// @return the side value
     int side();

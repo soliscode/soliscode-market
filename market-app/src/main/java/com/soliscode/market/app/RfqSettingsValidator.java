@@ -128,9 +128,10 @@ public final class RfqSettingsValidator {
             // T-0355: the order-entry engine's FIX message buffers, whether or not RFQ is enabled.
             RfqListConfig.validateBuffers(environment, errors);
         }
-        if (rfq.negotiationTimeoutSeconds() != 0) {
+        // T-0357 (RQ-18): the reply window is built; 0 takes the selection timeout's.
+        if (rfq.negotiationTimeoutSeconds() < 0) {
             errors.add("market.rfq.negotiation-timeout-seconds=" + rfq.negotiationTimeoutSeconds()
-                    + " is not built until RQ-18 (T-0318): only 0 (no negotiation timer) is accepted");
+                    + " must be 0 or more");
         }
         if (!rfq.enabled()) {
             return;
@@ -146,10 +147,24 @@ public final class RfqSettingsValidator {
             // T-0355 (Rule RF-LS): the list settings, and the largest message a list makes the venue write.
             long maxTimer = intProperty("market.rfq.quote-window.max-timer-seconds", 0);
             RfqListConfig.validateLists(environment,
-                    maxTimer > 0 ? maxTimer : RfqConfiguration.DEFAULT_MAX_TIMER_SECONDS,
-                    rfq.negotiationTimeoutSeconds(), errors, warnings);
+                    maxTimer > 0 ? maxTimer : RfqConfiguration.DEFAULT_MAX_TIMER_SECONDS, errors, warnings);
         }
         warnPerInstrument(autoBest, warnings);
+        warnUnboundedCounters(warnings);
+    }
+
+    /// T-0357 (Feature 011 design "Counters", Settings): with negotiation on, a counter's reply window is
+    /// `negotiation-timeout-seconds`, else the selection timeout; with both 0 a counter the dealer never
+    /// answers holds the RFQ until the requester acts. A list's own selection timeout bounds its lines.
+    private void warnUnboundedCounters(final List<String> warnings) {
+        if (!rfq.allowNegotiation() || rfq.negotiationTimeoutSeconds() != 0 || rfq.selectionTimeoutSeconds() != 0) {
+            return;
+        }
+        int listTimeout = environment != null ? intProperty("market.rfq.list.selection-timeout-seconds", -1) : -1;
+        warnings.add("market.rfq.allow-negotiation=true with negotiation-timeout-seconds=0 and "
+                + "selection-timeout-seconds=0: a counter the dealer never answers holds the RFQ until the requester "
+                + "acts" + (listTimeout > 0 ? " (lines of a list are bounded by market.rfq.list.selection-timeout-"
+                + "seconds=" + listTimeout + ")" : ""));
     }
 
     /// T-0311 (RQ-11): the dealers-per-request bounds of the venue, each group and each instrument,
@@ -568,13 +583,6 @@ public final class RfqSettingsValidator {
                             + "intended.", id, eligible));
                 }
             }
-        }
-        int selection = rfq.selectionTimeoutSeconds();
-        int negotiation = rfq.negotiationTimeoutSeconds();
-        if (selection > 0 && negotiation > 0 && selection < negotiation) {
-            warnings.add(fmt("selection-timeout-seconds < negotiation-timeout-seconds: a COUNTER initiated near the "
-                    + "selection timeout may expire before the negotiation timer fires, leaving the "
-                    + "counter-target dealer without an explicit rejection notification"));
         }
     }
 

@@ -45,7 +45,8 @@ class NegotiationTimeoutMonitorTest {
         monitor.arm(rfqId);
 
         verify(timerPublisher, times(1))
-            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId), ArgumentMatchers.anyLong());
+            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq(0L));
     }
 
     @Test
@@ -57,7 +58,8 @@ class NegotiationTimeoutMonitorTest {
         monitor.arm(rfqId);
 
         verify(timerPublisher, never())
-            .scheduleNegotiationTimeout(ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong());
+            .scheduleNegotiationTimeout(ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.anyLong());
     }
 
     @Test
@@ -73,13 +75,16 @@ class NegotiationTimeoutMonitorTest {
 
         // Both were initially scheduled
         verify(timerPublisher, times(1))
-            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId1), ArgumentMatchers.anyLong());
+            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId1), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq(0L));
         verify(timerPublisher, times(1))
-            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId2), ArgumentMatchers.anyLong());
+            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId2), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq(0L));
 
         // Re-arm rfqId2 to confirm it is still in the queue (cancel only removed rfqId1)
         monitor.arm(rfqId2);
         verify(timerPublisher, times(2))
-            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId2), ArgumentMatchers.anyLong());
+            .scheduleNegotiationTimeout(ArgumentMatchers.eq(rfqId2), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq(0L));
     }
 }

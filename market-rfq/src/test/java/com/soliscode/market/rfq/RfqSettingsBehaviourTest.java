@@ -218,9 +218,9 @@ class RfqSettingsBehaviourTest {
         counter.side = 1; // the engine's code for a counter
         engine.onCommand(counter);
 
-        assertThat(publisher.eventsByMethod("QuoteReject")).last()
+        assertThat(publisher.eventsByMethod("CounterStatus")).last()
                 .satisfies(e -> assertThat(e.text()).isEqualTo("Negotiation not enabled"));
-        assertThat(publisher.eventsByMethod("DealerNotice")).isEmpty();
+        assertThat(publisher.eventsByMethod("Counter")).isEmpty();
     }
 
     @Test
@@ -232,10 +232,12 @@ class RfqSettingsBehaviourTest {
         closeQuoting();
         TestRfqCommand counter = TestRfqCommand.hitLift(1, REQUESTER, 11);
         counter.side = 1;
+        counter.bidPrice = OFFER - 1; // T-0357: the counter's price, on whichever side the request trades
+        counter.askPrice = OFFER - 1;
         engine.onCommand(counter);
 
-        assertThat(publisher.eventsByMethod("QuoteReject")).isEmpty();
-        assertThat(publisher.eventsByMethod("DealerNotice")).anyMatch(e -> e.targetSessionId() == DEALER_A);
+        assertThat(publisher.eventsByMethod("CounterStatus")).isEmpty();
+        assertThat(publisher.eventsByMethod("Counter")).anyMatch(e -> e.targetSessionId() == DEALER_A);
     }
 
     // --- the dealer list, resolved when each RFQ opens ---

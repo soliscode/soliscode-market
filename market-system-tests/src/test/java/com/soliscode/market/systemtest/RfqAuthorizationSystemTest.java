@@ -85,10 +85,14 @@ class RfqAuthorizationSystemTest extends TopologyASystemTest {
         dealer.awaitMessage("AI", TIMEOUT);
         dealer.clearCaptured();
 
+        // T-0357: a dealer's QuoteResponse 1 on its own quote is its accept of a counter; with none
+        // outstanding it is refused about its quote, and nothing trades.
         dealer.send(ArtioQuoteResponseBuilder.create().quoteReqId(venueRfq).quoteId(dealerQuote).quoteRespType(1)
                 .build());
-        assertThat(dealer.awaitMessage("j", TIMEOUT).getString(BUSINESS_REJECT_REASON)).as("Unknown ID")
-                .isEqualTo("1");
+        FixView refused = dealer.awaitMessage("AI", TIMEOUT);
+        assertThat(refused.getString(QUOTE_STATUS)).as("Rejected").isEqualTo("5");
+        assertThat(refused.getString(FixTags.TEXT)).isEqualTo("No counter outstanding on this quote");
+        assertThat(artioOrderEntryClient.capturedMessages()).noneMatch(m -> "8".equals(m.msgType()));
         dealer.clearCaptured();
         dealer.send(ArtioQuoteResponseBuilder.create().quoteReqId(quoteReqId).quoteId(dealerQuote).quoteRespType(1)
                 .build());

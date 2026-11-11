@@ -401,6 +401,12 @@
 | `should_expire_rfq_on_window_timer_while_negotiating` | Window timer fires while NEGOTIATING | NEGOTIATING -> EXPIRED unconditionally (even if neg timer not yet fired) |
 | `should_reject_cover_while_negotiating` | COVER command in NEGOTIATING state | BusinessMessageReject; state unchanged |
 
+*As built (T-0357):* `RfqEngineCounterTest` covers negotiation in place of these planned cases, to the
+behaviour built (Feature 011 design "Counters"): a second counter is refused by QuoteStatusReport 5, not
+BusinessMessageReject; a requester's QuoteCancel is refused (ADR 047), so the RFQ is cancelled by a pass;
+the negotiation timeout ends the counter and the quote stands, so it never expires the RFQ; and the
+window timer while negotiating closes quoting and leaves the RFQ negotiating.
+
 ---
 
 ### `RfqDisconnectIntegrationTest`

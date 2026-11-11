@@ -606,6 +606,8 @@ public class SessionConfiguration {
         translator.setRfqIds(rfqIds);
         // T-0311 (RQ-11): a QuoteRequest names at most market.rfq.max-dealers dealer firms (0 means 64).
         translator.setMaxNamedDealers(rfqMaxDealers > 0 ? rfqMaxDealers : 64);
+        // T-0357 (Feature 011 Rule NEG-0): a counter is refused, by BusinessMessageReject, with negotiation off.
+        translator.setAllowNegotiation(environment.getProperty("market.rfq.allow-negotiation", Boolean.class, false));
         // T-0355 (Rule RF-LS): the most lines of a list, its reject mode and its invitation mode.
         RfqListConfig lists = RfqListConfig.from(environment);
         translator.setListSettings(lists.maxLines(), lists.rejectWholeList(), lists.wholeListInvitation());

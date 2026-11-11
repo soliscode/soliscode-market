@@ -25,7 +25,7 @@ class RfqListConfigTest {
 
     private static List<String> listErrors(final Map<String, Object> values, final List<String> warnings) {
         List<String> errors = new ArrayList<>();
-        RfqListConfig.validateLists(env(values), 120, 0, errors, warnings);
+        RfqListConfig.validateLists(env(values), 120, errors, warnings);
         return errors;
     }
 
@@ -111,14 +111,15 @@ class RfqListConfigTest {
     }
 
     @Test
-    @DisplayName("a selection timeout below the negotiation timeout is warned of")
-    void aSelectionTimeoutBelowTheNegotiationTimeoutIsWarnedOf() {
+    @DisplayName("a list selection timeout is not warned of against the negotiation timeout")
+    void aListSelectionTimeoutIsNotWarnedOfAgainstTheNegotiationTimeout() {
+        // T-0357: the selection timer is suspended while a counter is outstanding, so no hazard is named.
         List<String> warnings = new ArrayList<>();
         List<String> errors = new ArrayList<>();
-        RfqListConfig.validateLists(env(Map.of("market.rfq.list.selection-timeout-seconds", "5")), 120, 10, errors,
+        RfqListConfig.validateLists(env(Map.of("market.rfq.list.selection-timeout-seconds", "5")), 120, errors,
                 warnings);
         assertThat(errors).isEmpty();
-        assertThat(warnings).singleElement().asString().contains("market.rfq.list.selection-timeout-seconds=5");
+        assertThat(warnings).isEmpty();
     }
 
     @Test

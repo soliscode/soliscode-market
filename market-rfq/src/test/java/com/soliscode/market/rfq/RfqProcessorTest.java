@@ -311,8 +311,8 @@ class RfqProcessorTest {
     }
 
     @Test
-    @DisplayName("should expire via negotiation timeout")
-    void shouldExpireViaNegotiationTimeout() {
+    @DisplayName("the reply window passing ends the counter and leaves the quote standing")
+    void theReplyWindowPassingEndsTheCounterAndLeavesTheQuoteStanding() {
         openRfq();
         addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
         processor.closeWindow(publisher);
@@ -328,16 +328,23 @@ class RfqProcessorTest {
         counter.askPrice = 10050L;
         counter.quantity = QUANTITY;
         processor.onCounter(counter, publisher, true);
+        assertThat(processor.state()).isEqualTo(RfqSessionState.NEGOTIATING);
         publisher.events().clear();
 
-        processor.onNegotiationTimeout(publisher);
+        // T-0357 (Rule NEG item 6): the counter ends, the quote stands, the RFQ is presented again.
+        processor.onNegotiationTimeout(QUOTE_ID_A, publisher);
 
-        assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
-        // T-0302: the requester is told the RFQ expired (QuoteStatus 7); every dealer, the countered
-        // one included, gets QuoteResponse 3 (Expired).
-        assertThat(publisher.eventsByMethod("RfqEnded"))
-            .extracting(RfqEngineTestSupport.CapturedEvent::targetSessionId).containsExactly(REQUESTER);
-        assertThat(publisher.eventsByMethod("DealerNotice"))
-            .anyMatch(e -> e.targetSessionId() == DEALER_A && e.status() == 3);
+        assertThat(processor.state()).isEqualTo(RfqSessionState.QUOTES_PRESENTED);
+        assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();
+        assertThat(publisher.eventsByMethod("CounterStatus"))
+            .singleElement().satisfies(e -> {
+                assertThat(e.targetSessionId()).isEqualTo(REQUESTER);
+                assertThat(e.quoteId()).isEqualTo(QUOTE_ID_A);
+                assertThat(e.status()).isZero();
+                assertThat(e.text()).isEqualTo("Counter expired: the quote stands");
+            });
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate"))
+            .anyMatch(e -> e.targetSessionId() == DEALER_A && e.status() == 0
+                && e.text().equals("Counter expired: the quote stands"));
     }
 }

@@ -1057,6 +1057,8 @@
     },
     {
       "name": "market.rfq.allow-negotiation",
+      "type": "java.lang.Boolean",
+      "description": "Feature 011 Rule NEG-0 (T-0304, T-0357): whether a requester may counter a quote it was shown (QuoteResponse QuoteRespType 2). Off (default): a counter is refused by BusinessMessageReject. On: the counter goes to that dealer alone, which accepts (QuoteResponse 1, the trade at the counter's price), re-quotes (a new Quote) or declines (QuoteResponse 6); one counter at a time, one per dealer per RFQ. Refused at start-up with execution-mode AUTO_BEST.",
       "defaultValue": false
     },
     {
@@ -1077,6 +1079,8 @@
     },
     {
       "name": "market.rfq.negotiation-timeout-seconds",
+      "type": "java.lang.Integer",
+      "description": "T-0357 (Rule NEG item 6): the dealer's reply window on a counter, in seconds. When it passes the counter ends and the quote stands (QuoteStatusReport 0, \"Counter expired: the quote stands\"); the RFQ stays open. 0 (default) takes the selection timeout's (selection-timeout-seconds, or a list's own); with both 0 there is none and start-up warns. Negative values are refused.",
       "defaultValue": 0
     },
     {
