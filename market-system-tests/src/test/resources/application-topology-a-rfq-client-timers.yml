@@ -1,0 +1,102 @@
+# T-0361 (Feature 011 design "Timers set by the requester and the dealer"): topology-a for
+# RfqClientTimersSystemTest. Firms of its own (this list replaces topology-a's): Alpha (1) requests; Beta (2)
+# and Epsilon (5) deal. A request's ExpireTime gives dealers at least 2 s (min-timer-seconds) and at most 4 s
+# (max-timer-seconds); without one quoting closes after 3 s. A dealer's ValidUntilTime may fall after the
+# close (quote life PAST_CLOSE, the venue's default) on CTLIVE; it ends at the close (END_AT_CLOSE) on CTEND,
+# by its own setting, and on CTGROUP, by its group's; CTRUN's is changed by the test. The selection timeout
+# ends an RFQ a test leaves.
+market:
+  rfq:
+    max-concurrent-rfqs-per-requester-instrument: 0
+    selection-timeout-seconds: 5
+    quote-type:
+      request-default: TRADEABLE
+    quote-window:
+      timer-seconds: 3
+      min-timer-seconds: 2
+      max-timer-seconds: 4
+  instrument-groups:
+    groups:
+      - group-id: CTENDGRP
+        name: "Quotes end at the close"
+        rfq-quote-life: END_AT_CLOSE
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: REQUESTER
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: ARTIOCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+  instruments:
+    # The venue's quote life, PAST_CLOSE; the windows are asked for here too.
+    - id: 101
+      symbol: CTLIVE
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # END_AT_CLOSE by its own setting.
+    - id: 102
+      symbol: CTEND
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        quote-life: END_AT_CLOSE
+    # END_AT_CLOSE by its group's.
+    - id: 103
+      symbol: CTGROUP
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: CTENDGRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # PAST_CLOSE at start-up, changed at runtime by the test.
+    - id: 104
+      symbol: CTRUN
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]

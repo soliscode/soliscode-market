@@ -42,7 +42,7 @@ Receive `RfqCommand` messages from the session layer, manage the RFQ lifecycle s
 | `RfqRegistry` | Active RFQ index: `rfqId` to `RfqProcessor`; entries removed on terminal state |
 | `DealerRouter` | Resolves the set of eligible dealers for an incoming `QuoteRequest` from the per-instrument dealer list or global DEALER participant set; emits dealer invitation events |
 | `QuoteWindowManager` | Holds the active `QuoteWindowStrategy`; fires window-close signals; timer-based strategies use a `PriorityQueue<(expiryTime, rfqId)>` on a dedicated timer thread |
-| `PerQuoteExpiryMonitor` | Monitors per-quote `ValidUntilTime` expiry for active quotes; fires a `QuoteExpired` timer command when a quote's validity window elapses before window close; runs on the same timer thread as `QuoteWindowManager`. |
+| `PerQuoteExpiryMonitor` | Monitors per-quote `ValidUntilTime` expiry for active quotes; fires a `QuoteExpired` timer command when a quote's validity window elapses, before window close or, under quote life `PAST_CLOSE` (T-0361), after it, its timer armed at most `max-timer-seconds` ahead and again until then; runs on the same timer thread as `QuoteWindowManager`. |
 | `QuoteCollector` | Maintains per-RFQ quote set; handles add, replace (if configured), withdraw, pass, and per-quote expiry; enforces Q-S-1..Q-S-6 |
 | `QuoteTypeEnforcer` | Validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1; assigns the configured default when absent and `require-dealer-specification=false` |
 | `QuoteSelector` | Applies the active `QuoteSelectionStrategy` to produce a ranked `List<Quote>` when the window closes |

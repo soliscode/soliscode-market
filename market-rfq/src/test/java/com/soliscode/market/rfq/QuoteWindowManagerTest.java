@@ -13,11 +13,27 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Tag("unit")
 class QuoteWindowManagerTest {
+
+    private static final long NOW = 1_800_000_000_000L;
+    private static final VenueClock FIXED = new VenueClock() {
+        @Override public long millis() { return NOW; }
+        @Override public double rate() { return 1.0d; }
+        @Override public void onAdjust(final Runnable listener) { }
+    };
+
+    /// T-0361: a strategy that takes the requested expiry as the close, as PerInstrumentWindowStrategy does.
+    private static final QuoteWindowStrategy ECHO = new QuoteWindowStrategy() {
+        @Override public long onRfqOpened(final long rfqId, final int instrumentId, final long requestedExpiry) {
+            return requestedExpiry > 0 ? requestedExpiry : NOW + 30_000L;
+        }
+        @Override public boolean onQuoteReceived(final long rfqId, final int quoteCount) { return false; }
+    };
 
     private final RecordingTransport recordingTransport = new RecordingTransport();
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(recordingTransport);
@@ -83,6 +99,39 @@ class QuoteWindowManagerTest {
         manager.openWindow(1L, 42, 0);
         timerPublisher.fireExpired(expectedDeadline);
         assertThat(recordingTransport.sent).hasSize(1);
+    }
+
+    // --- T-0361 (Rule W-1): the minimum ---
+
+    @Test
+    @DisplayName("a requested expiry closer than the minimum is raised to it before the strategy sees it")
+    void aRequestedExpiryCloserThanTheMinimumIsRaisedToIt() {
+        QuoteWindowManager manager = new QuoteWindowManager(ECHO, timerPublisher, 120, FIXED);
+        manager.setMinTimerSeconds(10);
+
+        assertThat(manager.openWindow(1L, 42, NOW + 1_000L)).isEqualTo(NOW + 10_000L);
+        assertThat(manager.openWindow(2L, 42, NOW + 10_000L)).as("at the minimum").isEqualTo(NOW + 10_000L);
+        assertThat(manager.openWindow(3L, 42, NOW + 50_000L)).as("above it").isEqualTo(NOW + 50_000L);
+    }
+
+    @Test
+    @DisplayName("the maximum still cuts a requested expiry with a minimum set, and no expiry is left alone")
+    void theMaximumStillCutsARequestedExpiryAndNoExpiryIsLeftAlone() {
+        QuoteWindowManager manager = new QuoteWindowManager(ECHO, timerPublisher, 120, FIXED);
+        manager.setMinTimerSeconds(60);
+
+        assertThat(manager.openWindow(1L, 42, NOW + 999_000L)).isEqualTo(NOW + 120_000L);
+        assertThat(manager.openWindow(2L, 42, 0)).as("the strategy's own window").isEqualTo(NOW + 30_000L);
+    }
+
+    @Test
+    @DisplayName("no minimum by default, and a negative one is taken as none")
+    void noMinimumByDefaultAndANegativeOneIsTakenAsNone() {
+        QuoteWindowManager manager = new QuoteWindowManager(ECHO, timerPublisher, 120, FIXED);
+        assertThat(manager.openWindow(1L, 42, NOW + 1L)).isEqualTo(NOW + 1L);
+
+        manager.setMinTimerSeconds(-5);
+        assertThat(manager.openWindow(2L, 42, NOW + 1L)).isEqualTo(NOW + 1L);
     }
 
     /// Stub QuoteWindowStrategy that returns fixed values.

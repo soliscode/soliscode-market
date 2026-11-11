@@ -1476,6 +1476,7 @@ All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-u
 | `market.rfq.quote-window.default-type` | enum | Default window strategy: `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` |
 | `market.rfq.quote-window.timer-seconds` | integer | Window duration for `TIMER` strategy (seconds) |
 | `market.rfq.quote-window.max-timer-seconds` | integer | Hard cap on requester-supplied `ExpireTime` (tag 126); requester values above this are silently capped |
+| `market.rfq.quote-window.min-timer-seconds` | integer | The shortest window a requester-supplied `ExpireTime` (tag 126) may give; closer values are raised to it, and the acknowledgement gives the close; default `0` (none), at most `max-timer-seconds` (T-0361) |
 | `market.rfq.quote-window.min-dealers` | integer | Number of `ACTIVE_TRADEABLE` dealer quotes that trigger early window close for `MIN_DEALER` strategy; default 2 (`min-dealer-count` is refused at start-up) |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | If `true`, a `Quote` (35=S) omitting `QuoteType` (tag 537) is rejected; default `false` |
 | `market.rfq.quote-type.default-value` | enum | Default `QuoteType` applied when absent and not required: `INDICATIVE` or `TRADEABLE`; default `TRADEABLE` |
@@ -1490,6 +1491,7 @@ All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-u
 | `market.rfq.dealer-feedback` | enum | What losing dealers learn when an RFQ trades: `NONE` (QuoteStatusReport 6 only), `TRADED_AWAY` (QuoteResponse 5), `COVER` (4 to the cover dealer, 5 to the others), `BEST` (as `COVER`, with the traded price); per group and instrument too; default `TRADED_AWAY`. Replaces `done-away-notification`, refused at start-up (T-0314) |
 | `market.rfq.show-size-to-dealers` | boolean | Whether RFQ invitations carry the requested size, OrderQty (38); per group and instrument too; default `true`. With it off a dealer quotes without a size and the trade is at the requested size (T-0312) |
 | `market.rfq.min-quote-size` | integer | The smallest size an RFQ quote may state below the size asked, and an acceptance or counter take; per group and instrument too; default `0` (none). Each side of a quote is checked on its own (T-0358) |
+| `market.rfq.quote-life` | enum | Whether a quote's `ValidUntilTime` (tag 62) may fall after quoting closes: `PAST_CLOSE` (default; the quote ends at it or with the RFQ) or `END_AT_CLOSE` (refused); per group and instrument too, resolved when each RFQ opens (T-0361) |
 | `market.rfq.max-dealers` | integer | Maximum number of dealers that may be invited to a single RFQ; default 64; when more are eligible, each RFQ starts at a different one (T-0304) |
 | `market.rfq.max-concurrent-rfqs` | integer | Pool size for `RfqProcessor` instances; bounds concurrent active RFQs; `QuoteRequest` rejected when pool is exhausted; default `1024` |
 

@@ -102,6 +102,10 @@ public final class GroupableField<T> {
     public static final GroupableField<Long> RFQ_MIN_QUOTE_SIZE =
             new GroupableField<>("RFQ_MIN_QUOTE_SIZE", Long.class);
 
+    /// Whether an RFQ quote's ValidUntilTime may fall after quoting closes (T-0361); PAST_CLOSE by default.
+    public static final GroupableField<RfqQuoteLife> RFQ_QUOTE_LIFE =
+            new GroupableField<>("RFQ_QUOTE_LIFE", RfqQuoteLife.class);
+
     private final String name;
     private final Class<T> type;
 

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
@@ -191,6 +192,31 @@ class RfqDealerPolicyTest {
 
         assertThat(policy.minQuoteSize(1)).isEqualTo(40L);
         assertThat(policy.minQuoteSize(2)).as("the resolver's venue tier, not the policy's own").isZero();
+    }
+
+    /// T-0361: the quote life, the venue's without the resolver, each instrument's resolved one with it.
+    @Test
+    @DisplayName("the quote life is the venues without the resolver and each instruments with it")
+    void theQuoteLifeIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
+        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+                RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 0L,
+                RfqQuoteLife.END_AT_CLOSE).quoteLife(1)).isEqualTo(RfqQuoteLife.END_AT_CLOSE);
+        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+                RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 0L).quoteLife(1))
+                .as("the form before T-0361").isEqualTo(RfqQuoteLife.PAST_CLOSE);
+
+        InstrumentEffectiveConfigResolver resolver = new InstrumentEffectiveConfigResolver(
+                id -> id == 1 ? new InstrumentEffectiveConfigResolver.InstrumentOverrides("DEFAULT", null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, RfqQuoteLife.END_AT_CLOSE) : null,
+                new InMemoryInstrumentGroupService().catalog(), venue());
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+                1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 0L,
+                RfqQuoteLife.END_AT_CLOSE);
+
+        assertThat(policy.quoteLife(1)).isEqualTo(RfqQuoteLife.END_AT_CLOSE);
+        assertThat(policy.quoteLife(2)).as("the resolver's venue tier, not the policy's own")
+                .isEqualTo(RfqQuoteLife.PAST_CLOSE);
     }
 
     private static InstrumentEffectiveConfigResolver.VenueDefaultsLookup venue() {

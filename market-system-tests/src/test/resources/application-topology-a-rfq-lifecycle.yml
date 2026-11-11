@@ -162,3 +162,18 @@ market:
       group-id: RFQSEALW4GRP
       rfq:
         dealers: [ARTIOCLIENT2, ARTIOCLIENT2B]
+    # T-0361: AC-RFQ-27's refusal of a ValidUntilTime after quoting's close, under quote life END_AT_CLOSE
+    # (the venue's default, PAST_CLOSE, takes it).
+    - id: 41
+      symbol: RFQEND
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        quote-life: END_AT_CLOSE

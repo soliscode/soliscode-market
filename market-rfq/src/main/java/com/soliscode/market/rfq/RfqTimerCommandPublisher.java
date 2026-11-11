@@ -97,6 +97,13 @@ public class RfqTimerCommandPublisher {
             4 /* NEGOTIATION_TIMEOUT */));
     }
 
+    /// T-0361: the timers queued and not yet fired; for tests.
+    ///
+    /// @return the queue's size
+    int pendingTimerCount() {
+        return timerQueue.size();
+    }
+
     /// Called by the timer thread. Fires all expired timers.
     ///
     /// @param currentTimeMs current time in epoch milliseconds
@@ -146,11 +153,15 @@ public class RfqTimerCommandPublisher {
         }
     }
 
+    /// A timer, ordered by its deadline and, at the same deadline, by its type (T-0361): a window close
+    /// (1) fires before a quote expiry (2), so a ValidUntilTime equal to the close keeps the quote for the
+    /// close (Feature 011 Rule Q-S-6's tie). The heap keeps no insertion order between equal keys.
     private record TimerEntry(long deadlineMs, long rfqId, long quoteId,
                               int timerType) implements Comparable<TimerEntry> {
         @Override
         public int compareTo(final TimerEntry o) {
-            return Long.compare(deadlineMs, o.deadlineMs);
+            int byDeadline = Long.compare(deadlineMs, o.deadlineMs);
+            return byDeadline != 0 ? byDeadline : Integer.compare(timerType, o.timerType);
         }
     }
 

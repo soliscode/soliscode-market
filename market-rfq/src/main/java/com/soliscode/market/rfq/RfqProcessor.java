@@ -10,6 +10,7 @@ import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqSessionState;
 import com.soliscode.market.api.Side;
@@ -139,6 +140,8 @@ public class RfqProcessor {
     /// T-0358 (design "Partial sizes"): the smallest size a quote may state and an acceptance take, resolved
     /// when it opens and kept for its life; 0 for none.
     private long minQuoteSize;
+    /// T-0361: whether a quote's ValidUntilTime may fall after quoting closes; kept for the RFQ's life.
+    private RfqQuoteLife quoteLife = RfqQuoteLife.PAST_CLOSE;
     /// T-0358: the size the outstanding counter trades, for the dealer's accept.
     private long counterQuantity;
     private int refusalReason;
@@ -328,6 +331,7 @@ public class RfqProcessor {
         this.feedback = policy.dealerFeedback(command.instrumentId());
         this.showSize = policy.showsSize(command.instrumentId());
         this.minQuoteSize = policy.minQuoteSize(command.instrumentId());
+        this.quoteLife = policy.quoteLife(command.instrumentId());
         this.refusalReason = 0;
         this.refusalText = "";
         this.refusalIsTheLists = false;
@@ -683,6 +687,14 @@ public class RfqProcessor {
     /// @return the window's close
     public long windowCloseTimeEpochMs() {
         return windowCloseTimeEpochMs;
+    }
+
+    /// T-0361: whether this RFQ refuses a quote's ValidUntilTime after quoting's close (its quote life,
+    /// resolved when it opened, is [RfqQuoteLife#END_AT_CLOSE]).
+    ///
+    /// @return `true` if a quote must end by quoting's close
+    public boolean quotesEndAtClose() {
+        return quoteLife.endsAtClose();
     }
 
     /// T-0303: whether the requester sees the quotes now: under `LIVE` as they arrive, under
@@ -1219,6 +1231,15 @@ public class RfqProcessor {
         closeWindow(publisher);
     }
 
+    /// T-0361: the ValidUntilTime of the live quote `quoteId`, for its expiry timer.
+    ///
+    /// @param quoteId the quote
+    /// @return its ValidUntilTime, epoch ms; 0 when it has none or is no longer live
+    public long liveQuoteValidUntil(final long quoteId) {
+        QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);
+        return quote != null && quote.isActive() && !isTerminal() ? quote.validUntilTime() : 0L;
+    }
+
     /// Timer-driven individual quote expiry (its ValidUntilTime passed).
     ///
     /// T-0303: the dealer is told (QuoteStatus 7), and the requester when it was shown the quote.
@@ -1660,6 +1681,7 @@ public class RfqProcessor {
         this.feedback = RfqDealerFeedback.TRADED_AWAY;
         this.showSize = true;
         this.minQuoteSize = 0L;
+        this.quoteLife = RfqQuoteLife.PAST_CLOSE;
         this.counterQuantity = 0L;
         this.refusalReason = 0;
         this.refusalIsTheLists = false;

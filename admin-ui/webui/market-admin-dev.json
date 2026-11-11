@@ -316,6 +316,10 @@
           "type": "int64"
         },
         {
+          "id": "rfqQuoteLife",
+          "type": "string"
+        },
+        {
           "id": "sessionTypeEligibility",
           "type": "string"
         },
@@ -1175,6 +1179,9 @@
             },
             {
               "ref": "rfqMinQuoteSize"
+            },
+            {
+              "ref": "rfqQuoteLife"
             },
             {
               "ref": "sessionTypeEligibility"

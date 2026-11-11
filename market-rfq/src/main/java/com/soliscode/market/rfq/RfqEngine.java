@@ -122,6 +122,8 @@ public class RfqEngine {
     // RFQ timer-subsystem dependency, consumed indirectly via timerStateTracker
     @SuppressWarnings({ "UnusedVariable", "unused" })
     private final PerQuoteExpiryMonitor quoteExpiryMonitor;
+    /// T-0361: the furthest ahead a quote's expiry timer is armed (`max-timer-seconds`), in ms.
+    private final long quoteTimerHorizonMs;
     private final SelectionTimeoutMonitor selectionTimeoutMonitor;
     private final NegotiationTimeoutMonitor negotiationTimeoutMonitor;
     private final QuoteSelector quoteSelector;
@@ -327,6 +329,7 @@ public class RfqEngine {
         this.windowManager =
                 new QuoteWindowManager(windowStrategy, timerCommandPublisherArg, maxTimerSeconds, clockArg);
         this.quoteExpiryMonitor = new PerQuoteExpiryMonitor(timerCommandPublisherArg);
+        this.quoteTimerHorizonMs = Math.max(1L, maxTimerSeconds) * 1000L;
         this.selectionTimeoutMonitor =
                 new SelectionTimeoutMonitor(timerCommandPublisherArg, selectionTimeoutSeconds, clockArg);
         this.negotiationTimeoutMonitor =
@@ -742,6 +745,14 @@ public class RfqEngine {
         this.listSettings = settings;
     }
 
+    /// T-0361 (Feature 011 Rule W-1): the shortest window a request's ExpireTime may give dealers,
+    /// `market.rfq.quote-window.min-timer-seconds`; a closer ExpireTime is raised to it. 0, none, unless set.
+    ///
+    /// @param seconds the minimum, 0 or more
+    public void setMinWindowSeconds(final long seconds) {
+        windowManager.setMinTimerSeconds(seconds);
+    }
+
     /// T-0363: the highest RFQ id taken (T-0355: a list's highest line id, never the list's); for
     /// tests.
     long latestRfqId() {
@@ -1035,7 +1046,8 @@ public class RfqEngine {
             return;
         }
         // T-0303 (Feature 011 Rule Q-S-6): a quote's ValidUntilTime must be in the future and, while
-        // quoting is open, no later than the RFQ's ExpireTime.
+        // quoting is open, no later than the RFQ's ExpireTime where its quote life is END_AT_CLOSE (T-0361;
+        // under PAST_CLOSE, the default, the quote may stay good after the close).
         long validUntil = command.expireTimeMs();
         if (validUntil > 0 && validUntil <= clock.millis()) {
             eventPublisher.publishQuoteStatusUpdate(command.sessionId(), command.rfqId(), command.quoteId(), 5,
@@ -1043,7 +1055,7 @@ public class RfqEngine {
             return;
         }
         // T-0357: while quoting is open, also during a counter.
-        if (validUntil > 0 && processor.quotingOpen()
+        if (validUntil > 0 && processor.quotingOpen() && processor.quotesEndAtClose()
                 && validUntil > processor.windowCloseTimeEpochMs()) {
             eventPublisher.publishQuoteStatusUpdate(command.sessionId(), command.rfqId(), command.quoteId(), 5,
                 "ValidUntilTime (62) is after the RFQ's ExpireTime");
@@ -1052,9 +1064,29 @@ public class RfqEngine {
         boolean accepted = processor.onQuote(command, windowManager, eventPublisher,
             allowDealerQuoteUpdate, quantityMatchingPolicy);
         if (accepted && validUntil > 0) {
-            timerCommandPublisher.scheduleQuoteExpiry(command.rfqId(), command.quoteId(), validUntil);
+            armQuoteExpiry(command.rfqId(), command.quoteId(), validUntil);
         }
         afterCommand(processor);
+    }
+
+    /// T-0361: arms a quote's expiry timer at its ValidUntilTime, or `max-timer-seconds` from now if that
+    /// comes first; the timer is armed again when it fires before the ValidUntilTime. Expiry timers are
+    /// never cancelled, so this bounds how long an ended RFQ's timers stay queued, whatever a quote's
+    /// ValidUntilTime (under quote life PAST_CLOSE it has no upper bound).
+    private void armQuoteExpiry(final long rfqId, final long quoteId, final long validUntil) {
+        timerCommandPublisher.scheduleQuoteExpiry(rfqId, quoteId,
+            Math.min(validUntil, clock.millis() + quoteTimerHorizonMs));
+    }
+
+    /// T-0361: a quote's expiry timer fired; the quote expires if its ValidUntilTime has passed, else (the
+    /// timer was armed at the horizon) the timer is armed again.
+    private void onQuoteExpiryTimer(final RfqProcessor processor, final long rfqId, final long quoteId) {
+        long validUntil = processor.liveQuoteValidUntil(quoteId);
+        if (validUntil > clock.millis()) {
+            armQuoteExpiry(rfqId, quoteId, validUntil);
+            return;
+        }
+        processor.onQuoteExpired(quoteId, eventPublisher);
     }
 
     /// T-0301 (ADR 047): a QuoteCancel is the dealer's. It withdraws the dealer's quote named, or
@@ -1174,7 +1206,7 @@ public class RfqEngine {
         int timerType = command.timerType();
         switch (timerType) {
             case 1 -> processor.onWindowExpired(eventPublisher);
-            case 2 -> processor.onQuoteExpired(command.quoteId(), eventPublisher);
+            case 2 -> onQuoteExpiryTimer(processor, command.rfqId(), command.quoteId());
             // T-0357: a selection timer carries its selection generation, a reply window its countered quote.
             case 3 -> processor.onSelectionTimeout(command.quoteId(), eventPublisher);
             case 4 -> processor.onNegotiationTimeout(command.quoteId(), eventPublisher);

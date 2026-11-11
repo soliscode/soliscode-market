@@ -51,7 +51,7 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
                     "risk_max_order_rate", "session_type_eligibility_csv", "created_at_nanos",
                     "updated_at_nanos", "rfq_dealers_per_request_min", "rfq_dealers_per_request_max",
                     "rfq_anonymization_strategy", "rfq_anonymization_min_dealers", "rfq_dealer_feedback",
-                    "rfq_show_size_to_dealers", "rfq_min_quote_size"));
+                    "rfq_show_size_to_dealers", "rfq_min_quote_size", "rfq_quote_life"));
 
     private static final String GROUP_DELETE_SQL =
             "DELETE FROM market_instrument_groups WHERE group_id = ?";
@@ -158,7 +158,9 @@ public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
                     // T-0312 (V19): whether the group's RFQ invitations carry the size.
                     Value.flag(group.rfqShowSizeToDealers()),
                     // T-0358 (V20): the minimum quote size of the group's RFQs.
-                    Value.bigint(group.rfqMinQuoteSize())));
+                    Value.bigint(group.rfqMinQuoteSize()),
+                    // T-0361 (V21): the quote life of the group's RFQs.
+                    Value.text(group.rfqQuoteLife() != null ? group.rfqQuoteLife().name() : null)));
         } catch (final SQLException ex) {
             LOG.error("instrument-group.jdbc.dual-writer.upsert-failed groupId={}",
                     group.groupId(), ex);

@@ -21,6 +21,7 @@ import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -208,6 +209,31 @@ class CommandLogInstrumentServiceTest {
             String json = mapper.writeValueAsString(minimum).replace(",\"rfqMinQuoteSize\":300", "");
             assertThat(json).doesNotContain("rfqMinQuoteSize");
             assertThat(mapper.readValue(json, InstrumentConfigOverrides.class).rfqMinQuoteSize()).isNull();
+        }
+    }
+
+    /// T-0361: an instrument's quote life goes in its broadcast form (and so in `instrument_json`), and a form
+    /// written before T-0361 reads back with none.
+    @Test
+    @DisplayName("quote life propagates to relay")
+    void quoteLifePropagatesToRelay(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+            CommandLogInstrumentService primary =
+                    new CommandLogInstrumentService(new InMemoryInstrumentService(), writer, mapper);
+            InstrumentConfigOverrides life = new InstrumentConfigOverrides(null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, RfqQuoteLife.END_AT_CLOSE);
+            primary.createInstrument(new NewInstrumentRequest(5, "UST", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ, 1L,
+                    0L, false, null, 0, 0L, null, null, life), VENUE, "list").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
+            assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(life);
+
+            String json = mapper.writeValueAsString(life).replace(",\"rfqQuoteLife\":\"END_AT_CLOSE\"", "");
+            assertThat(json).doesNotContain("rfqQuoteLife");
+            assertThat(mapper.readValue(json, InstrumentConfigOverrides.class).rfqQuoteLife()).isNull();
         }
     }
 

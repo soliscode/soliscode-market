@@ -21,6 +21,7 @@ import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.SecurityIdSource;
 
@@ -792,6 +793,9 @@ public record InstrumentsProperties(
         /// @param minQuoteSize optional smallest size a quote on the instrument may state and an acceptance
         ///                    take (T-0358), 0 or more; wins over the group's and the venue's
         ///                    `market.rfq.min-quote-size`
+        /// @param quoteLife optional whether a quote on the instrument may stay good after quoting closes
+        ///                    (T-0361), PAST_CLOSE or END_AT_CLOSE; wins over the group's and the venue's
+        ///                    `market.rfq.quote-life`
         public record RfqInstrumentConfig(
                 @Nullable List<String> dealers,
                 @Nullable Duration quoteWindow,
@@ -803,7 +807,8 @@ public record InstrumentsProperties(
                 @Nullable Integer anonymizationMinDealers,
                 @Nullable RfqDealerFeedback dealerFeedback,
                 @Nullable Boolean showSizeToDealers,
-                @Nullable Long minQuoteSize
+                @Nullable Long minQuoteSize,
+                @Nullable RfqQuoteLife quoteLife
         ) {
 
             /// Canonical constructor — must be `@ConstructorBinding` per the
@@ -812,6 +817,35 @@ public record InstrumentsProperties(
             /// nested fields to null without it.
             @ConstructorBinding
             public RfqInstrumentConfig {}
+
+            /// The configuration before T-0361: no quote life.
+            ///
+            /// @param dealersArg CompIDs of dealers eligible for this instrument; wins over the group's
+            /// @param quoteWindowArg optional per-instrument RFQ quote-window override
+            /// @param quotePresentationArg optional per-instrument RFQ quote presentation, `LIVE` or
+            /// @param quoteWindowTypeArg optional per-instrument quote window type (T-0304): TIMER,
+            /// @param dealersPerRequestMinArg optional fewest dealer firms an RFQ on the instrument must reach,
+            /// @param dealersPerRequestMaxArg optional most dealer firms an RFQ on the instrument may name, from
+            /// @param anonymizationStrategyArg optional disclosure model of the instrument's RFQs (T-0313):
+            /// @param anonymizationMinDealersArg optional fewest dealer firms an anonymous RFQ on the instrument
+            /// @param dealerFeedbackArg optional level of what the losing dealers of the instrument's RFQs learn
+            /// @param showSizeToDealersArg optional whether the instrument's RFQ invitations carry the size
+            /// @param minQuoteSizeArg optional smallest size a quote on the instrument may state
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg,
+                                       final @Nullable Duration quoteWindowArg,
+                                       final @Nullable QuotePresentation quotePresentationArg,
+                                       final @Nullable RfqWindowType quoteWindowTypeArg,
+                                       final @Nullable Integer dealersPerRequestMinArg,
+                                       final @Nullable Integer dealersPerRequestMaxArg,
+                                       final @Nullable RfqDisclosure anonymizationStrategyArg,
+                                       final @Nullable Integer anonymizationMinDealersArg,
+                                       final @Nullable RfqDealerFeedback dealerFeedbackArg,
+                                       final @Nullable Boolean showSizeToDealersArg,
+                                       final @Nullable Long minQuoteSizeArg) {
+                this(dealersArg, quoteWindowArg, quotePresentationArg, quoteWindowTypeArg, dealersPerRequestMinArg,
+                        dealersPerRequestMaxArg, anonymizationStrategyArg, anonymizationMinDealersArg,
+                        dealerFeedbackArg, showSizeToDealersArg, minQuoteSizeArg, null);
+            }
 
             /// The configuration before T-0358: no minimum quote size.
             ///

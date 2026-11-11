@@ -385,6 +385,7 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.quote-window.default-type` | enum | `TIMER` | One of `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE`; FATAL with `AUTO_BEST` if `REQUESTER_CLOSE` |
 | `market.rfq.quote-window.timer-seconds` | int | 30 | 0 or less means 30 |
 | `market.rfq.quote-window.max-timer-seconds` | long | 120 | 0 or less means 120 |
+| `market.rfq.quote-window.min-timer-seconds` | long | 0 | T-0361 (Rule W-1): read by `@Value`, set by `RfqEngine.setMinWindowSeconds`; `QuoteWindowManager.openWindow` raises a requested expiry to it. FATAL when negative, above the maximum in effect, or above a set `list.quote-window-seconds` |
 | `market.rfq.quote-window.min-dealers` | int | 2 | 0 or less means 2; WARN per MIN_DEALER instrument above its eligible dealers, or 1 with several (Rule W-2). `min-dealer-count` is refused |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | — |
 | `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
@@ -407,6 +408,7 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.recovery-timeout-seconds` | — | — | Not built; FATAL naming the task (RQ-10) |
 | `market.rfq.show-size-to-dealers` (group `rfq-show-size-to-dealers`, instrument `rfq.show-size-to-dealers`) | boolean | `true` | Built by T-0312 (RQ-12; was FATAL as not built): whether invitations carry OrderQty, resolved per RFQ through `DealerPolicy.showsSize`. WARN per RFQ instrument whose resolved setting hides the size under `quantity-matching: EXACT`; projected into `market_instrument_groups` (V19) |
 | `market.rfq.min-quote-size` (group `rfq-min-quote-size`, instrument `rfq.min-quote-size`) | long | `0` | T-0358 (Feature 011 design "Partial sizes"): the quote's and the acceptance's floor, resolved per RFQ through `DealerPolicy.minQuoteSize`; the rules in `QuoteSizes`. FATAL when negative at any tier; projected into `market_instrument_groups` (V20) |
+| `market.rfq.quote-life` (group `rfq-quote-life`, instrument `rfq.quote-life`) | `PAST_CLOSE`, `END_AT_CLOSE` | `PAST_CLOSE` | T-0361 (Feature 011 design "Timers set by the requester and the dealer"): whether a ValidUntilTime may fall after quoting's close, resolved per RFQ through `DealerPolicy.quoteLife`; `RfqEngine.onQuote` applies Rule Q-S-6's refusal only under `END_AT_CLOSE`; projected into `market_instrument_groups` (V21) |
 | `market.rfq.dealers-per-request.min`, `.max` | int | 1, `max-dealers` | T-0311: read by `@Value` (venue defaults of the group-able fields `RFQ_DEALERS_PER_REQUEST_MIN`/`MAX`). FATAL below 1, a max above `max-dealers`, an instrument's resolved min above its max, or above 1 under FIRST_RESPONSE; the Feature 033 services refuse the same on every change |
 | `market.instrument-groups.groups[].rfq-dealers-per-request-min`, `-max` | Integer | (venue) | T-0311: `GroupConfig`; projected into `market_instrument_groups` (V13) |
 | `market.instruments[].rfq.dealers-per-request-min`, `-max` | Integer | (group, then venue) | T-0311: `RfqInstrumentConfig`, seeded into the instrument's overrides |
@@ -619,6 +621,11 @@ Feature 011 design "Two-way requests and size disclosure"; api-contracts "5. Acc
   keeps each side's stated and taken size (`statedQuantity` went), `Quote.quantity(Side)` ranks by the
   side; `onHitLift` and `onCounter` bound the command's OrderQty; `execute` takes the size accepted; the
   minimum comes from `DealerPolicy.minQuoteSize` at `prepare`. See market-rfq 5.11c.
+- **Client- and dealer-set timers (T-0361).** `QuoteWindowManager.setMinTimerSeconds` floors a requested
+  expiry before the strategy and the cap; `RfqProcessor` keeps `RfqQuoteLife` from `DealerPolicy.quoteLife`
+  at `prepare` (`quotesEndAtClose()`); `RfqEngine.armQuoteExpiry` arms a quote's timer at most
+  `max-timer-seconds` ahead and `onQuoteExpiryTimer` re-arms it until `liveQuoteValidUntil` has passed;
+  `RfqTimerCommandPublisher`'s entries order equal deadlines by timer type. See market-rfq 5.11d.
 - **Events.** `publishInvitation(…, sizeHidden)`, `publishDealerNotice(…, tradedSide)` (Side under
   `BEST`), `publishStatusReport(…, counterPrice, counterSide)`; a counter event has one price and its
   side, quantity 0 when the size is hidden. No RfqEvent field is new; its entries are written as schema 15.

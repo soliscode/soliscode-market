@@ -38,6 +38,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -131,7 +132,9 @@ public class AdminInstrumentRestController {
     /// sets what its RFQs' losing dealers learn; left out, the group's applies. `rfqShowSizeToDealers`
     /// (`true` or `false`, T-0312) sets whether its RFQ invitations carry the size; left out, the group's
     /// applies. `rfqMinQuoteSize` (a whole number, 0 or more, T-0358) sets the smallest size a quote on it
-    /// may state and an acceptance take; left out, the group's applies.
+    /// may state and an acceptance take; left out, the group's applies. `rfqQuoteLife` (`PAST_CLOSE` or
+    /// `END_AT_CLOSE`, T-0361) sets whether a quote on it may stay good after quoting closes; left out, the
+    /// group's applies.
     ///
     /// @param body    JSON body
     /// @param request HTTP request (for principal)
@@ -228,6 +231,14 @@ public class AdminInstrumentRestController {
                 return badRequest("INVALID", NOT_A_MIN_QUOTE_SIZE);
             }
         }
+        // T-0361: the RFQ quote life, absent or null for the group's.
+        RfqQuoteLife quoteLife = null;
+        if (body.hasNonNull("rfqQuoteLife")) {
+            quoteLife = quoteLife(body.get("rfqQuoteLife"));
+            if (quoteLife == null) {
+                return badRequest("INVALID", unknownQuoteLife(body.get("rfqQuoteLife")));
+            }
+        }
         NewInstrumentRequest req;
         try {
             // Feature 041: optional reference data.
@@ -243,9 +254,10 @@ public class AdminInstrumentRestController {
                     ? body.get("rfqAnonymizationMinDealers").asInt() : null;
             InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
                     || disclosure != null || anonymousMin != null || feedback != null || showSize != null
-                    || minQuoteSize != null
+                    || minQuoteSize != null || quoteLife != null
                     ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
-                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize)
+                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize,
+                            quoteLife)
                     : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
@@ -424,6 +436,20 @@ public class AdminInstrumentRestController {
             rfqMinQuoteSize = FieldOverride.set(minimum);
         }
 
+        // T-0361: whether a quote on the instrument may stay good after quoting closes.
+        FieldOverride<RfqQuoteLife> rfqQuoteLife;
+        if (body == null || !body.has("rfqQuoteLife")) {
+            rfqQuoteLife = FieldOverride.keep();
+        } else if (body.get("rfqQuoteLife").isNull()) {
+            rfqQuoteLife = FieldOverride.clear();
+        } else {
+            RfqQuoteLife life = quoteLife(body.get("rfqQuoteLife"));
+            if (life == null) {
+                return badRequest("INVALID", unknownQuoteLife(body.get("rfqQuoteLife")));
+            }
+            rfqQuoteLife = FieldOverride.set(life);
+        }
+
         FieldOverride<Set<TradingMode>> sessionTypeEligibility;
         if (body == null || !body.has("sessionTypeEligibility")) {
             sessionTypeEligibility = FieldOverride.keep();
@@ -479,7 +505,8 @@ public class AdminInstrumentRestController {
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
                 priceBasis, contractMultiplier, reference, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqAnonymizationStrategy,
-                rfqAnonymizationMinDealers, rfqDealerFeedback, rfqShowSizeToDealers, rfqMinQuoteSize);
+                rfqAnonymizationMinDealers, rfqDealerFeedback, rfqShowSizeToDealers, rfqMinQuoteSize,
+                rfqQuoteLife);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");
@@ -491,6 +518,23 @@ public class AdminInstrumentRestController {
 
     private static String unknownFeedback(final String value) {
         return "unknown rfqDealerFeedback: " + value + " (NONE, TRADED_AWAY, COVER or BEST)";
+    }
+
+    /// T-0361: an `rfqQuoteLife` as a quote life, or `null` when it is not a string naming one.
+    private static @Nullable RfqQuoteLife quoteLife(final JsonNode node) {
+        if (!node.isString()) {
+            return null;
+        }
+        try {
+            return RfqQuoteLife.valueOf(node.asString());
+        } catch (final IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static String unknownQuoteLife(final JsonNode value) {
+        return "unknown rfqQuoteLife: " + (value.isString() ? value.asString() : value.toString())
+                + " (PAST_CLOSE or END_AT_CLOSE)";
     }
 
     private static String unknownDisclosure(final String value) {

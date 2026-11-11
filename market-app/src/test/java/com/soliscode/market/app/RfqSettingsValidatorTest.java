@@ -620,6 +620,35 @@ class RfqSettingsValidatorTest {
         assertThat(warnings).noneSatisfy(w -> assertThat(w).contains("min-quote-size"));
     }
 
+    /// T-0361 (Rule W-1): the window minimum is 0 or more and no more than the maximum in effect, and a list's
+    /// own window is at least it; each refused naming its key.
+    @Test
+    @DisplayName("a window minimum below 0, above the maximum or above a list's window is refused")
+    void aWindowMinimumBelowZeroAboveTheMaximumOrAboveAListsWindowIsRefused() {
+        keys.put("market.rfq.quote-window.min-timer-seconds", "-1");
+        run();
+        assertThat(errors).contains("market.rfq.quote-window.min-timer-seconds=-1 must be 0 or more");
+
+        errors.clear();
+        keys.put("market.rfq.quote-window.min-timer-seconds", "200");
+        run();
+        assertThat(errors).contains("market.rfq.quote-window.min-timer-seconds=200 must be no more than "
+                + "market.rfq.quote-window.max-timer-seconds (120)");
+
+        errors.clear();
+        keys.put("market.rfq.quote-window.max-timer-seconds", "300");
+        keys.put("market.rfq.list.quote-window-seconds", "100");
+        run();
+        assertThat(errors).filteredOn(e -> e.contains("min-timer-seconds")).containsExactly(
+                "market.rfq.list.quote-window-seconds=100 must be at least "
+                        + "market.rfq.quote-window.min-timer-seconds (200)");
+
+        errors.clear();
+        keys.put("market.rfq.list.quote-window-seconds", "200");
+        run();
+        assertThat(errors).noneSatisfy(e -> assertThat(e).contains("min-timer-seconds"));
+    }
+
     private void minQuoteSizeInstrument(final String symbol, final @Nullable Long minimum,
                                         final @Nullable String group) {
         instruments.add(new InstrumentsProperties.InstrumentConfig(instruments.size() + 1, symbol, 1, null, null,

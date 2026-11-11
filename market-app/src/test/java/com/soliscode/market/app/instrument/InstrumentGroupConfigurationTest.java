@@ -21,6 +21,7 @@ import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.RfqProperties;
@@ -301,6 +302,34 @@ class InstrumentGroupConfigurationTest {
                 null);
         assertThat(set.effective(2).rfqMinQuoteSize()).isEqualTo(50L);
         assertThat(set.effective(1).rfqMinQuoteSize()).as("the group's").isEqualTo(1_000L);
+    }
+
+    /// T-0361: a YAML group's quote life reaches the group service, and the venue's `market.rfq.quote-life` is
+    /// the resolver's venue tier; a group's wins over it; left out, it is PAST_CLOSE.
+    @Test
+    @DisplayName("the venues quote life is the resolvers venue tier and a yaml groups wins")
+    void theVenuesQuoteLifeIsTheResolversVenueTierAndAYamlGroupsWins() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig("BLOCK", "BLOCK", null, null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        RfqQuoteLife.PAST_CLOSE)));
+        assertThat(groupSvc.findGroup("BLOCK").orElseThrow().rfqQuoteLife()).isEqualTo(RfqQuoteLife.PAST_CLOSE);
+        instSvc.applyInstrumentCreated(new Instrument(1, "IN", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "BLOCK", 0L, 0L), Principal.SYSTEM);
+        instSvc.applyInstrumentCreated(new Instrument(2, "OUT", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+
+        InstrumentEffectiveConfigResolver defaults =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
+        assertThat(defaults.effective(2).rfqQuoteLife()).isEqualTo(RfqQuoteLife.PAST_CLOSE);
+
+        RfqProperties venue = new RfqProperties(false, 0, 0, null, null, null, null, null, 0, null, null, false, 0,
+                null, 0, 0, null, null, 0L, RfqQuoteLife.END_AT_CLOSE);
+        InstrumentEffectiveConfigResolver set = cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, venue, 1,
+                null);
+        assertThat(set.effective(2).rfqQuoteLife()).isEqualTo(RfqQuoteLife.END_AT_CLOSE);
+        assertThat(set.effective(1).rfqQuoteLife()).as("the group's").isEqualTo(RfqQuoteLife.PAST_CLOSE);
     }
 
     /// T-0313: an instrument restored outside the anonymous minimum's range fails start-up too.

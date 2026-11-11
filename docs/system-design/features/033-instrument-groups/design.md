@@ -108,6 +108,7 @@ or the group service), else the venue's. The table lists the fields the resolver
 | `RFQ_DEALER_FEEDBACK` | what an RFQ's losing dealers learn when it trades, NONE, TRADED_AWAY, COVER or BEST (T-0314) | `rfq.dealer-feedback` | `rfq-dealer-feedback` | `market.rfq.dealer-feedback` (TRADED_AWAY) | RFQ engine, when an RFQ opens |
 | `RFQ_SHOW_SIZE_TO_DEALERS` | whether an RFQ's invitations tell dealers the requested size, true or false (T-0312) | `rfq.show-size-to-dealers` | `rfq-show-size-to-dealers` | `market.rfq.show-size-to-dealers` (true) | RFQ engine, when an RFQ opens |
 | `RFQ_MIN_QUOTE_SIZE` | the smallest size an RFQ's quote may state and an acceptance take, a whole number, 0 (none) or more (T-0358) | `rfq.min-quote-size` | `rfq-min-quote-size` | `market.rfq.min-quote-size` (0) | RFQ engine, when an RFQ opens |
+| `RFQ_QUOTE_LIFE` | whether an RFQ quote's ValidUntilTime may fall after quoting closes, `PAST_CLOSE` or `END_AT_CLOSE` (T-0361) | `rfq.quote-life` | `rfq-quote-life` | `market.rfq.quote-life` (`PAST_CLOSE`) | RFQ engine, when an RFQ opens |
 
 "Group service" means the field can be set on a group through the group service, but
 `market.instrument-groups.groups[*]` has no key for it.

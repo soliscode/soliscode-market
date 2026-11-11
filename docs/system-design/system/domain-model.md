@@ -123,7 +123,7 @@ A dealer's price response to an RFQ; contains a bid price, ask price, or both; v
 | `COUNTERED` | Dealer has received a counter from the requester; awaiting the dealer's updated quote; only one dealer per RFQ may be `COUNTERED` at a time | → `ACTIVE_TRADEABLE` when the dealer replies with an updated `Quote` (35=S); → `WITHDRAWN` / terminal state on dealer CoD or RFQ terminal event |
 | `PASSED` | Dealer explicitly passed; excluded from this RFQ; cannot resubmit | Terminal |
 | `WITHDRAWN` | Dealer sent `QuoteCancel` (35=Z) for this quote | Terminal |
-| `QUOTE_EXPIRED` | Quote's `ValidUntilTime` passed before the window closed | Terminal |
+| `QUOTE_EXPIRED` | Quote's `ValidUntilTime` passed: before the window closed, or after it under quote life `PAST_CLOSE` (T-0361) | Terminal |
 
 ### RfqSession
 

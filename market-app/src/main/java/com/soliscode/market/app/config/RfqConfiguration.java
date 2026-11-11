@@ -373,7 +373,8 @@ public class RfqConfiguration {
         return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
                 venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType, anonymization.strategy(),
                 anonymization.minDealers(), Objects.requireNonNull(rfq.dealerFeedback()),
-                !Boolean.FALSE.equals(rfq.showSizeToDealers()), rfq.minQuoteSize());
+                !Boolean.FALSE.equals(rfq.showSizeToDealers()), rfq.minQuoteSize(),
+                Objects.requireNonNull(rfq.quoteLife()));
     }
 
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
@@ -444,6 +445,7 @@ public class RfqConfiguration {
     /// @param maxPerRequesterInstrument the limit on live RFQs per requester and instrument (T-0301)
     /// @param allowDealerQuoteUpdate whether a dealer's new quote replaces its live one (T-0303)
     /// @param maxTimerSeconds the cap on a request's ExpireTime and on every RFQ timer (T-0303)
+    /// @param minTimerSeconds T-0361: the shortest window a request's ExpireTime may give (Rule W-1)
     /// @param priceWeight T-0304: the WEIGHTED strategy's weight on price, when given
     /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
     /// @param rfqStores ADR 048: the RFQ command log and event journal
@@ -471,6 +473,7 @@ public class RfqConfiguration {
                     int maxPerRequesterInstrument,
             final @Value("${market.rfq.allow-dealer-quote-update:true}") boolean allowDealerQuoteUpdate,
             final @Value("${market.rfq.quote-window.max-timer-seconds:120}") long maxTimerSeconds,
+            final @Value("${market.rfq.quote-window.min-timer-seconds:0}") long minTimerSeconds,
             final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
             final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
             final RfqStores rfqStores,
@@ -530,6 +533,9 @@ public class RfqConfiguration {
         RfqListConfig lists = RfqListConfig.from(environment);
         engine.setListSettings(new RfqListSettings(lists.rejectWholeList(), lists.wholeListInvitation(),
                 lists.quoteWindowSeconds(), lists.selectionTimeoutSeconds()));
+        // T-0361 (Rule W-1): a request's ExpireTime closer than the minimum is raised to it (start-up
+        // refuses a negative minimum or one above the maximum, RfqSettingsValidator).
+        engine.setMinWindowSeconds(Math.max(0L, minTimerSeconds));
         // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
         engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
         // T-0363: what a disconnect ended is reported while the session layer remembers its RFQ.

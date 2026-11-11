@@ -15,6 +15,7 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 @Tag("unit")
 class RfqTimerCommandPublisherTest {
@@ -165,4 +166,24 @@ class RfqTimerCommandPublisherTest {
 
         assertThat(sentCommands).hasSize(1); // send was still called
     }
+
+    /// T-0361 (Rule Q-S-6's tie): at the same deadline the window close fires before a quote expiry,
+    /// whatever the order they were armed in, also with an earlier timer queued (a heap keeps no order
+    /// between equal keys: with [A, W, Q] queued, taking A could put Q ahead of W).
+    @Test
+    @DisplayName("at the same deadline the window close fires before a quote expiry")
+    void atTheSameDeadlineTheWindowCloseFiresBeforeAQuoteExpiry() {
+        long deadline = 1_000_000L;
+        publisher.scheduleWindowExpiry(9L, deadline - 1);
+        publisher.scheduleQuoteExpiry(1L, 11L, deadline);
+        publisher.scheduleWindowExpiry(1L, deadline);
+        publisher.scheduleQuoteExpiry(1L, 12L, deadline);
+
+        publisher.fireExpired(deadline);
+
+        assertThat(sentCommands).extracting(RfqCommand::rfqId, RfqCommand::timerType)
+                .containsExactly(tuple(9L, 1), tuple(1L, 1),
+                        tuple(1L, 2), tuple(1L, 2));
+    }
+
 }

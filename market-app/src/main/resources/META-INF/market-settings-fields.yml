@@ -96,6 +96,9 @@ lists:
         description: "Whether the instrument's RFQ invitations carry the requested size, OrderQty (38) (T-0312, RQ-12): true shows it, false leaves it out of the invitation and of a counter passed on to a dealer, unless the counter is for part of the quote (T-0358). Left out: the group's rfq-show-size-to-dealers, else market.rfq.show-size-to-dealers. Each RFQ keeps the setting it opened under. POST and PATCH /admin/instruments rfqShowSizeToDealers change it at runtime."
       - key: rfq.min-quote-size
         description: "The smallest size a quote on the instrument's RFQs may be for, and an acceptance for, below the size asked, a whole number, 0 or more (start-up refuses a negative one) (T-0358); 0 sets none. Left out: the group's rfq-min-quote-size, else market.rfq.min-quote-size. Each RFQ keeps the minimum it opened under. POST and PATCH /admin/instruments rfqMinQuoteSize change it at runtime."
+      - key: rfq.quote-life
+        values: [PAST_CLOSE, END_AT_CLOSE]
+        description: "Whether a quote on the instrument's RFQs may stay good after quoting closes (T-0361): PAST_CLOSE takes a ValidUntilTime (62) after the close and ends the quote at it, END_AT_CLOSE refuses one (QuoteStatusReport 297=5). Left out: the group's rfq-quote-life, else market.rfq.quote-life. Each RFQ keeps the quote life it opened under. POST and PATCH /admin/instruments rfqQuoteLife change it at runtime."
       - key: schedule-mode
         values: [DAILY, CONTINUOUS]
         description: "DAILY or CONTINUOUS, matched in any case (T-0256); start-up refuses any other value. Left out: market.trading-schedule.mode."

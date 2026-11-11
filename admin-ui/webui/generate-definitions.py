@@ -21,7 +21,7 @@ tables=[
    +[(f"{s}{f}",t) for s in ("commandLog","adminBroadcast","eventLog","bookChanged") for f,t in (("Open",B),("Pos",I),("Lag",I),("Gap",B))]),
  ("instruments",["id"],[("id",I),("symbol",S),("groupId",S),("tradingMode",S),("tick",S),("lotSize",I),("lowestPrice",S),("highestPrice",S),("minQty",I),("maxQty",I),("maxOrderSize",I),("priceBandEnabled",B),("priceBandWidthBps",I),("halted",B),("suspended",B)]),
  ("instrument-status",["instrumentId"],[("instrumentId",I),("tradingState",S),("subPhase",S),("halted",B),("suspended",B),("auction",B),("referencePrice",S),("referencePriceSource",S)]),
- ("instrument-groups",["groupId"],[("groupId",S),("name",S),("rfqMinDealers",I),("rfqDealersPerRequestMin",I),("rfqDealersPerRequestMax",I),("rfqDisclosure",S),("rfqAnonymousMinDealers",I),("rfqDealerFeedback",S),("rfqShowSizeToDealers",B),("rfqMinQuoteSize",I),("sessionTypeEligibility",S)]),
+ ("instrument-groups",["groupId"],[("groupId",S),("name",S),("rfqMinDealers",I),("rfqDealersPerRequestMin",I),("rfqDealersPerRequestMax",I),("rfqDisclosure",S),("rfqAnonymousMinDealers",I),("rfqDealerFeedback",S),("rfqShowSizeToDealers",B),("rfqMinQuoteSize",I),("rfqQuoteLife",S),("sessionTypeEligibility",S)]),
  ("firms",["id"],[("id",I),("name",S),("smpEnabled",B),("suspended",B)]),
  ("accounts",["id"],[("id",I),("firmId",I),("name",S),("closed",B),("maxOrderNotional",I),("maxOpenExposure",I),("maxDailyQty",I),("maxDailyNotional",I)]),
  ("sessions",["sessionKey"],[("sessionKey",S),("senderCompId",S),("targetCompId",S),("firmId",I),("sessionType",S),("cancelOnDisconnect",B),("removed",B)]),

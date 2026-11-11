@@ -293,7 +293,8 @@ public record MarketProperties(
         int selectionTimeoutSeconds,
         RfqDealerFeedback dealerFeedback,      // market-api enum; default TRADED_AWAY (T-0314)
         Boolean showSizeToDealers,             // default true (T-0312); group and instrument override
-        long minQuoteSize                      // default 0, none (T-0358); group and instrument override
+        long minQuoteSize,                     // default 0, none (T-0358); group and instrument override
+        RfqQuoteLife quoteLife                 // default PAST_CLOSE (T-0361); group and instrument override
     ) {
         public enum ExecutionMode { EXPLICIT, AUTO_BEST }
 

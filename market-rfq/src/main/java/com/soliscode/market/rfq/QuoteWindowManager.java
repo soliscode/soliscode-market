@@ -20,6 +20,8 @@ public class QuoteWindowManager {
     private final QuoteWindowStrategy strategy;
     private final RfqTimerCommandPublisher timerPublisher;
     private final long maxTimerSeconds;
+    /// T-0361: the shortest window a requested expiry may give; 0, none.
+    private long minTimerSeconds;
 
     /// Creates a window manager with the given strategy and timer publisher.
     ///
@@ -53,12 +55,15 @@ public class QuoteWindowManager {
     ///
     /// @param rfqId the RFQ identifier
     /// @param instrumentId the instrument identifier
-    /// @param requestedExpiry requester-supplied expiry (0 = use strategy default)
+    /// @param requestedExpiry requester-supplied expiry (0 = use strategy default), raised to the minimum (T-0361)
     /// @return absolute deadline in epoch milliseconds
     public long openWindow(final long rfqId, final int instrumentId, final long requestedExpiry) {
-        long deadline = strategy.onRfqOpened(rfqId, instrumentId, requestedExpiry);
+        long now = clock.millis();
+        // T-0361 (Rule W-1): a requested expiry closer than the minimum is raised to it.
+        long expiry = requestedExpiry > 0 ? Math.max(requestedExpiry, now + minTimerSeconds * 1000) : requestedExpiry;
+        long deadline = strategy.onRfqOpened(rfqId, instrumentId, expiry);
 
-        long maxDeadline = clock.millis() + maxTimerSeconds * 1000;
+        long maxDeadline = now + maxTimerSeconds * 1000;
         if (deadline > maxDeadline) {
             deadline = maxDeadline;
         }
@@ -67,6 +72,14 @@ public class QuoteWindowManager {
             timerPublisher.scheduleWindowExpiry(rfqId, deadline);
         }
         return deadline;
+    }
+
+    /// T-0361 (Rule W-1): sets the shortest window a requested expiry may give dealers
+    /// (`market.rfq.quote-window.min-timer-seconds`); a closer one is raised to it.
+    ///
+    /// @param seconds the minimum in seconds, 0 for none; below 0 is taken as 0
+    public void setMinTimerSeconds(final long seconds) {
+        this.minTimerSeconds = Math.max(0L, seconds);
     }
 
     /// Called after each quote is received. Returns `true` if the window should

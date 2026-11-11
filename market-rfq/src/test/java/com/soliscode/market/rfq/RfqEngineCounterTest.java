@@ -14,6 +14,7 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqSessionState;
 import com.soliscode.market.api.VenueClock;
@@ -598,6 +599,7 @@ class RfqEngineCounterTest {
         closeQuoting(1L);
         counter(1L, 1L, 0L, 100L);
 
+        now.set(START + 5_000L); // T-0361: a quote's timer expires it only once its ValidUntilTime has passed
         engine.onCommand(timer(1L, 2L, 2 /* QUOTE_EXPIRED */));
 
         assertThat(events(RfqEvent.QUOTE_EXPIRED, D3)).hasSize(1);
@@ -641,8 +643,10 @@ class RfqEngineCounterTest {
     }
 
     @Test
-    @DisplayName("while quoting is open during a counter a quote valid past the RFQ's ExpireTime is refused")
+    @DisplayName("while quoting is open during a counter a quote valid past the RFQ's ExpireTime is refused "
+            + "under END_AT_CLOSE")
     void whileQuotingIsOpenDuringACounterAQuoteValidPastTheRfqsExpireTimeIsRefused() {
+        engine.setDealerPolicy(new RfqEngineTestSupport.QuoteLifePolicy(RfqQuoteLife.END_AT_CLOSE));
         request(1L, 0);
         quote(1L, D2, 1L, 0L, 101L);
         counter(1L, 1L, 0L, 100L);
@@ -654,6 +658,25 @@ class RfqEngineCounterTest {
 
         assertThat(events(RfqEvent.QUOTE_STATUS, D3)).last()
                 .satisfies(e -> assertThat(e.text()).isEqualTo("ValidUntilTime (62) is after the RFQ's ExpireTime"));
+    }
+
+    /// T-0361: under the default quote life, PAST_CLOSE, the same quote is taken during the counter.
+    @Test
+    @DisplayName("while quoting is open during a counter a quote valid past the RFQ's ExpireTime is taken "
+            + "under PAST_CLOSE")
+    void whileQuotingIsOpenDuringACounterAQuoteValidPastTheRfqsExpireTimeIsTakenUnderPastClose() {
+        request(1L, 0);
+        quote(1L, D2, 1L, 0L, 101L);
+        counter(1L, 1L, 0L, 100L);
+        TestRfqCommand late = TestRfqCommand.quote(1L, D3, 2L, 0L, 102L, SIZE, 1);
+        late.dealerId = D3;
+        late.expireTimeMs = START + (WINDOW_SECONDS + 10) * 1000L;
+
+        engine.onCommand(late);
+
+        assertThat(events(RfqEvent.QUOTE_STATUS, D3)).noneSatisfy(e -> assertThat(e.status()).isEqualTo(5));
+        assertThat(events(RfqEvent.QUOTE_PRESENTED, REQUESTER)).anySatisfy(e ->
+                assertThat(e.quoteId()).isEqualTo(2L));
     }
 
     @Test

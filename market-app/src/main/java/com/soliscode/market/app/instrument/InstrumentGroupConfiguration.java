@@ -24,6 +24,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
@@ -106,7 +107,8 @@ public class InstrumentGroupConfiguration {
                         g.priceBasis(), g.contractMultiplier(), g.rfqQuotePresentation(),
                         g.rfqDealersPerRequestMin(), g.rfqDealersPerRequestMax(),
                         g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers(), g.rfqDealerFeedback(),
-                        g.rfqShowSizeToDealers(), g.rfqMinQuoteSize());
+                        g.rfqShowSizeToDealers(), g.rfqMinQuoteSize(),
+                        g.rfqQuoteLife());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -352,6 +354,13 @@ public class InstrumentGroupConfiguration {
         @Override
         public long rfqMinQuoteSize() {
             return rfq.minQuoteSize();
+        }
+
+        // T-0361: the venue's quote life, `market.rfq.quote-life`.
+        @Override
+        public RfqQuoteLife rfqQuoteLife() {
+            RfqQuoteLife life = rfq.quoteLife();
+            return life != null ? life : RfqQuoteLife.PAST_CLOSE;
         }
 
         private RfqProperties.Anonymization anonymization() {

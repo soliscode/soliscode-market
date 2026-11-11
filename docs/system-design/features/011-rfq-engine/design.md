@@ -16,7 +16,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - Four configurable quote window strategies: timer, min-dealer-threshold, requester-controlled, first-response
 - Quote submission, update, withdrawal, and explicit dealer pass (QuoteStatus=11)
 - QuoteType enforcement: Indicative vs. Tradeable; configurable requirement and default
-- Per-quote ValidUntilTime (dealer-specified expiry, capped at window close)
+- Per-quote ValidUntilTime (dealer-specified expiry; after the window close under quote life `PAST_CLOSE`, the default, capped at it under `END_AT_CLOSE`, T-0361) and a requester ExpireTime within a minimum and maximum window (T-0361)
 - Three configurable quote selection/ranking strategies: best-price, best-price-and-size, weighted
 - Three disclosure models, per instrument, group or venue: full disclosure, anonymous (with a minimum of dealers), post-trade (T-0313, "Disclosure models")
 - Two execution modes: explicit requester acceptance and auto-best
@@ -45,7 +45,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 | QuoteType enforcement | Configurable: require specification or apply a configurable default | Different dealer communities have different discipline; making it required is too strict for some markets, but the default must be explicit to avoid ambiguity |
 | QuoteType default | Configurable per `market.rfq.quote-type.default-value` (TRADEABLE or INDICATIVE) | A venue may prefer conservative default (INDICATIVE) or assume firm quotes (TRADEABLE) depending on the participant base |
 | Dealer pass | Explicit PASS via `Quote` with `QuoteStatus=11` | Standard FIX mechanism; avoids the ambiguity of a dealer who simply does not respond -- PASS is recorded and the dealer is definitively excluded from the RFQ |
-| ValidUntilTime cap | Dealer-supplied expiry accepted only if <= window close time | Allows dealers to post short-lived firm quotes within a longer window; but a quote that outlives the window would leave the engine in an inconsistent state |
+| ValidUntilTime cap | Dealer-supplied expiry accepted only if <= window close time. *T-0361:* only under quote life `END_AT_CLOSE`; under `PAST_CLOSE`, the default, it may outlive the window ("Timers set by the requester and the dealer") | Allows dealers to post short-lived firm quotes within a longer window. The rationale that a quote outliving the window would leave the engine inconsistent is retired: since T-0303 the engine expires a quote after the close (`onQuoteExpired`) and ends the RFQ when none is left |
 | DONE_AWAY notification | Configurable; default off. *T-0314:* four dealer-feedback levels, default `TRADED_AWAY` ("What losing dealers learn") | Informing non-winners is a courtesy that not all markets offer; making it optional avoids unnecessary messages in high-volume markets |
 | COVER | Supported as informational only; no state change | Cover notification is a market convention; implementing it as a trade-creating event would require multi-party settlement logic out of scope |
 | Quote window strategy pluggability | `QuoteWindowStrategy` interface with four implementations; configured globally with per-instrument override | Markets differ in how they run RFQs; a pluggable strategy keeps the engine core independent of window logic |
@@ -66,7 +66,7 @@ RFQ runs on **standard FIX 4.4** on the order-entry sessions, governed by each s
 - **`RfqRegistry`** -- `LongHashMap<RfqProcessor>` mapping `rfqId -> RfqProcessor`; entries removed on terminal state; constructed with an initial capacity equal to `market.rfq.max-concurrent-rfqs` to prevent rehash allocations in Topology B/C (a rehash would violate NFR N-10 allocation-free critical path)
 - **`QuoteWindowManager`** -- holds the active `QuoteWindowStrategy`; fires window-close signals; timer-based strategies use `PriorityQueue<(expiryTime, rfqId)>` on a dedicated timer thread
 - **`QuoteCollector`** -- maintains per-RFQ quote set including per-dealer state (ACTIVE_INDICATIVE, ACTIVE_TRADEABLE, PASSED, WITHDRAWN, QUOTE_EXPIRED); handles add, replace, withdraw, and pass; enforces Q-S-1..Q-S-6. For a directional (one-sided) RFQ, two-sided dealer quotes are accepted; only the price field matching the RFQ side is used; the opposite-side price is ignored at the engine level. This follows Tradeweb/MarketAxess convention (Rule Q-S-5).
-- **`PerQuoteExpiryMonitor`** -- `PriorityQueue<(validUntilTime, quoteId, rfqId)>` on the same timer thread as `QuoteWindowManager`; fires `QUOTE_EXPIRED_EARLY` events for quotes whose `ValidUntilTime` expires before the window closes. On each timer tick, the timer thread fires up to `market.rfq.expiry-batch-size` (default 50) quote expirations, and up to `market.rfq.timer-batch-size` (default 50) timers of every kind, before returning (T-0304). Entries not fired in the current tick remain at the head of the `PriorityQueue` and are processed on the next tick (50 ms later). This bounds the number of synthetic `QUOTE_EXPIRED` commands published to the RFQ `MpscArrayQueue` per timer iteration, preventing a simultaneous mass-expiry event (e.g. end of a short window with many dealers) from flooding the queue. Consistent with the approach used by Tradeweb and MarketAxess for dealer-quote expiry processing.
+- **`PerQuoteExpiryMonitor`** -- `PriorityQueue<(validUntilTime, quoteId, rfqId)>` on the same timer thread as `QuoteWindowManager`; fires `QUOTE_EXPIRED_EARLY` events for quotes whose `ValidUntilTime` passes, before the window closes or, under quote life `PAST_CLOSE` (T-0361), after it; a quote's timer is armed at most `max-timer-seconds` ahead and armed again until its `ValidUntilTime`. On each timer tick, the timer thread fires up to `market.rfq.expiry-batch-size` (default 50) quote expirations, and up to `market.rfq.timer-batch-size` (default 50) timers of every kind, before returning (T-0304). Entries not fired in the current tick remain at the head of the `PriorityQueue` and are processed on the next tick (50 ms later). This bounds the number of synthetic `QUOTE_EXPIRED` commands published to the RFQ `MpscArrayQueue` per timer iteration, preventing a simultaneous mass-expiry event (e.g. end of a short window with many dealers) from flooding the queue. Consistent with the approach used by Tradeweb and MarketAxess for dealer-quote expiry processing.
 - **`QuoteTypeEnforcer`** -- validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1; assigns the configured default if absent and `require-dealer-specification=false`. T-0342: also gives what a `QuoteRequest` asks for (its own 537, else `request-default`); the `RfqProcessor` keeps it, puts it on the invitations and refuses an indicative quote when tradeable ones were asked for
 - **`QuoteSelector`** -- applies the active `QuoteSelectionStrategy`; ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. For the WEIGHTED strategy, `normalizedPrice` and `normalizedSize` are computed once at window close over the final quote set; mid-window quote updates do not trigger re-scoring of previously submitted quotes.
 - **Disclosure** -- T-0313 removed `AnonymizationFilter`: `RfqProcessor` keeps the RFQ's `RfqDisclosure` from `prepare` and puts the counterparty's participant id on the events that name it ("Disclosure models")
@@ -2265,6 +2265,218 @@ read. Several quotes filling one request is RQ-28. **Acceptance by NewOrderSingl
   two-way quote of unequal sides; a counter for part of the size; the minimum by instrument, group
   and venue through the production resolver; a runtime change of an instrument's minimum.
 
+## Timers set by the requester and the dealer (T-0361)
+
+On dealer-to-client venues the requester sets how long dealers have to answer, shorter for a liquid
+security and longer for a list, and a dealer may limit how long its quote is good. FIX 4.4 carries
+them as ExpireTime (126), in the QuoteRequest's NoRelatedSym group, and ValidUntilTime (62) on the
+Quote. T-0303 built most of it (Rules W-1 and Q-S-6 "As implemented"). This section adds what was
+missing: a **minimum** for the requester's window, and a dealer's quote that may **outlive quoting's
+close**. Both were the user's decisions (2026-11-11, on #361).
+
+### Already built (T-0303), unchanged
+
+- A request's ExpireTime sets when quoting closes, for every window type, capped at
+  `market.rfq.quote-window.max-timer-seconds` (default 120) from the request; the acknowledgement
+  (QuoteStatusReport 297=0) and the invitations carry the close as ExpireTime. One already past is
+  refused 658=4 (Too Late to Enter), one that is not a UTCTimestamp 658=99. A list's line has its own
+  ExpireTime (Rule LS-4); a line without one closes `market.rfq.list.quote-window-seconds` after the
+  request where that is set.
+- A request without ExpireTime keeps the instrument's window (`quote-window.timer-seconds`, or the
+  window type's own rule).
+- A quote's ValidUntilTime already past, or not a UTCTimestamp, is refused (QuoteStatusReport 297=5).
+  When it passes, the quote ends: the dealer is told QuoteStatusReport 297=7 (Expired), and so is the
+  requester when it was shown the quote. An acceptance at or after it is refused even before the timer
+  fires. Once quoting has closed, the RFQ ends ("All quotes expired", 297=7) when no tradeable quote is
+  left. Expiry timers are not cancelled when quoting closes.
+- Times are compared with the venue's clock.
+
+### The window's minimum
+
+`market.rfq.quote-window.min-timer-seconds` (default 0, none) is the shortest window an ExpireTime
+may give dealers. An ExpireTime closer to the request than that is **raised to it**, as one beyond the
+maximum is lowered to the maximum; it is not refused. The acknowledgement's ExpireTime, the
+invitations' and the status answers' all carry the close the venue set, so the requester and the
+dealers both learn it. A request without ExpireTime is not affected: the venue's own window is the
+venue's choice.
+
+- **Where.** `QuoteWindowManager.openWindow`, beside the maximum: with a requested expiry (above 0)
+  the expiry becomes `max(requested, now + min)` before the window strategy sees it; the maximum then
+  caps the strategy's deadline as now. `now` is the engine's clock, as the maximum's is (the RFQ
+  engine is not replayed, ADR 048; reading the logged time instead is #310's). A list's own window is
+  set from the command's logged time, a few milliseconds earlier, so a `list.quote-window-seconds`
+  equal to the minimum may be raised by those milliseconds.
+- **Every window type**, as the ExpireTime itself (PerInstrumentWindowStrategy: an ExpireTime sets
+  the close whatever the type). The minimum bounds the time the ExpireTime sets, not quoting itself:
+  a FIRST_RESPONSE or MIN_DEALER window still closes early on its quotes, a requester under
+  REQUESTER_CLOSE still closes by acting, and the requester's pass, every dealer's pass and the
+  instrument leaving continuous trading still end the RFQ.
+- **An ExpireTime already past** is still refused 658=4, before the minimum: the venue does not stretch
+  a request the client sent too late.
+- **A list's line** with ExpireTime is raised alike, in the same place (each line opens its own window).
+  A line without one closes at `list.quote-window-seconds`, an ExpireTime the venue supplies (LS-4),
+  which passes through the same floor; start-up therefore refuses a `list.quote-window-seconds` below
+  `min-timer-seconds`, so the setting does what it says.
+- **Start-up** refuses a negative minimum and one above the maximum in effect (`max-timer-seconds`, or
+  120 when 0 or less), naming both keys (`RfqSettingsValidator`). A venue setting only, like the
+  maximum, read at start-up; no runtime change.
+
+### A quote's life past quoting's close
+
+Rule Q-S-6 refused a ValidUntilTime after the RFQ's close while quoting was open. Under `SEALED`
+presentation that made a quote with a ValidUntilTime unacceptable: it is shown at the close, and an
+acceptance at or after its ValidUntilTime is refused. Under `LIVE`, no quote could stay good into the
+selection period. The **quote-life** setting now chooses:
+
+| `market.rfq.quote-life` | A ValidUntilTime after quoting's close |
+|-------------------------|-----------------------------------------|
+| `PAST_CLOSE` (the default) | Taken. The quote ends at its ValidUntilTime, or with the RFQ if that comes first. |
+| `END_AT_CLOSE` | Refused, QuoteStatusReport 297=5 "ValidUntilTime (62) is after the RFQ's ExpireTime", as before T-0361. |
+
+- **What `PAST_CLOSE` changes.** Only the refusal goes. The quote is taken and shown as any other,
+  carrying its ValidUntilTime; it may be accepted until then, under LIVE while quoting is open and
+  under either presentation after the close (QUOTES_PRESENTED, or during a counter on another quote).
+  When it passes, the expiry above runs unchanged: 297=7 to the dealer, and to the requester when it
+  was shown the quote; the RFQ ends when no tradeable quote is left once quoting has closed. If the
+  RFQ ends first (a trade, the selection timeout, the requester's pass), the quote ends with it, told
+  as today; its timer then finds no RFQ and is stale.
+- **No upper bound** on a ValidUntilTime: a quote never outlives its RFQ, which the selection timeout,
+  the requester, or the instrument leaving continuous trading ends. With `selection-timeout-seconds`
+  0, an RFQ whose quotes outlive the close waits for the requester, as one whose quotes have no
+  ValidUntilTime already does (TE-8).
+- **AUTO_BEST** executes when quoting closes, so a life past it changes nothing there except that the
+  quote is not refused.
+- **A tie** (ValidUntilTime equal to the close) is unchanged under both: the close runs first and the
+  quote is shown, then it expires (Q-S-6's tie rule).
+- **Re-quotes** answering a counter are checked as any quote: under `END_AT_CLOSE` one sent while
+  quoting is open (a counter under LIVE, T-0357) is bounded by the close, one sent after it is not
+  (the check is "while quoting is open", as now). A revision while quoting is open is checked as a new
+  quote.
+- **Expiry timers are bounded** (the stand-in's review). They are never cancelled: a timer queued for
+  an RFQ that has ended fires and finds no RFQ. Before T-0361 every ValidUntilTime was at most the
+  close, itself at most `max-timer-seconds` away, so the queue drained within it. With no upper bound,
+  a dealer quoting ValidUntilTime at the end of the day would leave a timer queued per quote for hours.
+  So a quote's expiry timer is armed at its ValidUntilTime or `max-timer-seconds` from now, whichever
+  comes first, and when it fires before the ValidUntilTime the engine arms it again instead of
+  expiring the quote. A live quote has at most one timer queued; an ended RFQ's drain within
+  `max-timer-seconds`. Under `END_AT_CLOSE` nothing changes: the ValidUntilTime is always within it.
+- **The tie, made sure** (the stand-in's review). The timer queue is a heap ordered by deadline,
+  which keeps no order between equal deadlines, so a quote's expiry at the close could fire before
+  the close and expire a quote the tie rule keeps. Timers at the same deadline now fire by type: the
+  window close (1) before a quote expiry (2), before the selection timeout (3) and a counter's reply
+  window (4). Rule Q-S-6's "Implementation invariant" (the close cancels quote timers) was never
+  built; requirements say so.
+- **The requester under `SEALED`** is not told of a quote that expired before the close: it was never
+  shown it. That stands under both modes, and is what "both sides are told" means here: each side that
+  knew of the quote.
+
+### Resolution
+
+- The quote life is a group-able field (Feature 033), `RFQ_QUOTE_LIFE`, an enum `RfqQuoteLife`
+  (`market-api`), resolved from the instrument, then its group, then the venue, when each RFQ opens,
+  through the dealer policy (`DealerPolicy.quoteLife(instrumentId)`, default `PAST_CLOSE`), as the
+  dealer-feedback level is (T-0314). The RFQ keeps it for its life: a change applies to the next RFQ.
+- **A list**: each line is its own RFQ and keeps its own instrument's life.
+- An RFQ open at a restart is ended (ADR 048); nothing to survive one.
+
+### Where each part runs
+
+- **The engine.** `RfqProcessor.prepare` keeps the life from the policy. `RfqEngine.onQuote`'s Q-S-6
+  check (`validUntil > windowCloseTimeEpochMs` while quoting is open) applies only when the RFQ's life
+  is `END_AT_CLOSE`. `QuoteWindowManager` gains the minimum, set through
+  `RfqEngine.setMinWindowSeconds` from `RfqConfiguration`, as the engine's other settings are.
+- **The timers.** `RfqEngine` arms a quote's expiry at the horizon and, when the timer fires, expires
+  the quote only once its ValidUntilTime has passed (`RfqProcessor.liveQuoteValidUntil`), else arms
+  it again; `RfqTimerCommandPublisher`'s timer entries order equal deadlines by type.
+- **The session layer** is unchanged: it reads both fields and passes them on as now.
+- **Allocation (N-10).** One enum reference per RFQ, set in place; one comparison per window. A
+  re-armed expiry timer is one timer entry, as every timer is: about one per long-lived quote every
+  `max-timer-seconds`, on the timer path, not the order path.
+- **No schema change.** Neither the command nor the event carries anything new.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.quote-window.min-timer-seconds` | 0 or more | `0` | The shortest window an ExpireTime (126) may give; a closer one is raised to it (none at 0). Not above `max-timer-seconds`. |
+| `market.rfq.quote-life` | `PAST_CLOSE`, `END_AT_CLOSE` | `PAST_CLOSE` | Whether a quote's ValidUntilTime (62) may fall after quoting's close |
+| `market.instrument-groups.groups[*].rfq-quote-life` | the same | the venue's | The group's |
+| `market.instruments[*].rfq.quote-life` | the same | the group's, else the venue's | The instrument's |
+
+- **Runtime changes** of the quote life, as for the dealer-feedback level: per instrument through the
+  instrument service (admin `POST` and `PATCH /admin/instruments`, `rfqQuoteLife`, `PAST_CLOSE` or
+  `END_AT_CLOSE`, `null` on a PATCH clears it, any other value 400; kept in `instrument_json`), per
+  group through `InstrumentGroupService` create and update (its broadcast form, and a new column of the
+  `market_instrument_groups` projection, `rfq_quote_life`, migration V21).
+- **Start-up** refuses an unknown quote life at any tier (binding), and the minimum as above.
+- The settings metadata (`additional-spring-configuration-metadata.json`) and the fields and scope
+  files list the keys with their defaults; `META-INF/market-settings.json` is generated from them by
+  `SettingsCatalogGenerator`.
+
+### What else changes
+
+- **Behaviour for a venue that sets nothing:** a ValidUntilTime after quoting's close, refused until
+  now, is taken (RELEASES "Unreleased", with `END_AT_CLOSE` to keep the old refusal). The minimum is 0,
+  so windows are unchanged.
+- api-contracts "RFQ over FIX 4.4": the QuoteRequest's ExpireTime row (the minimum and the maximum,
+  raised or lowered, the acknowledgement giving the close), the list line's ExpireTime row, the
+  Quote's ValidUntilTime row (no longer "no later than the RFQ's ExpireTime" under `PAST_CLOSE`), the
+  presented quote's ValidUntilTime row (its own, where it has one: the venue never wrote the RFQ's
+  close there, so "or the RFQ's" is corrected), the "stops being live" bullet (both sides that knew of
+  it, also after the close), the refusals table's Quote row, the settings.
+- Feature 011 requirements: Rule W-1 (the minimum), Q-S-6 (the quote life; the "As implemented" note),
+  LS-4 (the list window and the minimum), AC-RFQ-27 (refused only under `END_AT_CLOSE`), new
+  acceptance rows from AC-RFQ-176, the settings table. Q-S-6's main rule, its tie paragraph and its
+  "Implementation invariant" (never built: the close cancels no timer; ties now fire the close
+  first), and the `QUOTE_EXPIRED` row of the dealer-state table.
+- This design's earlier text that the quote life makes false: the Summary's "capped at window
+  close", the derivation note that a ValidUntilTime is "accepted only if <= window close" because one
+  outliving the window "would leave the engine in an inconsistent state" (retired: the engine
+  handles a quote expiring after the close, T-0303's `onQuoteExpired`), the note that
+  `PerQuoteExpiryMonitor` fires "before the window closes", and the edge case "ValidUntilTime > window
+  close time → rejection". `domain-model.md` and `components/rfq/overview.md`, whose `QUOTE_EXPIRED`
+  is "ValidUntilTime passed before the window closed".
+- Feature 033's group-able field table, Feature 039, `architecture.md` and `deployment-view.md` where
+  they list RFQ settings; the settings catalog, the admin UI's instrument definitions, the market-rfq
+  and market-app module docs, the tech-design feature doc.
+- `JdbcConfigSourceSystemTest` pins the latest migration, 20, which becomes 21.
+
+### Tests
+
+- **Unit, the engine** (`market-rfq`), `RfqEngineClientTimersTest`: an ExpireTime closer than the
+  minimum raised to it (the acknowledgement's and the invitation's ExpireTime the raised close), one
+  between minimum and maximum kept, one beyond the maximum capped, one already past refused 658=4 even
+  with a minimum; no ExpireTime unaffected by the minimum; a list line raised alike, one without
+  ExpireTime at `list.quote-window-seconds`; under `PAST_CLOSE` a quote whose ValidUntilTime is after the
+  close taken, shown, accepted after the close, and expiring after it with 297=7 to the dealer and the
+  requester and the RFQ ending when none is left; under `SEALED` and `PAST_CLOSE` such a quote shown at
+  the close and accepted; under `END_AT_CLOSE` refused as before; an RFQ keeps the life it opened under;
+  a list's lines with different lives; a quote whose ValidUntilTime is beyond `max-timer-seconds`
+  re-armed at the horizon and expired at its ValidUntilTime. `QuoteWindowManagerTest` for the floor
+  and its order with the cap. `RfqTimerCommandPublisherTest`: equal deadlines fire window close first
+  with an earlier entry queued (the heap case the review found); a quote timer never queued beyond the
+  horizon.
+- **Existing tests of the old refusal**, which assert it under the default: they move to
+  `END_AT_CLOSE`, and each gains a `PAST_CLOSE` twin where it has none:
+  `RfqLifecycleTest.aValidUntilTimeInThePastOrAfterTheRfqsExpireTimeIsRefused`,
+  `RfqEngineCounterTest.whileQuotingIsOpenDuringACounterAQuoteValidPastTheRfqsExpireTimeIsRefused`,
+  and the system test `RfqAcceptanceSystemTest.aValidUntilTimePastTheCloseIsRefused` (AC-RFQ-27's,
+  on an `END_AT_CLOSE` instrument of its profile).
+- **Unit, the settings:** the field's records and constructors (`market-api`), its resolution
+  (`market-refdata`), the admin `POST` and `PATCH` (`market-admin`), and in `market-app` the binding,
+  the policy, the validator (a negative minimum, one above the maximum, a list window below it), the
+  group projection (V21, `InstrumentGroupJdbcDualWriterTest`, `JdbcSchemaContract`) and the broadcast
+  form.
+- **System:** `RfqClientTimersSystemTest` (Topology A, profile `topology-a-rfq-client-timers`, a
+  minimum of 2 s and a maximum of 4 s, an instrument with `END_AT_CLOSE`; ForkGroup3Suite), every
+  message encoded and checked against the standard FIX 4.4 dictionary (`StandardFix44`): a request's
+  ExpireTime within the bounds closing quoting at it, one below the minimum raised (the
+  acknowledgement's ExpireTime, bounded by the venue's clock read just before the request and at the
+  acknowledgement), one above the maximum capped; a dealer's ValidUntilTime after the close
+  taken, the quote accepted after the close; one expiring after the close, both sides told 297=7 and
+  the RFQ ended; on the `END_AT_CLOSE` instrument the same quote refused 297=5; a runtime change of an
+  instrument's quote life. It waits on messages, never sleeps.
+
 ## RFQ trades downstream (T-0307, RQ-7, ADR 049)
 
 An RFQ trade reaches audit, settlement, drop copy, the trade print and last price, the event feed
@@ -3406,7 +3618,7 @@ INSERT INTO market_config_properties VALUES ('market.rfq.dealer-feedback', 'TRAD
 | Unsupported QuoteRespType (3, 7, 5 inbound) | `BusinessMessageReject` (35=j) | Server-managed expiry; client cannot unilaterally end quoting |
 | Second COUNTER while NEGOTIATING | As built (T-0357): `QuoteStatusReport` 297=5, `Text="Counter already outstanding"`, the counter's QuoteRespID | Only one counter outstanding at a time |
 | Dealer resubmit after PASS | `QuoteStatusReport` rejection | PASS is irrevocable for this RFQ |
-| ValidUntilTime > window close time | `QuoteStatusReport` rejection | Quote cannot outlive its containing window |
+| ValidUntilTime > window close time | Under quote life `END_AT_CLOSE`: `QuoteStatusReport` rejection; under `PAST_CLOSE` (the default, T-0361): taken, expiring at it | Under `END_AT_CLOSE` a quote cannot outlive its containing window |
 | Requester disconnect | RFQ moves to CANCELLED; all active-quote dealers notified | No requester to execute with |
 | Dealer disconnect (CoD=true) | Quotes withdrawn; state transitions per DC-2 | Prevents execution against absent dealer |
 | `execution-mode=AUTO_BEST` + any `quote-window-type=REQUESTER_CLOSE` (global or per-instrument) | `MarketConfigValidator` rejects startup: `"execution-mode=AUTO_BEST is incompatible with quote-window-type=REQUESTER_CLOSE (W-3). W-3 requires EXPLICIT execution mode."` The validator scans both the global `quote-window-type` default and all per-instrument `quote-window-type` overrides; if any instrument resolves to AUTO_BEST + W-3, startup is rejected. | W-3's requester QuoteResponse carries execution intent (HIT_LIFT, COUNTER, PASS); AUTO_BEST discards that intent and auto-executes, producing silent mis-execution or undefined state |

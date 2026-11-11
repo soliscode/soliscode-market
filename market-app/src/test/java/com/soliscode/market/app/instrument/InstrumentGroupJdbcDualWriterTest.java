@@ -23,6 +23,7 @@ import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
@@ -71,7 +72,8 @@ class InstrumentGroupJdbcDualWriterTest {
                         rfq_anonymization_min_dealers  INT              NULL,
                         rfq_dealer_feedback            VARCHAR(32)      NULL,
                         rfq_show_size_to_dealers       BOOLEAN          NULL,
-                        rfq_min_quote_size             BIGINT           NULL
+                        rfq_min_quote_size             BIGINT           NULL,
+                        rfq_quote_life                 VARCHAR(32)      NULL
                     )""");
         }
     }
@@ -227,6 +229,35 @@ class InstrumentGroupJdbcDualWriterTest {
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.clear()), OPERATOR, "minimum").get();
         assertThat(readMinQuoteSize("G1")).isNull();
+    }
+
+    /// T-0361 (V21): a group's quote life is written, and cleared to NULL.
+    @Test
+    void theQuoteLifeIsWrittenAndCleared() throws Exception {
+        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
+        writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
+        writer.register(svc);
+
+        svc.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, RfqQuoteLife.END_AT_CLOSE), OPERATOR, "create").get();
+        assertThat(readQuoteLife("G1")).isEqualTo("END_AT_CLOSE");
+        svc.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.clear()), OPERATOR,
+                "quote life").get();
+        assertThat(readQuoteLife("G1")).isNull();
+    }
+
+    private @Nullable String readQuoteLife(final String groupId) throws Exception {
+        try (Connection conn = ds.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT rfq_quote_life FROM market_instrument_groups"
+                     + " WHERE group_id = '" + groupId + "'")) {
+            assertThat(rs.next()).isTrue();
+            return rs.getString(1);
+        }
     }
 
     private @Nullable Long readMinQuoteSize(final String groupId) throws Exception {

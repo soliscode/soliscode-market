@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
@@ -237,8 +238,10 @@ class RfqLifecycleTest {
     // --- ValidUntilTime ---
 
     @Test
-    @DisplayName("a valid until time in the past or after the rfqs expire time is refused")
+    @DisplayName("a valid until time in the past or after the rfqs expire time is refused under END_AT_CLOSE")
     void aValidUntilTimeInThePastOrAfterTheRfqsExpireTimeIsRefused() {
+        // T-0361: one after the close is refused under END_AT_CLOSE (RfqEngineClientTimersTest: PAST_CLOSE).
+        engine.setDealerPolicy(new RfqEngineTestSupport.QuoteLifePolicy(RfqQuoteLife.END_AT_CLOSE));
         open(1, 0);
 
         quote(1, DEALER, 11, 100_000L, START);

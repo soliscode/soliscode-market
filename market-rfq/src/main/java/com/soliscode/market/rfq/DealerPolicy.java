@@ -2,6 +2,7 @@ package com.soliscode.market.rfq;
 
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 
 /// T-0311 (RQ-11, Feature 011 design "Dealer selection"): what the engine needs to know of firms when
 /// an RFQ opens, to decide which dealers it may invite: the firm behind each dealer, which firms are
@@ -137,5 +138,15 @@ public interface DealerPolicy {
     /// @return the minimum quote size an RFQ opening on it keeps for its life; 0 for none
     default long minQuoteSize(final int instrumentId) {
         return 0L;
+    }
+
+    /// T-0361: whether a quote on the instrument may stay good after quoting closes (`quote-life`,
+    /// resolved from the instrument, its group, then the venue). The default is
+    /// [RfqQuoteLife#PAST_CLOSE].
+    ///
+    /// @param instrumentId the instrument
+    /// @return the quote life an RFQ opening on it keeps for its life
+    default RfqQuoteLife quoteLife(final int instrumentId) {
+        return RfqQuoteLife.PAST_CLOSE;
     }
 }

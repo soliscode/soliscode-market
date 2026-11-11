@@ -21,6 +21,7 @@ import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 
@@ -228,6 +229,34 @@ class InstrumentGroupBroadcastTailerTest {
         assertThat(old).doesNotContain("rfqMinQuoteSize");
         InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
         assertThat(read.rfqMinQuoteSize()).isNull();
+        assertThat(read.name()).isEqualTo("G1");
+    }
+
+    /// T-0361: a group's quote life is part of its broadcast form; a form written before T-0361 reads back
+    /// with none.
+    @Test
+    @DisplayName("quote life propagates to relay")
+    void quoteLifePropagatesToRelay() throws Exception {
+        primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, RfqQuoteLife.END_AT_CLOSE), OPERATOR,
+                "create").get();
+        while (reader.poll(tailer)) { /* drain */ }
+        assertThat(relayInner.findGroup("G1").orElseThrow().rfqQuoteLife()).isEqualTo(RfqQuoteLife.END_AT_CLOSE);
+
+        primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.set(RfqQuoteLife.PAST_CLOSE)), OPERATOR, "quote life").get();
+        while (reader.poll(tailer)) { /* drain */ }
+
+        InstrumentGroup relayed = relayInner.findGroup("G1").orElseThrow();
+        assertThat(relayed.rfqQuoteLife()).isEqualTo(RfqQuoteLife.PAST_CLOSE);
+        String old = mapper.writeValueAsString(relayed).replace(",\"rfqQuoteLife\":\"PAST_CLOSE\"", "");
+        assertThat(old).doesNotContain("rfqQuoteLife");
+        InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
+        assertThat(read.rfqQuoteLife()).isNull();
         assertThat(read.name()).isEqualTo("G1");
     }
 

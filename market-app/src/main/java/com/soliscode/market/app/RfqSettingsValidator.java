@@ -46,6 +46,8 @@ public final class RfqSettingsValidator {
 
     /// ADR 048: what a restart does with an RFQ that was open.
     static final String RESTART_OPEN_RFQS = "market.rfq.restart.open-rfqs";
+    /// T-0361: the shortest window an ExpireTime may give (Rule W-1).
+    static final String MIN_TIMER_KEY = "market.rfq.quote-window.min-timer-seconds";
 
     /// T-0309: the quotes an RFQ's best-execution record lists.
     static final String BEST_EXECUTION_MAX_QUOTES = "market.rfq.best-execution.max-quotes";
@@ -147,11 +149,36 @@ public final class RfqSettingsValidator {
         if (environment != null) {
             // T-0355 (Rule RF-LS): the list settings, and the largest message a list makes the venue write.
             long maxTimer = intProperty("market.rfq.quote-window.max-timer-seconds", 0);
-            RfqListConfig.validateLists(environment,
-                    maxTimer > 0 ? maxTimer : RfqConfiguration.DEFAULT_MAX_TIMER_SECONDS, errors, warnings);
+            long effectiveMax = maxTimer > 0 ? maxTimer : RfqConfiguration.DEFAULT_MAX_TIMER_SECONDS;
+            checkWindowMinimum(effectiveMax, errors);
+            RfqListConfig.validateLists(environment, effectiveMax, errors, warnings);
         }
         warnPerInstrument(autoBest, warnings);
         warnUnboundedCounters(warnings);
+    }
+
+    /// T-0361 (Feature 011 Rule W-1): the shortest window an ExpireTime may give,
+    /// `quote-window.min-timer-seconds`, is 0 (none) or more and no more than the maximum in effect; a list's
+    /// own window (`list.quote-window-seconds`), an ExpireTime the venue supplies, is at least it, so that
+    /// setting does what it says.
+    ///
+    /// @param maxTimerSeconds the maximum in effect, `max-timer-seconds` or its default
+    /// @param errors the start-up errors, added to
+    private void checkWindowMinimum(final long maxTimerSeconds, final List<String> errors) {
+        int min = intProperty(MIN_TIMER_KEY, 0);
+        if (min < 0) {
+            errors.add(MIN_TIMER_KEY + "=" + min + " must be 0 or more");
+            return;
+        }
+        if (min > maxTimerSeconds) {
+            errors.add(MIN_TIMER_KEY + "=" + min + " must be no more than market.rfq.quote-window.max-timer-seconds ("
+                    + maxTimerSeconds + ")");
+        }
+        int listWindow = intProperty(RfqListConfig.QUOTE_WINDOW_KEY, 0);
+        if (min > 0 && listWindow > 0 && listWindow < min) {
+            errors.add(RfqListConfig.QUOTE_WINDOW_KEY + "=" + listWindow + " must be at least " + MIN_TIMER_KEY
+                    + " (" + min + ")");
+        }
     }
 
     /// T-0357 (Feature 011 design "Counters", Settings): with negotiation on, a counter's reply window is

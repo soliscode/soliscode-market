@@ -132,23 +132,35 @@ class RfqAcceptanceSystemTest extends RfqVenueSupport {
         assertThat(refused.getString(FixTags.TEXT)).isEqualTo("Dealer has passed; cannot resubmit");
     }
 
-    /// AC-RFQ-27 (and AC-RFQ-26): a ValidUntilTime later than the RFQ's close is refused; one before
-    /// it is taken.
+    /// AC-RFQ-27 (and AC-RFQ-26): under quote life END_AT_CLOSE (T-0361; RFQEND's) a ValidUntilTime later
+    /// than the RFQ's close is refused; one before it is taken.
     @Test
-    @DisplayName("a valid until time past the close is refused")
+    @DisplayName("a valid until time past the close is refused under END_AT_CLOSE")
     void aValidUntilTimePastTheCloseIsRefused() {
         String quoteReqId = id("VUT");
-        String venueRfq = open(quoteReqId, "RFQLIVE", null);
+        String venueRfq = open(quoteReqId, "RFQEND", null);
         String tooLate = id("T");
         String inTime = id("I");
 
-        dealer.send(quote(venueRfq, "RFQLIVE", tooLate, "12", utc(venueNow() + 60_000)));
-        otherDealer().send(quote(venueRfq, "RFQLIVE", inTime, "12", utc(venueNow() + 1_000)));
+        dealer.send(quote(venueRfq, "RFQEND", tooLate, "12", utc(venueNow() + 60_000)));
+        otherDealer().send(quote(venueRfq, "RFQEND", inTime, "12", utc(venueNow() + 1_000)));
 
         FixView refused = awaitWith(dealer, "AI", FixTags.QUOTE_ID, tooLate);
         assertThat(refused.getString(297)).isEqualTo("5");
         assertThat(refused.getString(FixTags.TEXT)).isEqualTo("ValidUntilTime (62) is after the RFQ's ExpireTime");
         assertThat(awaitWith(otherDealer(), "AI", FixTags.QUOTE_ID, inTime).getString(297)).isEqualTo("0");
+    }
+
+    /// AC-RFQ-27 under the venue's default quote life, PAST_CLOSE (T-0361): the same quote is taken.
+    @Test
+    @DisplayName("a valid until time past the close is taken under PAST_CLOSE")
+    void aValidUntilTimePastTheCloseIsTakenUnderPastClose() {
+        String venueRfq = open(id("VUP"), "RFQLIVE", null);
+        String late = id("L");
+
+        dealer.send(quote(venueRfq, "RFQLIVE", late, "12", utc(venueNow() + 60_000)));
+
+        assertThat(awaitWith(dealer, "AI", FixTags.QUOTE_ID, late).getString(297)).isEqualTo("0");
     }
 
     /// AC-RFQ-29: when every tradeable quote has expired and no dealer is left, the RFQ ends at once.

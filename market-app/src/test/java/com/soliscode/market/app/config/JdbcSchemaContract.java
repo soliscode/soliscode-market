@@ -41,6 +41,7 @@ import com.soliscode.market.api.RfqBestExecutionRecords;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.SecurityIdSource;
@@ -102,7 +103,7 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("20");
+                .getVersion().getVersion()).isEqualTo("21");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -121,7 +122,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("20");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("21");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -253,7 +254,7 @@ abstract class JdbcSchemaContract {
                     FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                     FieldOverride.set(5), FieldOverride.set(RfqDisclosure.POST_TRADE), FieldOverride.keep(),
                     FieldOverride.set(RfqDealerFeedback.COVER), FieldOverride.set(Boolean.FALSE),
-                    FieldOverride.set(250L)),
+                    FieldOverride.set(250L), FieldOverride.set(RfqQuoteLife.END_AT_CLOSE)),
                     OPERATOR, "rename").get();
         }
         assertThat(count("SELECT COUNT(*) FROM market_instrument_groups WHERE group_id = 'UST'"
@@ -268,7 +269,9 @@ abstract class JdbcSchemaContract {
                 // T-0312 (V19): the size disclosure.
                 + " AND rfq_show_size_to_dealers = FALSE"
                 // T-0358 (V20): the minimum quote size.
-                + " AND rfq_min_quote_size = 250"))
+                + " AND rfq_min_quote_size = 250"
+                // T-0361 (V21): the quote life.
+                + " AND rfq_quote_life = 'END_AT_CLOSE'"))
                 .isEqualTo(1);
     }
 

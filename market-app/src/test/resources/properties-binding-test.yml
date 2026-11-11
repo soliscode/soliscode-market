@@ -63,6 +63,8 @@ market:
         show-size-to-dealers: false
         # T-0358 — the per-instrument RFQ minimum quote size.
         min-quote-size: 300
+        # T-0361 — the per-instrument RFQ quote life.
+        quote-life: END_AT_CLOSE
   # T-0311 — a group's RFQ dealers-per-request bounds.
   instrument-groups:
     groups:
@@ -79,6 +81,8 @@ market:
         rfq-show-size-to-dealers: true
         # T-0358 — a group's RFQ minimum quote size.
         rfq-min-quote-size: 200
+        # T-0361 — a group's RFQ quote life.
+        rfq-quote-life: PAST_CLOSE
   # T-0313 — the venue's RFQ disclosure model; its min-dealers comes from the command line, or is left
   # out for its default.
   rfq:

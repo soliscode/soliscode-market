@@ -18,6 +18,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
 
@@ -202,6 +203,27 @@ class PropertiesBindingTest {
         }
         try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
             assertThat(ctx.getBean(RfqProperties.class).minQuoteSize()).isZero();
+        }
+    }
+
+    /// T-0361: `market.instruments[*].rfq.quote-life` binds in the nested RFQ record,
+    /// `market.instrument-groups.groups[*].rfq-quote-life` on the group, and the venue's `market.rfq.quote-life`
+    /// from the command line beside the YAML `rfq` block; left out, the venue's is PAST_CLOSE. The window
+    /// minimum is read by `@Value`, as the maximum is.
+    @Test
+    @DisplayName("rfq quote life binds per instrument per group and for the venue")
+    void rfqQuoteLifeBindsPerInstrumentPerGroupAndForTheVenue() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rfq.quote-life=END_AT_CLOSE")) {
+            assertThat(ctx.getBean(InstrumentsProperties.class).instruments())
+                    .extracting(i -> i.rfq() == null ? null : i.rfq().quoteLife())
+                    .containsExactly(null, null, RfqQuoteLife.END_AT_CLOSE);
+            assertThat(ctx.getBean(InstrumentGroupsProperties.class).groups())
+                    .extracting(InstrumentGroupsProperties.GroupConfig::rfqQuoteLife)
+                    .containsExactly(RfqQuoteLife.PAST_CLOSE);
+            assertThat(ctx.getBean(RfqProperties.class).quoteLife()).isEqualTo(RfqQuoteLife.END_AT_CLOSE);
+        }
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            assertThat(ctx.getBean(RfqProperties.class).quoteLife()).isEqualTo(RfqQuoteLife.PAST_CLOSE);
         }
     }
 

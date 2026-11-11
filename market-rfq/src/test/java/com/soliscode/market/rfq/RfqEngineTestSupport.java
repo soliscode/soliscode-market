@@ -1,7 +1,9 @@
 package com.soliscode.market.rfq;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 
@@ -11,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.Transport;
 
 /// Phase 9 — shared fixtures for `RfqEngine`-level unit tests.
@@ -237,7 +240,9 @@ final class RfqEngineTestSupport {
         @Override
         public void publishRequestAccepted(final int requester, final long rfqId, final int instrumentId,
                 final long expireTimeMs) {
-            events.add(new CapturedEvent("RequestAccepted", requester, rfqId, 0, instrumentId, 0, 0, 0, 0, ""));
+            // T-0361: `price` carries when quoting closes, the acknowledgement's ExpireTime.
+            events.add(new CapturedEvent("RequestAccepted", requester, rfqId, 0, instrumentId, 0, expireTimeMs, 0, 0,
+                    ""));
         }
 
         @Override
@@ -412,4 +417,43 @@ final class RfqEngineTestSupport {
         @Override public boolean isHeld() { return true; }
         @Override public long currentFencingToken() { return 1L; }
     }
+
+    /// T-0361: a dealer policy open to every dealer ([DealerPolicy#OPEN]) whose quote life is the venue's,
+    /// or an instrument's own where one is set.
+    static final class QuoteLifePolicy implements DealerPolicy {
+        private final Map<Integer, RfqQuoteLife> byInstrument =
+                new HashMap<>();
+        private RfqQuoteLife venue;
+
+        QuoteLifePolicy(final RfqQuoteLife venueArg) {
+            this.venue = venueArg;
+        }
+
+        /// Sets the venue's quote life.
+        QuoteLifePolicy venue(final RfqQuoteLife life) {
+            this.venue = life;
+            return this;
+        }
+
+        /// Sets an instrument's own quote life.
+        QuoteLifePolicy instrument(final int instrumentId, final RfqQuoteLife life) {
+            byInstrument.put(instrumentId, life);
+            return this;
+        }
+
+        @Override public RfqQuoteLife quoteLife(final int instrumentId) {
+            return byInstrument.getOrDefault(instrumentId, venue);
+        }
+        @Override public int firmOf(final int dealerId) { return OPEN.firmOf(dealerId); }
+        @Override public boolean isDealerFirm(final int firmId) { return OPEN.isDealerFirm(firmId); }
+        @Override public boolean mayAsk(final int requesterFirmId, final int dealerFirmId) {
+            return OPEN.mayAsk(requesterFirmId, dealerFirmId);
+        }
+        @Override public int minDealers(final int instrumentId) { return OPEN.minDealers(instrumentId); }
+        @Override public int maxDealers(final int instrumentId) { return OPEN.maxDealers(instrumentId); }
+        @Override public boolean singleDealerWindow(final int instrumentId) {
+            return OPEN.singleDealerWindow(instrumentId);
+        }
+    }
+
 }

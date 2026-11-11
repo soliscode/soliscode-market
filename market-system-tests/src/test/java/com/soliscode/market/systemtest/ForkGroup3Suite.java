@@ -63,6 +63,7 @@ import org.junit.platform.suite.api.Suite;
         RfqTwoWaySystemTest.class,
         RfqCounterSystemTest.class,
         RfqPartialSizeSystemTest.class,
+        RfqClientTimersSystemTest.class,
         InstrumentReferenceSystemTest.class,
         LargeSecurityListSystemTest.class,
         KillSwitchSystemTest.class,

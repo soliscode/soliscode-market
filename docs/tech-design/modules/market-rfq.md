@@ -69,7 +69,7 @@ com.soliscode.market.rfq/
 | `QuoteTypeEnforcer` | Validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1. Assigns the configured default if absent and `require-dealer-specification=false`. |
 | `QuoteSelector` | Applies the active `QuoteSelectionStrategy`. Ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. Filters by quantity-matching policy. |
 | `QuoteWindowManager` | Holds the active `QuoteWindowStrategy`. Records timer deadlines as absolute epoch timestamps. Fires window-close signals via `RfqTimerCommandPublisher`. |
-| `PerQuoteExpiryMonitor` | `PriorityQueue<(validUntilEpochMs, quoteId, rfqId)>` on the timer thread. Fires `QUOTE_EXPIRED` synthetic commands via `RfqTimerCommandPublisher` when a quote's `ValidUntilTime` elapses before the window closes. |
+| `PerQuoteExpiryMonitor` | `PriorityQueue<(validUntilEpochMs, quoteId, rfqId)>` on the timer thread. Fires `QUOTE_EXPIRED` synthetic commands via `RfqTimerCommandPublisher` when a quote's `ValidUntilTime` elapses before the window closes or, under quote life `PAST_CLOSE` (T-0361), after it. |
 | `SelectionTimeoutMonitor` | Arms a per-RFQ timer on entering `QUOTES_PRESENTED` when `selection-timeout-seconds > 0`. Fires `SELECTION_TIMEOUT` synthetic command via `RfqTimerCommandPublisher`. |
 | `NegotiationTimeoutMonitor` | T-0357: arms a counter's reply window (`negotiation-timeout-seconds`, else the RFQ's selection timeout) when a counter is taken, its `NEGOTIATION_TIMEOUT` command carrying the countered quote's id; on fire the counter ends and the quote stands (section 5.11a). |
 | `DealerPolicy` | Interface the engine asks for an instrument's dealer bounds when an RFQ opens. T-0313: `disclosure(instrumentId)` (default `ANONYMOUS`) and `anonymousMinDealers(instrumentId)` (default 1). Implemented in `market-app` by `RfqDealerPolicy`. |
@@ -1329,6 +1329,20 @@ takes the size to trade. The publisher's `publishQuotePresented`, `publishStatus
 `publishEndedRecord` take each side's size; the engine's remembered `Ended` quote keeps both, read back
 from `ENDED_RECORD`'s BidSize and OfferSize (an older entry, both 0, from its quantity).
 
+### 5.11d Client- and dealer-set timers (T-0361)
+
+Feature 011 design "Timers set by the requester and the dealer". `QuoteWindowManager` holds the
+minimum (`setMinTimerSeconds`, from `RfqEngine.setMinWindowSeconds`): `openWindow` raises a requested
+expiry above 0 to now plus the minimum before the strategy sees it, then caps the deadline at
+`max-timer-seconds` as before. `RfqProcessor.prepare` keeps the RFQ's `RfqQuoteLife` from
+`DealerPolicy.quoteLife`; `RfqEngine.onQuote` refuses a ValidUntilTime after the close while quoting is
+open only when `quotesEndAtClose()`. Expiry timers are never cancelled, so `RfqEngine.armQuoteExpiry`
+arms one at `min(ValidUntilTime, now + max-timer-seconds)`; when it fires, `onQuoteExpiryTimer` expires
+the quote only if `liveQuoteValidUntil` has passed, else arms it again. `RfqTimerCommandPublisher.TimerEntry`
+orders equal deadlines by timer type (window close 1, quote expiry 2, selection 3, reply window 4), so a
+ValidUntilTime equal to the close keeps the quote for the close. One enum and one comparison per RFQ;
+a re-armed timer is one timer entry.
+
 ### 5.12 (removed)
 
 Was `AnonymizationFilter`, removed by T-0313 (section 5.11).
@@ -1777,6 +1791,8 @@ market:
 | `market.rfq.quote-window.default-type` | enum | `TIMER` | Default QuoteWindowStrategy |
 | `market.rfq.quote-window.timer-seconds` | int | `30` | Default window duration |
 | `market.rfq.quote-window.max-timer-seconds` | int | `120` | Hard cap on requester ExpireTime |
+| `market.rfq.quote-window.min-timer-seconds` | int | `0` | Floor on requester ExpireTime, raised to it (T-0361) |
+| `market.rfq.quote-life` | enum | `PAST_CLOSE` | Whether a ValidUntilTime may fall after quoting's close (T-0361); group and instrument override |
 | `market.rfq.quote-window.min-dealer-count` | int | `2` | Threshold for MIN_DEALER strategy |
 | `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Require QuoteType on Quote messages |
 | `market.rfq.quote-type.default-value` | enum | `TRADEABLE` | Default QuoteType when absent |
