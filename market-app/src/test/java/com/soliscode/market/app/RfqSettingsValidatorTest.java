@@ -45,6 +45,7 @@ class RfqSettingsValidatorTest {
     private RfqProperties.QuantityMatching quantity = RfqProperties.QuantityMatching.EXACT;
     private RfqProperties.NoDealerList noDealerList = RfqProperties.NoDealerList.EVERYONE;
     private @Nullable Boolean showSize;
+    private long minQuoteSize;
     private final List<InstrumentsProperties.InstrumentConfig> instruments = new ArrayList<>();
     private final List<InstrumentGroupsProperties.GroupConfig> groups = new ArrayList<>();
     private final List<SessionsProperties.SessionConfig> sessions = new ArrayList<>();
@@ -54,7 +55,8 @@ class RfqSettingsValidatorTest {
 
     private void run() {
         RfqProperties rfq = new RfqProperties(enabled, 0, maxDealers, window, quoteType, selection, anonymization,
-                mode, 0, feedback, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList, showSize);
+                mode, 0, feedback, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList, showSize,
+                minQuoteSize);
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", keys));
         new RfqSettingsValidator(rfq, new InstrumentsProperties(instruments),
@@ -579,6 +581,52 @@ class RfqSettingsValidatorTest {
         quantity = RfqProperties.QuantityMatching.DEALER_QUANTITY;
         run();
         assertThat(warnings).noneSatisfy(w -> assertThat(w).startsWith("show-size-to-dealers=false"));
+    }
+
+    /// T-0358: a negative minimum quote size is refused at the venue, a group and an instrument, each naming
+    /// its key, whether or not RFQ is enabled; 0 and above pass, with no warning.
+    @Test
+    @DisplayName("a negative minimum quote size is refused at every tier")
+    void aNegativeMinimumQuoteSizeIsRefusedAtEveryTier() {
+        minQuoteSize = -1L;
+        groups.add(new InstrumentGroupsProperties.GroupConfig("SMALL", "SMALL", null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, -5L));
+        groups.add(new InstrumentGroupsProperties.GroupConfig("ZERO", "ZERO", null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, 0L));
+        minQuoteSizeInstrument("NEG", -10L, "SMALL");
+        minQuoteSizeInstrument("POS", 100L, "ZERO");
+        minQuoteSizeInstrument("NONE", null, null);
+        enabled = false;
+        run();
+
+        assertThat(errors).containsExactlyInAnyOrder(
+                "market.rfq.min-quote-size=-1 must be 0 or more",
+                "market.instrument-groups.groups[SMALL].rfq-min-quote-size=-5 must be 0 or more",
+                "market.instruments[NEG].rfq.min-quote-size=-10 must be 0 or more");
+
+        errors.clear();
+        enabled = true;
+        run();
+        assertThat(errors).filteredOn(e -> e.contains("min-quote-size")).hasSize(3);
+
+        errors.clear();
+        warnings.clear();
+        minQuoteSize = 0L;
+        groups.clear();
+        instruments.clear();
+        minQuoteSizeInstrument("POS", 100L, null);
+        run();
+        assertThat(errors).isEmpty();
+        assertThat(warnings).noneSatisfy(w -> assertThat(w).contains("min-quote-size"));
+    }
+
+    private void minQuoteSizeInstrument(final String symbol, final @Nullable Long minimum,
+                                        final @Nullable String group) {
+        instruments.add(new InstrumentsProperties.InstrumentConfig(instruments.size() + 1, symbol, 1, null, null,
+                null, null, null, null, null, 0, "RFQ",
+                new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(List.of("D1", "D2"), null, null, null,
+                        null, null, null, null, null, null, minimum),
+                group, null, null, null, null, null, null, null, null));
     }
 
     private void sizeInstrument(final String symbol, final @Nullable Boolean shown, final @Nullable String group) {

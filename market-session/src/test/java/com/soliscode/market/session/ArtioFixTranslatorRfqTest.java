@@ -941,6 +941,52 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
+    @DisplayName("T-0358: a hit's and a counter's OrderQty is the command's quantity; 0 or less refused, id kept")
+    void aHitsAndACountersOrderQtyIsCarriedAndZeroOrLessIsRefused() {
+        String quoteId = shownQuote("QR-Q", '1');
+        QuoteResponseEncoder zero = standardResponse("H-1", quoteId, 1);
+        zero.orderQtyData().orderQty(0L, 0);
+        assertThat(callQuoteResponse(REQUESTER, zero)).isNull();
+        QuoteResponseEncoder negative = standardResponse("C-1", quoteId, 2);
+        negative.price(1005L, 1);
+        negative.orderQtyData().orderQty(-3L, 0);
+        assertThat(callQuoteResponse(REQUESTER, negative)).isNull();
+        assertThat(rejections).containsExactly("BMR:0:OrderQty (38) must be above 0",
+                "BMR:0:OrderQty (38) must be above 0");
+
+        QuoteResponseEncoder part = standardResponse("H-1", quoteId, 1);
+        part.orderQtyData().orderQty(4L, 0);
+        assertThat(Objects.requireNonNull(callQuoteResponse(REQUESTER, part)).quantity())
+                .as("the refused hit's id is not used up; the size to trade carried").isEqualTo(4L);
+        QuoteResponseEncoder counter = standardResponse("C-1", quoteId, 2);
+        counter.price(1005L, 1);
+        counter.orderQtyData().orderQty(3L, 0);
+        assertThat(Objects.requireNonNull(callQuoteResponse(REQUESTER, counter)).quantity()).isEqualTo(3L);
+        assertThat(Objects.requireNonNull(callQuoteResponse(REQUESTER, standardResponse("H-2", quoteId, 1)))
+                .quantity()).as("none sent").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0358: a Quote's command carries its OrderQty alone and each side's size")
+    void aQuotesCommandCarriesItsOrderQtyAloneAndEachSidesSize() {
+        RfqCommand opened = Objects.requireNonNull(
+                callQuoteRequest(REQUESTER, quoteRequest("QR-S", "AAPL", '\0', 5L)));
+        RfqCommand quoted = Objects.requireNonNull(callQuote(DEALER,
+                quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-S", "100", "101", 10L, 4L)));
+        assertThat(quoted.quantity()).as("no OrderQty: not the larger size").isZero();
+        assertThat(quoted.bidQuantity()).isEqualTo(10L);
+        assertThat(quoted.askQuantity()).isEqualTo(4L);
+
+        QuoteEncoder withQty = quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-S2", "100", "101", 10L, 4L);
+        withQty.orderQtyData().orderQty(5L, 0);
+        assertThat(Objects.requireNonNull(callQuote(DEALER, withQty)).quantity()).isEqualTo(5L);
+
+        RfqCommand zero = Objects.requireNonNull(callQuote(DEALER,
+                quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-S3", "100", "101", 0L, 4L)));
+        assertThat(zero.bidQuantity()).as("a 0 sent, apart from none sent").isEqualTo(-1L);
+    }
+
+    @Test
     @DisplayName("a counter on a two-way request names its side and carries that side's price alone")
     void aCounterOnATwoWayRequestNamesItsSideAndCarriesThatSidesPriceAlone() {
         String quoteId = shownQuote("QR-2W", '\0');

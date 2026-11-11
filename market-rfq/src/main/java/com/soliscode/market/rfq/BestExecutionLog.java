@@ -241,11 +241,12 @@ final class BestExecutionLog implements RfqBestExecutionView {
     /// @param kind the QuoteType: 1 tradeable, 0 indicative
     /// @param bidPrice the bid, or 0
     /// @param offerPrice the offer, or 0
-    /// @param size the quoted size
+    /// @param bidQuantity the size the bid stands for: stated, else the requested size (T-0358)
+    /// @param offerQuantity the size the offer stands for, likewise
     /// @param validUntilMs its ValidUntilTime, or 0
     /// @param timeMs the quote's command time
     void quoteAccepted(final int dealer, final long id, final int kind, final long bidPrice, final long offerPrice,
-                       final long size, final long validUntilMs, final long timeMs) {
+                       final long bidQuantity, final long offerQuantity, final long validUntilMs, final long timeMs) {
         int previous = standingOfDealer(dealer);
         if (previous >= 0) {
             end[previous] = END_REPLACED;
@@ -273,8 +274,8 @@ final class BestExecutionLog implements RfqBestExecutionView {
         quoteKind[s] = kind;
         bid[s] = bidPrice;
         offer[s] = offerPrice;
-        bidSize[s] = bidPrice > 0 ? size : 0L;
-        offerSize[s] = offerPrice > 0 ? size : 0L;
+        bidSize[s] = bidPrice > 0 ? bidQuantity : 0L;
+        offerSize[s] = offerPrice > 0 ? offerQuantity : 0L;
         validUntil[s] = validUntilMs;
         received[s] = timeMs;
         ended[s] = 0L;

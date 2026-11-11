@@ -71,6 +71,8 @@ public class AdminInstrumentRestController {
     private static final long DEFAULT_TIMEOUT_MS = 5_000L;
     /// T-0312: the refusal of an `rfqShowSizeToDealers` that is not a JSON boolean.
     private static final String NOT_A_BOOLEAN_SHOW_SIZE = "rfqShowSizeToDealers must be true, false or null";
+    /// T-0358: the refusal of an `rfqMinQuoteSize` that is not a whole number, 0 or more.
+    private static final String NOT_A_MIN_QUOTE_SIZE = "rfqMinQuoteSize must be a whole number, 0 or more, or null";
 
     private final InstrumentService instrumentService;
     private final long timeoutMs;
@@ -128,7 +130,8 @@ public class AdminInstrumentRestController {
     /// out, the group's apply. `rfqDealerFeedback` (`NONE`, `TRADED_AWAY`, `COVER` or `BEST`, T-0314)
     /// sets what its RFQs' losing dealers learn; left out, the group's applies. `rfqShowSizeToDealers`
     /// (`true` or `false`, T-0312) sets whether its RFQ invitations carry the size; left out, the group's
-    /// applies.
+    /// applies. `rfqMinQuoteSize` (a whole number, 0 or more, T-0358) sets the smallest size a quote on it
+    /// may state and an acceptance take; left out, the group's applies.
     ///
     /// @param body    JSON body
     /// @param request HTTP request (for principal)
@@ -217,6 +220,14 @@ public class AdminInstrumentRestController {
             }
             showSize = body.get("rfqShowSizeToDealers").asBoolean();
         }
+        // T-0358: the minimum quote size, absent or null for the group's.
+        Long minQuoteSize = null;
+        if (body.hasNonNull("rfqMinQuoteSize")) {
+            minQuoteSize = minQuoteSize(body.get("rfqMinQuoteSize"));
+            if (minQuoteSize == null) {
+                return badRequest("INVALID", NOT_A_MIN_QUOTE_SIZE);
+            }
+        }
         NewInstrumentRequest req;
         try {
             // Feature 041: optional reference data.
@@ -232,8 +243,9 @@ public class AdminInstrumentRestController {
                     ? body.get("rfqAnonymizationMinDealers").asInt() : null;
             InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
                     || disclosure != null || anonymousMin != null || feedback != null || showSize != null
+                    || minQuoteSize != null
                     ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
-                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize)
+                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize)
                     : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
@@ -398,6 +410,20 @@ public class AdminInstrumentRestController {
             return badRequest("INVALID", NOT_A_BOOLEAN_SHOW_SIZE);
         }
 
+        // T-0358: the smallest size a quote on the instrument may state and an acceptance take.
+        FieldOverride<Long> rfqMinQuoteSize;
+        if (body == null || !body.has("rfqMinQuoteSize")) {
+            rfqMinQuoteSize = FieldOverride.keep();
+        } else if (body.get("rfqMinQuoteSize").isNull()) {
+            rfqMinQuoteSize = FieldOverride.clear();
+        } else {
+            Long minimum = minQuoteSize(body.get("rfqMinQuoteSize"));
+            if (minimum == null) {
+                return badRequest("INVALID", NOT_A_MIN_QUOTE_SIZE);
+            }
+            rfqMinQuoteSize = FieldOverride.set(minimum);
+        }
+
         FieldOverride<Set<TradingMode>> sessionTypeEligibility;
         if (body == null || !body.has("sessionTypeEligibility")) {
             sessionTypeEligibility = FieldOverride.keep();
@@ -453,7 +479,7 @@ public class AdminInstrumentRestController {
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
                 priceBasis, contractMultiplier, reference, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqAnonymizationStrategy,
-                rfqAnonymizationMinDealers, rfqDealerFeedback, rfqShowSizeToDealers);
+                rfqAnonymizationMinDealers, rfqDealerFeedback, rfqShowSizeToDealers, rfqMinQuoteSize);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");
@@ -469,6 +495,16 @@ public class AdminInstrumentRestController {
 
     private static String unknownDisclosure(final String value) {
         return "unknown rfqAnonymizationStrategy: " + value + " (FULL_DISCLOSURE, ANONYMOUS or POST_TRADE)";
+    }
+
+    /// T-0358: an `rfqMinQuoteSize` as a whole number, 0 or more, or `null` when it is anything else
+    /// (negative, fractional, too large for a long, or not a number).
+    private static @Nullable Long minQuoteSize(final JsonNode node) {
+        if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+            return null;
+        }
+        long value = node.asLong();
+        return value >= 0 ? value : null;
     }
 
     /// Halt an instrument. Body: `{"reason": string}`.

@@ -97,6 +97,11 @@ public final class GroupableField<T> {
     public static final GroupableField<Boolean> RFQ_SHOW_SIZE_TO_DEALERS =
             new GroupableField<>("RFQ_SHOW_SIZE_TO_DEALERS", Boolean.class);
 
+    /// The smallest size an RFQ quote may state and an acceptance take, below the size asked (T-0358);
+    /// 0, none.
+    public static final GroupableField<Long> RFQ_MIN_QUOTE_SIZE =
+            new GroupableField<>("RFQ_MIN_QUOTE_SIZE", Long.class);
+
     private final String name;
     private final Class<T> type;
 

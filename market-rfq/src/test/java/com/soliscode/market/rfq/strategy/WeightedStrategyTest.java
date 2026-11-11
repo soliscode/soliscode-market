@@ -87,4 +87,19 @@ class WeightedStrategyTest {
         List<Quote> ranked = strategy.rank(quotes, Side.BUY);
         assertThat(ranked).isEmpty();
     }
+
+    @Test
+    @DisplayName("T-0358: size scores on the side ranked, the offer's for a buy and the bid's for a sell")
+    void sizeScoresOnTheSideRanked() {
+        WeightedStrategy sizeOnly = new WeightedStrategy(0.0, 1.0);
+        QuoteEntry deepBid = makeQuote(1, 100L, 10000L, 10100L, 10L);
+        deepBid.sizes(10L, 5L, 10L, 5L);
+        QuoteEntry even = makeQuote(2, 200L, 10000L, 10100L, 8L);
+        even.sizes(8L, 8L, 8L, 8L);
+
+        assertThat(sizeOnly.rank(new ArrayList<>(List.of(deepBid, even)), Side.BUY, Long.MAX_VALUE).get(0)
+                .quoteId()).as("lifting the offer: 8 beats 5").isEqualTo(200L);
+        assertThat(sizeOnly.rank(new ArrayList<>(List.of(even, deepBid)), Side.SELL, Long.MAX_VALUE).get(0)
+                .quoteId()).as("hitting the bid: 10 beats 8").isEqualTo(100L);
+    }
 }

@@ -299,6 +299,8 @@ scopes:
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.show-size-to-dealers
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
+  - prefix: market.rfq.min-quote-size
+    applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults and the start-up check), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.anonymization
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults and the checks on instrument and group changes), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.rfq.quote-presentation

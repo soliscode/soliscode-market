@@ -46,7 +46,7 @@ class BestExecutionLogTest {
     private void quote(final int dealer, final long id, final int kind, final long bid, final long offer,
                        final long validUntil, final long timeMs) {
         collector.addOrReplace(dealer, id, bid, offer, 10L, kind, validUntil, true);
-        log.quoteAccepted(dealer, id, kind, bid, offer, 10L, validUntil, timeMs);
+        log.quoteAccepted(dealer, id, kind, bid, offer, 10L, 10L, validUntil, timeMs);
     }
 
     @Test

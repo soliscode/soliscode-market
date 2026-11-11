@@ -31,6 +31,8 @@ import com.soliscode.market.transport.codec.sbe.RfqBestExecutionCodec;
 ///
 /// - **Keys that are retired, or not built yet**, are refused whether or not RFQ is enabled, each
 ///   naming the key and what to do instead.
+/// - **A negative minimum quote size** (T-0358), at the venue, a group or an instrument, is refused
+///   likewise, naming its key.
 /// - **Feature 011's FATAL rules** refuse start-up when RFQ is enabled: AUTO_BEST with an
 ///   INDICATIVE default quote type, with a REQUESTER_CLOSE window (the venue's, or an
 ///   instrument's), or with negotiation; WEIGHTED selection without its weights.
@@ -131,6 +133,7 @@ public final class RfqSettingsValidator {
             errors.add("market.rfq.negotiation-timeout-seconds=" + rfq.negotiationTimeoutSeconds()
                     + " must be 0 or more");
         }
+        checkMinQuoteSizes(errors);
         if (!rfq.enabled()) {
             return;
         }
@@ -163,6 +166,32 @@ public final class RfqSettingsValidator {
                 + "selection-timeout-seconds=0: a counter the dealer never answers holds the RFQ until the requester "
                 + "acts" + (listTimeout > 0 ? " (lines of a list are bounded by market.rfq.list.selection-timeout-"
                 + "seconds=" + listTimeout + ")" : ""));
+    }
+
+    /// T-0358: the minimum quote size of the venue, each group and each instrument is 0 (none) or more,
+    /// whether or not RFQ is enabled. No warning goes with it: the minimum means something under every
+    /// quantity policy.
+    private void checkMinQuoteSizes(final List<String> errors) {
+        checkMinQuoteSize("market.rfq.min-quote-size", rfq.minQuoteSize(), errors);
+        if (groups.groups() != null) {
+            for (final InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
+                if (g != null) {
+                    checkMinQuoteSize("market.instrument-groups.groups[" + g.groupId() + "].rfq-min-quote-size",
+                            g.rfqMinQuoteSize(), errors);
+                }
+            }
+        }
+        for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
+            InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig own = inst.rfq();
+            checkMinQuoteSize("market.instruments[" + inst.symbol() + "].rfq.min-quote-size",
+                    own != null ? own.minQuoteSize() : null, errors);
+        }
+    }
+
+    private static void checkMinQuoteSize(final String key, final @Nullable Long value, final List<String> errors) {
+        if (value != null && value < 0) {
+            errors.add(key + "=" + value + " must be 0 or more");
+        }
     }
 
     /// T-0311 (RQ-11): the dealers-per-request bounds of the venue, each group and each instrument,

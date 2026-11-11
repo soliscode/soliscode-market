@@ -29,6 +29,7 @@ import com.soliscode.market.session.SessionRegistry;
 ///   resolved ones, read when each RFQ opens.
 /// - **The dealer-feedback level** (T-0314, RQ-14) likewise.
 /// - **Size disclosure** (T-0312, RQ-12) likewise.
+/// - **The minimum quote size** (T-0358) likewise.
 ///
 /// Thread safety: called on the RFQ engine thread only. Allocates only after a change of the
 /// registry, or on meeting a dealer id for the first time.
@@ -47,6 +48,7 @@ public final class RfqDealerPolicy implements DealerPolicy {
     private final int venueAnonymousMin;
     private final RfqDealerFeedback venueFeedback;
     private final boolean venueShowsSize;
+    private final long venueMinQuoteSize;
 
     private final Int2IntHashMap firmByDealer = new Int2IntHashMap(UNKNOWN);
     private final IntHashSet dealerFirms = new IntHashSet();
@@ -96,7 +98,7 @@ public final class RfqDealerPolicy implements DealerPolicy {
                 venueDisclosureArg, venueAnonymousMinArg, venueFeedbackArg, true);
     }
 
-    /// Creates the policy.
+    /// Creates the policy, with no minimum quote size by default (T-0358).
     ///
     /// @param sessionsArg the session registry
     /// @param dealerIdsArg the venue's shared CompID → dealer-id map
@@ -116,6 +118,32 @@ public final class RfqDealerPolicy implements DealerPolicy {
                            final @Nullable RfqWindowType venueWindowType,
                            final RfqDisclosure venueDisclosureArg, final int venueAnonymousMinArg,
                            final RfqDealerFeedback venueFeedbackArg, final boolean venueShowsSizeArg) {
+        this(sessionsArg, dealerIdsArg, relationshipsArg, resolverArg, venueMinArg, venueMaxArg, venueWindowType,
+                venueDisclosureArg, venueAnonymousMinArg, venueFeedbackArg, venueShowsSizeArg, 0L);
+    }
+
+    /// Creates the policy.
+    ///
+    /// @param sessionsArg the session registry
+    /// @param dealerIdsArg the venue's shared CompID → dealer-id map
+    /// @param relationshipsArg the firms' relationships
+    /// @param resolverArg the instrument → group → venue configuration, when wired
+    /// @param venueMinArg `market.rfq.dealers-per-request.min`, for a venue without the resolver
+    /// @param venueMaxArg `market.rfq.dealers-per-request.max`, for a venue without the resolver
+    /// @param venueWindowType `market.rfq.quote-window.default-type`, for a venue without the resolver
+    /// @param venueDisclosureArg `market.rfq.anonymization.strategy`, for a venue without the resolver
+    /// @param venueAnonymousMinArg `market.rfq.anonymization.min-dealers`, for a venue without the resolver
+    /// @param venueFeedbackArg `market.rfq.dealer-feedback`, for a venue without the resolver
+    /// @param venueShowsSizeArg `market.rfq.show-size-to-dealers`, for a venue without the resolver
+    /// @param venueMinQuoteSizeArg `market.rfq.min-quote-size`, for a venue without the resolver
+    public RfqDealerPolicy(final SessionRegistry sessionsArg, final Map<String, Integer> dealerIdsArg,
+                           final RfqDealerRelationships relationshipsArg,
+                           final @Nullable InstrumentEffectiveConfigResolver resolverArg,
+                           final int venueMinArg, final int venueMaxArg,
+                           final @Nullable RfqWindowType venueWindowType,
+                           final RfqDisclosure venueDisclosureArg, final int venueAnonymousMinArg,
+                           final RfqDealerFeedback venueFeedbackArg, final boolean venueShowsSizeArg,
+                           final long venueMinQuoteSizeArg) {
         this.sessions = sessionsArg;
         this.dealerIds = dealerIdsArg;
         this.relationships = relationshipsArg;
@@ -127,6 +155,7 @@ public final class RfqDealerPolicy implements DealerPolicy {
         this.venueAnonymousMin = venueAnonymousMinArg;
         this.venueFeedback = venueFeedbackArg;
         this.venueShowsSize = venueShowsSizeArg;
+        this.venueMinQuoteSize = venueMinQuoteSizeArg;
     }
 
     @Override
@@ -199,6 +228,12 @@ public final class RfqDealerPolicy implements DealerPolicy {
     public boolean showsSize(final int instrumentId) {
         InstrumentEffectiveConfig ec = effective(instrumentId);
         return ec != null ? ec.rfqShowSizeToDealers() : venueShowsSize;
+    }
+
+    @Override
+    public long minQuoteSize(final int instrumentId) {
+        InstrumentEffectiveConfig ec = effective(instrumentId);
+        return ec != null ? ec.rfqMinQuoteSize() : venueMinQuoteSize;
     }
 
     private @Nullable InstrumentEffectiveConfig effective(final int instrumentId) {

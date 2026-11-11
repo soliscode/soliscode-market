@@ -1308,8 +1308,26 @@ the risk check, `execute` and `BestExecutionLog.executed` take it; the requester
 `showSize` from `DealerPolicy.showsSize`; `invite` publishes every invitation with the true quantity,
 flagged `RfqEvent.INVITATION_SIZE_HIDDEN` when the size is hidden. `onQuote` takes a sizeless quote for
 the requested size and, with the size hidden under EXACT, refuses a stated one (`SIZE_NOT_SHOWN`);
-`QuoteEntry.statedQuantity` is what status answers and the quote shown restate. `DealerChoice` holds the
+`QuoteEntry.statedQuantity` was what status answers and the quote shown restate (per side since T-0358, 5.11c). `DealerChoice` holds the
 static dealer-choice rules (`mayAsk`, `hasListedDealer`, `isNamed`, `tooFewForAnonymity`).
+
+### 5.11c Partial sizes (T-0358)
+
+Feature 011 design "Partial sizes". `QuoteSizes` holds the size rules, static and allocation-free but for
+a refusal's text: a side's stated size (its own BidSize or OfferSize, else OrderQty), the size it is
+taken for (stated, else the requested size), the tradeable size per quantity policy, the quote's floor
+(the minimum; with the size shown the smaller of it and the requested size; stated sizes only) and the
+acceptance's (the smaller of the minimum and the tradeable size). `prepare` keeps `minQuoteSize` from
+`DealerPolicy.minQuoteSize`. `onQuote` checks each side the requester may take
+(`QuoteSizes.quoteRefusal`) and sets `QuoteEntry.sizes(bid, offer, statedBid, statedOffer)`;
+`QuoteEntry.quantity(Side)` is the side's size, which `BestPriceAndSizeStrategy` and `WeightedStrategy`
+rank on (`Quote.quantity(Side)`, by default `quantity()`). `resolveExecQuantity(quote, tradeSide)` is per
+side. `onHitLift(…, quantity)` (one method; its convenience overloads, used only by the engine, went to
+keep RfqProcessor under 2,000 lines) and `onCounter` bound the command's OrderQty
+(`QuoteSizes.acceptanceRefusal`); the counter keeps `counterQuantity` for `onCounterAccepted`; `execute`
+takes the size to trade. The publisher's `publishQuotePresented`, `publishStatusReport` and
+`publishEndedRecord` take each side's size; the engine's remembered `Ended` quote keeps both, read back
+from `ENDED_RECORD`'s BidSize and OfferSize (an older entry, both 0, from its quantity).
 
 ### 5.12 (removed)
 

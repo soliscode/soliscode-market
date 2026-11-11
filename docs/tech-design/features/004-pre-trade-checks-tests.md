@@ -456,8 +456,8 @@ Tests RFQ validation rules RF-1 through RF-6 and risk rules.
 | `should_reject_quote_when_dealerNotInAllowlist` | Dealer not in per-instrument allowlist → `OrdRejReason=1` | AC-PT-90 |
 | `should_accept_quote_when_dealerInAllowlist` | Dealer in allowlist → passes RF-4 | AC-PT-91 |
 | `should_accept_quote_when_noAllowlistConfigured` | No allowlist → all dealers eligible | AC-PT-92 |
-| `should_reject_quote_when_qtyBelowMinQty` | Quote qty < min-qty → `OrdRejReason=3` | AC-PT-93 |
-| `should_reject_twoSidedQuote_when_askQtyBelowMinQty` | Bid valid, ask qty < min-qty → rejected | AC-PT-94 |
+| `should_reject_quote_when_qtyBelowMinQty` | Quote qty < min-qty → `OrdRejReason=3` | AC-PT-93 (retired by T-0358, never built; Feature 011 `RfqEnginePartialSizeTest`) |
+| `should_reject_twoSidedQuote_when_askQtyBelowMinQty` | Bid valid, ask qty < min-qty → rejected | AC-PT-94 (retired by T-0358, never built; Feature 011 `RfqEnginePartialSizeTest`) |
 | `should_reject_quote_referencing_unknownRfqId` | Unknown `RfqId` → `OrdRejReason=0` | AC-PT-95 |
 | `should_reject_quote_referencing_closedRfq` | Closed RFQ in `ActiveRfqSet` removed → rejected | AC-PT-96 |
 | `should_accept_quote_referencing_openRfq` | `RfqId` in `ActiveRfqSet` → passes RF-6 | AC-PT-97 |
@@ -719,8 +719,8 @@ Measures hot-path throughput and latency of the full 29-step validation pipeline
 | AC-PT-90 | RF-4 | `PreTradeValidatorRfqTest` | `should_reject_quote_when_dealerNotInAllowlist` |
 | AC-PT-91 | RF-4 | `PreTradeValidatorRfqTest` | `should_accept_quote_when_dealerInAllowlist` |
 | AC-PT-92 | RF-4 | `PreTradeValidatorRfqTest` | `should_accept_quote_when_noAllowlistConfigured` |
-| AC-PT-93 | RF-5/Q-1 | `PreTradeValidatorRfqTest` | `should_reject_quote_when_qtyBelowMinQty` |
-| AC-PT-94 | RF-5/Q-1 | `PreTradeValidatorRfqTest` | `should_reject_twoSidedQuote_when_askQtyBelowMinQty` |
+| AC-PT-93 | RF-5/Q-1 | `PreTradeValidatorRfqTest` | `should_reject_quote_when_qtyBelowMinQty` (retired by T-0358, never built; Feature 011 `RfqEnginePartialSizeTest`) |
+| AC-PT-94 | RF-5/Q-1 | `PreTradeValidatorRfqTest` | `should_reject_twoSidedQuote_when_askQtyBelowMinQty` (retired by T-0358, never built; Feature 011 `RfqEnginePartialSizeTest`) |
 | AC-PT-95 | RF-6 | `PreTradeValidatorRfqTest` | `should_reject_quote_referencing_unknownRfqId` |
 | AC-PT-96 | RF-6 | `PreTradeValidatorRfqTest` | `should_reject_quote_referencing_closedRfq` |
 | AC-PT-97 | RF-6 | `PreTradeValidatorRfqTest` | `should_accept_quote_referencing_openRfq` |

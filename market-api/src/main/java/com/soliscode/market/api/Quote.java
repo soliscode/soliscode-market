@@ -32,6 +32,16 @@ public interface Quote {
     /// @return the quantity
     long quantity();
 
+    /// T-0358 (Feature 011 Rule TE-4): the size on the side a requester taking `side` trades against,
+    /// the quote's offer for a buy and its bid for a sell; by default [#quantity()]. Ranking by size
+    /// ranks on it.
+    ///
+    /// @param side the side the requester takes
+    /// @return the quantity on that side
+    default long quantity(final Side side) {
+        return quantity();
+    }
+
     /// Quote type: 0=Indicative, 1=Tradeable.
     ///
     /// @return the quote type

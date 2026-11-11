@@ -70,7 +70,8 @@ class InstrumentGroupJdbcDualWriterTest {
                         rfq_anonymization_strategy     VARCHAR(32)      NULL,
                         rfq_anonymization_min_dealers  INT              NULL,
                         rfq_dealer_feedback            VARCHAR(32)      NULL,
-                        rfq_show_size_to_dealers       BOOLEAN          NULL
+                        rfq_show_size_to_dealers       BOOLEAN          NULL,
+                        rfq_min_quote_size             BIGINT           NULL
                     )""");
         }
     }
@@ -208,6 +209,35 @@ class InstrumentGroupJdbcDualWriterTest {
                 FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                 FieldOverride.keep(), FieldOverride.clear()), OPERATOR, "size").get();
         assertThat(readShowSize("G1")).isNull();
+    }
+
+    /// T-0358 (V20): a group's minimum quote size is written, and cleared to NULL.
+    @Test
+    void theMinimumQuoteSizeIsWrittenAndCleared() throws Exception {
+        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
+        writer = new InstrumentGroupJdbcDualWriter(ds, Runnable::run, false);
+        writer.register(svc);
+
+        svc.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, 500L), OPERATOR, "create").get();
+        assertThat(readMinQuoteSize("G1")).isEqualTo(500L);
+        svc.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.clear()), OPERATOR, "minimum").get();
+        assertThat(readMinQuoteSize("G1")).isNull();
+    }
+
+    private @Nullable Long readMinQuoteSize(final String groupId) throws Exception {
+        try (Connection conn = ds.getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT rfq_min_quote_size FROM market_instrument_groups"
+                     + " WHERE group_id = '" + groupId + "'")) {
+            assertThat(rs.next()).isTrue();
+            long value = rs.getLong(1);
+            return rs.wasNull() ? null : value;
+        }
     }
 
     private @Nullable Boolean readShowSize(final String groupId) throws Exception {

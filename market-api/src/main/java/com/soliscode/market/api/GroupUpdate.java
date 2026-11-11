@@ -34,6 +34,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqAnonymousMinDealers three-state anonymous-minimum override (T-0313)
 /// @param rfqDealerFeedback      three-state RFQ dealer-feedback override (T-0314)
 /// @param rfqShowSizeToDealers three-state RFQ size-disclosure override (T-0312)
+/// @param rfqMinQuoteSize three-state RFQ minimum-quote-size override (T-0358)
 public record GroupUpdate(
         @Nullable String name,
         FieldOverride<String> tradingScheduleJson,
@@ -52,8 +53,51 @@ public record GroupUpdate(
         FieldOverride<RfqDisclosure> rfqDisclosure,
         FieldOverride<Integer> rfqAnonymousMinDealers,
         FieldOverride<RfqDealerFeedback> rfqDealerFeedback,
-        FieldOverride<Boolean> rfqShowSizeToDealers
+        FieldOverride<Boolean> rfqShowSizeToDealers,
+        FieldOverride<Long> rfqMinQuoteSize
 ) {
+
+    /// The update before T-0358: the minimum quote size is kept.
+    ///
+    /// @param nameArg optional new name; `null` means unchanged
+    /// @param tradingScheduleJsonArg three-state schedule override
+    /// @param rfqQuoteWindowArg three-state RFQ quote-window override
+    /// @param rfqDealersArg three-state RFQ dealer allow-list
+    /// @param priceBandJsonArg three-state price-band override
+    /// @param riskLimitsArg three-state risk-limit overrides
+    /// @param sessionTypeEligibilityArg three-state session-type eligibility
+    /// @param rfqQuoteWindowTypeArg three-state RFQ window-type override (T-0161)
+    /// @param rfqMinDealersArg three-state MIN_DEALER threshold override (T-0161)
+    /// @param priceBasisArg three-state price-basis override (T-0289)
+    /// @param contractMultiplierArg three-state contract-multiplier override (T-0289)
+    /// @param rfqQuotePresentationArg three-state RFQ quote-presentation override (T-0303)
+    /// @param rfqDealersPerRequestMinArg three-state dealers-per-request minimum override (T-0311)
+    /// @param rfqDealersPerRequestMaxArg three-state dealers-per-request maximum override (T-0311)
+    /// @param rfqDisclosureArg three-state RFQ disclosure-model override (T-0313)
+    /// @param rfqAnonymousMinDealersArg three-state anonymous-minimum override (T-0313)
+    /// @param rfqDealerFeedbackArg three-state RFQ dealer-feedback override (T-0314)
+    /// @param rfqShowSizeToDealersArg three-state RFQ size-disclosure override (T-0312)
+    public GroupUpdate(final @Nullable String nameArg, final FieldOverride<String> tradingScheduleJsonArg,
+                       final FieldOverride<Duration> rfqQuoteWindowArg,
+                       final FieldOverride<Set<String>> rfqDealersArg, final FieldOverride<String> priceBandJsonArg,
+                       final FieldOverride<RiskLimitsConfig> riskLimitsArg,
+                       final FieldOverride<Set<TradingMode>> sessionTypeEligibilityArg,
+                       final FieldOverride<RfqWindowType> rfqQuoteWindowTypeArg,
+                       final FieldOverride<Integer> rfqMinDealersArg, final FieldOverride<PriceBasis> priceBasisArg,
+                       final FieldOverride<Long> contractMultiplierArg,
+                       final FieldOverride<QuotePresentation> rfqQuotePresentationArg,
+                       final FieldOverride<Integer> rfqDealersPerRequestMinArg,
+                       final FieldOverride<Integer> rfqDealersPerRequestMaxArg,
+                       final FieldOverride<RfqDisclosure> rfqDisclosureArg,
+                       final FieldOverride<Integer> rfqAnonymousMinDealersArg,
+                       final FieldOverride<RfqDealerFeedback> rfqDealerFeedbackArg,
+                       final FieldOverride<Boolean> rfqShowSizeToDealersArg) {
+        this(nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg, riskLimitsArg,
+                sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, rfqDealerFeedbackArg,
+                rfqShowSizeToDealersArg, FieldOverride.keep());
+    }
 
     /// The update before T-0312: the size-disclosure setting is kept.
     ///
@@ -296,6 +340,7 @@ public record GroupUpdate(
                 && rfqDisclosure.isKeep()
                 && rfqAnonymousMinDealers.isKeep()
                 && rfqDealerFeedback.isKeep()
-                && rfqShowSizeToDealers.isKeep();
+                && rfqShowSizeToDealers.isKeep()
+                && rfqMinQuoteSize.isKeep();
     }
 }

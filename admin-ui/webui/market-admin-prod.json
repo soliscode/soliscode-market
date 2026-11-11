@@ -319,6 +319,10 @@
           "type": "bool"
         },
         {
+          "id": "rfqMinQuoteSize",
+          "type": "int64"
+        },
+        {
           "id": "sessionTypeEligibility",
           "type": "string"
         },
@@ -1199,6 +1203,9 @@
             },
             {
               "ref": "rfqShowSizeToDealers"
+            },
+            {
+              "ref": "rfqMinQuoteSize"
             },
             {
               "ref": "sessionTypeEligibility"

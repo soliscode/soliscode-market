@@ -49,6 +49,9 @@ import com.soliscode.market.api.RfqDisclosure;
 ///        dealer logged on; REJECT refuses it (QuoteRequestReject 658=8)
 /// @param showSizeToDealers T-0312 (RQ-12): whether the venue's RFQ invitations carry the size, `true` (the
 ///        default) or `false`; an instrument or its group may override it
+/// @param minQuoteSize T-0358: the smallest size a quote may state and an acceptance take, below the size
+///        asked, the venue's; 0 (the default) sets none. An instrument or its group may override it; a
+///        negative value fails start-up
 @ConfigurationProperties(prefix = "market.rfq")
 public record RfqProperties(
         boolean enabled,
@@ -68,7 +71,8 @@ public record RfqProperties(
         int timerBatchSize,
         int expiryBatchSize,
         @Nullable NoDealerList noDealerList,
-        @Nullable Boolean showSizeToDealers
+        @Nullable Boolean showSizeToDealers,
+        long minQuoteSize
 ) {
     /// The default of `max-concurrent-rfqs`.
     public static final int DEFAULT_MAX_CONCURRENT_RFQS = 1024;
@@ -90,6 +94,50 @@ public record RfqProperties(
         noDealerList = noDealerList != null ? noDealerList : NoDealerList.EVERYONE;
         showSizeToDealers = showSizeToDealers != null ? showSizeToDealers : Boolean.TRUE;
         dealerFeedback = dealerFeedback != null ? dealerFeedback : RfqDealerFeedback.TRADED_AWAY;
+    }
+
+    /// The settings before T-0358: no minimum quote size.
+    ///
+    /// @param enabledArg whether RFQ is enabled
+    /// @param maxConcurrentRfqsArg max concurrent RFQ sessions; 0 or less means the default, 1024
+    /// @param maxDealersArg max dealers per RFQ, at most 1,024 (T-0309: the most a best-execution record lists;
+    /// @param quoteWindowArg quote window settings
+    /// @param quoteTypeArg quote type settings
+    /// @param quoteSelectionArg quote selection strategy settings
+    /// @param anonymizationArg anonymization strategy settings
+    /// @param executionModeArg execution mode: EXPLICIT (the default), the requester accepts a quote, or AUTO_BEST,
+    /// @param selectionTimeoutSecondsArg selection timeout
+    /// @param dealerFeedbackArg T-0314 (RQ-14): what losing dealers learn when an RFQ trades, the venue's level:
+    /// @param quotePresentationArg T-0303: when requesters are shown the quotes, `LIVE` (the default, as each
+    /// @param allowNegotiationArg T-0304 (Feature 011 Rule NEG-0): whether a requester may counter a quote
+    /// @param negotiationTimeoutSecondsArg T-0304 (Feature 011 Rule NEG): seconds a counter may wait for the
+    /// @param quantityMatchingArg T-0304 (Feature 011 Rule TE-4): how a quote's size is matched against the
+    /// @param timerBatchSizeArg T-0304: the most RFQ timers (window, selection and quote expiries) the timer
+    /// @param expiryBatchSizeArg T-0304: the most quote expiries (ValidUntilTime) the timer thread fires per
+    /// @param noDealerListArg T-0352: what a QuoteRequest on an instrument that names no dealer list (nor
+    /// @param showSizeToDealersArg T-0312 (RQ-12): whether the venue's RFQ invitations carry the size
+    public RfqProperties(final boolean enabledArg,
+                         final int maxConcurrentRfqsArg,
+                         final int maxDealersArg,
+                         final @Nullable QuoteWindow quoteWindowArg,
+                         final @Nullable QuoteType quoteTypeArg,
+                         final @Nullable QuoteSelection quoteSelectionArg,
+                         final @Nullable Anonymization anonymizationArg,
+                         final @Nullable ExecutionMode executionModeArg,
+                         final int selectionTimeoutSecondsArg,
+                         final @Nullable RfqDealerFeedback dealerFeedbackArg,
+                         final @Nullable QuotePresentation quotePresentationArg,
+                         final boolean allowNegotiationArg,
+                         final int negotiationTimeoutSecondsArg,
+                         final @Nullable QuantityMatching quantityMatchingArg,
+                         final int timerBatchSizeArg,
+                         final int expiryBatchSizeArg,
+                         final @Nullable NoDealerList noDealerListArg,
+                         final @Nullable Boolean showSizeToDealersArg) {
+        this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
+                anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, dealerFeedbackArg,
+                quotePresentationArg, allowNegotiationArg, negotiationTimeoutSecondsArg, quantityMatchingArg,
+                timerBatchSizeArg, expiryBatchSizeArg, noDealerListArg, showSizeToDealersArg, 0L);
     }
 
     /// The settings before T-0312: invitations carry the size.

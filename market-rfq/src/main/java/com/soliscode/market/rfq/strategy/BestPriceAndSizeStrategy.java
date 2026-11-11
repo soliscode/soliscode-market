@@ -48,7 +48,9 @@ public class BestPriceAndSizeStrategy implements QuoteSelectionStrategy {
             if (priceCompare != 0) {
                 return priceCompare;
             }
-            return Long.compare(Math.min(b.quantity(), sizeCap), Math.min(a.quantity(), sizeCap)); // larger wins
+            // T-0358: the size on the side ranked.
+            Side side = buy ? Side.BUY : Side.SELL;
+            return Long.compare(Math.min(b.quantity(side), sizeCap), Math.min(a.quantity(side), sizeCap)); // larger
         }
     }
 }

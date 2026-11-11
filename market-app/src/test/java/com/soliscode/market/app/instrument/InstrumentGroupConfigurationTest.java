@@ -275,6 +275,34 @@ class InstrumentGroupConfigurationTest {
         assertThat(set.effective(1).rfqShowSizeToDealers()).as("the group's").isTrue();
     }
 
+    /// T-0358: a YAML group's minimum quote size reaches the group service, and the venue's
+    /// `market.rfq.min-quote-size` is the resolver's venue tier; a group's wins over it; left out, there is
+    /// none.
+    @Test
+    @DisplayName("the venues minimum quote size is the resolvers venue tier and a yaml groups wins")
+    void theVenuesMinimumQuoteSizeIsTheResolversVenueTierAndAYamlGroupsWins() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig("BLOCK", "BLOCK", null, null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, 1_000L)));
+        assertThat(groupSvc.findGroup("BLOCK").orElseThrow().rfqMinQuoteSize()).isEqualTo(1_000L);
+        instSvc.applyInstrumentCreated(new Instrument(1, "IN", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "BLOCK", 0L, 0L), Principal.SYSTEM);
+        instSvc.applyInstrumentCreated(new Instrument(2, "OUT", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+
+        InstrumentEffectiveConfigResolver defaults =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
+        assertThat(defaults.effective(2).rfqMinQuoteSize()).isZero();
+
+        RfqProperties venue = new RfqProperties(false, 0, 0, null, null, null, null, null, 0, null, null, false, 0,
+                null, 0, 0, null, null, 50L);
+        InstrumentEffectiveConfigResolver set = cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, venue, 1,
+                null);
+        assertThat(set.effective(2).rfqMinQuoteSize()).isEqualTo(50L);
+        assertThat(set.effective(1).rfqMinQuoteSize()).as("the group's").isEqualTo(1_000L);
+    }
+
     /// T-0313: an instrument restored outside the anonymous minimum's range fails start-up too.
     @Test
     @DisplayName("rfq dealer bounds check fails start up on an anonymous minimum above max dealers")

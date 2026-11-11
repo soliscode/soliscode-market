@@ -524,7 +524,7 @@ All new configuration keys live under `market.pre-trade.*` and `market.instrumen
 | `trading-mode` | `ORDER` / `RFQ` / `BOTH` | `ORDER` | TM-1: instrument execution mode |
 | `rfq.dealers` | list of SenderCompID | (absent) | RF-4: per-instrument dealer allowlist |
 | `rfq.tick-size-enforcement` | enum | `ENABLED` | `ENABLED` or `DISABLED`. Controls whether P-1 tick-size check applies to RFQ quote prices. Allows venues to accept off-tick quotes in RFQ while enforcing ticks on CLOB |
-| `rfq.min-qty` | long | (absent) | RF-5: RFQ-specific minimum quantity override (if absent, inherits CLOB `min-qty`) |
+| ~~`rfq.min-qty`~~ | — | — | Retired by T-0358, never built: Feature 011's `rfq.min-quote-size` supersedes RF-5's minimum |
 | `rfq.max-qty` | long | (absent) | RF-5: RFQ-specific maximum quantity override (if absent, inherits CLOB `max-qty`) |
 | `rfq.lot-size` | long | (absent) | RF-5: RFQ-specific lot size override (if absent, inherits CLOB `lot-size`) |
 | `max-resting-orders` | int | (absent) | R-2: per-symbol resting order cap |

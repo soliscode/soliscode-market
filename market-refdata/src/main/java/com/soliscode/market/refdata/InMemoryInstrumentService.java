@@ -381,6 +381,10 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                     "instrument symbol already exists: " + request.symbol());
         }
         InstrumentConfigOverrides overrides = request.configOverridesOrNone();
+        // T-0358: an RFQ minimum quote size is 0 or more.
+        if (overrides.rfqMinQuoteSize() != null && overrides.rfqMinQuoteSize() < 0) {
+            return new IllegalArgumentException("rfqMinQuoteSize must be 0 or more: " + overrides.rfqMinQuoteSize());
+        }
         Throwable bounds = perRequestProblem(overrides.rfqDealersPerRequestMin(),
                 overrides.rfqDealersPerRequestMax(), overrides.rfqAnonymousMinDealers());
         if (bounds != null) {
@@ -428,6 +432,10 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         Long multiplier = update.contractMultiplier().value();
         if (update.contractMultiplier().isSet() && multiplier != null && multiplier < 1) {
             return new IllegalArgumentException("contractMultiplier must be 1 or more: " + multiplier);
+        }
+        Long minQuoteSize = update.rfqMinQuoteSize().value();
+        if (update.rfqMinQuoteSize().isSet() && minQuoteSize != null && minQuoteSize < 0) {
+            return new IllegalArgumentException("rfqMinQuoteSize must be 0 or more: " + minQuoteSize);
         }
         Throwable bounds = perRequestProblem(
                 update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
@@ -605,7 +613,8 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
                 pick(update.rfqDisclosure(), ex.rfqDisclosure()),
                 pick(update.rfqAnonymousMinDealers(), ex.rfqAnonymousMinDealers()),
                 pick(update.rfqDealerFeedback(), ex.rfqDealerFeedback()),
-                pick(update.rfqShowSizeToDealers(), ex.rfqShowSizeToDealers()));
+                pick(update.rfqShowSizeToDealers(), ex.rfqShowSizeToDealers()),
+                pick(update.rfqMinQuoteSize(), ex.rfqMinQuoteSize()));
 
         return new Instrument(
                 existing.id(), existing.symbol(),

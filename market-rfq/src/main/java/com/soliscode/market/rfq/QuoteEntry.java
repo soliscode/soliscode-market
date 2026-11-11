@@ -1,6 +1,7 @@
 package com.soliscode.market.rfq;
 
 import com.soliscode.market.api.Quote;
+import com.soliscode.market.api.Side;
 
 /// Mutable value holder for a single dealer's quote within an RFQ session.
 /// Implements the `Quote` interface from market-api for use with
@@ -23,9 +24,13 @@ public class QuoteEntry implements Quote {
     private int state;
     /// T-0307: the dealer's account, from its Quote's Account (1); 0 when none.
     private int accountId;
-    /// T-0312: the size the dealer stated (OrderQty, else the larger of BidSize and OfferSize), 0 when it
-    /// stated none; [#quantity] is then the requested size, the size the quote is taken for.
-    private long statedQuantity;
+    /// T-0358 (design "Partial sizes"): the size the dealer stated on each side (the side's own BidSize
+    /// or OfferSize, else OrderQty), 0 where it stated none.
+    private long statedBidQuantity;
+    private long statedOfferQuantity;
+    /// T-0358: the size each side is taken for: its stated size, else the requested size.
+    private long bidQuantity;
+    private long offerQuantity;
 
     /// Creates an uninitialized entry. Call `set` before use.
     public QuoteEntry() {
@@ -38,6 +43,13 @@ public class QuoteEntry implements Quote {
     @Override public long bidPrice()       { return bidPrice; }
     @Override public long askPrice()       { return askPrice; }
     @Override public long quantity()       { return quantity; }
+
+    /// T-0358: the size on the side a requester taking `side` trades against: the offer's for a buy, the
+    /// bid's for a sell.
+    @Override
+    public long quantity(final Side side) {
+        return side == Side.BUY ? offerQuantity : bidQuantity;
+    }
     @Override public int quoteType()       { return quoteType; }
     @Override public long validUntilEpochMs() {
         return (validUntilTime == 0) ? Long.MAX_VALUE : validUntilTime;
@@ -84,6 +96,10 @@ public class QuoteEntry implements Quote {
         this.quoteType = quoteTypeArg;
         this.validUntilTime = validUntilTimeArg;
         this.state = (quoteTypeArg == 0) ? 0 : 1;
+        this.bidQuantity = quantityArg;
+        this.offerQuantity = quantityArg;
+        this.statedBidQuantity = 0L;
+        this.statedOfferQuantity = 0L;
     }
 
     /// Updates an existing quote, preserving the dealer session ID.
@@ -114,19 +130,33 @@ public class QuoteEntry implements Quote {
         this.accountId = accountIdArg;
     }
 
-    /// T-0312 (RQ-12): the size the dealer stated, restated to it on its status answers and shown to the
-    /// requester as sent; 0 when it stated none.
+    /// T-0358 (T-0312's rule, per side): the size the dealer stated at its bid, restated to it on its
+    /// status answers and shown to the requester as sent; 0 when it stated none.
     ///
-    /// @return the stated size, or 0
-    public long statedQuantity() {
-        return statedQuantity;
+    /// @return the stated bid size, or 0
+    public long statedBidQuantity() {
+        return statedBidQuantity;
     }
 
-    /// T-0312: sets the size the dealer stated, from the Quote that set or revised this entry.
+    /// T-0358: the size the dealer stated at its offer; 0 when it stated none.
     ///
-    /// @param statedQuantityArg the stated size, or 0
-    public void statedQuantity(final long statedQuantityArg) {
-        this.statedQuantity = statedQuantityArg;
+    /// @return the stated offer size, or 0
+    public long statedOfferQuantity() {
+        return statedOfferQuantity;
+    }
+
+    /// T-0358: sets each side's sizes, from the Quote that set or revised this entry.
+    ///
+    /// @param bidQuantityArg the size the bid is taken for
+    /// @param offerQuantityArg the size the offer is taken for
+    /// @param statedBidArg the size stated at the bid, or 0
+    /// @param statedOfferArg the size stated at the offer, or 0
+    public void sizes(final long bidQuantityArg, final long offerQuantityArg, final long statedBidArg,
+                      final long statedOfferArg) {
+        this.bidQuantity = bidQuantityArg;
+        this.offerQuantity = offerQuantityArg;
+        this.statedBidQuantity = statedBidArg;
+        this.statedOfferQuantity = statedOfferArg;
     }
 
     /// Transitions this entry to PASSED state.
@@ -149,6 +179,9 @@ public class QuoteEntry implements Quote {
         this.validUntilTime = 0;
         this.state = 0;
         this.accountId = 0;
-        this.statedQuantity = 0;
+        this.statedBidQuantity = 0;
+        this.statedOfferQuantity = 0;
+        this.bidQuantity = 0;
+        this.offerQuantity = 0;
     }
 }

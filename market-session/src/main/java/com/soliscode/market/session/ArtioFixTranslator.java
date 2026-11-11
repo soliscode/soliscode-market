@@ -1396,9 +1396,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
             long bidPx = a.bidPxSet ? a.bidPx : 0L;
             long askPx = a.offerPxSet ? a.offerPx : 0L;
-            long bidSize = a.bidSizeSet ? a.bidSize : 0L;
-            long askSize = a.offerSizeSet ? a.offerSize : 0L;
-            long qty = a.orderQtySet ? a.orderQty : 0L;
+            // T-0358: a size sent at 0 is passed on as -1, apart from one not sent (0), and the engine refuses
+            // a size below 0 on a side the requester may take.
+            long bidSize = sentSize(a.bidSizeSet, a.bidSize);
+            long askSize = sentSize(a.offerSizeSet, a.offerSize);
+            long qty = sentSize(a.orderQtySet, a.orderQty);
             int quoteType = a.quoteTypeSet ? a.quoteType : 0xFF;
 
             MutableRfqCommand cmd = new MutableRfqCommand();
@@ -1410,7 +1412,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     .askPrice(askPx)
                     .bidQuantity(bidSize)
                     .askQuantity(askSize)
-                    .quantity(qty > 0 ? qty : Math.max(bidSize, askSize))
+                    // T-0358: OrderQty alone (0 when absent), so the engine reads each side's size on its own.
+                    .quantity(qty)
                     .quoteType(quoteType)
                     .expireTimeMs(validUntil)
                     .accountId(accountIdOf(a.account()));
@@ -1420,6 +1423,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectOrder(0, "Internal error");
             return null;
         }
+    }
+
+    /// T-0358: a Quote's size as the engine reads it: 0 when not sent, -1 when sent at 0, else as sent.
+    private static long sentSize(final boolean set, final long value) {
+        if (!set) {
+            return 0L;
+        }
+        return value == 0L ? -1L : value;
     }
 
     /// Translates a `QuoteCancel` (35=Z): a dealer withdraws its quote (QuoteCancelType 1, the quote

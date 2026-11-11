@@ -95,6 +95,7 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param rfqAnonymousMinDealers instrument-level anonymous minimum (T-0313)
     /// @param rfqDealerFeedback     instrument-level RFQ dealer-feedback level (T-0314)
     /// @param rfqShowSizeToDealers  instrument-level RFQ size disclosure (T-0312)
+    /// @param rfqMinQuoteSize       instrument-level RFQ minimum quote size (T-0358)
     public record InstrumentOverrides(
             String groupId,
             @Nullable String tradingScheduleJson,
@@ -113,8 +114,54 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             @Nullable RfqDisclosure rfqDisclosure,
             @Nullable Integer rfqAnonymousMinDealers,
             @Nullable RfqDealerFeedback rfqDealerFeedback,
-            @Nullable Boolean rfqShowSizeToDealers
+            @Nullable Boolean rfqShowSizeToDealers,
+            @Nullable Long rfqMinQuoteSize
     ) {
+
+        /// The overrides before T-0358: no minimum quote size.
+        ///
+        /// @param groupIdArg the assigned group id (non-null;
+        /// @param tradingScheduleJsonArg instrument-level schedule override
+        /// @param rfqQuoteWindowArg instrument-level RFQ window override
+        /// @param rfqDealersArg instrument-level RFQ dealer override
+        /// @param priceBandJsonArg instrument-level price-band override
+        /// @param riskLimitsArg instrument-level risk-limit override
+        /// @param sessionTypeEligibilityArg instrument-level eligibility override
+        /// @param rfqQuoteWindowTypeArg instrument-level RFQ window-type override (T-0162)
+        /// @param rfqMinDealersArg instrument-level MIN_DEALER threshold override (T-0162)
+        /// @param priceBasisArg instrument-level price basis for the notional (T-0289)
+        /// @param contractMultiplierArg instrument-level contract multiplier for the notional (T-0289)
+        /// @param rfqQuotePresentationArg instrument-level RFQ quote presentation (T-0303)
+        /// @param rfqDealersPerRequestMinArg instrument-level dealers-per-request minimum (T-0311)
+        /// @param rfqDealersPerRequestMaxArg instrument-level dealers-per-request maximum (T-0311)
+        /// @param rfqDisclosureArg instrument-level RFQ disclosure model (T-0313)
+        /// @param rfqAnonymousMinDealersArg instrument-level anonymous minimum (T-0313)
+        /// @param rfqDealerFeedbackArg instrument-level RFQ dealer-feedback level (T-0314)
+        /// @param rfqShowSizeToDealersArg instrument-level RFQ size disclosure (T-0312)
+        public InstrumentOverrides(final String groupIdArg,
+                                   final @Nullable String tradingScheduleJsonArg,
+                                   final @Nullable Duration rfqQuoteWindowArg,
+                                   final @Nullable Set<String> rfqDealersArg,
+                                   final @Nullable String priceBandJsonArg,
+                                   final @Nullable RiskLimitsConfig riskLimitsArg,
+                                   final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                                   final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                                   final @Nullable Integer rfqMinDealersArg,
+                                   final @Nullable PriceBasis priceBasisArg,
+                                   final @Nullable Long contractMultiplierArg,
+                                   final @Nullable QuotePresentation rfqQuotePresentationArg,
+                                   final @Nullable Integer rfqDealersPerRequestMinArg,
+                                   final @Nullable Integer rfqDealersPerRequestMaxArg,
+                                   final @Nullable RfqDisclosure rfqDisclosureArg,
+                                   final @Nullable Integer rfqAnonymousMinDealersArg,
+                                   final @Nullable RfqDealerFeedback rfqDealerFeedbackArg,
+                                   final @Nullable Boolean rfqShowSizeToDealersArg) {
+            this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, rfqDealerFeedbackArg,
+                rfqShowSizeToDealersArg, null);
+        }
 
         /// The overrides before T-0312: no size-disclosure setting.
         ///
@@ -350,7 +397,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                     o.rfqDealers(), o.priceBandJson(), o.riskLimits(), o.sessionTypeEligibility(),
                     o.rfqQuoteWindowType(), o.rfqMinDealers(), o.priceBasis(), o.contractMultiplier(),
                     o.rfqQuotePresentation(), o.rfqDealersPerRequestMin(), o.rfqDealersPerRequestMax(),
-                    o.rfqDisclosure(), o.rfqAnonymousMinDealers(), o.rfqDealerFeedback(), o.rfqShowSizeToDealers());
+                    o.rfqDisclosure(), o.rfqAnonymousMinDealers(), o.rfqDealerFeedback(), o.rfqShowSizeToDealers(),
+                    o.rfqMinQuoteSize());
         }
     }
 
@@ -466,6 +514,14 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         /// @return whether the venue's RFQ invitations carry the size
         default boolean rfqShowSizeToDealers() {
             return true;
+        }
+
+        /// T-0358: venue-default RFQ minimum quote size (resolution floor),
+        /// `market.rfq.min-quote-size`: 0, none.
+        ///
+        /// @return the smallest size the venue's RFQ quotes may state and acceptances take
+        default long rfqMinQuoteSize() {
+            return 0L;
         }
     }
 
@@ -756,12 +812,18 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.rfqShowSizeToDealers() : null,
                 venueDefaults.rfqShowSizeToDealers(),
                 GroupableField.RFQ_SHOW_SIZE_TO_DEALERS, tier);
+        // T-0358: the minimum quote size, instrument → group → venue.
+        Long minQuoteSize = pickNonNull(
+                overrides != null ? overrides.rfqMinQuoteSize() : null,
+                group != null ? group.rfqMinQuoteSize() : null,
+                venueDefaults.rfqMinQuoteSize(),
+                GroupableField.RFQ_MIN_QUOTE_SIZE, tier);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
-                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize,
+                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize,
                 Map.copyOf(tier));
     }
 
@@ -826,6 +888,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 oldEc.rfqDealerFeedback(), newEc.rfqDealerFeedback(), source);
         fireIfChanged(instrumentId, GroupableField.RFQ_SHOW_SIZE_TO_DEALERS,
                 oldEc.rfqShowSizeToDealers(), newEc.rfqShowSizeToDealers(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_MIN_QUOTE_SIZE,
+                oldEc.rfqMinQuoteSize(), newEc.rfqMinQuoteSize(), source);
     }
 
     private void fireIfChanged(final int instrumentId, final GroupableField<?> field,

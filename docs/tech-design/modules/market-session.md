@@ -313,6 +313,16 @@ carries the side named in `responseSide`; a counter's price and tick check follo
 only above 0, and Side (54) with a counter's Price on a dealer's status answer (`carriesTradedSide`:
 schema version 0 or 15 on).
 
+## Partial sizes (T-0358)
+
+Feature 011 design "Partial sizes". `ArtioQuoteResponseTranslator` refuses a hit's or counter's OrderQty
+(38) of 0 or less by BusinessMessageReject 380=0 (`ORDER_QTY_NOT_ABOVE_ZERO`), before the QuoteRespID is
+claimed, and passes OrderQty on as the command's quantity (0 when absent), which the engine bounds. The
+Quote's translation passes OrderQty alone as the command's quantity (it passed OrderQty else the larger
+of BidSize and OfferSize), with BidSize and OfferSize as before, so the engine reads each side's size;
+`sentSize` passes a size sent as 0 on as -1, apart from one not sent (0), and the engine refuses it on a
+side the requester may take.
+
 ## Counters (T-0357)
 
 Feature 011 design "Counters". `ArtioQuoteResponseTranslator` translates QuoteResponse (35=AJ) for

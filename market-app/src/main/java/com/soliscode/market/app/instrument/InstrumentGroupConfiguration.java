@@ -106,7 +106,7 @@ public class InstrumentGroupConfiguration {
                         g.priceBasis(), g.contractMultiplier(), g.rfqQuotePresentation(),
                         g.rfqDealersPerRequestMin(), g.rfqDealersPerRequestMax(),
                         g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers(), g.rfqDealerFeedback(),
-                        g.rfqShowSizeToDealers());
+                        g.rfqShowSizeToDealers(), g.rfqMinQuoteSize());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -346,6 +346,12 @@ public class InstrumentGroupConfiguration {
         @Override
         public boolean rfqShowSizeToDealers() {
             return !Boolean.FALSE.equals(rfq.showSizeToDealers());
+        }
+
+        // T-0358: the venue's minimum quote size, `market.rfq.min-quote-size`.
+        @Override
+        public long rfqMinQuoteSize() {
+            return rfq.minQuoteSize();
         }
 
         private RfqProperties.Anonymization anonymization() {

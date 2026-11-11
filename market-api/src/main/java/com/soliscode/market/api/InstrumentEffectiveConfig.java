@@ -45,6 +45,8 @@ import org.jspecify.annotations.Nullable;
 ///                                 1 by default
 /// @param rfqDealerFeedback        resolved RFQ dealer-feedback level (T-0314); TRADED_AWAY by default
 /// @param rfqShowSizeToDealers resolved whether RFQ invitations carry the size (T-0312); true by default
+/// @param rfqMinQuoteSize the resolved smallest size a quote may state and an acceptance take (T-0358);
+///                        0, none, by default
 /// @param sourceTier               per-field origin metadata for
 ///                                 introspection
 public record InstrumentEffectiveConfig(
@@ -67,6 +69,7 @@ public record InstrumentEffectiveConfig(
         int rfqAnonymousMinDealers,
         RfqDealerFeedback rfqDealerFeedback,
         boolean rfqShowSizeToDealers,
+        long rfqMinQuoteSize,
         Map<GroupableField<?>, ResolutionTier> sourceTier
 ) {
 
@@ -79,6 +82,48 @@ public record InstrumentEffectiveConfig(
     /// The dealers-per-request maximum of a config built without one (T-0311): the default of
     /// `market.rfq.max-dealers`.
     public static final int DEFAULT_DEALERS_PER_REQUEST_MAX = 64;
+
+    /// The config before T-0358: no minimum quote size.
+    ///
+    /// @param instrumentIdArg the instrument this snapshot describes
+    /// @param groupIdArg the group the instrument is assigned to
+    /// @param tradingScheduleJsonArg resolved schedule (opaque JSON), or null
+    /// @param rfqQuoteWindowArg resolved RFQ quote-window duration
+    /// @param rfqDealersArg resolved RFQ dealer allow-list
+    /// @param priceBandJsonArg resolved price-band config (opaque JSON)
+    /// @param riskLimitsArg resolved risk-limit overrides
+    /// @param sessionTypeEligibilityArg resolved session-type eligibility
+    /// @param rfqQuoteWindowTypeArg resolved RFQ quote-window type
+    /// @param rfqMinDealersArg resolved minimum dealer count required
+    /// @param priceBasisArg resolved price basis for the notional (T-0289); PER_UNIT by default
+    /// @param contractMultiplierArg resolved contract multiplier for the notional (T-0289); 1 by default
+    /// @param rfqQuotePresentationArg resolved RFQ quote presentation (T-0303); LIVE by default
+    /// @param rfqDealersPerRequestMinArg resolved fewest dealer firms an RFQ must reach (T-0311); 1 by default
+    /// @param rfqDealersPerRequestMaxArg resolved most dealer firms an RFQ may name (T-0311); by default
+    /// @param rfqDisclosureArg resolved RFQ disclosure model (T-0313); ANONYMOUS by default
+    /// @param rfqAnonymousMinDealersArg resolved fewest dealer firms an anonymous RFQ must reach (T-0313);
+    /// @param rfqDealerFeedbackArg resolved RFQ dealer-feedback level (T-0314); TRADED_AWAY by default
+    /// @param rfqShowSizeToDealersArg resolved whether RFQ invitations carry the size (T-0312)
+    /// @param sourceTierArg per-field origin metadata for
+    public InstrumentEffectiveConfig(final int instrumentIdArg, final String groupIdArg,
+                                     final @Nullable String tradingScheduleJsonArg, final Duration rfqQuoteWindowArg,
+                                     final Set<String> rfqDealersArg, final @Nullable String priceBandJsonArg,
+                                     final RiskLimitsConfig riskLimitsArg,
+                                     final Set<TradingMode> sessionTypeEligibilityArg,
+                                     final RfqWindowType rfqQuoteWindowTypeArg, final int rfqMinDealersArg,
+                                     final PriceBasis priceBasisArg, final long contractMultiplierArg,
+                                     final QuotePresentation rfqQuotePresentationArg,
+                                     final int rfqDealersPerRequestMinArg, final int rfqDealersPerRequestMaxArg,
+                                     final RfqDisclosure rfqDisclosureArg, final int rfqAnonymousMinDealersArg,
+                                     final RfqDealerFeedback rfqDealerFeedbackArg,
+                                     final boolean rfqShowSizeToDealersArg,
+                                     final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
+        this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, rfqDealerFeedbackArg,
+                rfqShowSizeToDealersArg, 0L, sourceTierArg);
+    }
 
     /// The config before T-0312: invitations carry the size.
     ///
@@ -380,6 +425,9 @@ public record InstrumentEffectiveConfig(
         }
         if (field == GroupableField.RFQ_SHOW_SIZE_TO_DEALERS) {
             return (T) Boolean.valueOf(rfqShowSizeToDealers);
+        }
+        if (field == GroupableField.RFQ_MIN_QUOTE_SIZE) {
+            return (T) Long.valueOf(rfqMinQuoteSize);
         }
         throw new IllegalArgumentException("unknown GroupableField: " + field);
     }

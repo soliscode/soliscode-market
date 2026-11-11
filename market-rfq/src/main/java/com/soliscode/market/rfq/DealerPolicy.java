@@ -128,4 +128,14 @@ public interface DealerPolicy {
     default boolean showsSize(final int instrumentId) {
         return true;
     }
+
+    /// T-0358: the smallest size a quote on the instrument may state and an acceptance take, below the
+    /// size asked (`min-quote-size`, resolved from the instrument, its group, then the venue). The default
+    /// is 0, no minimum.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the minimum quote size an RFQ opening on it keeps for its life; 0 for none
+    default long minQuoteSize(final int instrumentId) {
+        return 0L;
+    }
 }

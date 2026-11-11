@@ -200,15 +200,18 @@ public class InstrumentConfiguration {
                 RfqDealerFeedback feedback = cfg.rfq() != null ? cfg.rfq().dealerFeedback() : null;
                 // T-0312: and the size disclosure.
                 Boolean showSize = cfg.rfq() != null ? cfg.rfq().showSizeToDealers() : null;
+                // T-0358: and the minimum quote size.
+                Long minQuoteSize = cfg.rfq() != null ? cfg.rfq().minQuoteSize() : null;
                 InstrumentConfigOverrides overrides =
                         rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
                                 || presentation != null || rfqDealers != null || rfqWindowType != null
                                 || perRequestMin != null || perRequestMax != null
                                 || disclosure != null || anonymousMin != null || feedback != null
-                                || showSize != null
+                                || showSize != null || minQuoteSize != null
                         ? new InstrumentConfigOverrides(null, rfqWindow, rfqDealers, null, null, null,
                                 rfqWindowType, null, cfg.priceBasis(), cfg.contractMultiplier(), presentation,
-                                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize)
+                                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize,
+                                minQuoteSize)
                         : InstrumentConfigOverrides.NONE;
 
                 Instrument instrument = new Instrument(

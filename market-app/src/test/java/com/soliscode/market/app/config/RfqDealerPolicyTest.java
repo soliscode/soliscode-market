@@ -169,6 +169,30 @@ class RfqDealerPolicyTest {
         assertThat(policy.showsSize(2)).as("the resolver's venue tier, not the policy's own").isTrue();
     }
 
+    /// T-0358: the minimum quote size, the venue's without the resolver, each instrument's resolved one with it.
+    @Test
+    @DisplayName("the minimum quote size is the venues without the resolver and each instruments with it")
+    void theMinimumQuoteSizeIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
+        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+                RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 75L).minQuoteSize(1))
+                .isEqualTo(75L);
+        assertThat(policy(RfqDealerRelationships.NONE).minQuoteSize(1)).as("the venue's default").isZero();
+        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+                RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, false).minQuoteSize(1))
+                .as("the form before T-0358").isZero();
+
+        InstrumentEffectiveConfigResolver resolver = new InstrumentEffectiveConfigResolver(
+                id -> id == 1 ? new InstrumentEffectiveConfigResolver.InstrumentOverrides("DEFAULT", null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, 40L) : null,
+                new InMemoryInstrumentGroupService().catalog(), venue());
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+                1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 75L);
+
+        assertThat(policy.minQuoteSize(1)).isEqualTo(40L);
+        assertThat(policy.minQuoteSize(2)).as("the resolver's venue tier, not the policy's own").isZero();
+    }
+
     private static InstrumentEffectiveConfigResolver.VenueDefaultsLookup venue() {
         return new InstrumentEffectiveConfigResolver.VenueDefaultsLookup() {
             @Override public @Nullable String tradingScheduleJson() { return null; }

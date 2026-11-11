@@ -21,6 +21,8 @@ final class ArtioQuoteResponseTranslator {
     /// T-0312 (RQ-12): the refusal of a hit or counter naming no side on a two-way request.
     static final String SIDE_REQUIRED = "Side (54) is required on a two-way request: 1 (Buy) or 2 (Sell)";
 
+    /// T-0358: a hit's or counter's OrderQty (38) of 0 or less.
+    static final String ORDER_QTY_NOT_ABOVE_ZERO = "OrderQty (38) must be above 0";
     private static final Logger LOG = LoggerFactory.getLogger(ArtioQuoteResponseTranslator.class);
     private static final int BUSINESS_REJECT_OTHER = 0;
     private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
@@ -162,6 +164,12 @@ final class ArtioQuoteResponseTranslator {
             }
             // T-0312 (RQ-12): a hit names its side on a two-way request, and the request's on a one-way one.
             if (quoteRespType == QUOTE_RESP_HIT_LIFT && refuseSide(a, rfq.side(), quoteRespId, rejectCallback)) {
+                return null;
+            }
+            // T-0358 (design "Partial sizes"): a hit's or counter's OrderQty is the size it trades; 0 or less is
+            // refused, not taken as absent.
+            if (quoteRespType != QUOTE_RESP_PASS && a.orderQtySet && a.orderQty <= 0) {
+                rejectCallback.rejectBusiness(BUSINESS_REJECT_OTHER, quoteRespId, ORDER_QTY_NOT_ABOVE_ZERO);
                 return null;
             }
             // T-0308 (Rule RK-2): a requester killed or suspended may not accept (the engine checks its account).

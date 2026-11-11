@@ -596,19 +596,21 @@ If no per-instrument dealer list is configured, all `DEALER` participants are el
 
 ### Rule RF-5 — Quote Size Validation
 
+> **Minimum retired by T-0358 (2026-11-11, the user's decision).** The minimum-quantity row below, its `rfq.min-qty` setting, its CLOB fallback and AC-PT-93, 93a, 93b and 94 were never built and are superseded by Feature 011's `market.rfq.min-quote-size`, resolved instrument → group → venue, each side of a quote checked on its own (Feature 011 Rule TE-4 as built; design "Partial sizes"). The maximum and lot-size rows stay as specified and are not built: the RFQ path checks no MaxQty or lot size.
+
 Quote quantities are subject to size validation using per-instrument RFQ overrides when configured, falling back to the CLOB quantity rules (Q-1, Q-2, Q-3) otherwise. For two-sided quotes, bid quantity and ask quantity are each validated independently.
 
 **Effective limit resolution for each check:**
 
 | Check | RFQ override | Fallback |
 |-------|-------------|---------|
-| Minimum quantity | `market.instruments[*].rfq.min-qty` (if set) | `market.instruments[*].min-qty` (Q-1) |
+| ~~Minimum quantity~~ (retired by T-0358) | ~~`market.instruments[*].rfq.min-qty` (if set)~~ | ~~`market.instruments[*].min-qty` (Q-1)~~ |
 | Maximum quantity | `market.instruments[*].rfq.max-qty` (if set) | `market.instruments[*].max-qty` (Q-2) |
 | Lot-size conformance | `market.instruments[*].rfq.lot-size` (if set) | `market.instruments[*].lot-size` (Q-3) |
 
 If neither the RFQ override nor the CLOB fallback is configured for a check, that check is skipped for RFQ quotes. This allows venues to require larger minimum quote sizes than the CLOB minimum (common in fixed income and OTC markets) without changing CLOB order validation.
 
-Rejection for minimum quantity: `OrdRejReason=3`, `Text="Quote quantity below minimum"`.
+Rejection for minimum quantity: retired by T-0358 (Feature 011: QuoteStatusReport 5, "Quoted OfferSize *n* is below the minimum, *f*").
 Rejection for maximum quantity: `OrdRejReason=3`, `Text="Quote quantity exceeds maximum"`.
 Rejection for lot-size: `OrdRejReason=0`, `Text="Quote quantity not a multiple of lot size"`.
 
@@ -881,10 +883,10 @@ When an `OrderCancelReplaceRequest` is received:
 | AC-PT-90 | Quote from dealer not in per-instrument dealer allowlist → Rejected, OrdRejReason=1 | Unit |
 | AC-PT-91 | Quote from dealer in per-instrument dealer allowlist → not rejected by RF-4 | Unit |
 | AC-PT-92 | No per-instrument dealer allowlist configured → all DEALER participants are eligible | Unit |
-| AC-PT-93 | Quote quantity below CLOB `min-qty` (no RFQ override) → Rejected, OrdRejReason=3 | Unit |
-| AC-PT-94 | Two-sided quote: bid quantity valid, ask quantity below minimum → Rejected | Unit |
-| AC-PT-93a | `rfq.min-qty` set higher than `min-qty`; quote qty between the two → Rejected using RFQ minimum | Unit |
-| AC-PT-93b | `rfq.min-qty` set; quote qty at or above RFQ minimum → not rejected by RF-5 min check | Unit |
+| AC-PT-93 | Quote quantity below CLOB `min-qty` (no RFQ override) → Rejected, OrdRejReason=3 (retired by T-0358: Feature 011 `min-quote-size` and Rule TE-4 as built) | Retired |
+| AC-PT-94 | Two-sided quote: bid quantity valid, ask quantity below minimum → Rejected (retired by T-0358: Feature 011 `min-quote-size` and Rule TE-4 as built) | Retired |
+| AC-PT-93a | `rfq.min-qty` set higher than `min-qty`; quote qty between the two → Rejected using RFQ minimum (retired by T-0358: Feature 011 `min-quote-size` and Rule TE-4 as built) | Retired |
+| AC-PT-93b | `rfq.min-qty` set; quote qty at or above RFQ minimum → not rejected by RF-5 min check (retired by T-0358: Feature 011 `min-quote-size` and Rule TE-4 as built) | Retired |
 | AC-PT-93c | `rfq.max-qty` set lower than `max-qty`; quote qty between the two → Rejected using RFQ maximum | Unit |
 | AC-PT-93d | `rfq.lot-size` set; quote qty not a multiple of RFQ lot-size → Rejected, OrdRejReason=0 | Unit |
 | AC-PT-93e | `rfq.lot-size` set; quote qty a multiple of RFQ lot-size → not rejected by RF-5 lot-size check | Unit |
@@ -984,7 +986,7 @@ When an `OrderCancelReplaceRequest` is received:
 | `market.instruments[*].lot-size` | long | (not configured) | Lot size for quantity conformance |
 | `market.instruments[*].peg-orders.enabled` | boolean | `false` | Accept peg orders for this instrument (P-PEG-1) |
 | `market.instruments[*].rfq.tick-size-enforcement` | `ENABLED`, `DISABLED` | `ENABLED` | When `DISABLED`, suppresses Rule P-1 (tick-size conformance) for RFQ quote prices on this instrument. Default `ENABLED` reflects MiFID II RTS 11 tick-size requirements (see Rule RF-5 note) |
-| `market.instruments[*].rfq.min-qty` | long | (falls back to `min-qty`) | Minimum quote quantity for RFQ quotes on this instrument (RF-5). Overrides `market.instruments[*].min-qty` for RFQ. Allows venues to require larger minimums in RFQ than in the CLOB. |
+| ~~`market.instruments[*].rfq.min-qty`~~ | — | — | Retired by T-0358, never built: Feature 011 `market.rfq.min-quote-size` (instrument `rfq.min-quote-size`) |
 | `market.instruments[*].rfq.max-qty` | long | (falls back to `max-qty`) | Maximum quote quantity for RFQ quotes on this instrument (RF-5). Overrides `market.instruments[*].max-qty` for RFQ. |
 | `market.instruments[*].rfq.lot-size` | long | (falls back to `lot-size`) | Lot-size for RFQ quote quantity conformance on this instrument (RF-5). Overrides `market.instruments[*].lot-size` for RFQ. |
 | `market.pre-trade.position-limit-scope` | `SESSION`, `FIRM` | `SESSION` | Scope for position limit tracking in Rule N-3: `SESSION` keys `PositionStore` by `(sessionId, instrumentId)`; `FIRM` keys by `(firmId, instrumentId)` aggregating across all sessions sharing a `firm-id` |

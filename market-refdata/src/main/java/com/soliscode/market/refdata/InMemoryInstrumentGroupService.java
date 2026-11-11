@@ -348,6 +348,11 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
                     + request.contractMultiplier());
         }
+        // T-0358: an RFQ minimum quote size is 0 or more.
+        if (request.rfqMinQuoteSize() != null && request.rfqMinQuoteSize() < 0) {
+            return new IllegalArgumentException("INVALID_REQUEST: RFQ minimum quote size must be 0 or more; got "
+                    + request.rfqMinQuoteSize());
+        }
         Throwable bounds = perRequestProblem(request.rfqDealersPerRequestMin(), request.rfqDealersPerRequestMax(),
                 request.rfqAnonymousMinDealers());
         if (bounds != null) {
@@ -389,6 +394,11 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         if (multiplier != null && multiplier < 1) {
             return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
                     + multiplier);
+        }
+        Long minQuoteSize = update.rfqMinQuoteSize().isSet() ? update.rfqMinQuoteSize().value() : null;
+        if (minQuoteSize != null && minQuoteSize < 0) {
+            return new IllegalArgumentException("INVALID_REQUEST: RFQ minimum quote size must be 0 or more; got "
+                    + minQuoteSize);
         }
         Throwable bounds = perRequestProblem(
                 update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
@@ -496,6 +506,7 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 request.rfqAnonymousMinDealers(),
                 request.rfqDealerFeedback(),
                 request.rfqShowSizeToDealers(),
+                request.rfqMinQuoteSize(),
                 nowNanos,
                 nowNanos);
     }
@@ -528,11 +539,12 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         var anonymousMin = pick(update.rfqAnonymousMinDealers(), existing.rfqAnonymousMinDealers());
         var feedback = pick(update.rfqDealerFeedback(), existing.rfqDealerFeedback());
         var showSize = pick(update.rfqShowSizeToDealers(), existing.rfqShowSizeToDealers());
+        var minQuoteSize = pick(update.rfqMinQuoteSize(), existing.rfqMinQuoteSize());
         return new InstrumentGroup(
                 existing.groupId(), name,
                 schedule, window, dealers, band, risk, eligibility,
                 windowType, minDealers, priceBasis, multiplier, presentation,
-                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize,
+                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize,
                 existing.createdAtNanos(), nowNanos);
     }
 
@@ -576,6 +588,7 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
                 && update.rfqAnonymousMinDealers().isKeep()
                 && update.rfqDealerFeedback().isKeep()
                 && update.rfqShowSizeToDealers().isKeep()
+                && update.rfqMinQuoteSize().isKeep()
                 && !update.riskLimits().isKeep();
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }

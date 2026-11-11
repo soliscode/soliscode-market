@@ -102,7 +102,7 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("19");
+                .getVersion().getVersion()).isEqualTo("20");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -121,7 +121,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("19");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("20");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -252,7 +252,8 @@ abstract class JdbcSchemaContract {
                     FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                     FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                     FieldOverride.set(5), FieldOverride.set(RfqDisclosure.POST_TRADE), FieldOverride.keep(),
-                    FieldOverride.set(RfqDealerFeedback.COVER), FieldOverride.set(Boolean.FALSE)),
+                    FieldOverride.set(RfqDealerFeedback.COVER), FieldOverride.set(Boolean.FALSE),
+                    FieldOverride.set(250L)),
                     OPERATOR, "rename").get();
         }
         assertThat(count("SELECT COUNT(*) FROM market_instrument_groups WHERE group_id = 'UST'"
@@ -265,7 +266,9 @@ abstract class JdbcSchemaContract {
                 // T-0314 (V18): the dealer-feedback level.
                 + " AND rfq_dealer_feedback = 'COVER'"
                 // T-0312 (V19): the size disclosure.
-                + " AND rfq_show_size_to_dealers = FALSE"))
+                + " AND rfq_show_size_to_dealers = FALSE"
+                // T-0358 (V20): the minimum quote size.
+                + " AND rfq_min_quote_size = 250"))
                 .isEqualTo(1);
     }
 

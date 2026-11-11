@@ -184,6 +184,27 @@ class PropertiesBindingTest {
         }
     }
 
+    /// T-0358: `market.instruments[*].rfq.min-quote-size` binds in the nested RFQ record,
+    /// `market.instrument-groups.groups[*].rfq-min-quote-size` on the group, and the venue's
+    /// `market.rfq.min-quote-size` from the command line beside the YAML `rfq` block; left out, the venue has
+    /// none (0).
+    @Test
+    @DisplayName("rfq min quote size binds per instrument per group and for the venue")
+    void rfqMinQuoteSizeBindsPerInstrumentPerGroupAndForTheVenue() {
+        try (ConfigurableApplicationContext ctx = boot("--market.rfq.min-quote-size=150")) {
+            assertThat(ctx.getBean(InstrumentsProperties.class).instruments())
+                    .extracting(i -> i.rfq() == null ? null : i.rfq().minQuoteSize())
+                    .containsExactly(null, null, 300L);
+            assertThat(ctx.getBean(InstrumentGroupsProperties.class).groups())
+                    .extracting(InstrumentGroupsProperties.GroupConfig::rfqMinQuoteSize)
+                    .containsExactly(200L);
+            assertThat(ctx.getBean(RfqProperties.class).minQuoteSize()).isEqualTo(150L);
+        }
+        try (ConfigurableApplicationContext ctx = boot("--market.matching.thread-count=7")) {
+            assertThat(ctx.getBean(RfqProperties.class).minQuoteSize()).isZero();
+        }
+    }
+
     /// T-0256: the venue's schedule mode binds from the command line and an instrument's from YAML;
     /// the instrument's overrides the venue's, and an instrument that sets none takes the venue's.
     @Test

@@ -63,10 +63,11 @@ public class RfqEngine {
     /// @param dealer whether the participant was the RFQ's dealer rather than its requester
     /// @param bid the quote's bid, or 0
     /// @param offer the quote's offer, or 0
-    /// @param size the quote's size, or 0
+    /// @param bidSize the size stated at the quote's bid, or 0 (T-0358: each side's own)
+    /// @param offerSize the size stated at its offer, or 0
     /// @param text why it ended
     private record Ended(long rfqId, long quoteId, int instrumentId, boolean dealer, long bid, long offer,
-                         long size, String text) { }
+                         long bidSize, long offerSize, String text) { }
 
     /// ADR 048: an RFQ the journal shows open at a restart: its requester and the dealers it invited,
     /// by participant id. T-0309: and its open time (`REQUEST_ACCEPTED`'s, 0 in an older entry) and,
@@ -466,8 +467,11 @@ public class RfqEngine {
                 case RfqEvent.ENDED_RECORD -> {
                     ArrayDeque<Ended> ended = endedOf(event.participantId());
                     if (ended != null) {
+                        // T-0358: each side's size; an entry before T-0358 has its one size in quantity.
+                        boolean perSide = event.bidSize() > 0 || event.offerSize() > 0;
                         ended.addLast(new Ended(rfqId, event.quoteId(), event.instrumentId(), event.side() == 1,
-                            event.price(), event.offerPrice(), event.quantity(), event.text()));
+                            event.price(), event.offerPrice(), perSide ? event.bidSize() : event.quantity(),
+                            perSide ? event.offerSize() : event.quantity(), event.text()));
                     }
                 }
                 default -> {
@@ -606,12 +610,13 @@ public class RfqEngine {
     /// QuoteStatusRequests (T-0363).
     private void onVenueRestarted() {
         for (final OpenAtRestart open : openAtRestart.values()) {
-            remember(open.requester, new Ended(open.rfqId, 0L, open.instrumentId, false, 0L, 0L, 0L,
+            remember(open.requester, new Ended(open.rfqId, 0L, open.instrumentId, false, 0L, 0L, 0L, 0L,
                 VENUE_RESTARTED));
             eventPublisher.publishRestartEnded(open.requester, open.rfqId, open.instrumentId, false,
                 VENUE_RESTARTED);
             for (final int dealer : open.dealers) {
-                remember(dealer, new Ended(open.rfqId, 0L, open.instrumentId, true, 0L, 0L, 0L, VENUE_RESTARTED));
+                remember(dealer, new Ended(open.rfqId, 0L, open.instrumentId, true, 0L, 0L, 0L, 0L,
+                    VENUE_RESTARTED));
                 eventPublisher.publishRestartEnded(dealer, open.rfqId, open.instrumentId, true, VENUE_RESTARTED);
             }
             // T-0309 (decision 5): a partial record, until RQ-10 (#310) rebuilds open RFQs.
@@ -630,7 +635,7 @@ public class RfqEngine {
         }
         ended.addLast(e);
         eventPublisher.publishEndedRecord(participantId, e.rfqId(), e.quoteId(), e.instrumentId(), e.dealer(),
-            e.bid(), e.offer(), e.size(), e.text());
+            e.bid(), e.offer(), e.bidSize(), e.offerSize(), e.text());
     }
 
     /// Dispatches a single command to the appropriate processor.
@@ -1151,7 +1156,8 @@ public class RfqEngine {
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
-                    tradeReporter, clock.millis(), command.requestRef(), risk, command.responseSide());
+                    tradeReporter, clock.millis(), command.requestRef(), risk, command.responseSide(),
+                    command.quantity());
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation, clock.millis());
             case 6 -> processor.onRequesterPass(eventPublisher);
             default -> LOG.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
@@ -1216,13 +1222,14 @@ public class RfqEngine {
         forEachLive(processor -> {
             if (processor.isRequester(requester)) {
                 remember(participant, new Ended(processor.rfqId(), 0L, processor.instrumentId(), false, 0L, 0L, 0L,
-                    REQUESTER_DISCONNECTED));
+                    0L, REQUESTER_DISCONNECTED));
                 processor.endByVenue(REQUESTER_DISCONNECTED, eventPublisher);
             } else if (withdraw && dealer != 0) {
                 QuoteEntry live = processor.isInvited(dealer) ? processor.quoteCollector().liveQuoteOf(dealer) : null;
                 if (live != null) {
                     remember(participant, new Ended(processor.rfqId(), live.quoteId(), processor.instrumentId(), true,
-                        live.bidPrice(), live.askPrice(), live.statedQuantity(), DEALER_DISCONNECTED));
+                        live.bidPrice(), live.askPrice(), live.statedBidQuantity(), live.statedOfferQuantity(),
+                        DEALER_DISCONNECTED));
                 }
                 processor.onDealerDown(dealer, eventPublisher);
             }
@@ -1321,7 +1328,7 @@ public class RfqEngine {
                         && (quote == 0 || e.quoteId() == quote)) {
                     eventPublisher.publishStatusReport(e.dealer() ? asDealer : command.sessionId(), e.rfqId(),
                         e.quoteId(), e.instrumentId(), RfqEventPublisher.QS_REMOVED_FROM_MARKET, e.bid(), e.offer(),
-                        e.size(), 0L, e.text(), command.requestRef());
+                        e.bidSize(), e.offerSize(), 0L, e.text(), command.requestRef(), 0, 0L, 0);
                     reports[0]++;
                 }
             }

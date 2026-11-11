@@ -186,6 +186,31 @@ class CommandLogInstrumentServiceTest {
         }
     }
 
+    /// T-0358: an instrument's minimum quote size goes in its broadcast form (and so in `instrument_json`),
+    /// and a form written before T-0358 reads back with none.
+    @Test
+    @DisplayName("minimum quote size propagates to relay")
+    void minimumQuoteSizePropagatesToRelay(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+            CommandLogInstrumentService primary =
+                    new CommandLogInstrumentService(new InMemoryInstrumentService(), writer, mapper);
+            InstrumentConfigOverrides minimum = new InstrumentConfigOverrides(null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, 300L);
+            primary.createInstrument(new NewInstrumentRequest(5, "UST", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ, 1L,
+                    0L, false, null, 0, 0L, null, null, minimum), VENUE, "list").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            assertThat(drainInto(reader, new InstrumentBroadcastTailer(relay, mapper))).isEqualTo(1);
+            assertThat(relay.findInstrument(5).orElseThrow().configOverrides()).isEqualTo(minimum);
+
+            String json = mapper.writeValueAsString(minimum).replace(",\"rfqMinQuoteSize\":300", "");
+            assertThat(json).doesNotContain("rfqMinQuoteSize");
+            assertThat(mapper.readValue(json, InstrumentConfigOverrides.class).rfqMinQuoteSize()).isNull();
+        }
+    }
+
     /// T-0313: an instrument's disclosure model and anonymous minimum go in its broadcast form (and so in
     /// `instrument_json`), the primary checks them before it publishes, and a form written before
     /// T-0313 reads back with neither.

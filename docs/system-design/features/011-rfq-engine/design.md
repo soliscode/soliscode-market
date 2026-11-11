@@ -1429,7 +1429,9 @@ With size hidden the NoRelatedSym entry has no OrderQty, the rest unchanged; a l
 invitation leaves it out of each line whose RFQ hides size. Nothing else told to a dealer before the
 trade carries the size:
 - the counter passed on has no OrderQty when size is hidden (the size the quote trades is the
-  request's under `EXACT` and bounded by it under `MINIMUM`, so it would tell the dealer);
+  request's under `EXACT` and bounded by it under `MINIMUM`, so it would tell the dealer); since
+  T-0358 a counter for part of the quote carries its size, which the requester chose to tell
+  ("Partial sizes");
 - the dealer's QuoteStatusRequest answers about its own quote, and about it after the RFQ ended
   without a trade, restate the sizes the dealer stated (BidSize, OfferSize), never the size the
   venue takes the quote for; a size the dealer did not state is left out (until now the answer
@@ -1509,9 +1511,10 @@ Until now it opened and traded as a sell at the best bid.
   count and `BestExecutionLog.executed` take that side; the requester's fill event carries it, not
   the request's. A refused acceptance's event carries the side the hit named (`refuseAcceptance`
   takes it), and so does the engine's refusal of a hit on an RFQ already ended.
-- **The quote's size.** `QuoteEntry` keeps the size the dealer stated (the command's quantity, else
-  the larger of BidSize and OfferSize, as the translator gives it) and the size the engine takes it
-  for: the stated size, or the requested size when none was stated. `resolveExecQuantity`, the ranks
+- **The quote's size** (superseded by T-0358, "Partial sizes": each side's size on its own, and the
+  command's quantity the Quote's OrderQty alone). `QuoteEntry` kept the size the dealer stated (the
+  command's quantity, else the larger of BidSize and OfferSize, as the translator gave it) and the
+  size the engine takes it for: the stated size, or the requested size when none was stated. `resolveExecQuantity`, the ranks
   and the quantity policy's check use the latter; the status answers to the dealer restate the
   former, and the poller leaves BidSize and OfferSize out of a status answer at 0. With size hidden
   under `EXACT`, a stated size is refused (above) before the policy's check. What carries which:
@@ -1526,7 +1529,8 @@ Until now it opened and traded as a sell at the best bid.
   partial best-execution record) and says the size is hidden in its `status`
   (`RfqEvent.INVITATION_SIZE_HIDDEN`, 1, in `market-api` so the session layer reads it; 0 before, so an
   older entry reads as shown); the poller leaves OrderQty out when it is set. The counter passed on
-  carries quantity 0 when size is hidden; nothing reads a counter's quantity back.
+  carries quantity 0 when size is hidden (since T-0358, unless it is for part of the quote); nothing
+  reads a counter's quantity back.
 - **The best-execution record** (T-0309) says which way a two-way request traded: the record gains
   `tradeSide` (0 none, 1 buy, 2 sell; int8 at offset 150 of RfqBestExecution, in its padding; schema
   version 15, field id 62). A journal entry carries its schema version (its prefix), so the field is read only
@@ -1704,7 +1708,7 @@ is refused by BusinessMessageReject (Rule NEG-0).
 | 44 | Price | C | The counter's price. Or, instead: |
 | 132 / 133 | BidPx / OfferPx | C | The price on the side the counter trades at: OfferPx for a buy, BidPx for a sell (on a two-way request, the side Side names). The other side's field, if sent, is ignored. Where both Price and the side's own field are sent they must agree, else the counter is refused (BusinessMessageReject 380=0, "Price (44) and BidPx (132) disagree", or OfferPx). |
 | 54 | Side | C | Required on a two-way request (T-0312): 1 (Buy) or 2 (Sell), the side the counter trades; without it 380=5, another value 380=0. On a one-way request optional and, if sent, the request's side (380=0 otherwise) |
-| 38 | OrderQty | N | If sent: the size the quote trades (partial sizes are #358) |
+| 38 | OrderQty | N | If sent: the size the counter trades, at most the quote's and at least the minimum (T-0358, "Partial sizes"; until then the size the quote trades) |
 | 55 / 48, 22 | Instrument | Y | As FIX 4.4 requires |
 
 Every price must be above 0 and on the instrument's tick (T-0288), or the counter is refused as a
@@ -1777,7 +1781,7 @@ dealer about its own quote (its QuoteID):
 | A second counter to the same dealer | requester | "A dealer is countered once per RFQ" |
 | A counter on a quote not live, indicative, or past its ValidUntilTime | requester | "Quote no longer active", "Cannot counter an indicative quote" (the expired quote is then expired, as on a hit) |
 | A counter before the quote was shown (`SEALED` while quoting is open) | requester | "Quotes are shown when quoting closes" |
-| A counter whose OrderQty is not the quote's size | requester | "OrderQty (38) must be the size the quote trades, n" |
+| A counter whose OrderQty is above the quote's size, or below the minimum (T-0358) | requester | "OrderQty (38) is above the quote's size, t", "OrderQty (38) is below the minimum, f" |
 | A counter on an RFQ that has ended, or under AUTO_BEST | requester | "The RFQ has ended", "Negotiation not enabled" (as today) |
 | A dealer's accept or decline with no counter outstanding on its quote | dealer | "No counter outstanding on this quote" |
 | A dealer's accept whose Price is not the counter's | dealer | "Price (44) is not the counter's price" |
@@ -1995,6 +1999,271 @@ others are unaffected.
   second counter to the same dealer refused, a counter on a quote no longer live refused, a two-way
   counter with both prices, a line of a list countered. Negotiation off (the default) refusing a
   counter by BusinessMessageReject is checked in the existing RFQ system tests' profile.
+
+## Partial sizes (T-0358)
+
+As built (T-0358, from the simulator's T-0126).
+
+On dealer-to-client platforms a dealer may show less than the size asked, and the requester may
+trade that part and ask again for the rest. In FIX 4.4 the Quote's BidSize (134) or OfferSize (135)
+is below the request's OrderQty (38), and the acceptance's OrderQty is at most the size quoted.
+Part of this is built (T-0304, Rule TE-4): under `quantity-matching` `DEALER_QUANTITY` or `MINIMUM`
+a quote for less than asked is taken and trades at its size; under `EXACT`, the default, it is
+refused. What is missing:
+
+- **No minimum.** A quote of any size above 0 is taken.
+- **The acceptance's OrderQty is not read.** A hit (QuoteResponse 694=1) trades the size the quote
+  trades, whatever OrderQty it carries; api-contracts says it "must equal the requested quantity
+  under `EXACT`", which nothing checks.
+- **One size per quote.** The engine keeps one size, OrderQty else the larger of BidSize and
+  OfferSize (T-0312), executes and ranks by it, and shows it to the requester at both sides. A
+  two-way quote of BidSize 10 and OfferSize 5 is shown as 10 a side and, lifted, trades 10 at the
+  offer, twice what the dealer offered.
+- **A counter's OrderQty** must be the size the quote trades (T-0357; api-contracts: "partial
+  sizes are #358").
+
+### Terms
+
+- **A side's size** is the size the dealer quoted on that side: BidSize for its bid, OfferSize for
+  its offer, else OrderQty, else none stated. A size is **stated** when it is above 0. A side with
+  none stated is for the requested size (T-0312, unchanged), and is always taken: the floor below
+  applies to stated sizes only.
+- **The sides the requester may take** are the request's side on a one-way request (its offer for a
+  buy, its bid for a sell), both on a two-way request. Only these sides' sizes are checked; a size
+  on the other side of a one-way request is ignored, as its price is.
+- **The tradeable size**, *T*, of a quote on a side, follows the quantity policy as now, per side:
+  under `EXACT` the requested size, under `DEALER_QUANTITY` the side's size, under `MINIMUM` the
+  smaller of the two.
+- **The minimum**, *M*, is the instrument's `min-quote-size` (below), resolved when the RFQ opens
+  and kept for its life; 0 (the default) is no minimum.
+- **The quote's floor**, *F*: with the size shown, the smaller of *M* and the requested size, so a
+  quote for the whole size asked is always taken; with the size hidden (`show-size-to-dealers`
+  false), *M* alone, so the floor tells a dealer nothing of the size (below).
+- **The acceptance's floor**: the smaller of *M* and *T*, so the whole of a quote can always be
+  taken.
+
+### On the wire
+
+**The Quote** (dealer → venue, 35=S). Each side the requester may take is checked on its own size:
+
+| Policy | Each side's size | Refusal (QuoteStatusReport 297=5) |
+|--------|------------------|-----------------------------------|
+| `EXACT` | the requested size (as now; per side, where it was OrderQty else the larger size) | `Quoted quantity must match requested quantity` (as now) |
+| `DEALER_QUANTITY`, `MINIMUM` | above 0, and, when stated, at least the floor *F* | `Quoted quantity must be above 0` (as now, for a size of 0 or less sent), else `Quoted BidSize n is below the minimum, f` (or `OfferSize`; `OrderQty` where the side's size is the quote's OrderQty) |
+
+- Under `EXACT` with the size hidden, a stated size is refused as now (T-0312), before this check.
+- A size sent that is 0 or less, in OrderQty or on a side the requester may take, is refused before
+  the floor, `Quoted quantity must be above 0`, under every policy (the session layer passes a 0 sent
+  as -1, apart from a size not sent; until T-0358 a 0 sent was taken as none). A size on a side the
+  requester cannot take is not checked.
+- **OrderQty and a side's own size that disagree** (OrderQty 10, OfferSize 5): the side's own size
+  is that side's, so the offer is for 5; it was taken for 10.
+- A quote under the minimum is refused whole, a two-way quote with either side under it too.
+- Every quote is checked, indicative or firm, a re-quote answering a counter too.
+- **The size oracle.** With the size hidden, the floor is the minimum alone, and the refusal names
+  it, which is the instrument's setting, the same on every RFQ, and the dealer's own stated size.
+  Were the floor the smaller of the minimum and the requested size, a dealer could find a hidden
+  size below the minimum by trying sizes until one was taken. Nor is a quote stating no size checked
+  against the floor: it is for the requested size, so its refusal would name that size, or tell by
+  being taken whether the request is below the minimum. So, with the size hidden, a quote either
+  states a size of at least the minimum or states none and is for the whole of the hidden size, as
+  T-0312 has it (AC-RFQ-166). A request below the minimum can then be quoted whole without a size,
+  or at the minimum or more with one (under `MINIMUM` that trades the requested size, under
+  `DEALER_QUANTITY` its own).
+
+**The quote shown to the requester** (Quote 35=S) and **every status answer** carry each side's
+size as the dealer stated it: BidSize the bid's (BidSize, else OrderQty), OfferSize the offer's
+(OfferSize, else OrderQty), none where neither was stated (T-0312's rule, per side; they wrote one
+size at both sides). So the requester sees what it can take on each side.
+
+**The acceptance** (requester → venue: QuoteResponse 35=AJ, 694=1), api-contracts "5. Acceptance":
+
+| Tag | Field | Req | Use |
+|-----|-------|-----|-----|
+| 38 | OrderQty | N | The size to trade, at least the smaller of the instrument's minimum and the quote's tradeable size on the side taken, and at most that size. Absent: the tradeable size, as now |
+
+- Refusals, by the engine, as a refused acceptance is (ExecutionReport 150=8, 39=8, OrdType `D`,
+  OrdRejReason 0, ClOrdID the QuoteRespID; api-contracts already lists "the quantity or side does not
+  fit" there):
+  - above the tradeable size: `OrderQty (38) is above the quote's size, t`;
+  - below the acceptance's floor: `OrderQty (38) is below the minimum, f`.
+- Nothing trades; the quote stays live and the requester may accept again.
+- **OrderQty of 0 or less** on a hit or a counter is refused by the session layer, not taken as
+  absent (a new refusal; the order path has none to follow, an order's OrderQty being required):
+  BusinessMessageReject 380=0 (Other), BusinessRejectRefID the QuoteRespID, Text `OrderQty (38) must
+  be above 0`, as a hit's or counter's Side problems are (T-0312); the QuoteRespID is not used up. A
+  size that is not whole is refused as now (T-0288).
+- Every quantity policy, `EXACT` included (the user, 2026-11-11): under `EXACT` the dealers quote the
+  whole size, and the requester may take less of it.
+
+**The trade** is the size accepted, and every report of it carries that size: both fills' OrderQty,
+LastQty and CumQty (LeavesQty 0, OrdStatus 2: the acceptance is filled), the trade print and the
+last price's volume, drop copy, positions and daily volume, the trades in flight (Rule RK), audit,
+settlement, the event feed and the best-execution record's traded quantity. Both sides' risk
+check (Rule RK) is on the size accepted. The RFQ ends with the trade, as now: nothing of the quote
+stays live, and a requester that wanted more sends a new request ("One trade per RFQ").
+
+**The counter** (694=2). Its OrderQty is optional and, when sent, bounded as an acceptance's is
+(refused by QuoteStatusReport 5 with the counter's QuoteRespID, as the engine's counter refusals
+are, with the two texts above; it was "OrderQty (38) must be the size the quote trades, n"). Absent,
+the counter is for the tradeable size, as now. The dealer's accept trades the counter's size.
+
+- **The counter passed on** (QuoteResponse 694=2 to the dealer) carries OrderQty the counter's size,
+  as now. With the size hidden it is left out (T-0312) when the counter is for the tradeable size,
+  and carried when it is for less: the dealer must know the size it is asked to trade, and the
+  requester chose it. It tells the dealer only that the request is at least that size, which a fill
+  would tell it anyway.
+- The dealer's accept (694=1 on its own QuoteID) trades the counter's size; its own OrderQty is not
+  read, as now.
+- The dealer's QuoteStatusRequest answer about its countered quote restates the counter's price and
+  side (T-0357, T-0312), not its size: the counter passed on carried it. Adding it would need the
+  status event's quantity read under a schema-version gate, for little.
+- A re-quote answering a counter is a quote like any other (above); it replaces the countered quote
+  and is not bound by the counter's size.
+
+**AUTO_BEST** trades the best quote's tradeable size, as now; the minimum applies to its quotes.
+
+**Feature 004 Rule RF-5** (Quote Size Validation, not built) specified an RFQ minimum of its own,
+`market.instruments[*].rfq.min-qty`, falling back to the order book's `min-qty`, with
+`OrdRejReason=3 "Quote quantity below minimum"`. `min-quote-size` supersedes that row (the user,
+2026-11-11): one minimum, resolved instrument → group → venue, no fallback to the order book's.
+RF-5's minimum row, its `rfq.min-qty` setting and AC-PT-93, 93a, 93b and 94 (a two-sided quote's
+side below the minimum: T-0358 checks each side) are retired unbuilt; its
+maximum (`rfq.max-qty`) and lot size (`rfq.lot-size`) stay as specified there, not built, and are
+not this task's. Until they are, the RFQ path checks no lot size, MinQty or MaxQty on a request, a
+quote or an acceptance (it never has), and a partial size inherits that.
+
+**Not changed.** A quote's MinBidSize (647) and MinOfferSize (648), a dealer's own minimum, are not
+read. Several quotes filling one request is RQ-28. **Acceptance by NewOrderSingle** (35=D, RQ-15,
+#315) is not built; when it is, its OrderQty takes the same bounds as a QuoteResponse's.
+
+### Resolution
+
+- The minimum is a group-able field (Feature 033), `RFQ_MIN_QUOTE_SIZE`, a long, resolved from the
+  instrument, then its group, then the venue (`market.rfq.min-quote-size`, default 0), when each RFQ
+  opens, through the dealer policy (`DealerPolicy.minQuoteSize(instrumentId)`), as size disclosure
+  is (T-0312). The RFQ keeps it for its life; a change applies to the next RFQ.
+- **A list**: each line keeps its own instrument's minimum.
+- An RFQ open at a restart is ended (ADR 048), so nothing has to survive one. The quote's sizes
+  come from its Quote command, which the command log already keeps (BidSize, OfferSize and OrderQty
+  are fields of RfqCommand), and a hit's OrderQty is the command's quantity, journaled as now: no
+  schema change.
+
+### Where each part runs
+
+- **The session layer** (`ArtioQuoteResponseTranslator`) refuses a hit's or counter's OrderQty of 0 or
+  less, with the other refusals before the QuoteRespID is claimed, and passes OrderQty on as the
+  command's quantity, as now (0 when absent). The Quote's translation passes BidSize and OfferSize as
+  now, and OrderQty alone as the command's quantity (0 when absent): it passed OrderQty else the larger
+  of BidSize and OfferSize, which the engine could not tell from a stated OrderQty, so a side with no
+  size of its own would take the other side's. An RFQ open at a restart ends, so no older Quote
+  command is applied to a quote again; a standby replaying an older command across an upgrade reads
+  that larger size as OrderQty, which differs only where one side had no size of its own.
+- **The engine** decides. `QuoteEntry` keeps each side's size (stated: the side's own, else OrderQty,
+  else 0) and the size each side is taken for (stated, else the requested size); its `quantity()`
+  stays, the larger of the two, for what does not rank by side (`quantity(side)`, below, does). The per-side tradeable size and the floors move into a class of their own,
+  `QuoteSizes` (RfqProcessor is at Checkstyle's 2,000-line limit): `tradeable(quote, side)`,
+  `quoteRefusal(...)`, `acceptanceRefusal(...)`. `onQuote` checks each side the requester may take;
+  `onHitLift` and `onCounter` take the command's quantity and check it; `execute` takes the size to
+  trade as a parameter (it worked it out from the quote), and the risk check, the fills, the trade
+  print, the trades in flight and `BestExecutionLog.executed` take it from there. The counter keeps
+  its size while it is outstanding (`counterQuantity`), for the dealer's accept.
+- **Ranking by size is per side** (Rule TE-4: "size ranking uses the effective execution quantity").
+  `Quote` (market-api) gains `quantity(side)`, the size on the side ranked (a buy's offer, a sell's
+  bid; a two-way request not traded is ranked by its bids, T-0312, so the bid's), by default
+  `quantity()`; `QuoteEntry` and the best-execution record's quotes give each side's. The strategies
+  (`BestPriceAndSizeStrategy`, `WeightedStrategy`) already take the side and rank on
+  `quantity(side)`, capped as now under `MINIMUM`; so AUTO_BEST and the record's strategy rank of a two-way RFQ (on the side traded) rank on the side's size.
+- **The best-execution record's quotes** carry each side's size as the quote stands for it (stated,
+  else the requested size), where they carried one size at both sides.
+- **A quote remembered after its dealer disconnected** (T-0363, `RfqEngine.onSessionDown`, the
+  `Ended` record and the journaled `ENDED_RECORD`) keeps both stated sizes, in the event's existing
+  BidSize and OfferSize fields (written 0 until now), so a QuoteStatusRequest answer about it after
+  the dealer logs on again gives each side's, as a live answer does. Restart recovery reads them;
+  an entry with both 0 (before T-0358) is read as now, its one size at both sides.
+- **The publisher** takes a bid size and an offer size for a presented quote and a status answer,
+  where it took one size it wrote at both; the event's BidSize and OfferSize fields exist.
+- **Allocation (N-10).** Two longs per quote entry, two per RFQ (the minimum and the counter's
+  size) and two per remembered quote, set in place; nothing allocated.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.min-quote-size` | 0 or more, a whole number | `0` | The smallest size a quote may be for (none at 0), and an acceptance for, below the size asked |
+| `market.instrument-groups.groups[*].rfq-min-quote-size` | the same | the venue's | The group's |
+| `market.instruments[*].rfq.min-quote-size` | the same | the group's, else the venue's | The instrument's |
+
+- **Runtime changes**, as for size disclosure: per instrument through the instrument service (admin
+  `POST` and `PATCH /admin/instruments`, `rfqMinQuoteSize`, a whole number 0 or more, `null` on a
+  PATCH clears it, any other value 400; kept in `instrument_json`), per group through
+  `InstrumentGroupService` create and update (its broadcast form, and a new column of the
+  `market_instrument_groups` projection, `rfq_min_quote_size`, migration V20).
+- **Start-up** refuses a negative value at any tier (`RfqSettingsValidator`, naming the key), and the
+  group and instrument services refuse one on every create and update, as they do the dealer bounds. No
+  warning: the minimum means something under every policy (it bounds the acceptance under `EXACT`).
+- The settings metadata (`additional-spring-configuration-metadata.json`) and the fields and scope
+  files list the three keys with their defaults; `META-INF/market-settings.json`, which #358 names,
+  is generated from them by `SettingsCatalogGenerator`.
+
+### What else changes
+
+- api-contracts "RFQ over FIX 4.4": the Quote's BidSize and OfferSize (per side, the minimum), the
+  presented quote and the status answers (each side's size), "5. Acceptance" (OrderQty as above),
+  "6. Fills" and "One trade per RFQ" (the size accepted), "8. Counter" (OrderQty, the counter passed
+  on), the refusals table (the Quote's, the acceptance's and the counter's texts, OrderQty 0), the
+  settings row.
+- Feature 011 requirements: Rule TE-4 (per side, the minimum, the acceptance's size), NEG's counter
+  size, new acceptance rows from AC-RFQ-170, the settings table; this design's counter section.
+- Feature 004: Rule RF-5's minimum row retired (above), its requirements and tech-design settings
+  tables (`rfq.min-qty`), AC-PT-93, 93a, 93b and 94 and their rows in
+  `docs/tech-design/features/004-pre-trade-checks-tests.md` marked retired by T-0358.
+- Feature 033's group-able field table, Feature 039, `architecture.md` and `deployment-view.md`
+  where they list RFQ settings; the settings catalog, the admin UI's instrument definitions, the
+  market-rfq, market-session and market-app module docs, the tech-design feature doc.
+- `JdbcConfigSourceSystemTest` pins the latest migration, 19, which becomes 20.
+- RELEASES "Unreleased": the minimum and its settings; the acceptance's OrderQty read and bounded
+  (until now ignored: a client that sent one above the quote's size traded the whole quote, and is
+  now refused); OrderQty 0 refused; a counter for part of the size; each side's size checked,
+  shown, ranked and traded on its own (a two-way quote's smaller side traded at the larger size, and
+  was shown at it; a side's own size now wins over a disagreeing OrderQty); a remembered quote's
+  sizes per side.
+
+### Tests
+
+- **Unit, the engine** (`market-rfq`), `RfqEnginePartialSizeTest`: under `DEALER_QUANTITY` and
+  `MINIMUM` a quote below the size asked and at least the minimum taken and shown, one below the
+  minimum refused (the text naming the side), one for the whole size asked below the minimum taken
+  with the size shown, refused with it hidden when stated; with the size hidden and a request below
+  the minimum, a quote stating no size taken and trading the requested size; a size of 0 or less
+  sent refused before the floor; a side's own size winning over OrderQty; under `EXACT` each side
+  checked on its own; ranking by the side's size under `BEST_PRICE_AND_SIZE` (a two-way record's
+  strategy rank on the side traded); a remembered quote's status answer with each side's size; a two-way quote with one
+  side under the minimum refused; a hit for less trades that size (both fills, the trade print, the
+  trades in flight, the best-execution record's traded quantity), for more refused and the quote
+  still live, below the minimum refused, without OrderQty the tradeable size; under `EXACT` a hit for
+  less; a two-way quote of unequal sides traded at each side's size and shown so; a counter for part
+  traded at its size by the dealer's accept, passed on with OrderQty under hidden size, refused above
+  the size; a list's lines with different minimums; an RFQ keeps the minimum it opened under;
+  AUTO_BEST with a minimum. Changed: `RfqEngineCounterTest`'s OrderQty refusal text.
+- **Unit, the session layer:** `ArtioFixTranslatorRfqTest` (OrderQty on a hit and a counter carried;
+  0 or less refused by BusinessMessageReject on a hit and on a counter, its QuoteRespID not used
+  up); a Quote's command carrying OrderQty alone and each side's size. The poller writes the event's
+  BidSize, OfferSize and a counter's OrderQty as before (T-0312's tests); the engine's tests check the
+  events carry each side's size and the counter's.
+- **Unit, the ranking:** `BestPriceAndSizeStrategyTest.sizeRanksOnTheSideRanked`.
+- **Unit, the settings:** the field's records and constructors (`market-api`), its resolution
+  (`market-refdata`), the admin `POST` and `PATCH` (`market-admin`), and in `market-app` the binding,
+  the policy, the validator's refusal, the group projection (V20, `InstrumentGroupJdbcDualWriterTest`,
+  `JdbcSchemaContract`) and the broadcast form.
+- **System:** `RfqPartialSizeSystemTest` (Topology A, profile `topology-a-rfq-partial-size`:
+  `quantity-matching: DEALER_QUANTITY`, a venue minimum, an instrument and a group with their own;
+  ForkGroup3Suite), every message encoded and checked against the standard FIX 4.4 dictionary
+  (`StandardFix44`): a quote for less than asked taken and shown, one below the minimum refused; a
+  hit for less trading that size, with the fills' OrderQty, LastQty and CumQty and the trade print
+  on market data at the size traded; a hit for more refused and the quote still accepted after; a
+  two-way quote of unequal sides; a counter for part of the size; the minimum by instrument, group
+  and venue through the production resolver; a runtime change of an instrument's minimum.
 
 ## RFQ trades downstream (T-0307, RQ-7, ADR 049)
 

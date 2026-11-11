@@ -60,7 +60,7 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
             if (price > maxPrice) {
                 maxPrice = price;
             }
-            long qty = Math.min(q.quantity(), sizeCap);
+            long qty = Math.min(q.quantity(side), sizeCap); // T-0358: the size on the side ranked
             if (qty < minQty) {
                 minQty = qty;
             }
@@ -101,7 +101,7 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
                     ? 1.0 - (double) (price - minP) / priceRange
                     : (double) (price - minP) / priceRange;
             double normalizedQty = (qtyRange == 0) ? 1.0
-                : (double) (Math.min(q.quantity(), sizeCap) - minQ) / qtyRange;
+                : (double) (Math.min(q.quantity(buy ? Side.BUY : Side.SELL), sizeCap) - minQ) / qtyRange;
             return priceWeight * normalizedPrice + sizeWeight * normalizedQty;
         }
     }

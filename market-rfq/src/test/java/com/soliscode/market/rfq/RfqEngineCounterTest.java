@@ -293,7 +293,7 @@ class RfqEngineCounterTest {
         assertThat(lastCounterReport().status()).isEqualTo(5);
 
         counter(1L, 1L, 0L, 100L, SIZE + 1);
-        assertThat(lastCounterReport().text()).isEqualTo("OrderQty (38) must be the size the quote trades, 100");
+        assertThat(lastCounterReport().text()).isEqualTo("OrderQty (38) is above the quote's size, 100");
 
         counter(1L, 1L, 0L, 0L);
         assertThat(lastCounterReport().text()).isEqualTo("The counter has no price on the side the requester trades");

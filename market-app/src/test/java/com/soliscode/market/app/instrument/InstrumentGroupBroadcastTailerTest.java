@@ -204,6 +204,33 @@ class InstrumentGroupBroadcastTailerTest {
         assertThat(read.name()).isEqualTo("G1");
     }
 
+    /// T-0358: a group's minimum quote size is part of its broadcast form; a form written before T-0358 reads
+    /// back with none.
+    @Test
+    @DisplayName("minimum quote size propagates to relay")
+    void minimumQuoteSizePropagatesToRelay() throws Exception {
+        primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, 120L), OPERATOR, "create").get();
+        while (reader.poll(tailer)) { /* drain */ }
+        assertThat(relayInner.findGroup("G1").orElseThrow().rfqMinQuoteSize()).isEqualTo(120L);
+
+        primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.set(80L)), OPERATOR,
+                "minimum").get();
+        while (reader.poll(tailer)) { /* drain */ }
+
+        InstrumentGroup relayed = relayInner.findGroup("G1").orElseThrow();
+        assertThat(relayed.rfqMinQuoteSize()).isEqualTo(80L);
+        String old = mapper.writeValueAsString(relayed).replace(",\"rfqMinQuoteSize\":80", "");
+        assertThat(old).doesNotContain("rfqMinQuoteSize");
+        InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
+        assertThat(read.rfqMinQuoteSize()).isNull();
+        assertThat(read.name()).isEqualTo("G1");
+    }
+
     @Test
     @DisplayName("update group propagates to relay")
     void updateGroupPropagatesToRelay() throws Exception {

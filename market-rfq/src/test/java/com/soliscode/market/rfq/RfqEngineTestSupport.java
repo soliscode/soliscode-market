@@ -295,19 +295,12 @@ final class RfqEngineTestSupport {
 
         @Override
         public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
-                final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
-                final long validUntilMs, final int counterparty) {
-            events.add(new CapturedEvent("QuotePresented", requester, rfqId, quoteId,
-                    instrumentId, 0, bid, size, quoteType, "offer=" + offer, counterparty));
-        }
-
-        @Override
-        public void publishQuotePresented(final int requester, final long rfqId, final long quoteId,
-                final int instrumentId, final long bid, final long offer, final long size, final int quoteType,
-                final long validUntilMs, final int counterparty, final long responseRef) {
+                final int instrumentId, final long bid, final long offer, final long bidSize, final long offerSize,
+                final int quoteType, final long validUntilMs, final int counterparty, final long responseRef) {
             // T-0357: a re-quote answering a counter has " ref=<the counter's reference>" after the offer.
+            // T-0358: every overload reaches this one; `quantity` is the larger side's size.
             events.add(new CapturedEvent("QuotePresented", requester, rfqId, quoteId,
-                    instrumentId, 0, bid, size, quoteType,
+                    instrumentId, 0, bid, Math.max(bidSize, offerSize), quoteType,
                     "offer=" + offer + (responseRef != 0 ? " ref=" + responseRef : ""), counterparty));
         }
 
@@ -365,23 +358,15 @@ final class RfqEngineTestSupport {
 
         @Override
         public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
-                final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
-                final long expireTimeMs, final String text, final long requestRef, final int counterparty) {
-            // T-0363: text is "ref=<ref>", then " <reason>" and " @<when quoting closes>" when given.
-            events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
-                    size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
-                            + (expireTimeMs > 0 ? " @" + expireTimeMs : ""), counterparty));
-        }
-
-        @Override
-        public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
-                final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
-                final long expireTimeMs, final String text, final long requestRef, final int counterparty,
-                final long counterPrice, final int counterSide) {
-            // T-0357: as above, then " counter=<price>" when the answer carries a counter's price; T-0312: the
-            // counter's side in `side`.
+                final int instrumentId, final int quoteStatus, final long bid, final long offer, final long bidSize,
+                final long offerSize, final long expireTimeMs, final String text, final long requestRef,
+                final int counterparty, final long counterPrice, final int counterSide) {
+            // T-0363: text is "ref=<ref>", then " <reason>" and " @<when quoting closes>" when given; T-0357:
+            // then " counter=<price>" when the answer carries a counter's price; T-0312: the counter's side in
+            // `side`. T-0358: every overload reaches this one; `quantity` is the larger side's size.
             events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, counterSide,
-                    bid, size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
+                    bid, Math.max(bidSize, offerSize), quoteStatus, "ref=" + requestRef
+                            + (text.isEmpty() ? "" : " " + text)
                             + (expireTimeMs > 0 ? " @" + expireTimeMs : "")
                             + (counterPrice != 0 ? " counter=" + counterPrice : ""), counterparty));
         }

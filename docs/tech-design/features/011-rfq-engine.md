@@ -406,6 +406,7 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.dealer-feedback` (group `rfq-dealer-feedback`, instrument `rfq.dealer-feedback`) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | WARN per multi-dealer RFQ instrument whose resolved level is `NONE` (also with `FULL_DISCLOSURE` or `POST_TRADE`). Replaces `done-away-notification`, refused at start-up (T-0314) |
 | `market.rfq.recovery-timeout-seconds` | — | — | Not built; FATAL naming the task (RQ-10) |
 | `market.rfq.show-size-to-dealers` (group `rfq-show-size-to-dealers`, instrument `rfq.show-size-to-dealers`) | boolean | `true` | Built by T-0312 (RQ-12; was FATAL as not built): whether invitations carry OrderQty, resolved per RFQ through `DealerPolicy.showsSize`. WARN per RFQ instrument whose resolved setting hides the size under `quantity-matching: EXACT`; projected into `market_instrument_groups` (V19) |
+| `market.rfq.min-quote-size` (group `rfq-min-quote-size`, instrument `rfq.min-quote-size`) | long | `0` | T-0358 (Feature 011 design "Partial sizes"): the quote's and the acceptance's floor, resolved per RFQ through `DealerPolicy.minQuoteSize`; the rules in `QuoteSizes`. FATAL when negative at any tier; projected into `market_instrument_groups` (V20) |
 | `market.rfq.dealers-per-request.min`, `.max` | int | 1, `max-dealers` | T-0311: read by `@Value` (venue defaults of the group-able fields `RFQ_DEALERS_PER_REQUEST_MIN`/`MAX`). FATAL below 1, a max above `max-dealers`, an instrument's resolved min above its max, or above 1 under FIRST_RESPONSE; the Feature 033 services refuse the same on every change |
 | `market.instrument-groups.groups[].rfq-dealers-per-request-min`, `-max` | Integer | (venue) | T-0311: `GroupConfig`; projected into `market_instrument_groups` (V13) |
 | `market.instruments[].rfq.dealers-per-request-min`, `-max` | Integer | (group, then venue) | T-0311: `RfqInstrumentConfig`, seeded into the instrument's overrides |
@@ -614,6 +615,10 @@ Feature 011 design "Two-way requests and size disclosure"; api-contracts "5. Acc
   `QuoteEntry.statedQuantity` keeps what the dealer stated; `quantity` is the size taken (stated, else the
   requested size). `refuseAcceptance` carries the hit's side, as does the engine's refusal on an ended
   RFQ. The static dealer-choice helpers moved to `DealerChoice` (RfqProcessor was at the 2,000-line limit).
+- **Partial sizes (T-0358).** `QuoteSizes` holds the per-side size rules and the floors; `QuoteEntry`
+  keeps each side's stated and taken size (`statedQuantity` went), `Quote.quantity(Side)` ranks by the
+  side; `onHitLift` and `onCounter` bound the command's OrderQty; `execute` takes the size accepted; the
+  minimum comes from `DealerPolicy.minQuoteSize` at `prepare`. See market-rfq 5.11c.
 - **Events.** `publishInvitation(…, sizeHidden)`, `publishDealerNotice(…, tradedSide)` (Side under
   `BEST`), `publishStatusReport(…, counterPrice, counterSide)`; a counter event has one price and its
   side, quantity 0 when the size is hidden. No RfqEvent field is new; its entries are written as schema 15.

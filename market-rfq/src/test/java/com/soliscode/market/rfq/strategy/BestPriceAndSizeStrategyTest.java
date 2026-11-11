@@ -64,4 +64,18 @@ class BestPriceAndSizeStrategyTest {
         List<Quote> ranked = strategy.rank(quotes, Side.SELL);
         assertThat(ranked.get(0).bidPrice()).isEqualTo(10100L); // higher bid wins
     }
+
+    @Test
+    @DisplayName("T-0358: size ranks on the side ranked, the offer's for a buy and the bid's for a sell")
+    void sizeRanksOnTheSideRanked() {
+        QuoteEntry deepBid = makeQuote(1, 100L, 10000L, 10100L, 10L);
+        deepBid.sizes(10L, 5L, 10L, 5L);
+        QuoteEntry even = makeQuote(2, 200L, 10000L, 10100L, 8L);
+        even.sizes(8L, 8L, 8L, 8L);
+
+        assertThat(strategy.rank(new ArrayList<>(List.of(deepBid, even)), Side.BUY).get(0).quoteId())
+                .as("lifting the offer: 8 beats 5").isEqualTo(200L);
+        assertThat(strategy.rank(new ArrayList<>(List.of(even, deepBid)), Side.SELL).get(0).quoteId())
+                .as("hitting the bid: 10 beats 8").isEqualTo(100L);
+    }
 }
