@@ -167,6 +167,8 @@ public class AdminRfqRestController {
             trade.put("quoteId", r.executedQuoteId());
             trade.put("price", price(r.tradePrice()));
             trade.put("quantity", r.tradeQuantity());
+            // T-0312: the side the requester took (a two-way request's chosen side), by its own names.
+            trade.put("side", RfqBestExecutionView.tradeSideName(r.tradeSide()));
             m.put("trade", trade);
         } else {
             m.put("trade", null);

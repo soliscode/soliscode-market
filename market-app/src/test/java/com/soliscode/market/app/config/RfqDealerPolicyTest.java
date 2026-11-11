@@ -148,6 +148,27 @@ class RfqDealerPolicyTest {
         assertThat(policy.dealerFeedback(2)).as("the resolver's venue tier").isEqualTo(RfqDealerFeedback.TRADED_AWAY);
     }
 
+    /// T-0312: size disclosure, the venue's without the resolver, each instrument's resolved one with it.
+    @Test
+    @DisplayName("size disclosure is the venues without the resolver and each instruments with it")
+    void sizeDisclosureIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
+        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+                RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, false).showsSize(1))
+                .isFalse();
+        assertThat(policy(RfqDealerRelationships.NONE).showsSize(1)).as("the venue's default").isTrue();
+
+        InstrumentEffectiveConfigResolver resolver = new InstrumentEffectiveConfigResolver(
+                id -> id == 1 ? new InstrumentEffectiveConfigResolver.InstrumentOverrides("DEFAULT", null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        Boolean.FALSE) : null,
+                new InMemoryInstrumentGroupService().catalog(), venue());
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+                1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, false);
+
+        assertThat(policy.showsSize(1)).isFalse();
+        assertThat(policy.showsSize(2)).as("the resolver's venue tier, not the policy's own").isTrue();
+    }
+
     private static InstrumentEffectiveConfigResolver.VenueDefaultsLookup venue() {
         return new InstrumentEffectiveConfigResolver.VenueDefaultsLookup() {
             @Override public @Nullable String tradingScheduleJson() { return null; }

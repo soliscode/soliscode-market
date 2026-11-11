@@ -93,6 +93,10 @@ public final class GroupableField<T> {
     public static final GroupableField<RfqDealerFeedback> RFQ_DEALER_FEEDBACK =
             new GroupableField<>("RFQ_DEALER_FEEDBACK", RfqDealerFeedback.class);
 
+    /// Whether an RFQ's invitations tell dealers the requested size (T-0312, RQ-12).
+    public static final GroupableField<Boolean> RFQ_SHOW_SIZE_TO_DEALERS =
+            new GroupableField<>("RFQ_SHOW_SIZE_TO_DEALERS", Boolean.class);
+
     private final String name;
     private final Class<T> type;
 

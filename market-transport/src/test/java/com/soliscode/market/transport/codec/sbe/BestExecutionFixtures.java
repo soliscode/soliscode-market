@@ -39,7 +39,8 @@ public final class BestExecutionFixtures {
                 RfqBestExecutionView.MODE_AUTO_BEST, RfqBestExecutionView.PRESENTATION_LIVE, "BEST_PRICE_AND_SIZE",
                 1_700_000_000_000L, 1_700_000_005_000L, 1_700_000_009_000L, 9_000L,
                 RfqBestExecutionView.OUTCOME_TRADED, endText, 51L, 5_001L, 101_000_000_001L, 25_000L,
-                101_000_000_002L, 5_002L, dealers, Math.max(1, dealers / 2), dealers - 1, dealers - 2, 3, 17, true,
+                RfqBestExecutionView.TRADE_SIDE_SELL, 101_000_000_002L, 5_002L, dealers, Math.max(1, dealers / 2),
+                dealers - 1, dealers - 2, 3, 17, true,
                 null, null, null, dealerList, quoteList);
     }
 
@@ -94,6 +95,7 @@ public final class BestExecutionFixtures {
         @Override public long executedQuoteId() { return base.executedQuoteId(); }
         @Override public long tradePrice() { return base.tradePrice(); }
         @Override public long tradeQuantity() { return base.tradeQuantity(); }
+        @Override public int tradeSide() { return base.tradeSide(); }
         @Override public long coverPrice() { return base.coverPrice(); }
         @Override public long coverQuoteId() { return base.coverQuoteId(); }
         @Override public int dealersAsked() { return base.dealersAsked(); }

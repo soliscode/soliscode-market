@@ -118,4 +118,14 @@ public interface DealerPolicy {
     default RfqDealerFeedback dealerFeedback(final int instrumentId) {
         return RfqDealerFeedback.TRADED_AWAY;
     }
+
+    /// T-0312 (RQ-12): whether the instrument's RFQ invitations tell dealers the requested size
+    /// (`show-size-to-dealers`, resolved from the instrument, its group, then the venue). The default is
+    /// `true`.
+    ///
+    /// @param instrumentId the instrument
+    /// @return `true` if an RFQ opening on it shows dealers the size
+    default boolean showsSize(final int instrumentId) {
+        return true;
+    }
 }

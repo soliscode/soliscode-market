@@ -142,5 +142,13 @@ public final class JdbcUpsert {
         public static Value bool(final boolean v) {
             return new Value(v, Types.BOOLEAN);
         }
+
+        /// A nullable flag (T-0312): SQL NULL when absent.
+        ///
+        /// @param v the flag, or `null`
+        /// @return the value
+        public static Value flag(final @Nullable Boolean v) {
+            return new Value(v, Types.BOOLEAN);
+        }
     }
 }

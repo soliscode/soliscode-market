@@ -106,6 +106,7 @@ or the group service), else the venue's. The table lists the fields the resolver
 | `RFQ_DISCLOSURE` | the RFQ's disclosure model, FULL_DISCLOSURE, ANONYMOUS or POST_TRADE (T-0313) | `rfq.anonymization-strategy` | `rfq-anonymization-strategy` | `market.rfq.anonymization.strategy` (ANONYMOUS) | RFQ engine, when an RFQ opens |
 | `RFQ_ANONYMOUS_MIN_DEALERS` | the fewest dealer firms an ANONYMOUS RFQ must reach, 1 to `market.rfq.max-dealers` (T-0313) | `rfq.anonymization-min-dealers` | `rfq-anonymization-min-dealers` | `market.rfq.anonymization.min-dealers` (1) | RFQ engine's dealer selection |
 | `RFQ_DEALER_FEEDBACK` | what an RFQ's losing dealers learn when it trades, NONE, TRADED_AWAY, COVER or BEST (T-0314) | `rfq.dealer-feedback` | `rfq-dealer-feedback` | `market.rfq.dealer-feedback` (TRADED_AWAY) | RFQ engine, when an RFQ opens |
+| `RFQ_SHOW_SIZE_TO_DEALERS` | whether an RFQ's invitations tell dealers the requested size, true or false (T-0312) | `rfq.show-size-to-dealers` | `rfq-show-size-to-dealers` | `market.rfq.show-size-to-dealers` (true) | RFQ engine, when an RFQ opens |
 
 "Group service" means the field can be set on a group through the group service, but
 `market.instrument-groups.groups[*]` has no key for it.

@@ -2,11 +2,20 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="14"
+                   version="15"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 15 (T-0312, RQ-12): RfqCommand carries the side a requester's QuoteResponse
+       names (responseSide, uint8 at offset 116, in the block's padding; block 120): 0 none, 1 buy,
+       2 sell. A command-log entry has no version, so one written before reads its zeroed padding as
+       0, and a version 9 entry, decoded at version 9, its null value (255), read as 0.
+       RfqBestExecution carries the side the requester took in the trade (tradeSide, int8 at offset
+       150, in its padding; block 152): 0 none, 1 buy, 2 sell, read only from a version 15 entry
+       (the event journal's encode buffer is shared, so an older entry's padding may hold anything).
+       RfqEvent is unchanged, but its entries are written as version 15: a reader of version 14 or
+       before cannot read them. -->
   <!-- Schema version 14 (T-0357, RQ-18): RfqEvent carries a counter's price (counterPrice, at
        offset 120; block 128), on a dealer's status answer about its countered quote, where price and
        offerPrice are the quote's own; 0 on every other event. RfqEventCodec reads each entry by its
@@ -231,7 +240,9 @@
     <field name="seqNo"         id="18" type="int64"  offset="96"/>
     <field name="timestampMs"   id="19" type="int64"  offset="104"/>
     <field name="accountId"     id="23" type="int32"  offset="112" sinceVersion="10"/>
-    <!-- 4 bytes padding to 120 -->
+    <!-- T-0312: the side a requester's QuoteResponse names: 0 none, 1 buy, 2 sell -->
+    <field name="responseSide"  id="35" type="uint8"  offset="116" sinceVersion="15"/>
+    <!-- 3 bytes padding to 120 -->
     <group name="namedDealers" id="21" dimensionType="groupSizeEncoding" blockLength="4" sinceVersion="10">
       <field name="dealerFirmId" id="22" type="int32" offset="0"/>
     </group>
@@ -441,7 +452,9 @@
     <field name="presentation"           id="27" type="uint8"  offset="147"/>
     <field name="outcome"                id="28" type="uint8"  offset="148"/>
     <field name="incomplete"             id="29" type="uint8"  offset="149"/>
-    <!-- 2 bytes padding to 152 -->
+    <!-- T-0312: the side the requester took in the trade: 0 none, 1 buy, 2 sell -->
+    <field name="tradeSide"              id="62" type="int8"   offset="150" sinceVersion="15"/>
+    <!-- 1 byte padding to 152 -->
     <group name="dealers" id="30" dimensionType="groupSizeEncoding" blockLength="24">
       <field name="firstResponseTimeMs"  id="31" type="int64"  offset="0"/>
       <field name="participantId"        id="32" type="int32"  offset="8"/>

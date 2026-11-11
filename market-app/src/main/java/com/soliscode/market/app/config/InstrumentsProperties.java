@@ -786,6 +786,9 @@ public record InstrumentsProperties(
         /// @param dealerFeedback optional level of what the losing dealers of the instrument's RFQs learn
         ///                    (T-0314): `NONE`, `TRADED_AWAY`, `COVER` or `BEST`; wins over the group's and
         ///                    the venue's `market.rfq.dealer-feedback`
+        /// @param showSizeToDealers optional whether the instrument's RFQ invitations carry the size
+        ///                    (T-0312); wins over the group's and the venue's
+        ///                    `market.rfq.show-size-to-dealers`
         public record RfqInstrumentConfig(
                 @Nullable List<String> dealers,
                 @Nullable Duration quoteWindow,
@@ -795,7 +798,8 @@ public record InstrumentsProperties(
                 @Nullable Integer dealersPerRequestMax,
                 @Nullable RfqDisclosure anonymizationStrategy,
                 @Nullable Integer anonymizationMinDealers,
-                @Nullable RfqDealerFeedback dealerFeedback
+                @Nullable RfqDealerFeedback dealerFeedback,
+                @Nullable Boolean showSizeToDealers
         ) {
 
             /// Canonical constructor — must be `@ConstructorBinding` per the
@@ -804,6 +808,31 @@ public record InstrumentsProperties(
             /// nested fields to null without it.
             @ConstructorBinding
             public RfqInstrumentConfig {}
+
+            /// The configuration before T-0312: no size-disclosure setting.
+            ///
+            /// @param dealersArg CompIDs of dealers eligible for this instrument; wins over the group's
+            /// @param quoteWindowArg optional per-instrument RFQ quote-window override
+            /// @param quotePresentationArg optional per-instrument RFQ quote presentation, `LIVE` or
+            /// @param quoteWindowTypeArg optional per-instrument quote window type (T-0304): TIMER,
+            /// @param dealersPerRequestMinArg optional fewest dealer firms an RFQ on the instrument must reach,
+            /// @param dealersPerRequestMaxArg optional most dealer firms an RFQ on the instrument may name, from
+            /// @param anonymizationStrategyArg optional disclosure model of the instrument's RFQs (T-0313):
+            /// @param anonymizationMinDealersArg optional fewest dealer firms an anonymous RFQ on the instrument
+            /// @param dealerFeedbackArg optional level of what the losing dealers of the instrument's RFQs learn
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg,
+                                       final @Nullable Duration quoteWindowArg,
+                                       final @Nullable QuotePresentation quotePresentationArg,
+                                       final @Nullable RfqWindowType quoteWindowTypeArg,
+                                       final @Nullable Integer dealersPerRequestMinArg,
+                                       final @Nullable Integer dealersPerRequestMaxArg,
+                                       final @Nullable RfqDisclosure anonymizationStrategyArg,
+                                       final @Nullable Integer anonymizationMinDealersArg,
+                                       final @Nullable RfqDealerFeedback dealerFeedbackArg) {
+                this(dealersArg, quoteWindowArg, quotePresentationArg, quoteWindowTypeArg, dealersPerRequestMinArg,
+                        dealersPerRequestMaxArg, anonymizationStrategyArg, anonymizationMinDealersArg,
+                        dealerFeedbackArg, null);
+            }
 
             /// The configuration before T-0314: no dealer-feedback level.
             ///

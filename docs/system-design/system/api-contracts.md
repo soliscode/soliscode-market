@@ -682,7 +682,7 @@ sequenceDiagram
 | 131 | QuoteReqID | Y | The requester's id. |
 | 146 | NoRelatedSym | Y | 1 for a single request; 2 to `market.rfq.list.max-lines` for a list, one entry a line (see "Lists", T-0355). The fields below are each entry's. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | Y | The instrument. |
-| 54 | Side | N | 1 Buy or 2 Sell: the requester's side. Absent: a two-way request; the side is chosen at acceptance [RQ-12]. |
+| 54 | Side | N | 1 Buy or 2 Sell: the requester's side. Absent: a two-way request; dealers quote both sides and the requester names its side when it accepts (5, 8) [RQ-12, T-0312]. Under `execution-mode: AUTO_BEST` a two-way request is refused (658=99, see "Refusals"). |
 | 38 | OrderQty | Y | The quantity, a whole number. |
 | 537 | QuoteType | N | 1 (Tradeable) asks for firm quotes: a dealer's indicative quote is refused (297=5). 0 (Indicative) lets dealers send indicative ones too; an indicative quote is shown, never executable (Feature 011 Rule QT-2): only a tradeable quote can be accepted. Absent: `market.rfq.quote-type.request-default` (TRADEABLE unless set). Any other value is refused (658=99). |
 | 126 | ExpireTime | N | When quoting closes; capped at `market.rfq.quote-window.max-timer-seconds` from now. Absent: the instrument's window. |
@@ -702,7 +702,7 @@ The venue answers with one of:
 | 146 | NoRelatedSym | 1. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | The instrument; SecurityID where the instrument has one. |
 | 54 | Side | The requester's side; absent for a two-way request. A dealer quotes the other side: an offer to a buyer, a bid to a seller. |
-| 38 | OrderQty | The quantity; absent where the instrument hides size from dealers [RQ-12]. |
+| 38 | OrderQty | The quantity; absent where the RFQ hides the size from dealers (`show-size-to-dealers` false for its instrument, group or venue, resolved when it opens) [RQ-12, T-0312]. |
 | 537 | QuoteType | What the requester asked for: 1 or 0 (T-0342). |
 | 126 | ExpireTime | When quoting closes. |
 | 453 | NoPartyIDs | Inside the NoRelatedSym entry. The requester under `FULL_DISCLOSURE`: PartyID its firm id (the CompID of a session with no firm), PartyIDSource `D`, PartyRole 13 (Order Origination Firm). Absent under `POST_TRADE` and `ANONYMOUS` ("Who is named", T-0313). |
@@ -718,7 +718,7 @@ The venue answers with one of:
 | 537 | QuoteType | N | 1 Tradeable or 0 Indicative; absent: `market.rfq.quote-type.default-value`. An indicative quote on a request for tradeable quotes is refused (297=5). 3 (Counter) only on a re-quote answering a counter on the dealer's quote, taken as tradeable; otherwise refused (297=5, T-0357). |
 | 693 | QuoteRespID | N | On a re-quote answering a counter, the venue's QuoteRespID of the counter passed on; taken and not checked (T-0357, 8. Counter). |
 | 132 / 133 | BidPx / OfferPx | C | The side the requester can trade on is required: OfferPx for a buyer, BidPx for a seller, both for a two-way request. A quote without it is refused; a price of 0 is refused. |
-| 134 / 135 | BidSize / OfferSize | N | Absent: the requested quantity. |
+| 134 / 135 | BidSize / OfferSize | N | Absent (with OrderQty absent too): the requested quantity, under every `quantity-matching` (T-0312: such a quote was refused until then). Where the RFQ hides the size under `EXACT`, none may be stated: a quote stating a size is refused (297=5, "The size is not shown on this RFQ: quote without BidSize, OfferSize or OrderQty"). |
 | 62 | ValidUntilTime | N | The quote's own expiry, no later than the RFQ's ExpireTime [RQ-3]. |
 | 60 | TransactTime | N | The dealer's time. |
 
@@ -736,7 +736,7 @@ The venue answers with one of:
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | The instrument. |
 | 537 | QuoteType | As the dealer sent it (3 on a re-quote answering a counter, T-0357). |
 | 693 | QuoteRespID | On a re-quote answering the requester's counter, the counter's QuoteRespID; else absent (T-0357). |
-| 132 / 133 / 134 / 135 | BidPx / OfferPx / BidSize / OfferSize | As the dealer sent them. |
+| 132 / 133 / 134 / 135 | BidPx / OfferPx / BidSize / OfferSize | As the dealer sent them; a size it did not state is left out (T-0312). |
 | 62 | ValidUntilTime | The quote's expiry: its own, or the RFQ's. |
 | 453 | NoPartyIDs | The dealer under `FULL_DISCLOSURE`: PartyID its firm id (the CompID of a session with no firm), PartyIDSource `D`, PartyRole 35 (Liquidity Provider), the role a request names a dealer by. Absent under `POST_TRADE` and `ANONYMOUS` ("Who is named", T-0313). |
 | 60 | TransactTime | When the venue received the dealer's quote. |
@@ -751,7 +751,7 @@ The venue answers with one of:
 | 693 | QuoteRespID | Y | The requester's id; echoed on its ExecutionReport. |
 | 117 | QuoteID | Y | The venue's QuoteID of a live, tradeable quote. It names the RFQ too: the one the quote is on, which must be the session's own. |
 | 694 | QuoteRespType | Y | 1 (Hit/Lift). |
-| 54 | Side | C | The requester's side; required for a two-way request, and must match a one-way request's. |
+| 54 | Side | C | Required for a two-way request: 1 (Buy) lifts the offer, 2 (Sell) hits the bid; without it BusinessMessageReject 380=5, another value 380=0. On a one-way request optional, and if sent the request's side, else 380=0 ("Side (54) must be 1 (Buy) on this request") [RQ-12, T-0312]. |
 | 38 | OrderQty | N | Must equal the requested quantity under `market.rfq.quantity-matching: EXACT`. |
 | 55 / 48 / 22 | Symbol / SecurityID / SecurityIDSource | N | If present, must be the RFQ's. |
 | 60 | TransactTime | N | The requester's time. |
@@ -761,7 +761,10 @@ a client sends it (the venue's dictionary keeps 131 on QuoteResponse, optional, 
 it must then name the session's RFQ that the quote is on. A QuoteResponse naming neither is refused
 (BusinessMessageReject 380 = 5) (T-0351).
 
-The venue executes at the quote's price on the requester's side [RQ-2]. The same acceptance can
+The venue executes at the quote's price on the requester's side [RQ-2]: its offer for a buy, its
+bid for a sell, on a two-way request by the Side the acceptance named (T-0312). A refused
+acceptance's ExecutionReport (150=8) carries the Side the acceptance named, else the request's
+(it carried 7, Undisclosed, on a two-way request before T-0312). The same acceptance can
 be sent as **NewOrderSingle (35=D)** with OrdType (40) `D` (Previously Quoted), QuoteID (117) the
 venue's QuoteID, Side, OrderQty, Price (44) equal to the quote's price, ClOrdID (11) [RQ-15].
 Whichever of an acceptance and a withdrawal or expiry reaches the venue first decides [RQ-15].
@@ -778,7 +781,7 @@ Whichever of an acceptance and a withdrawal or expiry reaches the venue first de
 | 150 / 39 | ExecType / OrdStatus | F (Trade) / 2 (Filled) | F / 2 |
 | 40 | OrdType | `D` (Previously Quoted) | `D` |
 | 55 / 48 / 22 | Instrument | The RFQ's | The RFQ's |
-| 54 | Side | The requester's | The opposite |
+| 54 | Side | The side the requester took: a one-way request's own, a two-way request's as its acceptance named (T-0312; it was Sell on every two-way trade) | The opposite |
 | 38 / 32 / 31 | OrderQty / LastQty / LastPx | The traded quantity and price (see "One trade per RFQ") | The same |
 | 14 / 151 / 6 | CumQty / LeavesQty / AvgPx | The quantity, 0, the price | The same |
 | 60 / 75 | TransactTime / TradeDate | The time the trade executed: the venue time logged with the RFQ command that executed it, the same on both reports, on a resend and on a report held for an offline session (T-0307). The trading date of that time (T-0291). A trade journaled before T-0307 has no time; its report takes the clock when it is built | The same |
@@ -828,9 +831,10 @@ about its quote, and the RFQ's id for one about the RFQ.
 
 A QuoteResponse to a dealer carries QuoteRespID (the venue's), QuoteID (the dealer's),
 QuoteRespType, the instrument, and Text: "Done away" (5), "Cover" (4), or the reason the RFQ
-ended (3, 6). A counter (2) carries its price as Price (44), Side (54), OrderQty (38) and Text "Counter", and
-BidPx (132) and OfferPx (133) on a two-way request only (T-0357); a cover or done-away notice
-carries Price (44), the traded price, under `BEST` only, and never BidPx or OfferPx. It carries no
+ended (3, 6). A counter (2) carries its price as Price (44), Side (54), OrderQty (38) (none where the
+RFQ hides the size, T-0312) and Text "Counter", and no BidPx or OfferPx (T-0312; T-0357 sent both on a
+two-way request); a cover or done-away notice carries Price (44), the traded price, under `BEST`
+only, with Side (54) the side the requester traded (T-0312), and never BidPx or OfferPx. It carries no
 QuoteReqID: the dealer's QuoteID names the quote, and so the RFQ (T-0351).
 
 **What losing dealers learn** (`market.rfq.dealer-feedback`, per instrument, group or venue,
@@ -842,12 +846,12 @@ refuses) [RQ-14, T-0314]:
 | `NONE` | QuoteStatusReport, QuoteStatus 6 (Removed from Market), no Text | the same | nothing |
 | `TRADED_AWAY` (default) | QuoteResponse, QuoteRespType 5 (Done Away) | the same | QuoteStatusReport 6, Text "Done away" |
 | `COVER` | QuoteResponse, QuoteRespType 4 (Cover) | QuoteResponse 5 | QuoteStatusReport 6, Text "Done away" |
-| `BEST` | QuoteResponse 4, Price (44) the traded price | QuoteResponse 5, Price (44) the traded price | QuoteStatusReport 6, Text "Done away" |
+| `BEST` | QuoteResponse 4, Price (44) the traded price, Side (54) the side the requester traded | QuoteResponse 5, Price (44) and Side (54) likewise | QuoteStatusReport 6, Text "Done away" |
 
 - **The cover dealer** is the dealer of the best-execution record's cover quote (Feature 011 Rule
   BX-3): of the firm quotes standing at the trade (live, ValidUntilTime after the trade) other than
   the executed one, the best price on the side the requester traded (offers for a buy, bids for a
-  sell or a two-way request), ties to the quote received first. With no such quote there is no cover,
+  sell; on a two-way request the side it chose, T-0312), ties to the quote received first. With no such quote there is no cover,
   and under `COVER` and `BEST` every losing dealer with a live quote is told 5. When the requester
   takes a quote that is not the best, the best is the cover.
 - **The traded price** is the price on both fills.
@@ -881,16 +885,16 @@ once quoting has closed, or under `LIVE` presentation while it is open, on a quo
 | 693 | QuoteRespID | Y | The requester's id, unique as on a hit. The fill, if the dealer accepts, echoes it as ClOrdID and QuoteRespID; a re-quote shown carries it in QuoteRespID; every QuoteStatusReport about the counter carries it |
 | 117 | QuoteID | Y | The venue's QuoteID of a quote the requester was shown |
 | 694 | QuoteRespType | Y | 2 (Counter) |
-| 44 | Price | C | The counter's price: what the requester would pay on a buy, receive on a sell. On a two-way request its bid: a two-way request trades at the bid (the requester sells) until RQ-12 |
-| 132 / 133 | BidPx / OfferPx | C | Instead of Price, the side's own: OfferPx on a buy, BidPx on a sell or two-way request; with Price, they must agree. A two-way counter may carry OfferPx as well, passed on to the dealer |
-| 54 | Side | N | If sent, the side the counter trades: 1 (Buy) on a buy request, 2 (Sell) on a sell or two-way request |
+| 44 | Price | C | The counter's price: what the requester would pay on a buy, receive on a sell (on a two-way request, on the side Side names) |
+| 132 / 133 | BidPx / OfferPx | C | Instead of Price, the side's own: OfferPx on a buy, BidPx on a sell; with Price, they must agree. The other side's field, if sent, is ignored (T-0312; T-0357 passed a two-way counter's OfferPx on) |
+| 54 | Side | C | The side the counter trades. Required on a two-way request, 1 (Buy) or 2 (Sell): without it BusinessMessageReject 380=5, another value 380=0 (T-0312). On a one-way request optional, and if sent the request's side |
 | 38 | OrderQty | N | If sent, the size the quote trades (partial sizes are #358) |
 | 55 / 48, 22 | Instrument | Y | As FIX 4.4 requires |
 
 *The counter passed on* (venue → the countered dealer only: QuoteResponse 35=AJ): QuoteRespID (the
 venue's), QuoteID (the dealer's own), QuoteRespType 2, the instrument, Price (44) the counter's price,
-Side (54) the side the requester trades, OrderQty (38), on a two-way request BidPx (132) and OfferPx (133)
-as the requester sent them, Text "Counter". It names no one.
+Side (54) the side the requester trades, OrderQty (38) (none where the RFQ hides the size), Text
+"Counter"; no BidPx or OfferPx (T-0312). It names no one.
 
 *The dealer's answer* (dealer → venue), within the reply window (`market.rfq.negotiation-timeout-seconds`,
 else the selection timeout; none when both are 0):
@@ -937,9 +941,9 @@ The answer is one QuoteStatusReport (35=AI) per matching item, each echoing the 
 | Item | QuoteReqID (131) | QuoteID (117) | QuoteStatus (297) | Other fields |
 |------|------------------|---------------|-------------------|--------------|
 | An open RFQ the session requested | its own | the RFQ's id | 0 | ExpireTime (126): when quoting closes, while it is open |
-| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize; under `FULL_DISCLOSURE` the dealer in Parties (453), PartyRole 35 (T-0313); Text "Counter outstanding" while its counter on the quote is (T-0357) |
+| A live quote it was shown on one | its own | the venue's QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize (a size only as the dealer stated it, T-0312); under `FULL_DISCLOSURE` the dealer in Parties (453), PartyRole 35 (T-0313); Text "Counter outstanding" while its counter on the quote is (T-0357) |
 | An open RFQ it was invited to as a dealer | the RFQ's id | the RFQ's id | 0, or 11 (Pass) if it passed | ExpireTime while quoting is open; under `FULL_DISCLOSURE` the requester in Parties (453), PartyRole 13 (T-0313) |
-| Its live quote on one | the RFQ's id | its own QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize; while a counter on it is outstanding, Text "Counter outstanding" and the counter's price in Price (44) (T-0357) |
+| Its live quote on one | the RFQ's id | its own QuoteID | 0 | BidPx/BidSize, OfferPx/OfferSize (a size only as it stated it, never the size the venue takes the quote for, T-0312); while a counter on it is outstanding, Text "Counter outstanding" and the counter's price in Price (44) (T-0357), with the side the counter trades in Side (54) (T-0312) |
 | An RFQ it requested that its disconnect ended (Rule DC-1) | its own | the RFQ's id | 6 (Removed from Market) | Text "Requester disconnected" |
 | A quote of its that its disconnect withdrew (`rfq-cancel-on-disconnect` on, Rule DC-2) | the RFQ's id | its own QuoteID | 6 (Removed from Market) | Text "Quote withdrawn: the dealer disconnected", the quote's prices |
 
@@ -1181,8 +1185,8 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteStatusRequest with SubscriptionRequestType (263) 2 ("SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change") or a value other than 0, 1, 2 ("SubscriptionRequestType (263) must be 0, 1 or 2") | QuoteStatusReport | 297 = 5 (Rejected), QuoteStatusReqID echoed (T-0363) |
 | QuoteRequest: the session is not a requester, or names a dealer firm it may not ask: not a dealer firm, its own, without a dealer on the instrument's list, or outside its firm's relationships, all "Dealer firm *f* may not be asked" (T-0311) | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
 | QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); more dealer firms named than the instrument's maximum ("More dealers named (*n*) than this instrument's maximum (*m*)") or the venue's `max-dealers` ("More dealers named (*n*) than the venue's maximum (*m*)"); fewer dealer firms to ask than the instrument's minimum ("Fewer dealers than this instrument's minimum (*m*): *k* can be asked") (T-0311); under `ANONYMOUS`, fewer than the instrument's anonymous minimum, named or reached ("Too few dealers for an anonymous request: *k* can be asked, at least *m* are needed", T-0313) | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
-| QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, a malformed Parties entry ("PartyID (448) must begin each Parties entry", "PartyRole (452) is required on each Parties entry", "PartyIDSource (447) of a named dealer must be D (the venue's firm id)", "PartyID (448) of a named dealer must be a firm id: *x*"), more than one dealer firm under a FIRST_RESPONSE window ("FIRST_RESPONSE window type requires a single-dealer RFQ", Rule W-4, T-0311), any other | QuoteRequestReject | 658 = 99 (Other) |
-| Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, an indicative quote on a request for tradeable quotes ("Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)", T-0342), a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
+| QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, a malformed Parties entry ("PartyID (448) must begin each Parties entry", "PartyRole (452) is required on each Parties entry", "PartyIDSource (447) of a named dealer must be D (the venue's firm id)", "PartyID (448) of a named dealer must be a firm id: *x*"), more than one dealer firm under a FIRST_RESPONSE window ("FIRST_RESPONSE window type requires a single-dealer RFQ", Rule W-4, T-0311), a two-way request (no Side) under `execution-mode: AUTO_BEST` ("A two-way request needs the requester's acceptance: the venue executes against the best quote (AUTO_BEST)", T-0312), any other | QuoteRequestReject | 658 = 99 (Other) |
+| Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's, already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, an indicative quote on a request for tradeable quotes ("Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)", T-0342), a size stated on an RFQ hiding the size under `EXACT` ("The size is not shown on this RFQ: quote without BidSize, OfferSize or OrderQty", T-0312), a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
 | QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
 | QuoteResponse or NewOrderSingle (D): the quote is no longer live (withdrawn, expired, revised, or the RFQ already traded), indicative, or the quantity or side does not fit | ExecutionReport | 150 = 8, 39 = 8, OrdType `D`, OrdRejReason 0, ClOrdID the QuoteRespID (or the order's ClOrdID) |
 | QuoteResponse: a QuoteRespID the session has already used (as a QuoteRespID, ClOrdID or QuoteID) | ExecutionReport | 150 = 8, OrdRejReason 6 (Duplicate Order) |
@@ -1194,6 +1198,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | AUTO_BEST: no quote's trade passes both sides' risk checks (quotes of killed or suspended dealers, and under `WITHDRAW_QUOTE` those refused for the dealer's limits, are withdrawn on the way, 297 = 6 "Withdrawn by the venue") | QuoteStatusReport to the requester | 297 = 7 (Expired), Text "No quote within the risk limits: " and the requester's own first refusal (a kill switch or suspension before a limit), or "Refused by the dealer's risk limits" when it had none; each dealer not done is told as when an RFQ expires (QuoteResponse 3 with a live quote, else QuoteStatusReport 297 = 7), Text "No quote within the risk limits", no reason (T-0308, Rule RK-7) |
 | QuoteResponse: from a session whose RFQ role is `DEALER`, naming a venue QuoteID (`Q` and digits) rather than one of its own quotes (380 = 6), or a QuoteID it never used (380 = 1, "Unknown QuoteID: *x* (no quote of this dealer's)", T-0357; a dealer's QuoteResponse on its own quote answers a counter, 8. Counter); QuoteRespType 3, 4, 5 from a requester; QuoteRespType absent | BusinessMessageReject (35=j) | 380 = 6 (Not Authorized), 1 (Unknown ID) as above, or 0 (Other) for an unsupported type, BusinessRejectRefID the QuoteRespID |
 | Any RFQ message naming a QuoteReqID or QuoteID the venue does not know for this session (a QuoteResponse's QuoteID on another session's RFQ among them) | BusinessMessageReject | 380 = 1 (Unknown ID) |
+| QuoteResponse Hit/Lift or Counter on a two-way request without Side ("Side (54) is required on a two-way request: 1 (Buy) or 2 (Sell)"), or with a Side other than 1 or 2 ("Side (54) must be 1 (Buy) or 2 (Sell) on a two-way request"); on a one-way request a Side not the request's ("Side (54) must be 1 (Buy) on this request", or 2 (Sell)) (T-0312) | BusinessMessageReject | 380 = 5 for the missing Side, else 0; BusinessRejectRefID the QuoteRespID, which is not used up |
 | QuoteResponse with neither QuoteID nor QuoteReqID, or with a list's QuoteReqID and no QuoteID ("QuoteID (117) is required for a list", T-0355) | BusinessMessageReject | 380 = 5 (Conditionally Required Field Missing), BusinessRejectRefID the QuoteRespID (T-0351) |
 | QuoteResponse Counter or Pass on an RFQ that has ended | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the RFQ's id, Text "The RFQ has ended"; a counter's carries its QuoteRespID (T-0357) |
 | QuoteResponse Counter where `market.rfq.allow-negotiation` is off (the default) | BusinessMessageReject | 380 = 0 (Other), Text "Negotiation is not enabled for this venue", BusinessRejectRefID the QuoteRespID (Rule NEG-0; T-0304 sent QuoteStatusReport 5 until T-0357) |
@@ -1223,7 +1228,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | `market.rfq.quote-type.request-default` | `TRADEABLE`, `INDICATIVE` | `TRADEABLE` | What a QuoteRequest without QuoteType (537) asks for, and its invitation carries: firm quotes only, or indicative ones as well (T-0342) |
 | `dealer-feedback` (venue `market.rfq.dealer-feedback`, group `market.instrument-groups.groups[*].rfq-dealer-feedback`, instrument `market.instruments[*].rfq.dealer-feedback`; an instrument's changeable through `POST` and `PATCH /admin/instruments/{id}` `rfqDealerFeedback`, a group's through the group service) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | What losing dealers learn ("What losing dealers learn", T-0314) [RQ-14] |
 | `market.rfq.done-away-notification` | — | — | Retired by T-0314: start-up refuses it, naming `dealer-feedback` (`true` is `TRADED_AWAY`, `false` is `NONE`) |
-| `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12]. Not built: start-up refuses it, and the invitation always carries OrderQty |
+| `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the invitation carries OrderQty [RQ-12, T-0312]. Per group (`market.instrument-groups.groups[*].rfq-show-size-to-dealers`) and instrument (`market.instruments[*].rfq.show-size-to-dealers`, admin `rfqShowSizeToDealers` on POST and PATCH /admin/instruments, `null` clears), resolved when each RFQ opens. Start-up warns on an instrument hiding the size under `quantity-matching: EXACT`. Was refused at start-up as not built, and the invitation always carried OrderQty |
 | `market.rfq.dealers-per-request.min`, `.max` (group `market.instrument-groups.groups[*].rfq-dealers-per-request-min`, `-max`; instrument `market.instruments[*].rfq.dealers-per-request-min`, `-max`; an instrument's changeable through `PATCH /admin/instruments/{id}`, a group's through the group service, not the admin API) | integers, 1 or more; the maximum at most `max-dealers` | 1, `market.rfq.max-dealers` (64) | The minimum: the fewest dealer firms a request must reach, named or not (e.g. 3 for an SEF's Made-Available-to-Trade swaps). The maximum: the most dealer firms a request may name; asking all is bounded only by `max-dealers` (T-0311) |
 | `market.firms[*].rfq-dealer-firms` (JDBC: `market_firm_rfq_dealer_firms`) | firm ids | none: any dealer | The dealer firms the firm's sessions may ask, named or by asking all (T-0311) |
 | `market.rfq.list.max-lines` | 1 to 300 | 50 | The most lines in a list; 1 refuses every list (658 = 3) (T-0355) |
@@ -1696,9 +1701,11 @@ null when not known):
   open is not known);
 - `outcome` (`TRADED`, `EXPIRED`, `CANCELLED`, `ENDED_BY_VENUE`, `VENUE_RESTARTED`) and `endText`
   (the requester's Text, empty for a trade); `trade` (`tradeId` the SecondaryExecID, `quoteId`,
-  `price`, `quantity`) or null;
+  `price`, `quantity`, and `side` `BUY` or `SELL`, the side the requester took, on a two-way request
+  the one it chose, T-0312; `side` above is the request's) or null;
 - `coverPrice` and `coverQuoteId`: the best price, on the side the requester traded (offers for a
-  buy, bids for a sell or two-way), of a standing quote other than the executed one; null when none.
+  buy, bids for a sell; on a two-way request the side it took, T-0312), of a standing quote other
+  than the executed one; null when none.
   Captured whatever losing dealers are told;
 - `dealersAsked`, `firmsAsked`, `dealersAnswering` (quoted or passed), `dealersQuoting`,
   `dealersPassing`, `quotesNotListed` (left out by `market.rfq.best-execution.max-quotes`, or, in the

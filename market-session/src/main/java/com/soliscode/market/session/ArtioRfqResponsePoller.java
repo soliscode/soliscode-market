@@ -92,6 +92,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0314: see [#QUOTE_RESP_COVER].
     static final int QUOTE_RESP_DONE_AWAY = 5;
 
+    /// T-0312: the RFQ event schema version from which a notice's and a status answer's `side` is meant.
+    private static final int TRADED_SIDE_SCHEMA_VERSION = 15;
     private static final Logger LOG = LoggerFactory.getLogger(ArtioRfqResponsePoller.class);
     private static final long IDLE_PARK_NANOS = 100_000L;
 
@@ -872,7 +874,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
         if (event.side() == 0 || event.side() == 1) {
             sym.side(event.side() == 0 ? '1' : '2');
         }
-        if (event.quantity() > 0) {
+        // T-0312 (RQ-12): no OrderQty where the RFQ hides the size; the event keeps the true one.
+        if (event.quantity() > 0 && event.status() != RfqEvent.INVITATION_SIZE_HIDDEN) {
             sym.orderQtyData().orderQty(event.quantity(), 0);
         }
         // T-0342: what the requester asked for, 1 Tradeable or 0 Indicative.
@@ -956,13 +959,18 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
         enc.quoteID(quoteId);
         reportInstrument(enc.instrument(), event);
+        // T-0312: the sizes the dealer stated, none where it stated none.
         if (event.price() > 0) {
             enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-            enc.bidSize(event.bidSize(), 0);
+            if (event.bidSize() > 0) {
+                enc.bidSize(event.bidSize(), 0);
+            }
         }
         if (event.offerPrice() > 0) {
             enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
-            enc.offerSize(event.offerSize(), 0);
+            if (event.offerSize() > 0) {
+                enc.offerSize(event.offerSize(), 0);
+            }
         }
         if (event.expireTimeMs() > 0) {
             enc.expireTime(utc(event.expireTimeMs()));
@@ -970,6 +978,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
         // T-0357: a dealer's answer about its countered quote restates the counter's price.
         if (event.counterPrice() > 0) {
             enc.price(PriceScale.mantissa(event.counterPrice()), PriceScale.exponent(event.counterPrice()));
+            // T-0312: and the side the counter trades, which the price is against.
+            if (carriesTradedSide(event)) {
+                enc.side(event.side() == 0 ? '1' : '2');
+            }
         }
         enc.quoteStatus(event.status());
         if (!event.text().isEmpty()) {
@@ -994,13 +1006,18 @@ public final class ArtioRfqResponsePoller implements Runnable {
         if (event.quoteType() >= 0) {
             enc.quoteType(event.quoteType());
         }
+        // T-0312: the sizes as the dealer sent them, none where it sent none.
         if (event.price() > 0) {
             enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-            enc.bidSize(event.bidSize(), 0);
+            if (event.bidSize() > 0) {
+                enc.bidSize(event.bidSize(), 0);
+            }
         }
         if (event.offerPrice() > 0) {
             enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
-            enc.offerSize(event.offerSize(), 0);
+            if (event.offerSize() > 0) {
+                enc.offerSize(event.offerSize(), 0);
+            }
         }
         if (event.expireTimeMs() > 0) {
             enc.validUntilTime(utc(event.expireTimeMs()));
@@ -1147,9 +1164,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.quoteRespType(event.status());
         instrument(enc.instrument(), event.instrumentId());
         if (event.status() == QUOTE_RESP_COVER || event.status() == QUOTE_RESP_DONE_AWAY) {
-            // T-0314 (RQ-14): under dealer-feedback BEST, the traded price, as Price (44); nothing else.
+            // T-0314 (RQ-14): under dealer-feedback BEST, the traded price, as Price (44); T-0312: with the side
+            // the requester traded, Side (54).
             if (event.price() > 0) {
                 enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+                if (carriesTradedSide(event)) {
+                    enc.side(event.side() == 0 ? '1' : '2');
+                }
             }
         } else if (event.status() == QUOTE_RESP_COUNTER) {
             // T-0357 (design "Counters"): the counter's price as Price (44), the side the requester trades,
@@ -1158,9 +1179,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
             }
             enc.side(event.side() == 0 ? '1' : '2');
+            // T-0312: no size where the RFQ hides it (the event's quantity is 0 then).
             if (event.quantity() > 0) {
                 enc.orderQtyData().orderQty(event.quantity(), 0);
             }
+            // A two-way counter journaled before T-0312, passed on as it was.
             if (event.side() == 2) {
                 if (event.price() > 0) {
                     enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
@@ -1181,6 +1204,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.text(event.text());
         }
         return enc;
+    }
+
+    /// T-0312: whether the event's `side` is a traded side: an event this run made (version 0, never
+    /// encoded) or one journaled from schema version 15 on. Before, a notice's and a status answer's side
+    /// was always 0, which is no side at all.
+    private static boolean carriesTradedSide(final RfqEvent event) {
+        return event.schemaVersion() == 0 || event.schemaVersion() >= TRADED_SIDE_SCHEMA_VERSION;
     }
 
     /// T-0302: a refused QuoteRequest, a QuoteRequestReject (35=AG) with the requester's

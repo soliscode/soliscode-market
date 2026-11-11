@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqBestExecution.QuoteLine;
 import com.soliscode.market.api.RfqBestExecutionView;
+import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqRiskCheck;
@@ -145,24 +146,47 @@ class RfqProcessorBestExecutionTest {
     }
 
     @Test
-    @DisplayName("a two way trades at the bid so the cover is the best other bid and both sides are ranked")
-    void aTwoWayTradesAtTheBidSoTheCoverIsTheBestOtherBidAndBothSidesAreRanked() {
+    @DisplayName("a two-way request sold is covered by the best other bid, bought by the best other offer")
+    void aTwoWayRequestsCoverAndStrategyRankAreOnTheSideTheRequesterTook() {
         f.engine();
         f.request(1, 2 /* two-way */, START);
         f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
         f.quote(1, DEALER_B, 12, 99_500L, 100_500L, START + 2_000L);
         f.quote(1, DEALER_C, 13, 98_000L, 99_800L, START + 3_000L);
 
-        f.accept(1, 12, START + 4_000L);
+        // T-0312 (RQ-12): the requester sells, hitting B's bid.
+        f.accept(1, 12, START + 4_000L, RfqCommand.RESPONSE_SIDE_SELL);
 
         RfqBestExecution r = f.record();
+        assertThat(r.side()).as("the request's side: two-way").isEqualTo(2);
+        assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_SELL);
         assertThat(r.tradePrice()).isEqualTo(99_500L);
         assertThat(r.quotes()).extracting(QuoteLine::bidRank).containsExactly(2, 1, 3);
         assertThat(r.quotes()).extracting(QuoteLine::offerRank).containsExactly(2, 3, 1);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).as("ranked on bids").containsExactly(2, 1, 3);
         assertThat(r.coverQuoteId()).isEqualTo(11L);
         assertThat(r.coverPrice()).isEqualTo(99_000L);
         assertThat(r.bidSize(0)).isEqualTo(QTY);
         assertThat(r.offerSize(0)).isEqualTo(QTY);
+    }
+
+    @Test
+    @DisplayName("a two-way request bought is covered by the best other offer and ranked on offers")
+    void aTwoWayRequestBoughtIsCoveredByTheBestOtherOffer() {
+        f.engine();
+        f.request(1, 2 /* two-way */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.quote(1, DEALER_B, 12, 99_500L, 100_500L, START + 2_000L);
+        f.quote(1, DEALER_C, 13, 98_000L, 99_800L, START + 3_000L);
+
+        f.accept(1, 13, START + 4_000L, RfqCommand.RESPONSE_SIDE_BUY);
+
+        RfqBestExecution r = f.record();
+        assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_BUY);
+        assertThat(r.tradePrice()).isEqualTo(99_800L);
+        assertThat(r.quotes()).extracting(QuoteLine::strategyRank).as("ranked on offers").containsExactly(2, 3, 1);
+        assertThat(r.coverQuoteId()).isEqualTo(11L);
+        assertThat(r.coverPrice()).isEqualTo(100_000L);
     }
 
     @Test

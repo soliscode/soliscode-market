@@ -879,6 +879,111 @@ class ArtioFixTranslatorRfqTest {
         assertThat(cmd.askPrice()).isZero();
     }
 
+    /// T-0312: a quote shown to the requester on its request of `side` ('\0' for two-way); quoting by DEALER.
+    private String shownQuote(final String quoteReqId, final char side) {
+        RfqCommand opened = Objects.requireNonNull(
+                callQuoteRequest(REQUESTER, quoteRequest(quoteReqId, "AAPL", side, 5L)));
+        RfqCommand quoted = Objects.requireNonNull(callQuote(DEALER,
+                quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-" + quoteReqId, "100", "101", 10L, 10L)));
+        translator.setAllowNegotiation(true);
+        return RfqIds.venueQuoteId(quoted.quoteId());
+    }
+
+    @Test
+    @DisplayName("a hit on a two-way request names its side, which the command carries")
+    void aHitOnATwoWayRequestNamesItsSideWhichTheCommandCarries() {
+        String quoteId = shownQuote("QR-2W", '\0');
+        QuoteResponseEncoder buy = standardResponse("H-1", quoteId, 1);
+        buy.side('1');
+        RfqCommand bought = Objects.requireNonNull(callQuoteResponse(REQUESTER, buy));
+        QuoteResponseEncoder sell = standardResponse("H-2", quoteId, 1);
+        sell.side('2');
+        RfqCommand sold = Objects.requireNonNull(callQuoteResponse(REQUESTER, sell));
+
+        assertThat(rejections).isEmpty();
+        assertThat(bought.side()).isEqualTo(RfqCommand.RESPONSE_HIT);
+        assertThat(bought.responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_BUY);
+        assertThat(sold.responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_SELL);
+    }
+
+    @Test
+    @DisplayName("a hit on a two-way request without a side or with another is refused, and its QuoteRespID kept")
+    void aHitOnATwoWayRequestWithoutASideOrWithAnotherIsRefused() {
+        String quoteId = shownQuote("QR-2W", '\0');
+        assertThat(callQuoteResponse(REQUESTER, standardResponse("H-1", quoteId, 1))).isNull();
+        QuoteResponseEncoder undisclosed = standardResponse("H-2", quoteId, 1);
+        undisclosed.side('7');
+        assertThat(callQuoteResponse(REQUESTER, undisclosed)).isNull();
+
+        assertThat(rejections).containsExactly(
+                "BMR:5:Side (54) is required on a two-way request: 1 (Buy) or 2 (Sell)",
+                "BMR:0:Side (54) must be 1 (Buy) or 2 (Sell) on a two-way request");
+        QuoteResponseEncoder again = standardResponse("H-1", quoteId, 1);
+        again.side('2');
+        assertThat(callQuoteResponse(REQUESTER, again)).as("the refused hit's id is not used up").isNotNull();
+    }
+
+    @Test
+    @DisplayName("a hit on a one-way request may leave Side out, but a Side not the request's is refused")
+    void aHitOnAOneWayRequestMayLeaveSideOutButAnotherSideIsRefused() {
+        String quoteId = shownQuote("QR-B", '1');
+        QuoteResponseEncoder sell = standardResponse("H-1", quoteId, 1);
+        sell.side('2');
+        assertThat(callQuoteResponse(REQUESTER, sell)).isNull();
+        assertThat(rejections).containsExactly("BMR:0:Side (54) must be 1 (Buy) on this request");
+
+        RfqCommand none = Objects.requireNonNull(callQuoteResponse(REQUESTER, standardResponse("H-2", quoteId, 1)));
+        assertThat(none.responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_NONE);
+        QuoteResponseEncoder own = standardResponse("H-3", quoteId, 1);
+        own.side('1');
+        assertThat(Objects.requireNonNull(callQuoteResponse(REQUESTER, own)).responseSide())
+                .isEqualTo(RfqCommand.RESPONSE_SIDE_BUY);
+    }
+
+    @Test
+    @DisplayName("a counter on a two-way request names its side and carries that side's price alone")
+    void aCounterOnATwoWayRequestNamesItsSideAndCarriesThatSidesPriceAlone() {
+        String quoteId = shownQuote("QR-2W", '\0');
+        QuoteResponseEncoder noSide = standardResponse("C-1", quoteId, 2);
+        noSide.price(1005L, 1);
+        assertThat(callQuoteResponse(REQUESTER, noSide)).isNull();
+        QuoteResponseEncoder buy = standardResponse("C-2", quoteId, 2);
+        buy.side('1');
+        buy.offerPx(1005L, 1);
+        buy.bidPx(995L, 1);                              // the other side's price: not passed on
+        RfqCommand bought = Objects.requireNonNull(callQuoteResponse(REQUESTER, buy));
+        QuoteResponseEncoder sell = standardResponse("C-3", quoteId, 2);
+        sell.side('2');
+        sell.price(995L, 1);
+        RfqCommand sold = Objects.requireNonNull(callQuoteResponse(REQUESTER, sell));
+        QuoteResponseEncoder bidOnABuy = standardResponse("C-4", quoteId, 2);
+        bidOnABuy.side('1');
+        bidOnABuy.bidPx(995L, 1);
+        assertThat(callQuoteResponse(REQUESTER, bidOnABuy)).isNull();
+
+        assertThat(rejections).containsExactly(
+                "BMR:5:Side (54) is required on a two-way request: 1 (Buy) or 2 (Sell)",
+                "BMR:5:Price (44) is required on a counter, or OfferPx (133)");
+        assertThat(bought.responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_BUY);
+        assertThat(bought.askPrice()).isPositive();
+        assertThat(bought.bidPrice()).as("one price").isZero();
+        assertThat(sold.responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_SELL);
+        assertThat(sold.bidPrice()).isPositive();
+        assertThat(sold.askPrice()).isZero();
+    }
+
+    @Test
+    @DisplayName("with negotiation off a two-way counter without a side is refused for negotiation first")
+    void withNegotiationOffATwoWayCounterIsRefusedForNegotiationFirst() {
+        String quoteId = shownQuote("QR-2W", '\0');
+        translator.setAllowNegotiation(false);
+        QuoteResponseEncoder enc = standardResponse("C-1", quoteId, 2);
+        enc.price(1005L, 1);
+
+        assertThat(callQuoteResponse(REQUESTER, enc)).isNull();
+        assertThat(rejections).containsExactly("BMR:0:Negotiation is not enabled for this venue");
+    }
+
     @Test
     @DisplayName("with negotiation off a counter is refused by business reject")
     void withNegotiationOffACounterIsRefusedByBusinessReject() {

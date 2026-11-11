@@ -26,9 +26,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// price), re-quotes (a new quote the requester accepts) or declines (its quote stands), or lets the reply
 /// window pass; the other dealers' quotes stay acceptable and they are told done away when the request
 /// trades. A second counter to the same dealer, and a counter on a quote no longer live, are refused. A
-/// two-way counter carries both prices; a line of a list is countered as a single request is. Every
-/// message the clients send is encoded with the standard FIX 4.4 dictionary, and every RFQ message the
-/// venue sends them is checked against it.
+/// two-way counter names its side and carries that side's price alone (T-0312); a line of a list is
+/// countered as a single request is. Every message the clients send is encoded with the standard FIX 4.4
+/// dictionary, and every RFQ message the venue sends them is checked against it.
 ///
 /// Profile `topology-a-rfq-counter`: negotiation on, a 2 s reply window, quoting closing after 2 s;
 /// Alpha (ARTIOCLIENT1) requests, Beta (ARTIOCLIENT2) and Epsilon (ARTIOCLIENT3) deal.
@@ -323,8 +323,8 @@ class RfqCounterSystemTest extends RfqListSupport {
     }
 
     @Test
-    @DisplayName("a two way counter carries both prices and trades at its bid")
-    void aTwoWayCounterCarriesBothPricesAndTradesAtItsBid() {
+    @DisplayName("a two-way counter names its side and is passed on as that side's price alone")
+    void aTwoWayCounterNamesItsSideAndIsPassedOnAsThatSidesPriceAlone() {
         String quoteReqId = id("C2");
         QuoteRequestEncoder request = new QuoteRequestEncoder();
         request.quoteReqID(quoteReqId);
@@ -345,13 +345,15 @@ class RfqCounterSystemTest extends RfqListSupport {
         c.quoteID(shown);
         c.quoteRespType(2);
         c.instrument().symbol(TWO_WAY);
+        // T-0312 (RQ-12): the counter names the side it trades; the other side's price is not passed on.
+        c.side('2');
         c.bidPx(10, 0);
         c.offerPx(11, 0);
         requester.send(c);
 
         FixView passedOn = counterTo(dealer, beta);
-        assertThat(px(passedOn, BID_PX)).isEqualTo(10.0);
-        assertThat(px(passedOn, OFFER_PX)).isEqualTo(11.0);
+        assertThat(passedOn.isSetField(BID_PX)).as("one price").isFalse();
+        assertThat(passedOn.isSetField(OFFER_PX)).isFalse();
         assertThat(px(passedOn, PRICE)).as("the price it trades at, its bid").isEqualTo(10.0);
         assertThat(passedOn.getString(SIDE)).as("the requester sells").isEqualTo("2");
 

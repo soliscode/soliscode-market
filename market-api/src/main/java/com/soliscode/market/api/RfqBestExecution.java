@@ -34,6 +34,7 @@ import org.jspecify.annotations.Nullable;
 /// @param executedQuoteId the quote that traded
 /// @param tradePrice the trade's price
 /// @param tradeQuantity the trade's quantity
+/// @param tradeSide the side the requester took (T-0312), a `TRADE_SIDE_` code
 /// @param coverPrice the cover
 /// @param coverQuoteId the quote the cover is
 /// @param dealersAsked the dealer sessions invited
@@ -52,7 +53,7 @@ public record RfqBestExecution(long venueStartTimeMs, long rfqId, int instrument
         int quoteType, int requesterParticipantId, int requesterFirmId, int requesterAccountId,
         int executionMode, int presentation, String selectionStrategy, long openTimeMs, long quotingClosedTimeMs,
         long endTimeMs, long timeInCompetitionMs, int outcome, String endText, long tradeId,
-        long executedQuoteId, long tradePrice, long tradeQuantity, long coverPrice, long coverQuoteId,
+        long executedQuoteId, long tradePrice, long tradeQuantity, int tradeSide, long coverPrice, long coverQuoteId,
         int dealersAsked, int firmsAsked, int dealersAnswering, int dealersQuoting, int dealersPassing,
         int quotesNotListed, boolean incomplete, @Nullable String venueRfqId, @Nullable String requesterCompId,
         @Nullable String quoteReqId, List<Dealer> dealers, List<QuoteLine> quotes)
@@ -62,6 +63,65 @@ public record RfqBestExecution(long venueStartTimeMs, long rfqId, int instrument
     public RfqBestExecution {
         dealers = List.copyOf(dealers);
         quotes = List.copyOf(quotes);
+    }
+
+    /// The record before T-0312: no trade side ([#TRADE_SIDE_NONE]).
+    ///
+    /// @param venueStartTimeMsArg when this run of the RFQ engine started
+    /// @param rfqIdArg the venue's RFQ id
+    /// @param instrumentIdArg the instrument
+    /// @param sideArg the request's side
+    /// @param quantityArg the quantity asked
+    /// @param quoteTypeArg 1 firm only, 0 indicative allowed
+    /// @param requesterParticipantIdArg the requester's participant id
+    /// @param requesterFirmIdArg the requester's firm
+    /// @param requesterAccountIdArg the requester's account
+    /// @param executionModeArg the execution mode code
+    /// @param presentationArg the presentation code
+    /// @param selectionStrategyArg the venue's quote-selection strategy
+    /// @param openTimeMsArg when the request was accepted
+    /// @param quotingClosedTimeMsArg when quoting closed
+    /// @param endTimeMsArg when competition ended
+    /// @param timeInCompetitionMsArg the end less the open
+    /// @param outcomeArg the outcome code
+    /// @param endTextArg the Text the requester was told
+    /// @param tradeIdArg the trade's id
+    /// @param executedQuoteIdArg the quote that traded
+    /// @param tradePriceArg the trade's price
+    /// @param tradeQuantityArg the trade's quantity
+    /// @param coverPriceArg the cover
+    /// @param coverQuoteIdArg the quote the cover is
+    /// @param dealersAskedArg the dealer sessions invited
+    /// @param firmsAskedArg their distinct firms
+    /// @param dealersAnsweringArg the invited dealers that quoted or passed
+    /// @param dealersQuotingArg the invited dealers that quoted
+    /// @param dealersPassingArg the invited dealers that passed
+    /// @param quotesNotListedArg quotes left out by the cap
+    /// @param incompleteArg whether the record lacks what the engine lost
+    /// @param venueRfqIdArg the RFQ id clients see, or `null`
+    /// @param requesterCompIdArg the requester's CompID, or `null`
+    /// @param quoteReqIdArg the requester's QuoteReqID, or `null`
+    /// @param dealersArg the dealers, in invitation order
+    /// @param quotesArg the quotes, in arrival order
+    public RfqBestExecution(final long venueStartTimeMsArg, final long rfqIdArg, final int instrumentIdArg,
+            final int sideArg, final long quantityArg, final int quoteTypeArg, final int requesterParticipantIdArg,
+            final int requesterFirmIdArg, final int requesterAccountIdArg, final int executionModeArg,
+            final int presentationArg, final String selectionStrategyArg, final long openTimeMsArg,
+            final long quotingClosedTimeMsArg, final long endTimeMsArg, final long timeInCompetitionMsArg,
+            final int outcomeArg, final String endTextArg, final long tradeIdArg, final long executedQuoteIdArg,
+            final long tradePriceArg, final long tradeQuantityArg, final long coverPriceArg,
+            final long coverQuoteIdArg, final int dealersAskedArg, final int firmsAskedArg,
+            final int dealersAnsweringArg, final int dealersQuotingArg, final int dealersPassingArg,
+            final int quotesNotListedArg, final boolean incompleteArg, final @Nullable String venueRfqIdArg,
+            final @Nullable String requesterCompIdArg, final @Nullable String quoteReqIdArg,
+            final List<Dealer> dealersArg, final List<QuoteLine> quotesArg) {
+        this(venueStartTimeMsArg, rfqIdArg, instrumentIdArg, sideArg, quantityArg, quoteTypeArg,
+                requesterParticipantIdArg, requesterFirmIdArg, requesterAccountIdArg, executionModeArg,
+                presentationArg, selectionStrategyArg, openTimeMsArg, quotingClosedTimeMsArg, endTimeMsArg,
+                timeInCompetitionMsArg, outcomeArg, endTextArg, tradeIdArg, executedQuoteIdArg, tradePriceArg,
+                tradeQuantityArg, TRADE_SIDE_NONE, coverPriceArg, coverQuoteIdArg, dealersAskedArg, firmsAskedArg,
+                dealersAnsweringArg, dealersQuotingArg, dealersPassingArg, quotesNotListedArg, incompleteArg,
+                venueRfqIdArg, requesterCompIdArg, quoteReqIdArg, dealersArg, quotesArg);
     }
 
     /// A dealer invited to the RFQ.
@@ -135,7 +195,8 @@ public record RfqBestExecution(long venueStartTimeMs, long rfqId, int instrument
                 view.requesterAccountId(), view.executionMode(), view.presentation(), view.selectionStrategy(),
                 view.openTimeMs(), view.quotingClosedTimeMs(), view.endTimeMs(), view.timeInCompetitionMs(),
                 view.outcome(), view.endText(), view.tradeId(), view.executedQuoteId(), view.tradePrice(),
-                view.tradeQuantity(), view.coverPrice(), view.coverQuoteId(), view.dealersAsked(), view.firmsAsked(),
+                view.tradeQuantity(), view.tradeSide(), view.coverPrice(), view.coverQuoteId(), view.dealersAsked(),
+                view.firmsAsked(),
                 view.dealersAnswering(), view.dealersQuoting(), view.dealersPassing(), view.quotesNotListed(),
                 view.incomplete(), null, null, null, dealers, quotes);
     }
@@ -164,7 +225,7 @@ public record RfqBestExecution(long venueStartTimeMs, long rfqId, int instrument
         return new RfqBestExecution(venueStartTimeMs, rfqId, instrumentId, side, quantity, quoteType,
                 requesterParticipantId, requesterFirmId, requesterAccountId, executionMode, presentation,
                 selectionStrategy, openTimeMs, quotingClosedTimeMs, endTimeMs, timeInCompetitionMs, outcome, endText,
-                tradeId, executedQuoteId, tradePrice, tradeQuantity, coverPrice, coverQuoteId, dealersAsked,
+                tradeId, executedQuoteId, tradePrice, tradeQuantity, tradeSide, coverPrice, coverQuoteId, dealersAsked,
                 firmsAsked, dealersAnswering, dealersQuoting, dealersPassing, quotesNotListed, incomplete,
                 RfqClientIds.venueRfqId(rfqId), requester, ids.quoteReqId(rfqId), namedDealers, namedQuotes);
     }

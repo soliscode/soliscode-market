@@ -101,7 +101,8 @@ public final class RfqBestExecutionCodec {
                 .executionMode((short) view.executionMode())
                 .presentation((short) view.presentation())
                 .outcome((short) view.outcome())
-                .incomplete((short) (view.incomplete() ? 1 : 0));
+                .incomplete((short) (view.incomplete() ? 1 : 0))
+                .tradeSide((byte) view.tradeSide());
         RfqBestExecutionEncoder.DealersEncoder dealers = encoder.dealersCount(dealerCount);
         for (int i = 0; i < dealerCount; i++) {
             dealers.next()
@@ -174,6 +175,11 @@ public final class RfqBestExecutionCodec {
         int presentation = decoder.presentation();
         int outcome = decoder.outcome();
         boolean incomplete = decoder.incomplete() != 0;
+        // T-0312: from a version 15 entry only; the decoder gives an older one the null value, read as none.
+        int tradeSideRead = decoder.tradeSide();
+        int tradeSide = tradeSideRead == RfqBestExecutionView.TRADE_SIDE_BUY
+                || tradeSideRead == RfqBestExecutionView.TRADE_SIDE_SELL
+                ? tradeSideRead : RfqBestExecutionView.TRADE_SIDE_NONE;
         RfqBestExecutionDecoder.DealersDecoder dealersIn = decoder.dealers();
         List<RfqBestExecution.Dealer> dealers = new ArrayList<>(dealersIn.count());
         while (dealersIn.hasNext()) {
@@ -195,9 +201,9 @@ public final class RfqBestExecutionCodec {
         return new RfqBestExecution(venueStartTimeMs, rfqId, instrumentId, side, quantity, quoteType,
                 requesterParticipantId, requesterFirmId, requesterAccountId, executionMode, presentation,
                 selectionStrategy, openTimeMs, quotingClosedTimeMs, endTimeMs, timeInCompetitionMs, outcome, endText,
-                tradeId, executedQuoteId, tradePrice, tradeQuantity, coverPrice, coverQuoteId, dealersAsked,
-                firmsAsked, dealersAnswering, dealersQuoting, dealersPassing, quotesNotListed, incomplete, null, null,
-                null, dealers, quotes);
+                tradeId, executedQuoteId, tradePrice, tradeQuantity, tradeSide, coverPrice, coverQuoteId,
+                dealersAsked, firmsAsked, dealersAnswering, dealersQuoting, dealersPassing, quotesNotListed,
+                incomplete, null, null, null, dealers, quotes);
     }
 
     /// Writes `value` into the scratch buffer as ASCII, at most `cap` bytes.

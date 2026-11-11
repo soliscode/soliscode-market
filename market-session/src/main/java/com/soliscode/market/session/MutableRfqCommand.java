@@ -28,6 +28,8 @@ public final class MutableRfqCommand implements RfqCommand {
     private long expireTimeMs;
     private int dealerId;
     private long requestRef;
+    /// T-0312: the side a requester's hit or counter names, FIX's 1 or 2; 0 for none.
+    private int responseSide;
     private int participantId;
     private int firmId;
     private int accountId;
@@ -55,6 +57,7 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public long expireTimeMs() { return expireTimeMs; }
     @Override public int dealerId()     { return dealerId; }
     @Override public long requestRef()  { return requestRef; }
+    @Override public int responseSide() { return responseSide; }
     @Override public int participantId() { return participantId; }
     @Override public int firmId()        { return firmId; }
     @Override public int accountId()     { return accountId; }
@@ -226,6 +229,11 @@ public final class MutableRfqCommand implements RfqCommand {
     /// @return this instance for chaining
     public MutableRfqCommand requestRef(final long v)  { this.requestRef = v; return this; }
 
+    /// T-0312: sets the side a requester's hit or counter names ([RfqCommand#responseSide]).
+    /// @param v FIX's Side, 1 or 2; 0 for none
+    /// @return this instance for chaining
+    public MutableRfqCommand responseSide(final int v) { this.responseSide = v; return this; }
+
     /// T-0363: sets the participant behind the session ([RfqCommand#participantId]).
     /// @param v the participant id
     /// @return this instance for chaining
@@ -267,6 +275,7 @@ public final class MutableRfqCommand implements RfqCommand {
         expireTimeMs = 0;
         dealerId = 0;
         requestRef = 0;
+        responseSide = 0;
         participantId = 0;
         firmId = 0;
         accountId = 0;

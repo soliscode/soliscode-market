@@ -178,6 +178,32 @@ class InstrumentGroupBroadcastTailerTest {
         assertThat(read.name()).isEqualTo("G1");
     }
 
+    /// T-0312: a group's size disclosure is part of its broadcast form; a form written before T-0312 reads
+    /// back with none.
+    @Test
+    @DisplayName("size disclosure propagates to relay")
+    void sizeDisclosurePropagatesToRelay() throws Exception {
+        primary.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, Boolean.FALSE), OPERATOR, "create").get();
+        while (reader.poll(tailer)) { /* drain */ }
+        assertThat(relayInner.findGroup("G1").orElseThrow().rfqShowSizeToDealers()).isFalse();
+
+        primary.updateGroup("G1", new GroupUpdate(null, FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.set(Boolean.TRUE)), OPERATOR, "size").get();
+        while (reader.poll(tailer)) { /* drain */ }
+
+        InstrumentGroup relayed = relayInner.findGroup("G1").orElseThrow();
+        assertThat(relayed.rfqShowSizeToDealers()).isTrue();
+        String old = mapper.writeValueAsString(relayed).replace(",\"rfqShowSizeToDealers\":true", "");
+        assertThat(old).doesNotContain("rfqShowSizeToDealers");
+        InstrumentGroup read = mapper.readValue(old, InstrumentGroup.class);
+        assertThat(read.rfqShowSizeToDealers()).isNull();
+        assertThat(read.name()).isEqualTo("G1");
+    }
+
     @Test
     @DisplayName("update group propagates to relay")
     void updateGroupPropagatesToRelay() throws Exception {

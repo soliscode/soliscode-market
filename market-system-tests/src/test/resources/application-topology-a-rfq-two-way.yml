@@ -1,0 +1,116 @@
+# T-0312 (RQ-12): topology-a for RfqTwoWaySystemTest. Firms of its own (this list replaces
+# topology-a's): Alpha (1) requests; Beta (2) and Epsilon (5) deal. The venue hides the size from
+# dealers, not the default, so TWVENUE tests the venue tier through the production resolver; the group
+# TWGRP shows it again, TWGROUP takes the group's and TWOWN hides it in that group by its own setting;
+# TWSHOWN shows it by its own; TWRUN's own is changed by the test. Negotiation is on for the counters.
+market:
+  rfq:
+    show-size-to-dealers: false
+    allow-negotiation: true
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      request-default: TRADEABLE
+    quote-window:
+      timer-seconds: 2
+      max-timer-seconds: 4
+  instrument-groups:
+    groups:
+      - group-id: TWGRP
+        name: "Size shown"
+        rfq-show-size-to-dealers: true
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: REQUESTER
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: ARTIOCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+          rfq-role: DEALER
+  instruments:
+    # The size shown, by the instrument's own setting; the two-way flows trade here.
+    - id: 91
+      symbol: TWSHOWN
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        show-size-to-dealers: true
+    # The size hidden, the venue's setting.
+    - id: 92
+      symbol: TWVENUE
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # The size shown, by its group.
+    - id: 93
+      symbol: TWGROUP
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: TWGRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+    # The size hidden by its own setting, in a group that shows it.
+    - id: 94
+      symbol: TWOWN
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      group-id: TWGRP
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        show-size-to-dealers: false
+    # The size shown at start-up, by its own setting, hidden at runtime by the test.
+    - id: 95
+      symbol: TWRUN
+      tick: "1"
+      lowest-price: "1"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: RFQ
+      rfq:
+        dealers: [ARTIOCLIENT2, ARTIOCLIENT3]
+        show-size-to-dealers: true

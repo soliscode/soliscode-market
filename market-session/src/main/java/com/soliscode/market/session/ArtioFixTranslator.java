@@ -1530,8 +1530,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// declines. One whose QuoteID is a quote the session was shown on its own RFQ is a requester's, as
     /// before. When both readings resolve and no QuoteReqID (131) settles it, the answer is refused. A
     /// counter (2) is refused while negotiation is off (Rule NEG-0); its price is Price (44), or the
-    /// side's own BidPx or OfferPx, and goes to the engine in `askPrice` for a buy and `bidPrice`
-    /// otherwise (a two-way counter's offer in `askPrice`).
+    /// side's own BidPx or OfferPx, and goes to the engine in `askPrice` for a buy and `bidPrice` for a
+    /// sell; T-0312: on a two-way request the hit or counter names its side in Side (54), carried as
+    /// [RfqCommand#responseSide].
     ///
     /// @param buffer body buffer
     /// @param offset start offset

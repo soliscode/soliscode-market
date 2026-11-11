@@ -105,7 +105,8 @@ public class InstrumentGroupConfiguration {
                         null, null,
                         g.priceBasis(), g.contractMultiplier(), g.rfqQuotePresentation(),
                         g.rfqDealersPerRequestMin(), g.rfqDealersPerRequestMax(),
-                        g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers(), g.rfqDealerFeedback());
+                        g.rfqAnonymizationStrategy(), g.rfqAnonymizationMinDealers(), g.rfqDealerFeedback(),
+                        g.rfqShowSizeToDealers());
                 InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);
                 svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);
             }
@@ -339,6 +340,12 @@ public class InstrumentGroupConfiguration {
         public RfqDealerFeedback rfqDealerFeedback() {
             RfqDealerFeedback f = rfq.dealerFeedback();
             return f != null ? f : RfqDealerFeedback.TRADED_AWAY;
+        }
+
+        // T-0312: the venue's size disclosure, `market.rfq.show-size-to-dealers`.
+        @Override
+        public boolean rfqShowSizeToDealers() {
+            return !Boolean.FALSE.equals(rfq.showSizeToDealers());
         }
 
         private RfqProperties.Anonymization anonymization() {

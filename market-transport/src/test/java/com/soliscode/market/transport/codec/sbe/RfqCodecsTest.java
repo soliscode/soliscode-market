@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RfqBestExecutionEvent;
 import com.soliscode.market.api.RfqBestExecutionView;
+import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -257,6 +258,9 @@ class RfqCodecsTest {
         RfqBestExecutionView record = ((RfqBestExecutionEvent) old).record();
         assertThat(record.rfqId()).isEqualTo(3L);
         assertThat(record.endText()).isEqualTo("first");
+        // T-0312: the record's bytes at offset 150 hold the fixture's SELL; a version 12 entry has no trade side.
+        assertThat(view.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_SELL);
+        assertThat(record.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_NONE);
     }
 
     /// T-0357: a counter's price round-trips at schema 14.
@@ -271,7 +275,7 @@ class RfqCodecsTest {
         codec.encode(in, buffer, 0);
         RfqEvent out = codec.decode(buffer, 0);
 
-        assertThat(RfqEventCodec.SCHEMA_VERSION).isEqualTo(RfqEventCodec.COUNTER_PRICE_VERSION);
+        assertThat(RfqEventCodec.SCHEMA_VERSION).isGreaterThanOrEqualTo(RfqEventCodec.COUNTER_PRICE_VERSION);
         assertThat(out.counterPrice()).isEqualTo(100L);
         assertThat(out).isEqualTo(in);
     }
@@ -309,6 +313,24 @@ class RfqCodecsTest {
                 .hasMessageContaining("schema version " + (RfqEventCodec.SCHEMA_VERSION + 1));
     }
 
+    /// T-0312 (RQ-12): a hit's side round-trips; an entry written before reads its zeroed padding as none.
+    @Test
+    @DisplayName("a responses side round trips and an entry without one reads none")
+    void aResponsesSideRoundTripsAndAnEntryWithoutOneReadsNone() {
+        RfqCommandCodec codec = new RfqCommandCodec();
+        RfqCommandCodec.Logged hit = new RfqCommandCodec.Logged(4, 3, 0, 0, 0xFF, 42L, 77L, 9, 0L, 0L, 0L, 0L,
+                0L, 0L, 0, 88L, 12, 0L, 0L, 0, List.of(), 0, List.of(), RfqCommand.RESPONSE_SIDE_SELL);
+        int length = codec.encode(hit, 6L, 1_700_000_000_000L, buffer, 8);
+        assertThat(codec.decode(buffer, 8, length).responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_SELL);
+
+        // An entry of versions 10 to 14 has zeros at offset 116, where nothing was ever written.
+        buffer.putByte(8 + 116, (byte) 0);
+        assertThat(codec.decode(buffer, 8, length).responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_NONE);
+        // A byte that is no side reads as none.
+        buffer.putByte(8 + 116, (byte) 7);
+        assertThat(codec.decode(buffer, 8, length).responseSide()).isEqualTo(RfqCommand.RESPONSE_SIDE_NONE);
+    }
+
     @Test
     @DisplayName("an entry written under version 9 the block alone reads as naming none firm 0")
     void anEntryWrittenUnderVersion9TheBlockAloneReadsAsNamingNoneFirm0() {
@@ -324,6 +346,7 @@ class RfqCodecsTest {
 
         assertThat(out.firmId()).isZero();
         assertThat(out.accountId()).isZero();
+        assertThat(out.responseSide()).as("T-0312: not in a version 9 block").isZero();
         assertThat(out.namedDealerCount()).isZero();
         assertThat(out.rfqId()).isEqualTo(42L);
         assertThat(out.seqNo()).isEqualTo(5L);

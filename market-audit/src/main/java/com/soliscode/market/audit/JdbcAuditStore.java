@@ -208,7 +208,7 @@ public final class JdbcAuditStore implements AuditStore {
                 r.quantity(), r.quoteType(), r.requesterParticipantId(), r.requesterFirmId(), r.requesterAccountId(),
                 r.executionMode(), r.presentation(), r.selectionStrategy(), r.openTimeMs(), r.quotingClosedTimeMs(),
                 r.endTimeMs(), r.timeInCompetitionMs(), r.outcome(), r.endText(), r.tradeId(), r.executedQuoteId(),
-                r.tradePrice(), r.tradeQuantity(), r.coverPrice(), r.coverQuoteId(), r.dealersAsked(),
+                r.tradePrice(), r.tradeQuantity(), r.tradeSide(), r.coverPrice(), r.coverQuoteId(), r.dealersAsked(),
                 r.firmsAsked(), r.dealersAnswering(), r.dealersQuoting(), r.dealersPassing(),
                 r.quotesNotListed() + r.quotes().size(), r.incomplete(), r.venueRfqId(), r.requesterCompId(),
                 r.quoteReqId(), r.dealers(), List.of());

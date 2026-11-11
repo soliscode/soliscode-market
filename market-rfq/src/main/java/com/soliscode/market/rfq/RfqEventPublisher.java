@@ -225,8 +225,30 @@ public class RfqEventPublisher {
     public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
             final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
             final int groupSize, final int counterparty) {
-        publish(new Event(RfqEvent.INVITATION, dealer, 0, rfqId, 0, instrumentId, side, 0, quantity,
-                0, 0, 0, expireTimeMs, quoteType, "", 0L, 0, 0L, 0, 0L, groupIndex, groupSize, counterparty));
+        publishInvitation(dealer, rfqId, instrumentId, side, quantity, expireTimeMs, quoteType, groupIndex,
+                groupSize, counterparty, false);
+    }
+
+    /// T-0312 (RQ-12): as [#publishInvitation(int, long, int, int, long, long, int, int, int, int)], saying
+    /// whether the RFQ hides the size ([RfqEvent#INVITATION_SIZE_HIDDEN]); the quantity is the true one either way.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the line's RFQ id
+    /// @param instrumentId the instrument
+    /// @param side the requester's side
+    /// @param quantity the requested quantity
+    /// @param expireTimeMs when quoting closes
+    /// @param quoteType what the requester asked for
+    /// @param groupIndex the event's place in the group, from 0; 0 when not grouped
+    /// @param groupSize the group's size; 0 when not grouped
+    /// @param counterparty the requester's participant id, or 0 to name no one
+    /// @param sizeHidden whether the invitation leaves the size out
+    public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
+            final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
+            final int groupSize, final int counterparty, final boolean sizeHidden) {
+        publish(new Event(RfqEvent.INVITATION, dealer, sizeHidden ? RfqEvent.INVITATION_SIZE_HIDDEN : 0, rfqId, 0,
+                instrumentId, side, 0, quantity, 0, 0, 0, expireTimeMs, quoteType, "", 0L, 0, 0L, 0, 0L, groupIndex,
+                groupSize, counterparty));
     }
 
     /// The invitation to a dealer: QuoteRequest, with the QuoteType the requester asked for
@@ -288,10 +310,10 @@ public class RfqEventPublisher {
     /// @param rfqId the RFQ
     /// @param quoteId the countered quote
     /// @param instrumentId the instrument
-    /// @param side the requester's side (0 buy, 1 sell, 2 two-way)
-    /// @param price the counter's price, Price (44): its offer on a buy, its bid otherwise
-    /// @param offer a two-way counter's offer, or 0
-    /// @param quantity the size the quote trades
+    /// @param side the side the counter trades, 0 buy or 1 sell (T-0312: a two-way request's named side)
+    /// @param price the counter's price, Price (44): its offer on a buy, its bid on a sell
+    /// @param offer 0 (T-0312: a two-way counter names its side and carries one price)
+    /// @param quantity the size the quote trades, or 0 where the RFQ hides the size
     public void publishCounter(final int dealer, final long rfqId, final long quoteId, final int instrumentId,
             final int side, final long price, final long offer, final long quantity) {
         publish(new Event(RfqEvent.DEALER_NOTICE, dealer, RESP_COUNTER, rfqId, quoteId, instrumentId, side, price,
@@ -521,8 +543,25 @@ public class RfqEventPublisher {
     /// @param text the reason, or empty
     public void publishDealerNotice(final int dealer, final long rfqId, final long quoteId, final int instrumentId,
             final int quoteRespType, final long bid, final long offer, final String text) {
-        publish(new Event(RfqEvent.DEALER_NOTICE, dealer, quoteRespType, rfqId, quoteId, instrumentId, 0, bid, 0,
-                offer, 0, 0, 0, -1, text, 0L, 0, 0L, 0, 0L));
+        publishDealerNotice(dealer, rfqId, quoteId, instrumentId, quoteRespType, bid, offer, text, 0);
+    }
+
+    /// T-0312: as [#publishDealerNotice(int, long, long, int, int, long, long, String)], with the side the
+    /// requester traded (0 buy, 1 sell), which a cover or done-away notice carrying the traded price names.
+    ///
+    /// @param dealer the dealer
+    /// @param rfqId the RFQ
+    /// @param quoteId the dealer's quote, or 0 when it had none
+    /// @param instrumentId the instrument
+    /// @param quoteRespType the QuoteRespType (2 counter, 3 expired, 4 cover, 5 done away, 6 pass)
+    /// @param bid the counter's bid, or a price the feedback level gives; 0 when none
+    /// @param offer the counter's offer; 0 when none
+    /// @param text the reason, or empty
+    /// @param tradedSide the side the requester traded, 0 buy or 1 sell
+    public void publishDealerNotice(final int dealer, final long rfqId, final long quoteId, final int instrumentId,
+            final int quoteRespType, final long bid, final long offer, final String text, final int tradedSide) {
+        publish(new Event(RfqEvent.DEALER_NOTICE, dealer, quoteRespType, rfqId, quoteId, instrumentId, tradedSide,
+                bid, 0, offer, 0, 0, 0, -1, text, 0L, 0, 0L, 0, 0L));
     }
 
     /// T-0303: a live quote reported to a QuoteStatusRequest: QuoteStatusReport echoing the
@@ -608,7 +647,33 @@ public class RfqEventPublisher {
             final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
             final long expireTimeMs, final String text, final long requestRef, final int counterparty,
             final long counterPrice) {
-        publish(new Event(RfqEvent.STATUS_REPORT, targetSessionId, quoteStatus, rfqId, quoteId, instrumentId, 0,
+        publishStatusReport(targetSessionId, rfqId, quoteId, instrumentId, quoteStatus, bid, offer, size,
+                expireTimeMs, text, requestRef, counterparty, counterPrice, 0);
+    }
+
+    /// T-0312: as [#publishStatusReport(int, long, long, int, int, long, long, long, long, String, long, int,
+    /// long)], with the side the counter trades (0 buy, 1 sell), which goes with its price.
+    ///
+    /// @param targetSessionId the session that asked (as requester or dealer)
+    /// @param rfqId the RFQ, or 0
+    /// @param quoteId the quote, or 0 for a report about the whole RFQ
+    /// @param instrumentId the instrument, or 0
+    /// @param quoteStatus the QuoteStatus (297)
+    /// @param bid the quote's bid, or 0
+    /// @param offer the quote's offer, or 0
+    /// @param size the size the dealer stated, or 0
+    /// @param expireTimeMs when quoting closes (epoch ms, venue clock), or 0
+    /// @param text the reason, or empty
+    /// @param requestRef the session layer's reference of the request
+    /// @param counterparty the other side's participant id, or 0 to name no one
+    /// @param counterPrice the counter's price, or 0
+    /// @param counterSide the side the counter trades, 0 buy or 1 sell; 0 without a counter
+    public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
+            final long expireTimeMs, final String text, final long requestRef, final int counterparty,
+            final long counterPrice, final int counterSide) {
+        publish(new Event(RfqEvent.STATUS_REPORT, targetSessionId, quoteStatus, rfqId, quoteId, instrumentId,
+                counterSide,
                 bid, size, offer, bid > 0 ? size : 0, offer > 0 ? size : 0, expireTimeMs, -1, text, requestRef, 0, 0L,
                 0, 0L, 0, 0, counterparty, counterPrice));
     }

@@ -488,6 +488,7 @@ All `market.rfq.*` keys are ignored when RFQ is not enabled, except that start-u
 | `market.rfq.selection-timeout-seconds` | integer | Seconds the requester may hold `QUOTES_PRESENTED` before forced expiry; `0` = disabled; default `0` |
 | `market.rfq.quantity-matching` | enum | Quote-vs-request quantity policy: `EXACT` (quoted qty must equal requested qty), `DEALER_QUANTITY` (execute at quoted qty), `MINIMUM` (execute at `min(quotedQty, requestedQty)`); default `EXACT` |
 | `market.rfq.dealer-feedback` | enum | What losing dealers learn when an RFQ trades: `NONE` (QuoteStatusReport 6 only), `TRADED_AWAY` (QuoteResponse 5), `COVER` (4 to the cover dealer, 5 to the others), `BEST` (as `COVER`, with the traded price); per group and instrument too; default `TRADED_AWAY`. Replaces `done-away-notification`, refused at start-up (T-0314) |
+| `market.rfq.show-size-to-dealers` | boolean | Whether RFQ invitations carry the requested size, OrderQty (38); per group and instrument too; default `true`. With it off a dealer quotes without a size and the trade is at the requested size (T-0312) |
 | `market.rfq.max-dealers` | integer | Maximum number of dealers that may be invited to a single RFQ; default 64; when more are eligible, each RFQ starts at a different one (T-0304) |
 | `market.rfq.max-concurrent-rfqs` | integer | Pool size for `RfqProcessor` instances; bounds concurrent active RFQs; `QuoteRequest` rejected when pool is exhausted; default `1024` |
 

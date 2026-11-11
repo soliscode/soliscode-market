@@ -269,6 +269,21 @@ class BestExecutionAuditTest {
                 .extracting(RfqBestExecution::incomplete).isEqualTo(false);
     }
 
+    /// T-0312: a line written before T-0312 has no `tradeSide`; it reads back with none, by the parser the
+    /// JDBC reader uses and by the file reader.
+    @Test
+    @DisplayName("a record written before the trade side reads back with none by both readers")
+    void aRecordWrittenBeforeTheTradeSideReadsBackWithNoneByBothReaders() throws Exception {
+        String line = BestExecutionJson.format(stored(record(1L, 1L, false, 3_000L), 4L));
+        String old = line.replaceFirst("\"tradeSide\":-?\\d+,", "");
+        assertThat(old).isNotEqualTo(line).doesNotContain("tradeSide");
+
+        assertThat(BestExecutionJson.parse(old).record().tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_NONE);
+        java.nio.file.Files.writeString(dir.resolve("best-execution-2025-11-03.log"), old + "\n");
+        assertThat(new FileBestExecutionRecords(dir).find(1L)).get()
+                .satisfies(r -> assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_NONE));
+    }
+
     /// A record too long for the table's column is kept without its quotes, counted as not listed,
     /// rather than failing its batch for ever.
     @Test

@@ -13,9 +13,10 @@ import uk.co.real_logic.artio.builder.Encoder;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0357 (Feature 011 design "Counters"): what the RFQ response poller writes for counters: the counter
-/// passed on to the dealer (Price, Side, OrderQty, and BidPx and OfferPx only on a two-way request), the
-/// counter's QuoteRespID on a re-quote shown and on the reports about the counter, the dealer's accept's
-/// QuoteRespID on its fill, and the counter's price on the dealer's status answer.
+/// passed on to the dealer (Price, Side, OrderQty; BidPx and OfferPx only on a two-way counter journaled
+/// before T-0312, which named no side), the counter's QuoteRespID on a re-quote shown and on the reports
+/// about the counter, the dealer's accept's QuoteRespID on its fill, and the counter's price on the dealer's
+/// status answer.
 @Tag("unit")
 class ArtioRfqResponsePollerCounterTest {
 
@@ -48,8 +49,8 @@ class ArtioRfqResponsePollerCounterTest {
     }
 
     @Test
-    @DisplayName("a counter on a two-way request carries Price Side OrderQty and both prices")
-    void aCounterOnATwoWayRequestCarriesPriceSideOrderQtyAndBothPrices() {
+    @DisplayName("a two-way counter journaled before T-0312 is passed on as it was, with both prices")
+    void aTwoWayCounterJournaledBeforeT0312IsPassedOnAsItWas() {
         String notice = fix(poller.buildDealerNotice(new Ev(RfqEvent.DEALER_NOTICE, DEALER, 2, rfqId, quoteId, 2,
                 PX_100, 50L, PX_102, -1, "Counter", 0L, 0L)));
 

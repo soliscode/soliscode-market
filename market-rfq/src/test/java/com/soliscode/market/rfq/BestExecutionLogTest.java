@@ -58,7 +58,7 @@ class BestExecutionLogTest {
         quote(C, 3L, 0L, 101L, 0L, 1_003L);             // the executed quote
         quote(D, 4L, 0L, 102L, 0L, 1_004L);
 
-        log.executed(3L, 77L, 101L, 10L, 1_030L, collector);
+        log.executed(3L, 77L, 101L, 10L, 1_030L, collector, RfqBestExecutionView.TRADE_SIDE_BUY);
 
         assertThat(log.coverAtTrade()).as("worked out at the trade").isEqualTo(4L);
         log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);
@@ -80,7 +80,7 @@ class BestExecutionLogTest {
         quote(B, 2L, 98L, 0L, 0L, 1_002L);
         quote(C, 3L, 98L, 0L, 0L, 1_003L);
 
-        log.executed(1L, 77L, 99L, 10L, 1_030L, collector);
+        log.executed(1L, 77L, 99L, 10L, 1_030L, collector, RfqBestExecutionView.TRADE_SIDE_SELL);
 
         assertThat(log.coverAtTrade()).isEqualTo(2L);
         log.finish(collector, selector, 1, Long.MAX_VALUE, PARTICIPANT, 9_999L);
@@ -96,7 +96,7 @@ class BestExecutionLogTest {
         quote(B, 2L, 0, 0L, 99L, 0L, 1_002L);           // indicative
         quote(C, 3L, 0L, 98L, 1_030L, 1_003L);          // its ValidUntilTime is the trade's time: not standing
 
-        log.executed(1L, 77L, 100L, 10L, 1_030L, collector);
+        log.executed(1L, 77L, 100L, 10L, 1_030L, collector, RfqBestExecutionView.TRADE_SIDE_BUY);
 
         assertThat(log.coverAtTrade()).isZero();
         log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);
@@ -194,7 +194,7 @@ class BestExecutionLogTest {
         quote(B, 2L, 95L, 101L, 0L, 1_002L);
         log.quotingClosed(1_010L);
         log.quotingClosed(1_020L);
-        log.executed(1L, 77L, 100L, 10L, 1_030L, collector);
+        log.executed(1L, 77L, 100L, 10L, 1_030L, collector, RfqBestExecutionView.TRADE_SIDE_BUY);
         log.ended(RfqBestExecutionView.OUTCOME_EXPIRED, "late", 1_040L);
 
         log.finish(collector, selector, 0, Long.MAX_VALUE, PARTICIPANT, 9_999L);

@@ -92,6 +92,8 @@ lists:
       - key: rfq.dealer-feedback
         values: [NONE, TRADED_AWAY, COVER, BEST]
         description: "What the losing dealers of the instrument's RFQs learn when one trades (T-0314, RQ-14): NONE only that their quote was removed, TRADED_AWAY that it was done away, COVER as TRADED_AWAY with the cover dealer told it was the cover, BEST as COVER with the traded price. Left out: the group's rfq-dealer-feedback, else market.rfq.dealer-feedback. Each RFQ keeps the level it opened under. POST and PATCH /admin/instruments rfqDealerFeedback change it at runtime."
+      - key: rfq.show-size-to-dealers
+        description: "Whether the instrument's RFQ invitations carry the requested size, OrderQty (38) (T-0312, RQ-12): true shows it, false leaves it out of the invitation and of a counter passed on to a dealer. Left out: the group's rfq-show-size-to-dealers, else market.rfq.show-size-to-dealers. Each RFQ keeps the setting it opened under. POST and PATCH /admin/instruments rfqShowSizeToDealers change it at runtime."
       - key: schedule-mode
         values: [DAILY, CONTINUOUS]
         description: "DAILY or CONTINUOUS, matched in any case (T-0256); start-up refuses any other value. Left out: market.trading-schedule.mode."

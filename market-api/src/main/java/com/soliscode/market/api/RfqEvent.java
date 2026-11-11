@@ -56,6 +56,11 @@ public interface RfqEvent {
     /// record's; the target and the participant id are 0, so that no poller routes it.
     int BEST_EXECUTION = 15;
 
+    /// T-0312 (RQ-12): an [#INVITATION]'s [#status] when its RFQ hides the size from dealers: the event keeps
+    /// the true quantity, and the session layer leaves OrderQty (38) out. 0, the value before T-0312, is
+    /// shown.
+    int INVITATION_SIZE_HIDDEN = 1;
+
     /// Returns the event type: one of the constants of this interface.
     ///
     /// @return the event type

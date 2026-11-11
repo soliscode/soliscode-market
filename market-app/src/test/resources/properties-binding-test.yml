@@ -59,6 +59,8 @@ market:
         anonymization-min-dealers: 4
         # T-0314 — the per-instrument RFQ dealer-feedback level.
         dealer-feedback: BEST
+        # T-0312 — the per-instrument RFQ size disclosure.
+        show-size-to-dealers: false
   # T-0311 — a group's RFQ dealers-per-request bounds.
   instrument-groups:
     groups:
@@ -71,6 +73,8 @@ market:
         rfq-anonymization-min-dealers: 2
         # T-0314 — a group's RFQ dealer-feedback level.
         rfq-dealer-feedback: COVER
+        # T-0312 — a group's RFQ size disclosure.
+        rfq-show-size-to-dealers: true
   # T-0313 — the venue's RFQ disclosure model; its min-dealers comes from the command line, or is left
   # out for its default.
   rfq:

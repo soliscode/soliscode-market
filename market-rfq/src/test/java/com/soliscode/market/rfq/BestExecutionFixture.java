@@ -161,6 +161,12 @@ final class BestExecutionFixture {
         engine.onCommand(TestRfqCommand.hitLift(rfqId, REQUESTER, quoteId));
     }
 
+    /// T-0312: an acceptance naming the side the requester takes, FIX Side 1 (buy) or 2 (sell).
+    void accept(final long rfqId, final long quoteId, final long atMs, final int fixSide) {
+        now.set(atMs);
+        engine.onCommand(TestRfqCommand.hitLift(rfqId, REQUESTER, quoteId, fixSide));
+    }
+
     void requesterPass(final long rfqId, final long atMs) {
         now.set(atMs);
         engine.onCommand(TestRfqCommand.requesterPass(rfqId, REQUESTER));

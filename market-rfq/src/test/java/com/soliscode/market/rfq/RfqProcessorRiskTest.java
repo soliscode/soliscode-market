@@ -67,6 +67,8 @@ class RfqProcessorRiskTest {
         /// The fills already published when each trade was recorded in flight.
         final List<Integer> fillsPublishedBefore = new ArrayList<>();
         String requesterText = "Position limit exceeded";
+        /// T-0312: the requester side refused for its limits, or -1 for none.
+        int refuseSide = -1;
         private String last = "";
 
         @Override
@@ -75,7 +77,8 @@ class RfqProcessorRiskTest {
                          final int dealerAccountId, final long price, final long quantity) {
             checkedSides.add(requesterSide);
             checkedFirms.add(requesterFirmId);
-            int verdict = blockedDealers.contains(dealerId) ? DEALER_BLOCKED
+            int verdict = requesterSide == refuseSide ? REQUESTER_LIMIT
+                    : blockedDealers.contains(dealerId) ? DEALER_BLOCKED
                     : verdictByDealer.getOrDefault(dealerId, PASS);
             last = switch (verdict) {
                 case REQUESTER_BLOCKED, REQUESTER_LIMIT -> requesterText;
@@ -369,19 +372,40 @@ class RfqProcessorRiskTest {
     }
 
     @Test
-    @DisplayName("a two way request is checked on the side it trades a sell and the requesters firm from its request")
-    void aTwoWayRequestIsCheckedOnTheSideItTradesASellAndTheRequestersFirmFromItsRequest() {
+    @DisplayName("a two-way request is checked on the side the requester takes and its firm from its request")
+    void aTwoWayRequestIsCheckedOnTheSideTheRequesterTakesAndTheRequestersFirmFromItsRequest() {
         engine = engine(false, false);
         TestRfqCommand request = TestRfqCommand.quoteRequest(1, REQUESTER, INSTRUMENT, 2 /* two-way */, QTY);
         request.firmId = 9;
         engine.onCommand(request);
         quote(1, DEALER_A, 11, OFFER_A);
 
+        // T-0312 (RQ-12): a hit naming no side is refused before any check; a buy is checked as a buy.
         accept(1, REQUESTER, 11);
+        assertThat(fills()).isEmpty();
+        assertThat(risk.checkedSides).isEmpty();
+        engine.onCommand(TestRfqCommand.hitLift(1, REQUESTER, 11, RfqCommand.RESPONSE_SIDE_BUY));
 
         assertThat(fills()).hasSize(2);
-        assertThat(risk.checkedSides).containsExactly(1);
+        assertThat(risk.checkedSides).containsExactly(0);
         assertThat(risk.checkedFirms).containsExactly(9);
+        assertThat(risk.executing).singleElement().satisfies(t -> assertThat(t[3]).isEqualTo(0L));
+    }
+
+    @Test
+    @DisplayName("a two-way hit refused for risk leaves no side behind and a hit the other way trades")
+    void aTwoWayHitRefusedForRiskLeavesNoSideBehind() {
+        engine = engine(false, false);
+        engine.onCommand(TestRfqCommand.quoteRequest(1, REQUESTER, INSTRUMENT, 2 /* two-way */, QTY));
+        quote(1, DEALER_A, 11, OFFER_A);
+        risk.refuseSide = 0;
+
+        engine.onCommand(TestRfqCommand.hitLift(1, REQUESTER, 11, RfqCommand.RESPONSE_SIDE_BUY));
+        assertThat(fills()).isEmpty();
+        engine.onCommand(TestRfqCommand.hitLift(1, REQUESTER, 11, RfqCommand.RESPONSE_SIDE_SELL));
+
+        assertThat(risk.checkedSides).containsExactly(0, 1);
+        assertThat(fills()).hasSize(2);
         assertThat(risk.executing).singleElement().satisfies(t -> assertThat(t[3]).isEqualTo(1L));
     }
 

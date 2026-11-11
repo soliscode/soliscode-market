@@ -308,6 +308,10 @@
           "type": "string"
         },
         {
+          "id": "rfqShowSizeToDealers",
+          "type": "bool"
+        },
+        {
           "id": "sessionTypeEligibility",
           "type": "string"
         },
@@ -1161,6 +1165,9 @@
             },
             {
               "ref": "rfqDealerFeedback"
+            },
+            {
+              "ref": "rfqShowSizeToDealers"
             },
             {
               "ref": "sessionTypeEligibility"

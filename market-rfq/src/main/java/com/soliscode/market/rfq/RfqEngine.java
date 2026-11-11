@@ -100,8 +100,9 @@ public class RfqEngine {
     /// @param quoteId the quote traded, or 0
     /// @param price the trade's price, or 0
     /// @param quantity the trade's quantity, or 0
+    /// @param tradeSide the side the requester took (T-0312), a `TRADE_SIDE_` code
     private record Unrecorded(OpenAtRestart open, int outcome, String text, long tradeId, long quoteId, long price,
-                              long quantity) { }
+                              long quantity, int tradeSide) { }
 
     private final RfqRegistry registry;
     /// T-0301: RFQs that ended during a dealer's "withdraw all", released after the scan.
@@ -493,8 +494,10 @@ public class RfqEngine {
     /// T-0309: what an RFQ's end gives its partial record.
     private static Unrecorded unrecordedOf(final OpenAtRestart open, final RfqEvent end) {
         if (end.eventType() == RfqEvent.TRADE_EXECUTED) {
+            // T-0312: the requester's leg, journaled first, names the side it took (a leg written before
+            // T-0312 names a two-way request's 2, which traded as a sell).
             return new Unrecorded(open, RfqBestExecutionView.OUTCOME_TRADED, "", end.tradeId(), end.quoteId(),
-                end.price(), end.quantity());
+                end.price(), end.quantity(), RfqBestExecutionView.tradeSideOf(end.side() == 0 ? 0 : 1));
         }
         int outcome = switch (end.status()) {
             case RfqEventPublisher.QS_CANCELED_ALL -> RfqBestExecutionView.OUTCOME_CANCELLED;
@@ -502,7 +505,7 @@ public class RfqEngine {
                 ? RfqBestExecutionView.OUTCOME_VENUE_RESTARTED : RfqBestExecutionView.OUTCOME_ENDED_BY_VENUE;
             default -> RfqBestExecutionView.OUTCOME_EXPIRED;
         };
-        return new Unrecorded(open, outcome, end.text(), 0L, 0L, 0L, 0L);
+        return new Unrecorded(open, outcome, end.text(), 0L, 0L, 0L, 0L, RfqBestExecutionView.TRADE_SIDE_NONE);
     }
 
     /// T-0309 (crash rule): a partial record for each RFQ [#recover] found ended without one, ending at
@@ -514,7 +517,7 @@ public class RfqEngine {
         long endMs = commandLog.lastTimestampMs();
         for (final Unrecorded u : unrecorded.values()) {
             eventPublisher.publishBestExecution(partialRecord(u.open(), u.outcome(), u.text(), u.tradeId(),
-                u.quoteId(), u.price(), u.quantity(), endMs));
+                u.quoteId(), u.price(), u.quantity(), u.tradeSide(), endMs));
         }
         if (eventPublisher.publishing()) {
             LOG.warn("RFQ restart: {} RFQ(s) ended without a best-execution record; partial records journaled",
@@ -530,7 +533,7 @@ public class RfqEngine {
     /// kept of its request and dealers, no quotes.
     private RfqBestExecution partialRecord(final OpenAtRestart open, final int outcome, final String text,
                                            final long tradeId, final long quoteId, final long price,
-                                           final long quantity, final long endMs) {
+                                           final long quantity, final int tradeSide, final long endMs) {
         List<RfqBestExecution.Dealer> dealers = new ArrayList<>(open.dealers.size());
         for (final int dealer : open.dealers) {
             dealers.add(new RfqBestExecution.Dealer(dealer, 0, false, false, 0L, null));
@@ -542,7 +545,8 @@ public class RfqEngine {
             sealedPresentation.test(open.instrumentId) ? RfqBestExecutionView.PRESENTATION_SEALED
                 : RfqBestExecutionView.PRESENTATION_LIVE,
             selectionStrategyName, open0, 0L, endMs, open0 > 0L ? endMs - open0 : 0L, outcome, text, tradeId, quoteId,
-            price, quantity, 0L, 0L, dealers.size(), 0, 0, 0, 0, 0, true, null, null, null, dealers, List.of());
+            price, quantity, tradeSide, 0L, 0L, dealers.size(), 0, 0, 0, 0, 0, true, null, null, null, dealers,
+            List.of());
     }
 
     /// T-0307 (ADR 049): the journal ends with a trade's requester leg alone (the process stopped
@@ -612,7 +616,7 @@ public class RfqEngine {
             }
             // T-0309 (decision 5): a partial record, until RQ-10 (#310) rebuilds open RFQs.
             eventPublisher.publishBestExecution(partialRecord(open, RfqBestExecutionView.OUTCOME_VENUE_RESTARTED,
-                VENUE_RESTARTED, 0L, 0L, 0L, 0L, eventPublisher.commandTimeMs()));
+                VENUE_RESTARTED, 0L, 0L, 0L, 0L, RfqBestExecutionView.TRADE_SIDE_NONE, eventPublisher.commandTimeMs()));
         }
         openAtRestart.clear();
     }
@@ -1106,8 +1110,12 @@ public class RfqEngine {
             // passed or ended by the venue); an acceptance is answered with an ExecutionReport reject
             // that echoes its QuoteRespID.
             if (code == 0 /* hit/lift */) {
+                // T-0312: with the side the hit named (0 buy, 1 sell), else -1 for the request's.
+                int named = command.responseSide();
                 eventPublisher.publishResponseRejected(command.sessionId(), command.rfqId(), command.quoteId(),
-                    command.instrumentId(), -1, "Quote no longer active: the RFQ has ended", command.requestRef());
+                    command.instrumentId(), named == RfqCommand.RESPONSE_SIDE_BUY ? 0
+                        : named == RfqCommand.RESPONSE_SIDE_SELL ? 1 : -1,
+                    "Quote no longer active: the RFQ has ended", command.requestRef());
             } else if (dealerAnswer) {
                 // T-0357: a dealer's answer to a counter, about its own quote.
                 RfqProcessor.refuseAnswerOnEnded(eventPublisher, command.sessionId(), command.rfqId(),
@@ -1143,7 +1151,7 @@ public class RfqEngine {
 
         switch (quoteRespType) {
             case 0 -> processor.onHitLift(command.quoteId(), eventPublisher,
-                    tradeReporter, clock.millis(), command.requestRef(), risk);
+                    tradeReporter, clock.millis(), command.requestRef(), risk, command.responseSide());
             case 1 -> processor.onCounter(command, eventPublisher, allowNegotiation, clock.millis());
             case 6 -> processor.onRequesterPass(eventPublisher);
             default -> LOG.warn("Unknown QuoteRespType: {} for rfqId={}", quoteRespType, command.rfqId());
@@ -1214,7 +1222,7 @@ public class RfqEngine {
                 QuoteEntry live = processor.isInvited(dealer) ? processor.quoteCollector().liveQuoteOf(dealer) : null;
                 if (live != null) {
                     remember(participant, new Ended(processor.rfqId(), live.quoteId(), processor.instrumentId(), true,
-                        live.bidPrice(), live.askPrice(), live.quantity(), DEALER_DISCONNECTED));
+                        live.bidPrice(), live.askPrice(), live.statedQuantity(), DEALER_DISCONNECTED));
                 }
                 processor.onDealerDown(dealer, eventPublisher);
             }

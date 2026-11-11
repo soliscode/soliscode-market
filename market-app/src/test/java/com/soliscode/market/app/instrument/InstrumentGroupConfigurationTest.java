@@ -247,6 +247,34 @@ class InstrumentGroupConfigurationTest {
         assertThat(set.effective(1).rfqDealerFeedback()).as("the group's").isEqualTo(RfqDealerFeedback.COVER);
     }
 
+    /// T-0312: a YAML group's size disclosure reaches the group service, and the venue's
+    /// `market.rfq.show-size-to-dealers` is the resolver's venue tier; a group's wins over it; left out, the
+    /// size is shown.
+    @Test
+    @DisplayName("the venues size disclosure is the resolvers venue tier and a yaml groups wins")
+    void theVenuesSizeDisclosureIsTheResolversVenueTierAndAYamlGroupsWins() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc,
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig("SHOWN", "SHOWN", null, null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, Boolean.TRUE)));
+        assertThat(groupSvc.findGroup("SHOWN").orElseThrow().rfqShowSizeToDealers()).isTrue();
+        instSvc.applyInstrumentCreated(new Instrument(1, "IN", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "SHOWN", 0L, 0L), Principal.SYSTEM);
+        instSvc.applyInstrumentCreated(new Instrument(2, "OUT", 100L, 0L, 0L, 1L, 0L, TradingMode.RFQ,
+                1L, 0L, false, null, 0, 0L, false, false, "DEFAULT", 0L, 0L), Principal.SYSTEM);
+
+        InstrumentEffectiveConfigResolver defaults =
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq(), 1, null);
+        assertThat(defaults.effective(2).rfqShowSizeToDealers()).isTrue();
+
+        RfqProperties venue = new RfqProperties(false, 0, 0, null, null, null, null, null, 0, null, null, false, 0,
+                null, 0, 0, null, Boolean.FALSE);
+        InstrumentEffectiveConfigResolver set = cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, venue, 1,
+                null);
+        assertThat(set.effective(2).rfqShowSizeToDealers()).isFalse();
+        assertThat(set.effective(1).rfqShowSizeToDealers()).as("the group's").isTrue();
+    }
+
     /// T-0313: an instrument restored outside the anonymous minimum's range fails start-up too.
     @Test
     @DisplayName("rfq dealer bounds check fails start up on an anonymous minimum above max dealers")

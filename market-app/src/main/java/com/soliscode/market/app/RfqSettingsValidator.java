@@ -70,8 +70,6 @@ public final class RfqSettingsValidator {
                     + "a restart until RQ-10 (T-0310); remove it"),
             Map.entry("market.rfq.done-away-notification", "was replaced by market.rfq.dealer-feedback (T-0314): "
                     + "true is TRADED_AWAY (the default), false is NONE"),
-            Map.entry("market.rfq.show-size-to-dealers", "is not built until RQ-12 (T-0312); the invitation "
-                    + "always carries the quantity"),
             Map.entry("market.rfq.lease.etcd.lease-key", "is not built: the RFQ engine holds no etcd lease "
                     + "until RQ-10 (T-0310); remove it"),
             Map.entry("market.rfq.window-timeout-max-seconds", "is not a setting: the cap on an RFQ's window "
@@ -256,6 +254,21 @@ public final class RfqSettingsValidator {
         }
         RfqDealerFeedback venue = rfq.dealerFeedback();
         return venue != null ? venue : RfqDealerFeedback.TRADED_AWAY;
+    }
+
+    /// T-0312: whether the instrument's RFQ invitations carry the size, as it resolves (instrument, then
+    /// group, then venue).
+    private boolean showsSize(final InstrumentsProperties.InstrumentConfig inst) {
+        Boolean own = inst.rfq() != null ? inst.rfq().showSizeToDealers() : null;
+        if (own != null) {
+            return own;
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        Boolean ofGroup = group != null ? group.rfqShowSizeToDealers() : null;
+        if (ofGroup != null) {
+            return ofGroup;
+        }
+        return !Boolean.FALSE.equals(rfq.showSizeToDealers());
     }
 
     /// T-0313: the instrument's anonymous minimum as it resolves (instrument, then group, then venue).
@@ -564,6 +577,13 @@ public final class RfqSettingsValidator {
                             + "dealer-feedback=TRADED_AWAY so that non-winning dealers can reconcile their open "
                             + "quote records.", id));
                 }
+            }
+            // T-0312 (RQ-12): dealers not told the size can only quote for the whole of it under EXACT.
+            if (!showsSize(inst) && rfq.quantityMatching() == RfqProperties.QuantityMatching.EXACT) {
+                warnings.add(fmt("show-size-to-dealers=false with quantity-matching=EXACT for instrument {} — "
+                        + "dealers quote without the size and must quote for the whole of it; a quote stating any "
+                        + "other size is refused. Consider quantity-matching=DEALER_QUANTITY or MINIMUM, where a "
+                        + "dealer states the size it will trade.", id));
             }
             if (autoBest && rfq.quantityMatching() == RfqProperties.QuantityMatching.DEALER_QUANTITY) {
                 warnings.add(fmt("execution-mode=AUTO_BEST with quantity-matching=DEALER_QUANTITY for instrument {} "

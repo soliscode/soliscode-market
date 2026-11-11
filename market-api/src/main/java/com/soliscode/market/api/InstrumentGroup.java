@@ -61,6 +61,7 @@ import org.jspecify.annotations.Nullable;
 /// @param rfqDisclosure         optional RFQ disclosure model (T-0313)
 /// @param rfqAnonymousMinDealers optional fewest dealer firms an anonymous RFQ must reach (T-0313)
 /// @param rfqDealerFeedback      optional RFQ dealer-feedback level (T-0314)
+/// @param rfqShowSizeToDealers optional whether RFQ invitations carry the size (T-0312)
 /// @param createdAtNanos        wall-clock nanos of creation
 /// @param updatedAtNanos        wall-clock nanos of the most recent mutation
 public record InstrumentGroup(
@@ -82,6 +83,7 @@ public record InstrumentGroup(
         @Nullable RfqDisclosure rfqDisclosure,
         @Nullable Integer rfqAnonymousMinDealers,
         @Nullable RfqDealerFeedback rfqDealerFeedback,
+        @Nullable Boolean rfqShowSizeToDealers,
         long createdAtNanos,
         long updatedAtNanos
 ) {
@@ -103,6 +105,50 @@ public record InstrumentGroup(
         if (name.isBlank()) {
             throw new IllegalArgumentException("name must not be blank");
         }
+    }
+
+    /// The group before T-0312: no size-disclosure setting.
+    ///
+    /// @param groupIdArg stable group identifier (non-blank)
+    /// @param nameArg operator-readable group name (non-blank)
+    /// @param tradingScheduleJsonArg optional schedule override (opaque JSON)
+    /// @param rfqQuoteWindowArg optional RFQ quote-window duration override
+    /// @param rfqDealersArg optional RFQ dealer allow-list
+    /// @param priceBandJsonArg optional price-band override (opaque JSON)
+    /// @param riskLimitsArg optional risk-limit overrides
+    /// @param sessionTypeEligibilityArg optional session-type eligibility
+    /// @param rfqQuoteWindowTypeArg optional RFQ window-type override
+    /// @param rfqMinDealersArg optional MIN_DEALER threshold override
+    /// @param priceBasisArg optional price basis for the notional (T-0289)
+    /// @param contractMultiplierArg optional contract multiplier for the notional (T-0289)
+    /// @param rfqQuotePresentationArg optional RFQ quote presentation, LIVE or SEALED (T-0303)
+    /// @param rfqDealersPerRequestMinArg optional fewest dealer firms an RFQ must reach (T-0311)
+    /// @param rfqDealersPerRequestMaxArg optional most dealer firms an RFQ may name (T-0311)
+    /// @param rfqDisclosureArg optional RFQ disclosure model (T-0313)
+    /// @param rfqAnonymousMinDealersArg optional fewest dealer firms an anonymous RFQ must reach (T-0313)
+    /// @param rfqDealerFeedbackArg optional RFQ dealer-feedback level (T-0314)
+    /// @param createdAtNanosArg wall-clock nanos of creation
+    /// @param updatedAtNanosArg wall-clock nanos of the most recent mutation
+    public InstrumentGroup(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg, final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg, final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg,
+                           final @Nullable RfqWindowType rfqQuoteWindowTypeArg,
+                           final @Nullable Integer rfqMinDealersArg, final @Nullable PriceBasis priceBasisArg,
+                           final @Nullable Long contractMultiplierArg,
+                           final @Nullable QuotePresentation rfqQuotePresentationArg,
+                           final @Nullable Integer rfqDealersPerRequestMinArg,
+                           final @Nullable Integer rfqDealersPerRequestMaxArg,
+                           final @Nullable RfqDisclosure rfqDisclosureArg,
+                           final @Nullable Integer rfqAnonymousMinDealersArg,
+                           final @Nullable RfqDealerFeedback rfqDealerFeedbackArg, final long createdAtNanosArg,
+                           final long updatedAtNanosArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, rfqQuoteWindowTypeArg, rfqMinDealersArg, priceBasisArg,
+                contractMultiplierArg, rfqQuotePresentationArg, rfqDealersPerRequestMinArg,
+                rfqDealersPerRequestMaxArg, rfqDisclosureArg, rfqAnonymousMinDealersArg, rfqDealerFeedbackArg, null,
+                createdAtNanosArg, updatedAtNanosArg);
     }
 
     /// The group before T-0314: no dealer-feedback level.
@@ -324,7 +370,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ quote window; null clears the override.
@@ -337,7 +383,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ dealer allow-list; null clears the override.
@@ -350,7 +396,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ window-type; null clears the override.
@@ -363,7 +409,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 type, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given MIN_DEALER threshold; null clears the override.
@@ -376,7 +422,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, minDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given price basis; null clears the override (T-0289).
@@ -389,7 +435,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, basis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given contract multiplier; null clears the override (T-0289).
@@ -402,7 +448,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, multiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given RFQ quote presentation; null clears the override (T-0303).
@@ -416,7 +462,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, presentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given dealers-per-request minimum; null clears the override (T-0311).
@@ -429,6 +475,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 min, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers, rfqDealerFeedback,
+                rfqShowSizeToDealers,
                 createdAtNanos, timestampNanos);
     }
 
@@ -442,6 +489,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, max, rfqDisclosure, rfqAnonymousMinDealers, rfqDealerFeedback,
+                rfqShowSizeToDealers,
                 createdAtNanos, timestampNanos);
     }
 
@@ -455,6 +503,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, disclosure, rfqAnonymousMinDealers, rfqDealerFeedback,
+                rfqShowSizeToDealers,
                 createdAtNanos, timestampNanos);
     }
 
@@ -468,6 +517,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, min, rfqDealerFeedback,
+                rfqShowSizeToDealers,
                 createdAtNanos, timestampNanos);
     }
 
@@ -482,6 +532,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers, feedback,
+                rfqShowSizeToDealers,
                 createdAtNanos, timestampNanos);
     }
 
@@ -495,7 +546,7 @@ public record InstrumentGroup(
                 json, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given risk limits; null clears the override.
@@ -508,7 +559,7 @@ public record InstrumentGroup(
                 priceBandJson, limits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given session-type eligibility; null clears the override.
@@ -522,7 +573,7 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, eligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
     }
 
     /// Returns a copy with the given name.
@@ -539,7 +590,20 @@ public record InstrumentGroup(
                 priceBandJson, riskLimits, sessionTypeEligibility,
                 rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
-                rfqDealerFeedback, createdAtNanos, timestampNanos);
+                rfqDealerFeedback, rfqShowSizeToDealers, createdAtNanos, timestampNanos);
+    }
+
+    /// Returns a copy with the given RFQ size-disclosure setting; null clears the override (T-0312).
+    ///
+    /// @param showSize       whether RFQ invitations carry the size, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the size-disclosure override applied
+    public InstrumentGroup withRfqShowSizeToDealers(final @Nullable Boolean showSize, final long timestampNanos) {
+        return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
+                priceBandJson, riskLimits, sessionTypeEligibility,
+                rfqQuoteWindowType, rfqMinDealers, priceBasis, contractMultiplier, rfqQuotePresentation,
+                rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqDisclosure, rfqAnonymousMinDealers,
+                rfqDealerFeedback, showSize, createdAtNanos, timestampNanos);
     }
 
     private static boolean isValidGroupId(final String id) {

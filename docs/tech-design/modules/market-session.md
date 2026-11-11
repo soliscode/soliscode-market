@@ -297,8 +297,21 @@ engine decides who is told what; the session layer writes it. `ArtioRfqResponseP
 writes a cover or done-away notice (QuoteRespType 4 or 5, `QUOTE_RESP_COVER`, `QUOTE_RESP_DONE_AWAY`)
 with the event's price, when above 0, as Price (44), the traded price under dealer-feedback `BEST`,
 and never BidPx or OfferPx; a counter (2), since T-0357, carries Price (44), Side (54) and OrderQty (38),
-and BidPx (132) and OfferPx (133) on a two-way request only. Entries
+and BidPx (132) and OfferPx (133) only on a two-way counter journaled before T-0312. Entries
 written before T-0314 carry no price on 4 or 5, so a resent or restart-read notice is as it was sent.
+T-0312: with the traded price, Side (54) the side the requester traded, for an event of this run or
+journaled from schema 15 on.
+
+## Two-way requests and size disclosure (T-0312)
+
+Feature 011 design "Two-way requests and size disclosure". `ArtioQuoteResponseTranslator.sideProblem`
+refuses a hit's or counter's Side (54) by BusinessMessageReject (missing on a two-way request 380=5; not 1
+or 2 there, or not a one-way request's own, 380=0), before the QuoteRespID is claimed, and the command
+carries the side named in `responseSide`; a counter's price and tick check follow that side
+(`tradeSide`). `ArtioRfqResponsePoller` leaves OrderQty out of an invitation flagged
+`RfqEvent.INVITATION_SIZE_HIDDEN`, writes BidSize and OfferSize on a status answer or a presented quote
+only above 0, and Side (54) with a counter's Price on a dealer's status answer (`carriesTradedSide`:
+schema version 0 or 15 on).
 
 ## Counters (T-0357)
 

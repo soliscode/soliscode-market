@@ -60,6 +60,7 @@ import org.junit.platform.suite.api.Suite;
         RfqListDealerSelectionSystemTest.class,
         RfqDisclosureSystemTest.class,
         RfqDealerFeedbackSystemTest.class,
+        RfqTwoWaySystemTest.class,
         RfqCounterSystemTest.class,
         InstrumentReferenceSystemTest.class,
         LargeSecurityListSystemTest.class,

@@ -69,6 +69,8 @@ public class AdminInstrumentRestController {
             AdminInstrumentRestController.class);
 
     private static final long DEFAULT_TIMEOUT_MS = 5_000L;
+    /// T-0312: the refusal of an `rfqShowSizeToDealers` that is not a JSON boolean.
+    private static final String NOT_A_BOOLEAN_SHOW_SIZE = "rfqShowSizeToDealers must be true, false or null";
 
     private final InstrumentService instrumentService;
     private final long timeoutMs;
@@ -124,7 +126,9 @@ public class AdminInstrumentRestController {
     /// `rfqAnonymizationStrategy` (`FULL_DISCLOSURE`, `ANONYMOUS` or `POST_TRADE`) and
     /// `rfqAnonymizationMinDealers` (T-0313) set its RFQ disclosure model and anonymous minimum; left
     /// out, the group's apply. `rfqDealerFeedback` (`NONE`, `TRADED_AWAY`, `COVER` or `BEST`, T-0314)
-    /// sets what its RFQs' losing dealers learn; left out, the group's applies.
+    /// sets what its RFQs' losing dealers learn; left out, the group's applies. `rfqShowSizeToDealers`
+    /// (`true` or `false`, T-0312) sets whether its RFQ invitations carry the size; left out, the group's
+    /// applies.
     ///
     /// @param body    JSON body
     /// @param request HTTP request (for principal)
@@ -205,6 +209,14 @@ public class AdminInstrumentRestController {
                 return badRequest("INVALID", unknownFeedback(feedbackStr));
             }
         }
+        // T-0312: whether the RFQ invitations carry the size, absent or null for the group's.
+        Boolean showSize = null;
+        if (body.hasNonNull("rfqShowSizeToDealers")) {
+            if (!body.get("rfqShowSizeToDealers").isBoolean()) {
+                return badRequest("INVALID", NOT_A_BOOLEAN_SHOW_SIZE);
+            }
+            showSize = body.get("rfqShowSizeToDealers").asBoolean();
+        }
         NewInstrumentRequest req;
         try {
             // Feature 041: optional reference data.
@@ -219,9 +231,9 @@ public class AdminInstrumentRestController {
             Integer anonymousMin = body.hasNonNull("rfqAnonymizationMinDealers")
                     ? body.get("rfqAnonymizationMinDealers").asInt() : null;
             InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
-                    || disclosure != null || anonymousMin != null || feedback != null
+                    || disclosure != null || anonymousMin != null || feedback != null || showSize != null
                     ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
-                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback)
+                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize)
                     : null;
             req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
@@ -374,6 +386,18 @@ public class AdminInstrumentRestController {
             }
         }
 
+        // T-0312: whether the instrument's RFQ invitations carry the size.
+        FieldOverride<Boolean> rfqShowSizeToDealers;
+        if (body == null || !body.has("rfqShowSizeToDealers")) {
+            rfqShowSizeToDealers = FieldOverride.keep();
+        } else if (body.get("rfqShowSizeToDealers").isNull()) {
+            rfqShowSizeToDealers = FieldOverride.clear();
+        } else if (body.get("rfqShowSizeToDealers").isBoolean()) {
+            rfqShowSizeToDealers = FieldOverride.set(body.get("rfqShowSizeToDealers").asBoolean());
+        } else {
+            return badRequest("INVALID", NOT_A_BOOLEAN_SHOW_SIZE);
+        }
+
         FieldOverride<Set<TradingMode>> sessionTypeEligibility;
         if (body == null || !body.has("sessionTypeEligibility")) {
             sessionTypeEligibility = FieldOverride.keep();
@@ -429,7 +453,7 @@ public class AdminInstrumentRestController {
                 riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers,
                 priceBasis, contractMultiplier, reference, rfqQuotePresentation,
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqAnonymizationStrategy,
-                rfqAnonymizationMinDealers, rfqDealerFeedback);
+                rfqAnonymizationMinDealers, rfqDealerFeedback, rfqShowSizeToDealers);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");

@@ -44,6 +44,7 @@ class RfqSettingsValidatorTest {
     private int negotiationTimeout;
     private RfqProperties.QuantityMatching quantity = RfqProperties.QuantityMatching.EXACT;
     private RfqProperties.NoDealerList noDealerList = RfqProperties.NoDealerList.EVERYONE;
+    private @Nullable Boolean showSize;
     private final List<InstrumentsProperties.InstrumentConfig> instruments = new ArrayList<>();
     private final List<InstrumentGroupsProperties.GroupConfig> groups = new ArrayList<>();
     private final List<SessionsProperties.SessionConfig> sessions = new ArrayList<>();
@@ -53,7 +54,7 @@ class RfqSettingsValidatorTest {
 
     private void run() {
         RfqProperties rfq = new RfqProperties(enabled, 0, maxDealers, window, quoteType, selection, anonymization,
-                mode, 0, feedback, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList);
+                mode, 0, feedback, null, negotiation, negotiationTimeout, quantity, 0, 0, noDealerList, showSize);
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", keys));
         new RfqSettingsValidator(rfq, new InstrumentsProperties(instruments),
@@ -83,14 +84,14 @@ class RfqSettingsValidatorTest {
         for (final String key : List.of("market.rfq.fix-port", "market.artio.session.rfq-port",
                 "market.rfq.quote-window.min-dealer-count", "market.rfq.id-retention",
                 "market.rfq.recovery-timeout-seconds", "market.rfq.done-away-notification",
-                "market.rfq.show-size-to-dealers", "market.rfq.lease.etcd.lease-key",
+                "market.rfq.lease.etcd.lease-key",
                 "market.rfq.window-timeout-max-seconds")) {
             keys.put(key, "1");
         }
         enabled = false;
         run();
 
-        assertThat(errors).hasSize(9);
+        assertThat(errors).hasSize(8);
         assertThat(errors).anySatisfy(e -> assertThat(e).startsWith("market.rfq.fix-port was retired by ADR 047")
                 .contains("market.artio.session.order-entry-port"));
         assertThat(errors).anySatisfy(e -> assertThat(e)
@@ -547,6 +548,45 @@ class RfqSettingsValidatorTest {
         assertThat(warnings).filteredOn(w -> w.startsWith("dealer-feedback=NONE"))
                 .hasSize(2)
                 .noneSatisfy(w -> assertThat(w).contains("OWN (id 3)"));
+    }
+
+    /// T-0312: the hidden-size warning under EXACT follows each instrument's resolved setting: its own, its
+    /// group's, then the venue's; none under DEALER_QUANTITY. The venue key is taken.
+    @Test
+    @DisplayName("the hidden size warning under exact follows each instruments resolved setting")
+    void theHiddenSizeWarningUnderExactFollowsEachInstrumentsResolvedSetting() {
+        keys.put("market.rfq.show-size-to-dealers", "false");
+        groups.add(new InstrumentGroupsProperties.GroupConfig("HIDDEN", "HIDDEN", null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, Boolean.FALSE));
+        sizeInstrument("VENUE", null, null);
+        sizeInstrument("GROUP", null, "HIDDEN");
+        sizeInstrument("OWN", Boolean.TRUE, "HIDDEN");
+        run();
+
+        assertThat(errors).isEmpty();
+        assertThat(warnings).filteredOn(w -> w.startsWith("show-size-to-dealers=false")).singleElement()
+                .satisfies(w -> assertThat(w)
+                        .startsWith("show-size-to-dealers=false with quantity-matching=EXACT for instrument GROUP"));
+
+        warnings.clear();
+        showSize = Boolean.FALSE;
+        run();
+        assertThat(warnings).filteredOn(w -> w.startsWith("show-size-to-dealers=false"))
+                .hasSize(2)
+                .noneSatisfy(w -> assertThat(w).contains("OWN (id 3)"));
+
+        warnings.clear();
+        quantity = RfqProperties.QuantityMatching.DEALER_QUANTITY;
+        run();
+        assertThat(warnings).noneSatisfy(w -> assertThat(w).startsWith("show-size-to-dealers=false"));
+    }
+
+    private void sizeInstrument(final String symbol, final @Nullable Boolean shown, final @Nullable String group) {
+        instruments.add(new InstrumentsProperties.InstrumentConfig(instruments.size() + 1, symbol, 1, null, null,
+                null, null, null, null, null, 0, "RFQ",
+                new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(List.of("D1", "D2"), null, null, null,
+                        null, null, null, null, null, shown),
+                group, null, null, null, null, null, null, null, null));
     }
 
     private void feedbackInstrument(final String symbol, final @Nullable RfqDealerFeedback level,

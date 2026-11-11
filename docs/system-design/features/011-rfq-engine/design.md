@@ -1205,8 +1205,8 @@ always sent with `done-away-notification` on.
   its answer and is told nothing more (T-0303), as now.
 - **The cover quote** is the best-execution record's cover (Rule BX-3): of the quotes standing at the
   trade (firm, live, ValidUntilTime after the trade's command time) other than the executed one, the best price on the
-  side the requester traded (offers for a buy; bids for a sell or a two-way request, which trades at
-  the bid), ties by receipt then arrival (BX-2). **The cover dealer** is its dealer. A dealer has
+  side the requester traded (offers for a buy, bids for a sell; on a two-way request the side it chose
+  when it accepted, T-0312), ties by receipt then arrival (BX-2). **The cover dealer** is its dealer. A dealer has
   at most one live quote, so it is the cover dealer at most once.
 - There is no cover when no other firm quote stands: an RFQ with one quote, or whose other quotes are
   indicative or expired. Under `COVER` and `BEST` every losing dealer with a live quote is then told
@@ -1215,8 +1215,9 @@ always sent with `done-away-notification` on.
   best because its trade fails the dealer's risk limits and the quote stays live (`KEEP_QUOTE`, Rule
   RK-7), the cover is still the best of the others, which may be better than the traded price. The cover is a fact about the
   competition, not a ranking below the winner.
-- **The traded price** is the trade's price, the one on both fills (on a two-way request the bid,
-  which it trades at).
+- **The traded price** is the trade's price, the one on both fills (on a two-way request the offer
+  or the bid, by the side the requester took, T-0312). Under `BEST` the notice carries it with that
+  side as Side (54).
 
 ### On the wire
 
@@ -1357,6 +1358,304 @@ and the processor's acceptance and AUTO_BEST methods lose their `doneAwayNotific
   The existing done-away scenarios (`RfqSystemTest`, `RfqMessagesSystemTest`, `TopologyCRfqSystemTest`,
   the list tests) stay, under the default.
 
+## Two-way requests and size disclosure (T-0312, RQ-12)
+
+As built (T-0312).
+
+A **two-way request** (a request for market) is a QuoteRequest without Side (54): the requester asks
+for a bid and an offer and decides which way it trades when it accepts. Every RFQ family has it.
+Before T-0312 the venue took a two-way request, held it as side 2 and asked dealers for both
+prices, but every acceptance traded at the bid as a sell: the acceptance's Side was never read
+(code audit Q1 #5). **Size disclosure** is whether dealers are told the request's size. Before
+T-0312 the invitation always carried OrderQty, and `market.rfq.show-size-to-dealers` was refused at
+start-up as not built.
+
+### Terms
+
+- **The request's side** is the side the requester sent, or two-way. It is fixed when the RFQ opens
+  and is what dealers are told (Side on the invitation, absent for two-way).
+- **The traded side** is the side the requester takes in the trade. On a one-way request it is the
+  request's side. On a two-way request it is the side the requester names when it accepts: on its
+  hit (QuoteResponse 694=1, Side 54), or on its counter (694=2, Side 54), which the dealer's accept
+  then trades. The dealer takes the other side.
+- **The traded price** follows the traded side: a buy trades at the quote's offer, a sell at its bid
+  (on a counter, the counter's price). A two-way quote carries both (Rule Q-S-5, T-0302), so either
+  side can be taken.
+- **Size shown** is the RFQ's size-disclosure setting, resolved when it opens and kept for its life.
+
+### On the wire
+
+**The acceptance** (requester → venue: QuoteResponse 35=AJ, 694=1), api-contracts "5. Acceptance":
+
+| Tag | Field | Req | Use |
+|-----|-------|-----|-----|
+| 54 | Side | C | Required on a two-way request: 1 (Buy) lifts the offer, 2 (Sell) hits the bid. On a one-way request optional, and if sent the request's side |
+
+Refusals, before anything reaches the engine, by BusinessMessageReject with BusinessRejectRefID the
+QuoteRespID (as a counter's price problems are, T-0357):
+
+| Problem | 380 | Text |
+|---------|-----|------|
+| No Side on a two-way request | 5 (Conditionally required field missing) | `Side (54) is required on a two-way request: 1 (Buy) or 2 (Sell)` |
+| Side other than 1 or 2 on a two-way request | 0 | `Side (54) must be 1 (Buy) or 2 (Sell) on a two-way request` |
+| Side not the request's on a one-way request | 0 | `Side (54) must be 1 (Buy) on this request` (or `2 (Sell)`) |
+
+The one-way check is new: until now a hit's Side was not read at all. A client that sends a hit's
+Side wrong on a one-way request is refused where it used to trade.
+
+**The counter** (694=2) on a two-way request follows the same rule for Side: required, 1 or 2, the
+same refusals. The counter's price is then the chosen side's: Price (44), or OfferPx (133) for a
+buy and BidPx (132) for a sell, the two agreeing when both are sent (as on a one-way request,
+T-0357). The other side's price, if sent, is ignored, as on a one-way request. **A two-way counter
+no longer carries both prices**: T-0357 passed a two-way counter's OfferPx on to the dealer beside
+its bid because the trade could only be a sell; once the requester names the side, a counter is a
+firm price on one side, and the dealer's accept trades it. The counter passed on to the dealer
+(QuoteResponse 694=2) carries Price, Side (54) the side the requester trades, OrderQty as below, and
+Text "Counter"; no BidPx or OfferPx. On a one-way request nothing changes. The T-0357 refusal
+`Side (54) must be 2 (Sell) on this request: a two-way request trades at the bid until RQ-12` goes.
+
+**The fills** carry the traded side: the requester's ExecutionReport Side (54) is the side it took
+(until now a two-way request's fill said Sell, which it was), the dealer's the other. The same
+traded side reaches the trade print's aggressor flag, the drop copy, positions, the trades in
+flight (Rule RK), audit, settlement and the event feed, all of which read the fill's side: until now
+the requester's fill event carried side 2, which each of them read as a sell.
+
+**A refused acceptance** (ExecutionReport 150=8) carries the Side the requester sent (it carried 7,
+Undisclosed, on a two-way request), from the processor's refusal and from the engine's refusal of a
+hit on an RFQ that has already ended alike (the engine passes the command's responseSide on).
+
+**The invitation** (QuoteRequest 35=R to each dealer) carries OrderQty (38) only when size is shown.
+With size hidden the NoRelatedSym entry has no OrderQty, the rest unchanged; a list's whole-list
+invitation leaves it out of each line whose RFQ hides size. Nothing else told to a dealer before the
+trade carries the size:
+- the counter passed on has no OrderQty when size is hidden (the size the quote trades is the
+  request's under `EXACT` and bounded by it under `MINIMUM`, so it would tell the dealer);
+- the dealer's QuoteStatusRequest answers about its own quote, and about it after the RFQ ended
+  without a trade, restate the sizes the dealer stated (BidSize, OfferSize), never the size the
+  venue takes the quote for; a size the dealer did not state is left out (until now the answer
+  wrote the quote's quantity, and 0 where there was none);
+- no refusal names or tests the size (below).
+
+The fills, after the trade, carry the traded quantity, as now.
+
+**A quote without a size** (no BidSize, OfferSize or OrderQty) is for the requested size, under
+every quantity policy, as api-contracts has always said ("Absent: the requested quantity"). Until
+now the engine took it as size 0, and refused it: under `EXACT` "Quoted quantity must match requested
+quantity", under the others "Quoted quantity must be above 0". That was a bug whether size was shown
+or not, and with size hidden under `EXACT` it would have left a dealer no way to quote but guessing.
+The quote's stated sizes stay as the dealer sent them (presented to the requester as now: BidSize and
+OfferSize as sent); the size the engine executes and ranks by is the requested size.
+
+**Stating a size with size hidden** (Rule TE-4 under hidden size):
+- under `EXACT` a quote stating any size is refused, QuoteStatusReport 297=5, `Text="The size is not
+  shown on this RFQ: quote without BidSize, OfferSize or OrderQty"`. It names nothing, and it is the
+  same whatever size is stated, so a dealer cannot find the size by trying sizes until one is taken
+  (with size shown, the refusal of a size other than the request's stays "Quoted quantity must match
+  requested quantity");
+- under `DEALER_QUANTITY` and `MINIMUM` the dealer states the size it will trade, as now; a quote
+  without one is for the requested size. Under `MINIMUM` the executed size, the smaller of the two,
+  is told the dealer only on its fill.
+
+The start-up validator warns on hidden size with `EXACT` (below): dealers can only quote for the
+whole, unknown size.
+
+### AUTO_BEST and two-way requests
+
+Under `market.rfq.execution-mode=AUTO_BEST` the venue accepts for the requester, so nothing can
+choose a two-way request's side. A two-way request is refused there: QuoteRequestReject 658=99,
+`A two-way request needs the requester's acceptance: the venue executes against the best quote
+(AUTO_BEST)`. On a list it is the line's refusal (Rule LS-2): it refuses the line under
+`list.reject-mode: PER_LINE`, and the whole list under `WHOLE_LIST`, as any line's refusal does.
+Until now it opened and traded as a sell at the best bid.
+
+### Resolution
+
+- Size shown is a group-able field (Feature 033), `RFQ_SHOW_SIZE_TO_DEALERS`, a boolean, resolved
+  from the instrument, then its group, then the venue (`market.rfq.show-size-to-dealers`, default
+  `true`) when each RFQ opens, through the dealer policy (`DealerPolicy.showsSize(instrumentId)`), as
+  the disclosure model (T-0313) and the dealer-feedback level (T-0314) are. The RFQ keeps it for its
+  life: a change applies to the next RFQ.
+- **A list**: each line keeps its own instrument's setting, and lines may differ; size is not who
+  is named, so Rule RF-AN's one-model rule for a list (item 4) does not extend to it.
+- An RFQ open at a restart is ended (ADR 048), so neither the traded side nor size shown has to
+  survive one.
+
+### Where each part runs
+
+- **The session layer** checks the acceptance's and the counter's Side (the table above) in
+  `ArtioQuoteResponseTranslator`, with the other refusals, before the QuoteRespID is claimed, and
+  passes the chosen side on the command: `RfqCommand` gains `responseSide()`, 0 none, 1 buy, 2 sell
+  (FIX's Side values), on a `QUOTE_RESPONSE` from the requester. The command's `side` stays the
+  engine's response code. A counter's price is read for the chosen side (`counterPrice`,
+  `counterBid`, `counterOffer` take it), and so is its tick check (`validateRfqPrice` names OfferPx
+  for a buy, BidPx for a sell).
+- **The command log** keeps it: the RfqCommand block gains `responseSide` (uint8 at offset 116, in
+  the block's padding; schema version 15). The block length stays 120. A command-log entry has no
+  version of its own, so an entry written before is read through the same bytes, and reads 0 there:
+  no side, as it was sent. No writer has ever written bytes 116 to 119: the log encodes into a buffer
+  of its own that starts zeroed, the block's fields end at 116 and its groups start at 120. The field
+  is `sinceVersion="15"`; a version 9 entry, decoded at version 9, gets SBE's null value (255), read
+  as 0.
+- **The engine** decides. `RfqProcessor` keeps the request's side (`side`); the traded side is no
+  field of it but a parameter: `onHitLift` works it out from the hit's responseSide (the request's
+  side on a one-way request) and passes it through the risk check to `execute`, as `onCounterAccepted`
+  does with the counter's side, which the processor keeps with the counter while it is outstanding
+  (`counterSide`, read before the counter is cleared). So a refused hit leaves nothing behind. A
+  two-way hit or counter with no responseSide is refused by the engine too ("Side (54) is required on
+  a two-way request: 1 (Buy) or 2 (Sell)"), though the session layer never sends one. RfqProcessor was
+  at Checkstyle's 2,000-line limit, so its static dealer-choice helpers moved to a class of their own,
+  `DealerChoice`. The risk check, `resolveExecPrice`
+  (the quote's offer for a buy, its bid for a sell), the fills, the trade print, the trades-in-flight
+  count and `BestExecutionLog.executed` take that side; the requester's fill event carries it, not
+  the request's. A refused acceptance's event carries the side the hit named (`refuseAcceptance`
+  takes it), and so does the engine's refusal of a hit on an RFQ already ended.
+- **The quote's size.** `QuoteEntry` keeps the size the dealer stated (the command's quantity, else
+  the larger of BidSize and OfferSize, as the translator gives it) and the size the engine takes it
+  for: the stated size, or the requested size when none was stated. `resolveExecQuantity`, the ranks
+  and the quantity policy's check use the latter; the status answers to the dealer restate the
+  former, and the poller leaves BidSize and OfferSize out of a status answer at 0. With size hidden
+  under `EXACT`, a stated size is refused (above) before the policy's check. What carries which:
+  the Quote presented to the requester and every status answer (the requester's and the dealer's)
+  carry the stated sizes, as sent, and leave a size out when none was stated (api-contracts: BidSize
+  and OfferSize "as the dealer sent them"; the poller leaves them out at 0, where it wrote 0); the
+  best-execution record's quotes carry the size the quote stands for (stated, else the requested
+  size), the size it was ranked and would have traded at.
+- **Size hidden** is kept by `prepare`. One helper publishes every invitation (the single request's,
+  a list line's, and a dealer asked in turn later), so none is missed. The invitation event keeps the
+  true quantity (the restart recovery reads the request's quantity from the first invitation, for a
+  partial best-execution record) and says the size is hidden in its `status`
+  (`RfqEvent.INVITATION_SIZE_HIDDEN`, 1, in `market-api` so the session layer reads it; 0 before, so an
+  older entry reads as shown); the poller leaves OrderQty out when it is set. The counter passed on
+  carries quantity 0 when size is hidden; nothing reads a counter's quantity back.
+- **The best-execution record** (T-0309) says which way a two-way request traded: the record gains
+  `tradeSide` (0 none, 1 buy, 2 sell; int8 at offset 150 of RfqBestExecution, in its padding; schema
+  version 15, field id 62). A journal entry carries its schema version (its prefix), so the field is read only
+  from a version 15 entry: the journal's encode buffer is shared with longer events, so an older
+  entry's padding may hold anything. An older entry reads 0, none, and its `side` tells a one-way
+  request's. Every traded RFQ has it, one-way or two-way; one that did not trade has 0. The
+  constants are named in `RfqBestExecutionView` (`TRADE_SIDE_NONE`, `_BUY`, `_SELL`), apart from the
+  request side's codes (0 buy, 1 sell, 2 two-way). A partial record of a traded RFQ (the restart's crash rule) takes it
+  from the requester's journaled fill. The
+  cover (Rule BX-3) is worked out on the traded side, and so is the strategy rank of an RFQ that
+  traded (the order AUTO_BEST would have tried the quotes in on that side); an RFQ that did not trade
+  ranks by its request's side as now (bids for a two-way). The price ranks stay both sides'. The
+  audit store keeps the record as Jackson JSON, codes as numbers, so `tradeSide` is a number there
+  as `side` is; the admin API's RFQ record names it, `trade.side` `BUY` or `SELL`
+  (`RfqBestExecutionView.tradeSideName`, a function of its own, apart from the request's `side`). So the dealer told "Cover" under `COVER` and `BEST` (T-0314) is the best other quote on the
+  side the requester took.
+- **The dealer's counter.** A dealer's QuoteStatusRequest answer about its countered quote gives,
+  with the counter's Price (44), the side the counter trades as Side (54) (QuoteStatusReport has
+  Side): on a two-way request Price alone could be against its bid or its offer. The event's `side`
+  carries it (unused there, 0 before). The poller writes this Side, and the one below, only for an
+  event made in this run (schema version 0, never encoded) or journaled from schema 15 on: before,
+  the event's `side` there was always 0, no side at all.
+- **What losing dealers learn** (T-0314): under `BEST` each QuoteResponse 4 or 5 carries, with the
+  traded price, the side the requester traded as Side (54), the requester's side as on its fill, so
+  the price says which of the dealer's prices it is to be read against; on a one-way request it is
+  the request's side. The other levels carry no price and no Side.
+- **A re-quote answering a counter** on a two-way request must carry both BidPx and OfferPx, as any
+  quote on a two-way request (Rule Q-S-5): the counter named one side, but the requester may hit
+  either side of the re-quote.
+- **Allocation (N-10).** Two ints and a boolean per RFQ, read and set once; nothing allocated.
+
+### Settings
+
+| Setting | Values | Default | Effect |
+|---------|--------|---------|--------|
+| `market.rfq.show-size-to-dealers` | boolean | `true` | Whether the venue's RFQ invitations carry OrderQty |
+| `market.instrument-groups.groups[*].rfq-show-size-to-dealers` | boolean | the venue's | The group's |
+| `market.instruments[*].rfq.show-size-to-dealers` | boolean | the group's, else the venue's | The instrument's |
+
+- The venue key leaves the "not built" list: start-up takes it.
+- **Runtime changes**, as for the dealer-feedback level: per instrument through the instrument
+  service (admin `POST` and `PATCH /admin/instruments`, `rfqShowSizeToDealers`, `null` on a PATCH
+  clears it; kept in `instrument_json`), per group through `InstrumentGroupService` create and update
+  (its broadcast form, and a new column of the `market_instrument_groups` projection,
+  `rfq_show_size_to_dealers`, migration V19).
+- **No cross-checks refuse it.** A start-up WARN (`RfqSettingsValidator`), by each RFQ instrument's
+  resolved setting: size hidden with `quantity-matching: EXACT` ("dealers quote without the size and
+  must quote for the whole of it").
+
+### What else changes
+
+- api-contracts "RFQ over FIX 4.4": the acceptance's Side as built and its refusals, the request's
+  and invitation's RQ-12 notes, the Quote's BidSize/OfferSize (absent: the requested size, and under
+  hidden size), "8. Counter" (Side on a two-way request, no BidPx or OfferPx passed on), the Fills
+  table's Side, the status answers (Side with a counter's Price, sizes as stated), "What losing
+  dealers learn" (Side under `BEST`), the refusals table, the best-execution record's fields
+  (`coverPrice` on the side traded, the new `tradeSide`), the settings row.
+- Feature 011 requirements: Rule NEG's counter (its two-way note, lines on "its bid, which it
+  trades at until RQ-12"), Q-S-5's two-way note, TE-2 (two-way refused under AUTO_BEST), TE-4 (a
+  quote without a size, and under hidden size), BX-3 (the side traded), the rows AC-RFQ-130 and 151,
+  new acceptance rows, the settings table; the roadmap's RQ-12. This design: the counter section's two-way notes, "Risk for both
+  sides" ("a two-way request trades at the bid"), "What losing dealers learn" (the cover and the
+  traded price on a two-way request), the best-execution record's `side` and the new field.
+- The settings catalog and metadata, the scope file, the admin UI's instrument definitions, the
+  market-rfq, market-session, market-transport, market-audit and market-app module docs, the
+  tech-design feature doc; Feature 033's group-able field table; `architecture.md` and
+  `deployment-view.md` where they list RFQ settings.
+- `JdbcConfigSourceSystemTest` pins the latest migration, 18, which becomes 19.
+- RELEASES "Unreleased": two-way acceptance by side, the one-way Side check, two-way refused under
+  AUTO_BEST, the two-way counter's single price, the traded side on fills and downstream, a quote
+  without a size taken for the requested size (it was refused), a stated size refused under hidden
+  size and `EXACT`, sizes on status answers and presented quotes as the dealer stated them (absent
+  when none; they were written as 0), Side (54) with a counter's Price on the dealer's status answer
+  and on QuoteResponse 4 and 5 under `BEST`, a refused acceptance's Side as sent (it was 7 on a
+  two-way request), the record's `tradeSide`, the new settings, the RfqCommand and RfqBestExecution
+  schema 15 (no rollback over schema 15 entries; the event feed upgrades with the venue).
+
+### Tests
+
+As built:
+
+- **Unit, the engine** (`market-rfq`):
+  - `RfqEngineTwoWayTest`: a two-way request asks for both prices and the requester buys at the offer
+    (each fill's side, the trade print's aggressor), or sells at the bid; a hit naming no side
+    refused, then one naming it trades; a refused acceptance's side as the hit named, on a live RFQ
+    and on one ended; a two-way counter accepted trades the side it named, and a re-quote answering it
+    needs both prices; the dealer's status answer about its countered quote gives the counter's side;
+    two-way refused under AUTO_BEST, alone and as a list line; invitations flagged hidden with the true
+    size, single and whole-list; an RFQ keeps the setting it opened under; under hidden size and
+    `EXACT` any stated size refused alike, and a sizeless quote trades the requested size; under
+    `DEALER_QUANTITY` a dealer states its size; status answers and the quote shown restate the stated
+    sizes; a counter passed on with the size hidden carries none; a restart's partial record keeps the
+    requested size, and the record's `tradeSide`.
+  - Changed: `RfqProcessorBestExecutionTest.aTwoWayRequestsCoverAndStrategyRankAreOnTheSideTheRequesterTook`
+    and `.aTwoWayRequestBoughtIsCoveredByTheBestOtherOffer` (were `aTwoWayTradesAtTheBid…`);
+    `RfqEngineCounterTest.aCounterOnASellCarriesItsBidAndATwoWayCounterTheOnePriceOfItsSide` and
+    `.aTwoWayCounterNamingNoSideIsRefused`; `RfqEngineDealerFeedbackTest.aTwoWayRequestsCoverIsOnTheSideTheRequesterTook`
+    (the BEST notices' Side); `RfqProcessorRiskTest.aTwoWayRequestIsCheckedOnTheSideTheRequesterTakes…` and
+    `.aTwoWayHitRefusedForRiskLeavesNoSideBehind`; `RfqSettingsBehaviourTest.aQuoteWithoutASizeIsForTheRequestedSizeUnderEveryPolicy`
+    (was `aPolicyOtherThanExactStillRefusesASizeOfZero`); `RfqEngineBestExecutionTest`'s crash rule
+    (`tradeSide` from the requester's fill, `.theCrashRulesPartialRecordOfATwoWayRequestTakesTheSideFromTheRequestersFill`);
+    `BestExecutionLogTest` (the side passed to `executed`).
+- **Unit, the session layer:** `ArtioFixTranslatorRfqTest` (a two-way hit's side carried on the
+  command; without one 380=5, another value 380=0, its QuoteRespID not used up; a one-way hit's other
+  side 380=0, none taken; a two-way counter's one price by its side; NEG-0 before the side);
+  `ArtioRfqResponsePollerTwoWayTest` (OrderQty left out of a hidden invitation, single and
+  whole-list; sizes only as stated on status answers and quotes shown; Side with a counter's Price;
+  Side on a notice with the traded price; neither Side on a schema 14 entry; a two-way counter as one
+  price, and one journaled before T-0312 as it was, `ArtioRfqResponsePollerCounterTest` too).
+- **Unit, the codecs** (`RfqCodecsTest`): RfqCommand's `responseSide` round trip, a zeroed or
+  invalid byte and a version 9 entry reading none; a version 12 best-execution entry reading
+  `tradeSide` none though its padding holds SELL; `RfqBestExecutionCodecTest`'s round trip (the
+  fixture trades SELL).
+- **Unit, the settings:** the new field's records and constructors (`market-api`), its resolution
+  instrument → group → venue (`market-refdata`), the admin `POST` and `PATCH`
+  (`rfqShowSizeToDealers`, `market-admin`), and in `market-app` the binding of the three keys, the
+  policy, the validator's WARN and the venue key no longer refused, the group projection's column
+  (V19, `InstrumentGroupJdbcDualWriterTest`, `JdbcSchemaContract`), the broadcast form.
+- **System:** `RfqTwoWaySystemTest` (Topology A, profile `topology-a-rfq-two-way`, ForkGroup3Suite):
+  a two-way request quoted on both sides, bought at the best offer and sold at the best bid, each
+  fill's Side on both sides; a two-way hit without Side refused (380=5); a hit naming the other side
+  of a one-way request refused (380=0); a two-way counter on each side passed on as one price and
+  traded that side; the size shown or hidden by the instrument, its group and the venue's setting
+  through the production resolver; with the size hidden a dealer quotes without one, a stated size is
+  refused and the trade is at the requested size; a runtime change of an instrument's setting.
+  `RfqAutoBestSystemTest.aTwoWayRequestIsRefusedUnderAutoBest` (658=99). Changed:
+  `RfqCounterSystemTest.aTwoWayCounterNamesItsSideAndIsPassedOnAsThatSidesPriceAlone` (was
+  `aTwoWayCounterCarriesBothPricesAndTradesAtItsBid`).
+
 ## Counters (T-0357, RQ-18)
 
 A requester shown a quote may **counter** it: propose its own price to that dealer, who then
@@ -1376,9 +1675,10 @@ is refused by BusinessMessageReject (Rule NEG-0).
   **countered quote** is that quote; its dealer is the **countered dealer**. The counter is firm: the
   requester is bound by it until the dealer answers or it ends.
 - **The counter's price** is the price it would trade at: for a buy request its offer, for a sell
-  request its bid. A two-way request trades at the bid (the requester sells) until RQ-12 (#312)
-  lets the requester choose, so a two-way counter's price is its bid. Its offer, when sent, is
-  passed on to the dealer, so a counter can carry both prices (#318).
+  request its bid. On a two-way request the counter names the side it trades in Side (54) (T-0312,
+  RQ-12): its offer for a buy, its bid for a sell. As built by T-0357 a two-way counter traded at its
+  bid and passed its offer on as well (#318); since T-0312 a counter is one price on one side, and
+  the other side's price, if sent, is not passed on.
 - **Outstanding**: from the counter until the dealer answers, withdraws or passes, the quote expires,
   the reply window passes, or the RFQ ends. While it is, the RFQ is `NEGOTIATING`.
 - **One round** (Rule NEG items 2 and 5): one counter may be outstanding on an RFQ at a time, and a
@@ -1401,9 +1701,9 @@ is refused by BusinessMessageReject (Rule NEG-0).
 | 693 | QuoteRespID | Y | The requester's id; one id space with its ClOrdIDs and QuoteIDs, as on a hit. The fill, if the dealer accepts, echoes it as ClOrdID and QuoteRespID, and a re-quote shown to the requester carries it in QuoteRespID. |
 | 117 | QuoteID | Y | The venue's QuoteID of a quote the requester was shown |
 | 694 | QuoteRespType | Y | 2 (Counter) |
-| 44 | Price | C | The counter's price (on a two-way request, its bid). Or, instead: |
-| 132 / 133 | BidPx / OfferPx | C | The price on the side the counter trades at: OfferPx for a buy request, BidPx for a sell or a two-way request. On a two-way request OfferPx may be sent as well, and is passed on. Where both Price and the side's own field are sent they must agree, else the counter is refused (BusinessMessageReject 380=0, "Price (44) and BidPx (132) disagree", or OfferPx). |
-| 54 | Side | N | If sent: 1 (Buy) on a buy request, 2 (Sell) on a sell or two-way request |
+| 44 | Price | C | The counter's price. Or, instead: |
+| 132 / 133 | BidPx / OfferPx | C | The price on the side the counter trades at: OfferPx for a buy, BidPx for a sell (on a two-way request, the side Side names). The other side's field, if sent, is ignored. Where both Price and the side's own field are sent they must agree, else the counter is refused (BusinessMessageReject 380=0, "Price (44) and BidPx (132) disagree", or OfferPx). |
+| 54 | Side | C | Required on a two-way request (T-0312): 1 (Buy) or 2 (Sell), the side the counter trades; without it 380=5, another value 380=0. On a one-way request optional and, if sent, the request's side (380=0 otherwise) |
 | 38 | OrderQty | N | If sent: the size the quote trades (partial sizes are #358) |
 | 55 / 48, 22 | Instrument | Y | As FIX 4.4 requires |
 
@@ -1414,7 +1714,8 @@ counter at a worse price than the quote is pointless but harmless, and is passed
 **The counter passed on** (venue → the countered dealer: QuoteResponse 35=AJ): QuoteRespID (the
 venue's, `R<rfq>-N<n>` as on every notice), QuoteID (the dealer's own), QuoteRespType 2, the
 instrument, Price (44) the counter's price, Side (54) the side the requester trades, OrderQty (38) the
-size, BidPx and OfferPx on a two-way request as the requester sent them, Text "Counter". It names no
+size (none when the RFQ hides it, T-0312), Text "Counter"; no BidPx or OfferPx (a two-way counter
+journaled before T-0312 is resent with both, as it was sent). It names no
 one under any disclosure model (T-0313: notices name no one).
 
 **The dealer's answer** (dealer → venue):
@@ -1554,8 +1855,8 @@ stateDiagram-v2
 - **Status.** A QuoteStatusRequest answer about the countered quote, to the requester or to the
   dealer, carries Text "Counter outstanding". To the dealer it also carries the counter's price in
   Price (44), which FIX 4.4's QuoteStatusReport has, so that a dealer that reconnects learns what it
-  is asked to accept (the requirement's COUNTERED note). BidPx and OfferPx stay the quote's own, so a
-  two-way counter's offer is not restated.
+  is asked to accept (the requirement's COUNTERED note), and since T-0312 the side the counter trades
+  in Side (54). BidPx and OfferPx stay the quote's own.
 
 ### Where each part runs
 
@@ -1569,7 +1870,8 @@ stateDiagram-v2
   trades or ends a different RFQ. A QuoteReqID settles it: the requester's own QuoteReqID is the
   requester's reading, the venue's RFQ id the dealer's. The decoder gains Price (44) and Side (54). The translator gains the negotiation
   setting (NEG-0), checks a counter's prices and Side and puts its price on the command
-  (`bidPrice` for a sell or two-way, `askPrice` for a buy, a two-way's offer in `askPrice`), and
+  (`bidPrice` for a sell, `askPrice` for a buy; T-0312: on a two-way request by the side named, which
+  the command carries in `responseSide`), and
   registers the QuoteRespID of a counter, as of a hit (`RfqIds.registerResponse`, durable), and of a
   dealer's accept. A dealer's accept is a trade, so a dealer killed or suspended is refused as a hit
   is (Rule RK-2). `translateQuote` reads QuoteRespID (693) and passes nothing on: it is not checked.
@@ -1579,7 +1881,7 @@ stateDiagram-v2
   reference in `requestRef`.
 - **The engine** (`RfqEngine.onQuoteResponse`) routes codes 2 and 3 to the processor as the dealer's
   (`onCounterAccepted`, `onCounterDeclined`), which checks the dealer is the countered quote's.
-  `RfqProcessor` keeps the counter: the quote, its price, its offer, the requester's response
+  `RfqProcessor` keeps the counter: the quote, its price, its offer (T-0312: its side instead), the requester's response
   reference and `quotingOpen`, and clears them in `reset`. `onCounter` refuses by the table and
   enters `NEGOTIATING`. The counter's end (`endCounter`) returns the state and re-arms the selection
   timer. `onQuote` takes the countered dealer's quote as its answer, and `execute` takes the price
@@ -1592,7 +1894,7 @@ stateDiagram-v2
   timeout, else none). `onNegotiationTimeout(quoteId)` ends the counter and leaves the RFQ open; it no
   longer expires the RFQ. The selection timer carries its generation.
 - **The RFQ response poller** writes the counter's notice (Price, Side, OrderQty, BidPx and OfferPx on a
-  two-way request, Text), a presented quote's QuoteRespID (from the event's `requestRef`) and a
+  two-way request, Text; since T-0312 BidPx and OfferPx only on a two-way counter journaled before it), a presented quote's QuoteRespID (from the event's `requestRef`) and a
   dealer fill's QuoteRespID (its accept's). A `DEALER_NOTICE` already has `price`, `offerPrice`,
   `side` and `quantity`, and a `QUOTE_PRESENTED`, a `QUOTE_STATUS` and a fill have `requestRef`. One
   event field is new: `counterPrice`, the counter's price on the dealer's status answer about its
@@ -2212,8 +2514,8 @@ The kinds are `PASS`, `REQUESTER_BLOCKED`, `REQUESTER_LIMIT`, `DEALER_BLOCKED` a
 The requester side is checked first, in full: whether it can trade, then its limits, then the
 dealer's side the same way. A blocked requester can trade nothing, and its limits are its own to be
 told, before anything of the dealer's (Codex, MR review). The side passed is the one the requester
-trades: a two-way request (Side absent, held as 2) trades at the bid, as a sell, and the dealer
-buys. `RfqRiskCheck.NONE` passes everything (the engine's default, and Topology A tests
+trades: on a two-way request (Side absent, held as 2) the side its hit or counter named (T-0312),
+and the dealer the other. `RfqRiskCheck.NONE` passes everything (the engine's default, and Topology A tests
 that wire none).
 
 `RfqPreTradeRisk` (`market-session`) implements it with the venue's `LimitResolver`,
@@ -2440,13 +2742,14 @@ flowchart LR
 
 | Field | Meaning |
 |-------|---------|
-| `rfqId`, `instrumentId`, `side`, `quantity`, `quoteType` | the request: side 0 buy, 1 sell, 2 two-way; the quantity asked; 1 firm only, 0 indicative allowed |
+| `rfqId`, `instrumentId`, `side`, `quantity`, `quoteType` | the request: side 0 buy, 1 sell, 2 two-way (the request's, not the trade's); the quantity asked; 1 firm only, 0 indicative allowed |
 | `requesterParticipantId`, `requesterFirmId`, `requesterAccountId` | who asked (ADR 048 participant id; firm and account 0 when none) |
 | `executionMode`, `presentation`, `selectionStrategy` | `EXPLICIT` or `AUTO_BEST`; `SEALED` or `LIVE`; the strategy's name (`BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED`) |
 | `venueStartTimeMs` | when this run of the RFQ engine started: without persistence RFQ ids start again at 1 in each run, so (`venueStartTimeMs`, `rfqId`) names an RFQ in every topology |
 | `openTimeMs`, `quotingClosedTimeMs`, `endTimeMs`, `timeInCompetitionMs` | acceptance; when quoting closed (0 when it never did: an acceptance or end while open); the end; end − open, or 0 when the open time is not known (an incomplete record) |
 | `outcome`, `endText` | `TRADED`, `EXPIRED`, `CANCELLED` (the requester passed or cancelled), `ENDED_BY_VENUE` (disconnect, instrument closed), `VENUE_RESTARTED`; the Text the requester was told, empty for a trade |
 | `tradeId`, `executedQuoteId`, `tradePrice`, `tradeQuantity` | the trade, or 0 |
+| `tradeSide` | T-0312: the side the requester took, `TRADE_SIDE_BUY` (1) or `TRADE_SIDE_SELL` (2), on a one-way request its own and on a two-way request the one it chose; `TRADE_SIDE_NONE` (0) without a trade, and in a record journaled before schema 15 |
 | `coverPrice`, `coverQuoteId` | the cover (decision 2), or 0 when there is none (no trade, or no other standing quote on that side) |
 | `dealersAsked`, `firmsAsked` | the dealer sessions invited, and their distinct firms (a session with no firm counts as one) |
 | `dealersAnswering`, `dealersQuoting`, `dealersPassing` | invited dealers that quoted or passed; that quoted at least once; that passed (a dealer that quoted then passed counts in both) |
@@ -2471,10 +2774,11 @@ record from the engine to the export (`withClientIds(...)` returns the filled co
   the request's side, so a two-way RFQ that does not trade has both.
 - `strategyRank`: the order `QuoteSelector.selectAndRank(collector, side, sizeCap)` gives (the size
   cap as AUTO_BEST passes it under `MINIMUM`), the same call and order AUTO_BEST tries quotes in. It
-  ranks on the side the request trades: offers for a buy, bids for a sell or two-way (as built,
-  T-0308).
+  ranks on the side traded: offers for a buy, bids for a sell (T-0312: for an RFQ that traded, the
+  side the requester took, so a two-way request bought ranks on offers; one that did not trade ranks
+  a two-way request on bids, as built by T-0308).
 - **Cover**: the requester bought → the best offer of a standing quote other than the executed one;
-  sold, or two-way (which trades at the bid) → the best bid. `coverQuoteId` names it. With no trade,
+  sold → the best bid (T-0312: on a two-way request by the side it took). `coverQuoteId` names it. With no trade,
   there is no cover (0); the ranks still show the best.
 
 For a traded RFQ the quotes standing are those live when the trade executed: execution changes no

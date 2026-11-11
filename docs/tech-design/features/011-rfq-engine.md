@@ -404,7 +404,8 @@ keys. The generated catalog `docs/tech-design/reference/settings.md` has every k
 | `market.rfq.selection-timeout-seconds` | int | 0 | (T-0357: the WARN against `negotiation-timeout-seconds` is retired) |
 | `market.rfq.timer-batch-size`, `.expiry-batch-size` | int | 50 | Timers, and quote expiries, fired per `RfqTimerThread` tick; 0 or less means 50 |
 | `market.rfq.dealer-feedback` (group `rfq-dealer-feedback`, instrument `rfq.dealer-feedback`) | `NONE`, `TRADED_AWAY`, `COVER`, `BEST` | `TRADED_AWAY` | WARN per multi-dealer RFQ instrument whose resolved level is `NONE` (also with `FULL_DISCLOSURE` or `POST_TRADE`). Replaces `done-away-notification`, refused at start-up (T-0314) |
-| `market.rfq.recovery-timeout-seconds`, `.show-size-to-dealers` | — | — | Not built; FATAL naming the task (RQ-10, RQ-12) |
+| `market.rfq.recovery-timeout-seconds` | — | — | Not built; FATAL naming the task (RQ-10) |
+| `market.rfq.show-size-to-dealers` (group `rfq-show-size-to-dealers`, instrument `rfq.show-size-to-dealers`) | boolean | `true` | Built by T-0312 (RQ-12; was FATAL as not built): whether invitations carry OrderQty, resolved per RFQ through `DealerPolicy.showsSize`. WARN per RFQ instrument whose resolved setting hides the size under `quantity-matching: EXACT`; projected into `market_instrument_groups` (V19) |
 | `market.rfq.dealers-per-request.min`, `.max` | int | 1, `max-dealers` | T-0311: read by `@Value` (venue defaults of the group-able fields `RFQ_DEALERS_PER_REQUEST_MIN`/`MAX`). FATAL below 1, a max above `max-dealers`, an instrument's resolved min above its max, or above 1 under FIRST_RESPONSE; the Feature 033 services refuse the same on every change |
 | `market.instrument-groups.groups[].rfq-dealers-per-request-min`, `-max` | Integer | (venue) | T-0311: `GroupConfig`; projected into `market_instrument_groups` (V13) |
 | `market.instruments[].rfq.dealers-per-request-min`, `-max` | Integer | (group, then venue) | T-0311: `RfqInstrumentConfig`, seeded into the instrument's overrides |
@@ -578,8 +579,9 @@ Feature 011 design "Counters"; api-contracts "8. Counter".
   accept's Price in `bidPrice` and its QuoteRespID's reference in `requestRef`. A QuoteID both readings
   resolve is refused unless QuoteReqID settles it. A counter is refused while `allow-negotiation` is off
   (`ArtioFixTranslator.setAllowNegotiation`, wired in `SessionConfiguration`), and its price is checked and
-  put on the command: `askPrice` for a buy, `bidPrice` for a sell or two-way, a two-way's OfferPx in
-  `askPrice`. Every counter's QuoteRespID is registered (`RfqIds.registerResponse`).
+  put on the command: `askPrice` for a buy, `bidPrice` for a sell (T-0312: on a two-way request by the
+  Side it names, which the command carries in `responseSide`; T-0357 put a two-way's OfferPx in
+  `askPrice` too). Every counter's QuoteRespID is registered (`RfqIds.registerResponse`).
 - **Engine.** `RfqProcessor` keeps the counter (`counterDealer`, `counterQuoteId`, `counterPrice`,
   `counterOffer`, `counterRef`) and `quotingOpen` apart from the state; `onCounter`, `onCounterAccepted`,
   `onCounterDeclined`, `onNegotiationTimeout(quoteId)`, and `endCounter`, which returns the RFQ to `OPEN`
@@ -592,6 +594,44 @@ Feature 011 design "Counters"; api-contracts "8. Counter".
 - **Poller.** `buildDealerNotice` writes a counter's Price, Side, OrderQty, and BidPx and OfferPx on a
   two-way request; `buildPresentedQuote` and `buildQuoteStatus` the counter's QuoteRespID; `buildTradeExecuted`
   the dealer's accept's QuoteRespID; `buildStatusReport` Price from `counterPrice`.
+
+## Two-way requests and size disclosure (T-0312, RQ-12)
+
+Feature 011 design "Two-way requests and size disclosure"; api-contracts "5. Acceptance", "8. Counter".
+
+- **Session layer.** `ArtioQuoteResponseTranslator.sideProblem` checks a hit's and a counter's Side (54)
+  before the QuoteRespID is claimed: required on a two-way request (BusinessMessageReject 380=5, else 0
+  for a value other than 1 or 2), the request's own on a one-way request (380=0). The chosen side goes on
+  the command as `RfqCommand.responseSide()` (FIX's 1 or 2, 0 none; `MutableRfqCommand.responseSide`);
+  `tradeSide` picks a counter's price field and its tick check's field name.
+- **Command log.** `RfqCommand` schema 15 adds `responseSide` (uint8 at offset 116, the block's padding,
+  `sinceVersion="15"`); `RfqCommandCodec.Logged` carries it, an older entry and a version 9 one reading 0.
+- **Engine.** `RfqProcessor` passes the traded side as a parameter: `onHitLift(…, responseSide)` and
+  `onCounterAccepted` (from `counterSide`) through the risk check, `resolveExecPrice(quote, tradeSide)` and
+  `execute(…, tradeSide)` (fills, trade print, trades in flight, `BestExecutionLog.executed`). `prepare`
+  refuses a two-way request under AUTO_BEST and keeps `showSize` (`DealerPolicy.showsSize`); every
+  invitation goes through `invite`, flagged `RfqEvent.INVITATION_SIZE_HIDDEN` with the true quantity.
+  `QuoteEntry.statedQuantity` keeps what the dealer stated; `quantity` is the size taken (stated, else the
+  requested size). `refuseAcceptance` carries the hit's side, as does the engine's refusal on an ended
+  RFQ. The static dealer-choice helpers moved to `DealerChoice` (RfqProcessor was at the 2,000-line limit).
+- **Events.** `publishInvitation(…, sizeHidden)`, `publishDealerNotice(…, tradedSide)` (Side under
+  `BEST`), `publishStatusReport(…, counterPrice, counterSide)`; a counter event has one price and its
+  side, quantity 0 when the size is hidden. No RfqEvent field is new; its entries are written as schema 15.
+- **Best-execution record.** `RfqBestExecutionView.tradeSide()` (`TRADE_SIDE_NONE`, `_BUY`, `_SELL`;
+  `tradeSideName`, `tradeSideOf`), `RfqBestExecution.tradeSide` (int8 at offset 150 of template 11,
+  id 62, read from a version 15 entry only); the cover and a traded RFQ's strategy rank on the traded
+  side. A crash-rule partial record takes it from the requester's journaled fill (`RfqEngine.Unrecorded`).
+  The audit JSON writes it as a number; the admin API as `trade.side`.
+- **Poller.** `invitationEntry` leaves OrderQty out on the flag; `buildStatusReport` and
+  `buildPresentedQuote` write BidSize and OfferSize only above 0; Side (54) with a counter's Price on a
+  status answer and with the traded price on QuoteResponse 4 and 5, only for an event of schema version
+  0 or 15 on (`carriesTradedSide`); a counter journaled before T-0312 with side 2 is still written with
+  BidPx and OfferPx.
+- **Settings.** `GroupableField.RFQ_SHOW_SIZE_TO_DEALERS`, the records' new component and their
+  pre-T-0312 constructors, `InstrumentEffectiveConfigResolver` (instrument → group → venue),
+  `RfqDealerPolicy.showsSize`, `RfqProperties.showSizeToDealers`, the group and instrument properties,
+  migration V19 (`InstrumentGroupJdbcDualWriter`, `JdbcUpsert.Value.flag`), the admin `rfqShowSizeToDealers`,
+  `RfqSettingsValidator`'s WARN.
 
 ## Concurrency Notes
 

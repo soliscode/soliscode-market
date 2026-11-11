@@ -33,6 +33,13 @@ public interface RfqBestExecutionView {
     /// A venue restart ended it.
     int OUTCOME_VENUE_RESTARTED = 4;
 
+    /// T-0312: the RFQ did not trade (or the record was written before T-0312).
+    int TRADE_SIDE_NONE = 0;
+    /// T-0312: the requester bought.
+    int TRADE_SIDE_BUY = 1;
+    /// T-0312: the requester sold.
+    int TRADE_SIDE_SELL = 2;
+
     /// The quote was live when competition ended.
     int END_STANDING = 0;
     /// The quote traded.
@@ -63,6 +70,26 @@ public interface RfqBestExecutionView {
             case OUTCOME_VENUE_RESTARTED -> "VENUE_RESTARTED";
             default -> "UNKNOWN";
         };
+    }
+
+    /// T-0312: the name of a trade-side code (not the request's side, whose codes differ).
+    ///
+    /// @param tradeSide one of the `TRADE_SIDE_` codes
+    /// @return `BUY`, `SELL` or `NONE`
+    static String tradeSideName(final int tradeSide) {
+        return switch (tradeSide) {
+            case TRADE_SIDE_BUY -> "BUY";
+            case TRADE_SIDE_SELL -> "SELL";
+            default -> "NONE";
+        };
+    }
+
+    /// T-0312: the trade-side code of the side an engine leg names (0 buy, 1 sell).
+    ///
+    /// @param engineSide 0 buy or 1 sell
+    /// @return [#TRADE_SIDE_BUY] or [#TRADE_SIDE_SELL]
+    static int tradeSideOf(final int engineSide) {
+        return engineSide == 0 ? TRADE_SIDE_BUY : TRADE_SIDE_SELL;
     }
 
     /// The name of a quote's end code.
@@ -193,6 +220,12 @@ public interface RfqBestExecutionView {
     ///
     /// @return the quantity, or 0
     long tradeQuantity();
+
+    /// T-0312 (RQ-12): the side the requester took in the trade, which on a two-way request it chose
+    /// when it accepted: one of the `TRADE_SIDE_` codes, [#TRADE_SIDE_NONE] without a trade.
+    ///
+    /// @return the code
+    int tradeSide();
 
     /// The cover: the best price, on the side the requester traded, of a standing quote other than
     /// the one executed.

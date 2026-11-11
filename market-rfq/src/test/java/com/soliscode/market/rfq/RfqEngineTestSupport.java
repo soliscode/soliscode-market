@@ -52,6 +52,8 @@ final class RfqEngineTestSupport {
         int participantId;
         int firmId;
         int accountId;
+        /// T-0312: the side a hit or counter names (FIX Side: 1 buy, 2 sell), 0 for none.
+        int responseSide;
         int[] namedDealers = new int[0];
         /// T-0379: a line's place in the request, 0 for its index + 1.
         int lineNumber;
@@ -77,6 +79,7 @@ final class RfqEngineTestSupport {
         @Override public int  participantId() { return participantId; }
         @Override public int  firmId()       { return firmId; }
         @Override public int  accountId()    { return accountId; }
+        @Override public int  responseSide() { return responseSide; }
         @Override public int  namedDealerCount() { return namedDealers.length; }
         @Override public int  namedDealer(final int index) { return namedDealers[index]; }
         @Override public int  lineCount() { return lines.size(); }
@@ -146,6 +149,14 @@ final class RfqEngineTestSupport {
             c.rfqId       = rfqId;
             c.quoteId     = quoteId;
             c.side        = 0; // QuoteRespType.HIT_LIFT (RfqEngine reads side as quoteRespType)
+            return c;
+        }
+
+        /// T-0312: a hit naming the side the requester takes, FIX Side 1 (buy) or 2 (sell).
+        static TestRfqCommand hitLift(final long rfqId, final int requesterSessionId, final long quoteId,
+                                      final int fixSide) {
+            TestRfqCommand c = hitLift(rfqId, requesterSessionId, quoteId);
+            c.responseSide = fixSide;
             return c;
         }
 
@@ -247,16 +258,18 @@ final class RfqEngineTestSupport {
         @Override
         public void publishInvitation(final int dealer, final long rfqId, final int instrumentId, final int side,
                 final long quantity, final long expireTimeMs, final int quoteType, final int groupIndex,
-                final int groupSize, final int counterparty) {
+                final int groupSize, final int counterparty, final boolean sizeHidden) {
+            // T-0312: an invitation hiding the size has " hidden" at the end of `text`.
+            String hidden = sizeHidden ? " hidden" : "";
             if (groupSize == 0) {
                 events.add(new CapturedEvent("Invitation", dealer, rfqId, 0, instrumentId, side, 0, quantity,
-                        quoteType, "", counterparty));
+                        quoteType, hidden.trim(), counterparty));
                 return;
             }
             // T-0355: a dealer's invitation to a line of a WHOLE_LIST list; the group in `price` (index) and
             // `text` ("g=index/size").
             events.add(new CapturedEvent("InvitationGroup", dealer, rfqId, 0, instrumentId, side, groupIndex,
-                    quantity, quoteType, "g=" + groupIndex + "/" + groupSize, counterparty));
+                    quantity, quoteType, "g=" + groupIndex + "/" + groupSize + hidden, counterparty));
         }
 
         @Override
@@ -344,8 +357,9 @@ final class RfqEngineTestSupport {
         @Override
         public void publishDealerNotice(final int dealer, final long rfqId, final long quoteId,
                 final int instrumentId, final int quoteRespType, final long bid, final long offer,
-                final @NonNull String text) {
-            events.add(new CapturedEvent("DealerNotice", dealer, rfqId, quoteId, instrumentId, 0, bid, offer,
+                final @NonNull String text, final int tradedSide) {
+            // T-0312: the side the requester traded in `side`.
+            events.add(new CapturedEvent("DealerNotice", dealer, rfqId, quoteId, instrumentId, tradedSide, bid, offer,
                     quoteRespType, text));
         }
 
@@ -363,10 +377,11 @@ final class RfqEngineTestSupport {
         public void publishStatusReport(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int quoteStatus, final long bid, final long offer, final long size,
                 final long expireTimeMs, final String text, final long requestRef, final int counterparty,
-                final long counterPrice) {
-            // T-0357: as above, then " counter=<price>" when the answer carries a counter's price.
-            events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, 0, bid,
-                    size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
+                final long counterPrice, final int counterSide) {
+            // T-0357: as above, then " counter=<price>" when the answer carries a counter's price; T-0312: the
+            // counter's side in `side`.
+            events.add(new CapturedEvent("StatusReport", targetSessionId, rfqId, quoteId, instrumentId, counterSide,
+                    bid, size, quoteStatus, "ref=" + requestRef + (text.isEmpty() ? "" : " " + text)
                             + (expireTimeMs > 0 ? " @" + expireTimeMs : "")
                             + (counterPrice != 0 ? " counter=" + counterPrice : ""), counterparty));
         }

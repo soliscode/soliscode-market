@@ -31,6 +31,7 @@ import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioQuoteBuilder;
 import com.soliscode.market.test.fix.builder.ArtioQuoteRequestBuilder;
+import com.soliscode.market.test.fix.standard.artiogen.builder.QuoteRequestEncoder;
 
 import io.aeron.driver.MediaDriver;
 
@@ -200,6 +201,26 @@ class RfqAutoBestSystemTest {
         // Leave the room as found: the RFQs opened end when quoting closes with no quote.
         requester.awaitQuoteStatus(ids.get(0), "7", TIMEOUT);
         requester.awaitQuoteStatus(ids.get(1), "7", TIMEOUT);
+    }
+
+    /// T-0312 (RQ-12, Feature 011 design "AUTO_BEST and two-way requests"): nothing can choose a two-way
+    /// request's side when the venue accepts for the requester, so one is refused.
+    @Test
+    @DisplayName("a two-way request is refused under AUTO_BEST")
+    void aTwoWayRequestIsRefusedUnderAutoBest() {
+        String quoteReqId = "TW" + UUID.randomUUID().toString().substring(0, 8);
+        QuoteRequestEncoder request = new QuoteRequestEncoder();
+        request.quoteReqID(quoteReqId);
+        QuoteRequestEncoder.RelatedSymGroupEncoder entry = request.relatedSymGroup(1);
+        entry.instrument().symbol("RFQLIVE");
+        entry.orderQtyData().orderQty(100, 0);
+        requester.send(request);
+
+        FixView refused = answerTo(quoteReqId);
+        assertThat(refused.msgType()).isEqualTo("AG");
+        assertThat(refused.getString(658)).isEqualTo("99");
+        assertThat(refused.getString(FixTags.TEXT)).isEqualTo("A two-way request needs the requester's acceptance: "
+                + "the venue executes against the best quote (AUTO_BEST)");
     }
 
     /// The QuoteStatusReport or QuoteRequestReject answering `quoteReqId`.

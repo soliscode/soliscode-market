@@ -211,16 +211,31 @@ class RfqEngineDealerFeedbackTest {
     }
 
     @Test
-    @DisplayName("a two way trades at the bid so the cover is the best other bid")
-    void aTwoWayTradesAtTheBidSoTheCoverIsTheBestOtherBid() {
+    @DisplayName("a two-way request sold is covered by the best other bid, and bought by the best other offer")
+    void aTwoWayRequestsCoverIsOnTheSideTheRequesterTook() {
+        // T-0312 (RQ-12): the requester sells, hitting D2's bid.
         request(11L, BEST, 2);
         quote(11L, D2, 1L, 99L, 101L);
-        quote(11L, D3, 2L, 97L, 100L);          // the best offer, but a two-way trades at the bid
+        quote(11L, D3, 2L, 97L, 100L);          // the best offer, but the requester sells
         quote(11L, D5, 3L, 98L, 104L);
-        hit(11L, 1L);
+        engine.onCommand(TestRfqCommand.hitLift(11L, REQUESTER, 1L, RfqCommand.RESPONSE_SIDE_SELL));
 
         assertNotice(D5, 3L, 4, 99L, "Cover");
         assertNotice(D3, 2L, 5, 99L, DONE_AWAY_TEXT);
+        assertThat(noticeTo(D5).side()).as("under BEST the price goes with the side traded: sell").isEqualTo(1);
+        assertThat(noticeTo(D3).side()).isEqualTo(1);
+
+        // The requester buys, lifting D3's offer: the cover is the best other offer.
+        publisher.events().clear();
+        request(12L, BEST, 2);
+        quote(12L, D2, 4L, 99L, 101L);
+        quote(12L, D3, 5L, 97L, 100L);
+        quote(12L, D5, 6L, 98L, 104L);
+        engine.onCommand(TestRfqCommand.hitLift(12L, REQUESTER, 5L, RfqCommand.RESPONSE_SIDE_BUY));
+
+        assertNotice(D2, 4L, 4, 100L, "Cover");
+        assertNotice(D5, 6L, 5, 100L, DONE_AWAY_TEXT);
+        assertThat(noticeTo(D2).side()).as("buy").isZero();
     }
 
     @Test

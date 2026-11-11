@@ -35,6 +35,8 @@ final class BestExecutionLog implements RfqBestExecutionView {
     private long rfqId;
     private int instrumentId;
     private int side;
+    /// T-0312: the side the requester took in the trade, a `TRADE_SIDE_` code; none without a trade.
+    private int tradeSide;
     private long quantity;
     private int quoteType;
     private int requesterParticipantId;
@@ -334,9 +336,12 @@ final class BestExecutionLog implements RfqBestExecutionView {
     /// @param qty the trade's quantity
     /// @param timeMs the trade's command time
     /// @param collector the RFQ's quotes, still intact
+    /// @param tradeSideArg the side the requester took (T-0312), [RfqBestExecutionView#TRADE_SIDE_BUY] or
+    ///     [RfqBestExecutionView#TRADE_SIDE_SELL]: the cover is on it
     void executed(final long id, final long trade, final long price, final long qty, final long timeMs,
-                  final QuoteCollector collector) {
+                  final QuoteCollector collector, final int tradeSideArg) {
         quoteEnded(id, END_EXECUTED, timeMs);
+        this.tradeSide = tradeSideArg;
         this.tradeId = trade;
         this.executedQuoteId = id;
         this.tradePrice = price;
@@ -417,7 +422,9 @@ final class BestExecutionLog implements RfqBestExecutionView {
         }
         rankOffers(standingCount);
         rankBids(standingCount);
-        rankByStrategy(collector, selector, sideWire, sizeCap, standingCount);
+        // T-0312: an RFQ that traded ranks on the side traded (a two-way request's chosen side), else its own.
+        int rankSide = tradeSide == TRADE_SIDE_BUY ? 0 : tradeSide == TRADE_SIDE_SELL ? 1 : sideWire;
+        rankByStrategy(collector, selector, rankSide, sizeCap, standingCount);
         // T-0314: the cover was worked out at the trade ([#executed]) and is kept.
 
         dealersQuoting = 0;
@@ -513,7 +520,8 @@ final class BestExecutionLog implements RfqBestExecutionView {
     private void cover(final QuoteCollector collector) {
         coverPrice = 0L;
         coverQuoteId = 0L;
-        boolean buy = side == 0;
+        // T-0312: on the side the requester took.
+        boolean buy = tradeSide == TRADE_SIDE_BUY;
         int best = -1;
         for (int k = 0; k < used; k++) {
             int s = order[k];
@@ -551,6 +559,7 @@ final class BestExecutionLog implements RfqBestExecutionView {
         rfqId = 0L;
         instrumentId = 0;
         side = 0;
+        tradeSide = TRADE_SIDE_NONE;
         quantity = 0L;
         quoteType = 0;
         requesterParticipantId = 0;
@@ -637,6 +646,7 @@ final class BestExecutionLog implements RfqBestExecutionView {
     @Override public long rfqId() { return rfqId; }
     @Override public int instrumentId() { return instrumentId; }
     @Override public int side() { return side; }
+    @Override public int tradeSide() { return tradeSide; }
     @Override public long quantity() { return quantity; }
     @Override public int quoteType() { return quoteType; }
     @Override public int requesterParticipantId() { return requesterParticipantId; }

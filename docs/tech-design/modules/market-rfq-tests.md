@@ -77,7 +77,8 @@
 - `tradeExecutedEvents()` — list of (targetSessionId, rfqId, instrumentId, side, price, qty)
 - `rfqExpiredEvents()` — list of (targetSessionId, rfqId, text)
 - `rfqCancelledEvents()` — list of (targetSessionId, rfqId)
-- `eventsByMethod("DealerNotice")` — the QuoteResponses to dealers (T-0314: `RfqEngineDealerFeedbackTest` reads them by QuoteRespType, price and text)
+- `eventsByMethod("DealerNotice")` — the QuoteResponses to dealers (T-0314: `RfqEngineDealerFeedbackTest` reads them by QuoteRespType, price and text; T-0312: the side the requester traded in `side`)
+- `eventsByMethod("Invitation")`, `("InvitationGroup")` — T-0312: an invitation hiding the size ends its `text` with "hidden"; `("StatusReport")` carries a counter's side in `side`
 - `counterReceivedEvents()` — list of (targetSessionId, rfqId, quoteId, bidPx, askPx, qty)
 - `rejectEvents()` — list of (targetSessionId, rfqId, text)
 - `reset()` — clears all captured events
@@ -407,6 +408,12 @@ BusinessMessageReject; a requester's QuoteCancel is refused (ADR 047), so the RF
 the negotiation timeout ends the counter and the quote stands, so it never expires the RFQ; and the
 window timer while negotiating closes quoting and leaves the RFQ negotiating.
 
+*As built (T-0312):* `RfqEngineTwoWayTest` (a journal-backed publisher, like `RfqEngineCounterTest`)
+covers two-way requests and size disclosure: each side of a two-way acceptance, a hit or counter naming
+no side, the refusal's side, a two-way counter's one price, AUTO_BEST's refusal, invitations flagged
+hidden, a sizeless quote and a stated one under hidden size, the stated sizes restated, a restart's
+partial record. `TestRfqCommand.hitLift(rfqId, requester, quoteId, fixSide)` names a hit's side.
+
 ---
 
 ### `RfqDisconnectIntegrationTest`
@@ -587,6 +594,7 @@ market:
     selection-timeout-seconds: 0
     negotiation-timeout-seconds: 0
     dealer-feedback: TRADED_AWAY
+    show-size-to-dealers: true
   instruments:
     - id: 1
       symbol: AAPL

@@ -372,7 +372,8 @@ public class RfqConfiguration {
                 ? rfq.anonymization() : RfqProperties.Anonymization.defaults();
         return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
                 venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType, anonymization.strategy(),
-                anonymization.minDealers(), Objects.requireNonNull(rfq.dealerFeedback()));
+                anonymization.minDealers(), Objects.requireNonNull(rfq.dealerFeedback()),
+                !Boolean.FALSE.equals(rfq.showSizeToDealers()));
     }
 
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,

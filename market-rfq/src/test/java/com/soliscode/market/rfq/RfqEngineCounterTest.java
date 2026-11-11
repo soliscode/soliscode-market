@@ -116,7 +116,14 @@ class RfqEngineCounterTest {
     }
 
     private void counter(final long rfqId, final long quoteId, final long bid, final long offer, final long size) {
+        counter(rfqId, quoteId, bid, offer, size, 0);
+    }
+
+    /// T-0312: a counter naming `fixSide` (1 buy, 2 sell, 0 none), as it must on a two-way request.
+    private void counter(final long rfqId, final long quoteId, final long bid, final long offer, final long size,
+                         final int fixSide) {
         TestRfqCommand c = TestRfqCommand.hitLift(rfqId, REQUESTER, quoteId);
+        c.responseSide = fixSide;
         c.side = RfqCommand.RESPONSE_COUNTER;
         c.bidPrice = bid;
         c.askPrice = offer;
@@ -225,8 +232,8 @@ class RfqEngineCounterTest {
     }
 
     @Test
-    @DisplayName("a counter on a sell carries its bid and a two-way counter both prices")
-    void aCounterOnASellCarriesItsBidAndATwoWayCounterBothPrices() {
+    @DisplayName("a counter on a sell carries its bid and a two-way counter the one price of the side it names")
+    void aCounterOnASellCarriesItsBidAndATwoWayCounterTheOnePriceOfItsSide() {
         request(1L, 1);
         quote(1L, D2, 1L, 99L, 0L);
         closeQuoting(1L);
@@ -234,14 +241,47 @@ class RfqEngineCounterTest {
         assertThat(onlyCounterTo(D2).price()).isEqualTo(98L);
         assertThat(onlyCounterTo(D2).side()).isEqualTo(1);
 
+        // T-0312 (RQ-12): a two-way counter names its side; the other side's price is not passed on.
         request(2L, 2);
         quote(2L, D3, 2L, 99L, 101L);
         closeQuoting(2L);
-        counter(2L, 2L, 100L, 100L + 2);
-        RfqEvent twoWay = onlyCounterTo(D3);
-        assertThat(twoWay.price()).as("its bid, the price it trades at").isEqualTo(100L);
-        assertThat(twoWay.offerPrice()).as("its offer, passed on").isEqualTo(102L);
-        assertThat(twoWay.side()).isEqualTo(2);
+        counter(2L, 2L, 100L, 100L + 2, 0L, RfqCommand.RESPONSE_SIDE_BUY);
+        RfqEvent buying = onlyCounterTo(D3);
+        assertThat(buying.price()).as("its offer, the price it buys at").isEqualTo(102L);
+        assertThat(buying.offerPrice()).as("no second price").isZero();
+        assertThat(buying.side()).as("the side the requester trades: buy").isZero();
+        accept(2L, D3, 2L);
+        assertThat(events(RfqEvent.TRADE_EXECUTED, REQUESTER)).singleElement().satisfies(fill -> {
+            assertThat(fill.side()).as("the requester bought").isZero();
+            assertThat(fill.price()).isEqualTo(102L);
+        });
+        assertThat(events(RfqEvent.TRADE_EXECUTED, D3)).singleElement()
+                .satisfies(fill -> assertThat(fill.side()).as("the dealer sold").isEqualTo(1));
+
+        request(3L, 2);
+        quote(3L, D5, 3L, 99L, 101L);
+        closeQuoting(3L);
+        counter(3L, 3L, 100L, 100L + 2, 0L, RfqCommand.RESPONSE_SIDE_SELL);
+        RfqEvent selling = onlyCounterTo(D5);
+        assertThat(selling.price()).as("its bid, the price it sells at").isEqualTo(100L);
+        assertThat(selling.offerPrice()).isZero();
+        assertThat(selling.side()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a two-way counter naming no side is refused, and the quote can still be countered")
+    void aTwoWayCounterNamingNoSideIsRefused() {
+        request(1L, 2);
+        quote(1L, D2, 1L, 99L, 101L);
+        closeQuoting(1L);
+        counter(1L, 1L, 100L, 100L);
+        assertThat(events(RfqEvent.DEALER_NOTICE, D2)).as("nothing passed on").isEmpty();
+        assertThat(lastCounterReport().status()).isEqualTo(RfqEventPublisher.QS_REJECTED);
+        assertThat(lastCounterReport().text()).isEqualTo(RfqProcessor.SIDE_REQUIRED);
+        assertThat(processor(1L).state()).isEqualTo(RfqSessionState.QUOTES_PRESENTED);
+
+        counter(1L, 1L, 100L, 100L, 0L, RfqCommand.RESPONSE_SIDE_SELL);
+        assertThat(onlyCounterTo(D2).price()).isEqualTo(100L);
     }
 
     @Test

@@ -102,7 +102,7 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("18");
+                .getVersion().getVersion()).isEqualTo("19");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -121,7 +121,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("18");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("19");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -252,7 +252,7 @@ abstract class JdbcSchemaContract {
                     FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                     FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
                     FieldOverride.set(5), FieldOverride.set(RfqDisclosure.POST_TRADE), FieldOverride.keep(),
-                    FieldOverride.set(RfqDealerFeedback.COVER)),
+                    FieldOverride.set(RfqDealerFeedback.COVER), FieldOverride.set(Boolean.FALSE)),
                     OPERATOR, "rename").get();
         }
         assertThat(count("SELECT COUNT(*) FROM market_instrument_groups WHERE group_id = 'UST'"
@@ -263,7 +263,9 @@ abstract class JdbcSchemaContract {
                 // T-0313 (V17): the disclosure model and anonymous minimum, NULL for none.
                 + " AND rfq_anonymization_strategy = 'POST_TRADE' AND rfq_anonymization_min_dealers IS NULL"
                 // T-0314 (V18): the dealer-feedback level.
-                + " AND rfq_dealer_feedback = 'COVER'"))
+                + " AND rfq_dealer_feedback = 'COVER'"
+                // T-0312 (V19): the size disclosure.
+                + " AND rfq_show_size_to_dealers = FALSE"))
                 .isEqualTo(1);
     }
 

@@ -194,6 +194,8 @@ class RfqEngineBestExecutionTest {
         assertThat(traded.executedQuoteId()).isEqualTo(11L);
         assertThat(traded.tradePrice()).isEqualTo(100_000L);
         assertThat(traded.tradeQuantity()).isEqualTo(QTY);
+        assertThat(traded.tradeSide()).as("T-0312: from the requester's fill").isEqualTo(
+                RfqBestExecutionView.TRADE_SIDE_BUY);
         assertThat(traded.openTimeMs()).isEqualTo(START);
         assertThat(traded.timeInCompetitionMs()).isEqualTo(9_000L);
         assertThat(traded.requesterParticipantId()).isEqualTo(REQUESTER_PARTICIPANT);
@@ -202,11 +204,35 @@ class RfqEngineBestExecutionTest {
         assertThat(passed.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_CANCELLED);
         assertThat(passed.endText()).isEqualTo("The requester passed");
         assertThat(passed.tradeId()).isZero();
+        assertThat(passed.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_NONE);
 
         // RFQ 3, open, is the restart's to end, with its own partial record.
         next.now.set(START + 10_000L);
         next.engine.restart();
         assertThat(next.records()).extracting(RfqBestExecution::rfqId).containsExactly(1L, 2L, 3L);
+    }
+
+    @Test
+    @DisplayName("the crash rule's partial record of a two-way request takes the side traded from the requester's "
+            + "fill")
+    void theCrashRulesPartialRecordOfATwoWayRequestTakesTheSideFromTheRequestersFill() {
+        f.engine();
+        f.request(1, 2 /* two-way */, START);
+        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
+        f.accept(1, 11, START + 2_000L, RfqCommand.RESPONSE_SIDE_SELL);
+        ListRfqEventJournal crashed = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION,
+                e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);
+        BestExecutionFixture next = new BestExecutionFixture(crashed);
+        next.bareEngine(new BestPriceStrategy(), false, 0);
+        next.engine.setCommandLog(new LastTime(START + 9_000L));
+
+        next.engine.recover(crashed.readerAfter(0));
+
+        assertThat(next.records()).singleElement().satisfies(r -> {
+            assertThat(r.side()).isEqualTo(2);
+            assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_SELL);
+            assertThat(r.tradePrice()).isEqualTo(99_000L);
+        });
     }
 
     @Test

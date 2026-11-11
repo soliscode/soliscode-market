@@ -1286,7 +1286,7 @@ The session layer turns the counterparty into Parties (453) (market-session.md).
 ### 5.11a Counters (T-0357, RQ-18)
 
 Feature 011 design "Counters". `RfqProcessor` keeps the counter outstanding (the countered quote and
-dealer, its price, a two-way counter's offer, the requester's reference) and whether quoting is still
+dealer, its price, its side (T-0312; T-0357 kept a two-way counter's offer instead), the requester's reference) and whether quoting is still
 open (`quotingOpen`), apart from the state. A counter (`onCounter`) moves OPEN (under `LIVE`) or
 QUOTES_PRESENTED to NEGOTIATING; the dealer's accept (`onCounterAccepted`, the trade at the counter's
 price after the risk check), re-quote (`onQuote` from the countered dealer), decline (`onCounterDeclined`)
@@ -1296,6 +1296,20 @@ QUOTES_PRESENTED, where the selection timer is armed again with a new selection 
 (`takeSelectionDue`, `selectionGeneration`). The engine arms the reply window (`takeReplyWindowDue`) for
 `negotiation-timeout-seconds`, else the RFQ's selection timeout. The commands are QUOTE_RESPONSE, the
 dealer's answers by `RfqCommand.RESPONSE_DEALER_ACCEPTS` and `RESPONSE_DEALER_DECLINES`.
+
+### 5.11b Two-way requests and size disclosure (T-0312, RQ-12)
+
+Feature 011 design "Two-way requests and size disclosure". `RfqProcessor` keeps the request's side
+(`side`, 2 for two-way) and passes the side the requester takes as a parameter: `onHitLift` from the
+command's `responseSide` (the request's own on a one-way request; none on a two-way request is refused,
+`SIDE_REQUIRED`), `onCounter` keeps it as `counterSide` for `onCounterAccepted`. `resolveExecPrice`,
+the risk check, `execute` and `BestExecutionLog.executed` take it; the requester's fill carries it.
+`prepare` refuses a two-way request under AUTO_BEST (`TWO_WAY_AUTO_BEST_REFUSED`, 658=99) and keeps
+`showSize` from `DealerPolicy.showsSize`; `invite` publishes every invitation with the true quantity,
+flagged `RfqEvent.INVITATION_SIZE_HIDDEN` when the size is hidden. `onQuote` takes a sizeless quote for
+the requested size and, with the size hidden under EXACT, refuses a stated one (`SIZE_NOT_SHOWN`);
+`QuoteEntry.statedQuantity` is what status answers and the quote shown restate. `DealerChoice` holds the
+static dealer-choice rules (`mayAsk`, `hasListedDealer`, `isNamed`, `tooFewForAnonymity`).
 
 ### 5.12 (removed)
 

@@ -164,17 +164,20 @@ class RfqSettingsBehaviourTest {
     }
 
     @Test
-    @DisplayName("a policy other than exact still refuses a size of zero")
-    void aPolicyOtherThanExactStillRefusesASizeOfZero() {
-        engine = engine(DEALER_QUANTITY, false, false, new BestPriceStrategy(), twoDealers());
-        open(1);
-        quote(1, DEALER_A, 11, OFFER, 0L);
+    @DisplayName("a quote without a size is for the requested size under every policy")
+    void aQuoteWithoutASizeIsForTheRequestedSizeUnderEveryPolicy() {
+        // T-0312 (api-contracts, Quote: "Absent: the requested quantity"); it was taken as 0 and refused.
+        for (final int policy : new int[] {EXACT, DEALER_QUANTITY, MINIMUM}) {
+            publisher.events().clear();
+            engine = engine(policy, false, false, new BestPriceStrategy(), twoDealers());
+            open(1);
+            quote(1, DEALER_A, 11, OFFER, 0L);
 
-        assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).last()
-                .satisfies(e -> {
-                    assertThat(e.status()).isEqualTo(5);
-                    assertThat(e.text()).isEqualTo("Quoted quantity must be above 0");
-                });
+            assertThat(publisher.eventsByMethod("QuoteStatusUpdate")).as("policy " + policy).last()
+                    .satisfies(e -> assertThat(e.status()).isZero());
+            engine.onCommand(TestRfqCommand.hitLift(1, REQUESTER, 11));
+            assertThat(fillTo(REQUESTER).quantity()).as("policy " + policy).isEqualTo(REQUESTED);
+        }
     }
 
     @Test

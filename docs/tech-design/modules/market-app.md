@@ -291,7 +291,8 @@ public record MarketProperties(
         Anonymization anonymization,
         ExecutionMode executionMode,
         int selectionTimeoutSeconds,
-        RfqDealerFeedback dealerFeedback       // market-api enum; default TRADED_AWAY (T-0314)
+        RfqDealerFeedback dealerFeedback,      // market-api enum; default TRADED_AWAY (T-0314)
+        Boolean showSizeToDealers              // default true (T-0312); group and instrument override
     ) {
         public enum ExecutionMode { EXPLICIT, AUTO_BEST }
 

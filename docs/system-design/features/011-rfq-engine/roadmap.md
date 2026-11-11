@@ -163,8 +163,11 @@ asks all; a minimum and maximum number of dealers per instrument or group (the S
 Made-Available-to-Trade swaps, configurable since the rule is under review); per-requester dealer
 relationships (allowlists).
 
-**RQ-12. Two-way requests and size disclosure.** A request without Side asks for a two-way market;
-the side is fixed at acceptance. The request's size shown to dealers, or not.
+**RQ-12. Two-way requests and size disclosure.** Built by T-0312 (Feature 011 design "Two-way
+requests and size disclosure"). A request without Side asks for a two-way market; the requester
+names its side when it accepts, by its hit's or counter's Side (54), and a two-way request is
+refused under AUTO_BEST. The request's size is shown to dealers, or not, per instrument, group or
+venue (`show-size-to-dealers`).
 
 **RQ-13. Disclosure models.** Built by T-0313 (Feature 011 Rule RF-AN). Disclosed both ways,
 anonymous with a minimum number of responders, or revealed after the trade; per instrument or

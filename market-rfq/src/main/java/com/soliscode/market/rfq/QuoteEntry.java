@@ -23,6 +23,9 @@ public class QuoteEntry implements Quote {
     private int state;
     /// T-0307: the dealer's account, from its Quote's Account (1); 0 when none.
     private int accountId;
+    /// T-0312: the size the dealer stated (OrderQty, else the larger of BidSize and OfferSize), 0 when it
+    /// stated none; [#quantity] is then the requested size, the size the quote is taken for.
+    private long statedQuantity;
 
     /// Creates an uninitialized entry. Call `set` before use.
     public QuoteEntry() {
@@ -111,6 +114,21 @@ public class QuoteEntry implements Quote {
         this.accountId = accountIdArg;
     }
 
+    /// T-0312 (RQ-12): the size the dealer stated, restated to it on its status answers and shown to the
+    /// requester as sent; 0 when it stated none.
+    ///
+    /// @return the stated size, or 0
+    public long statedQuantity() {
+        return statedQuantity;
+    }
+
+    /// T-0312: sets the size the dealer stated, from the Quote that set or revised this entry.
+    ///
+    /// @param statedQuantityArg the stated size, or 0
+    public void statedQuantity(final long statedQuantityArg) {
+        this.statedQuantity = statedQuantityArg;
+    }
+
     /// Transitions this entry to PASSED state.
     public void markPassed()    { this.state = 2; }
 
@@ -131,5 +149,6 @@ public class QuoteEntry implements Quote {
         this.validUntilTime = 0;
         this.state = 0;
         this.accountId = 0;
+        this.statedQuantity = 0;
     }
 }

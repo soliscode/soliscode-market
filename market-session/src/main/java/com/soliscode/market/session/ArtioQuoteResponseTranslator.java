@@ -18,6 +18,9 @@ import uk.co.real_logic.artio.otf.OtfParser;
 /// single-threaded like it.
 final class ArtioQuoteResponseTranslator {
 
+    /// T-0312 (RQ-12): the refusal of a hit or counter naming no side on a two-way request.
+    static final String SIDE_REQUIRED = "Side (54) is required on a two-way request: 1 (Buy) or 2 (Sell)";
+
     private static final Logger LOG = LoggerFactory.getLogger(ArtioQuoteResponseTranslator.class);
     private static final int BUSINESS_REJECT_OTHER = 0;
     private static final int BUSINESS_REJECT_UNKNOWN_ID = 1;
@@ -157,6 +160,10 @@ final class ArtioQuoteResponseTranslator {
             if (counter && refuseCounter(a, rfq, rejectCallback)) {
                 return null; // T-0357: refused (Rule NEG-0, its price or side)
             }
+            // T-0312 (RQ-12): a hit names its side on a two-way request, and the request's on a one-way one.
+            if (quoteRespType == QUOTE_RESP_HIT_LIFT && refuseSide(a, rfq.side(), quoteRespId, rejectCallback)) {
+                return null;
+            }
             // T-0308 (Rule RK-2): a requester killed or suspended may not accept (the engine checks its account).
             String blocked = quoteRespType == QUOTE_RESP_HIT_LIFT
                     ? translator.preTradeValidator().validateRfqParty(sessionId, firmId, 0) : null;
@@ -201,10 +208,13 @@ final class ArtioQuoteResponseTranslator {
             long responseRef = quoteRespType != QUOTE_RESP_PASS && !quoteRespId.isEmpty()
                     ? translator.rfqIds().registerResponse(quoteRespId) : 0L;
 
-            long bidPx = counter ? counterBid(a, rfq.side()) : a.bidPxSet ? a.bidPx : 0L;
-            long askPx = counter ? counterOffer(a, rfq.side())
+            int tradeSide = tradeSide(a, rfq.side());
+            long bidPx = counter ? counterBid(a, tradeSide) : a.bidPxSet ? a.bidPx : 0L;
+            long askPx = counter ? counterOffer(a, tradeSide)
                     : a.offerPxSet ? a.offerPx : 0L;
             long qty = a.orderQtySet ? a.orderQty : 0L;
+            // T-0312: the side the hit or counter named (FIX's 1 or 2), checked above; 0 when none.
+            int responseSide = quoteRespType != QUOTE_RESP_PASS && a.sideSet ? a.side : RfqCommand.RESPONSE_SIDE_NONE;
 
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(4)
@@ -216,6 +226,7 @@ final class ArtioQuoteResponseTranslator {
                     .bidPrice(bidPx)
                     .askPrice(askPx)
                     .quantity(qty)
+                    .responseSide(responseSide)
                     .requestRef(responseRef);
             return cmd;
         } catch (final Exception e) {
@@ -347,14 +358,19 @@ final class ArtioQuoteResponseTranslator {
             translator.rejectWithCause(rejectCallback, 0, RejectCause.VALIDATION_FAILED, priceProblem);
             return true;
         }
-        String problem = counterProblem(a, rfq.side());
+        if (refuseSide(a, rfq.side(), quoteRespId, rejectCallback)) {
+            return true;
+        }
+        int tradeSide = tradeSide(a, rfq.side());
+        String problem = counterProblem(a, tradeSide);
         if (problem != null) {
             rejectCallback.rejectBusiness(problem.startsWith("Price (44) is required")
                     ? BUSINESS_REJECT_FIELD_MISSING : BUSINESS_REJECT_OTHER, quoteRespId, problem);
             return true;
         }
         if (a.priceSet) {
-            String tick = translator.preTradeValidator().validateRfqPrice(rfq.instrumentId(), rfq.side() != 0,
+            // T-0312: the field named is the side the counter trades.
+            String tick = translator.preTradeValidator().validateRfqPrice(rfq.instrumentId(), tradeSide != 0,
                     a.price);
             if (tick != null) {
                 translator.rejectWithCause(rejectCallback, 0, ValidationCauses.infer(tick), tick);
@@ -364,11 +380,53 @@ final class ArtioQuoteResponseTranslator {
         return false;
     }
 
-    /// T-0357: what is wrong with a counter's price and side, or `null`. Its price is Price (44) or the
-    /// side's own field (OfferPx on a buy, BidPx on a sell or two-way request), the two agreeing when
-    /// both are sent; Side (54), if sent, is the side the counter trades.
-    static @Nullable String counterProblem(final QuoteResponseAcceptor a, final int side) {
-        boolean buy = side == 0;
+    /// T-0312 (RQ-12, Feature 011 design "Two-way requests and size disclosure"): refuses, by
+    /// BusinessMessageReject, a hit's or counter's Side (54) that is missing on a two-way request (380=5) or
+    /// not 1 or 2 there, or not the request's side on a one-way request (380=0).
+    ///
+    /// @return `true` when refused
+    private static boolean refuseSide(final QuoteResponseAcceptor a, final int requestSide,
+                                      final String quoteRespId,
+                                      final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        String problem = sideProblem(a, requestSide);
+        if (problem == null) {
+            return false;
+        }
+        rejectCallback.rejectBusiness(problem.equals(SIDE_REQUIRED) ? BUSINESS_REJECT_FIELD_MISSING
+                : BUSINESS_REJECT_OTHER, quoteRespId, problem);
+        return true;
+    }
+
+    /// T-0312: what is wrong with a hit's or counter's Side (54) on a request of `requestSide` (0 buy, 1 sell,
+    /// 2 two-way), or `null`.
+    static @Nullable String sideProblem(final QuoteResponseAcceptor a, final int requestSide) {
+        if (requestSide == 2) {
+            if (!a.sideSet) {
+                return SIDE_REQUIRED;
+            }
+            return a.side == 1 || a.side == 2 ? null : "Side (54) must be 1 (Buy) or 2 (Sell) on a two-way request";
+        }
+        if (a.sideSet && a.side != (requestSide == 0 ? 1 : 2)) {
+            return requestSide == 0 ? "Side (54) must be 1 (Buy) on this request"
+                    : "Side (54) must be 2 (Sell) on this request";
+        }
+        return null;
+    }
+
+    /// T-0312: the side the requester trades, 0 buy or 1 sell: a one-way request's own, a two-way request's
+    /// the one named (checked by [#sideProblem]).
+    static int tradeSide(final QuoteResponseAcceptor a, final int requestSide) {
+        if (requestSide != 2) {
+            return requestSide;
+        }
+        return a.side == 1 ? 0 : 1;
+    }
+
+    /// T-0357: what is wrong with a counter's price, or `null`. Its price is Price (44) or the side's own
+    /// field (OfferPx on a buy, BidPx on a sell), the two agreeing when both are sent; T-0312: the side is
+    /// the one the counter trades ([#tradeSide]), whose Side [#sideProblem] has checked.
+    static @Nullable String counterProblem(final QuoteResponseAcceptor a, final int tradeSide) {
+        boolean buy = tradeSide == 0;
         boolean ownSet = buy ? a.offerPxSet : a.bidPxSet;
         long own = buy ? a.offerPx : a.bidPx;
         String ownName = buy ? "OfferPx (133)" : "BidPx (132)";
@@ -381,30 +439,22 @@ final class ArtioQuoteResponseTranslator {
         if ((a.priceSet ? a.price : own) <= 0) {
             return "A counter's price must be above 0";
         }
-        if (a.sideSet && a.side != (buy ? 1 : 2)) {
-            return buy ? "Side (54) must be 1 (Buy) on this request"
-                    : "Side (54) must be 2 (Sell) on this request"
-                            + (side == 2 ? ": a two-way request trades at the bid until RQ-12" : "");
-        }
         return null;
     }
 
-    /// T-0357: the counter's price.
-    private static long counterPrice(final QuoteResponseAcceptor a, final int side) {
-        return a.priceSet ? a.price : side == 0 ? a.offerPx : a.bidPx;
+    /// T-0357: the counter's price, on the side it trades (T-0312: 0 buy, 1 sell).
+    private static long counterPrice(final QuoteResponseAcceptor a, final int tradeSide) {
+        return a.priceSet ? a.price : tradeSide == 0 ? a.offerPx : a.bidPx;
     }
 
-    /// T-0357: what the command carries as the counter's bid: its price on a sell or two-way request.
-    static long counterBid(final QuoteResponseAcceptor a, final int side) {
-        return side == 0 ? 0L : counterPrice(a, side);
+    /// T-0357: what the command carries as the counter's bid: its price on a sell.
+    static long counterBid(final QuoteResponseAcceptor a, final int tradeSide) {
+        return tradeSide == 0 ? 0L : counterPrice(a, tradeSide);
     }
 
-    /// T-0357: what the command carries as the counter's offer: its price on a buy, a two-way counter's
-    /// OfferPx (passed on to the dealer).
-    static long counterOffer(final QuoteResponseAcceptor a, final int side) {
-        if (side == 0) {
-            return counterPrice(a, side);
-        }
-        return side == 2 && a.offerPxSet ? a.offerPx : 0L;
+    /// T-0357: what the command carries as the counter's offer: its price on a buy. T-0312: a two-way
+    /// counter names its side, so the other side's price, if sent, is not passed on.
+    static long counterOffer(final QuoteResponseAcceptor a, final int tradeSide) {
+        return tradeSide == 0 ? counterPrice(a, tradeSide) : 0L;
     }
 }

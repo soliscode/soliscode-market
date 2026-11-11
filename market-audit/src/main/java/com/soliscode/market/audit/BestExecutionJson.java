@@ -1,6 +1,7 @@
 package com.soliscode.market.audit;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /// T-0309 (RQ-9): a best-execution record as one JSON line, as [FileAuditStore] writes it and
@@ -11,7 +12,12 @@ import tools.jackson.databind.json.JsonMapper;
 /// Thread safety: safe for concurrent use (the mapper is immutable).
 public final class BestExecutionJson {
 
-    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    /// T-0312: a field a record gained since a line was written reads as its default (a line written
+    /// before T-0312 has no `tradeSide`, which reads as 0, none); Jackson 3 refuses a missing primitive
+    /// otherwise.
+    private static final JsonMapper MAPPER = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+            .build();
 
     private BestExecutionJson() {
     }

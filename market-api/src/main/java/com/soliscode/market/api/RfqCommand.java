@@ -18,6 +18,13 @@ public interface RfqCommand {
     /// T-0357: the requester passes, ending the RFQ.
     int RESPONSE_PASS = 6;
 
+    /// T-0312: [#responseSide] when the response names no side.
+    int RESPONSE_SIDE_NONE = 0;
+    /// T-0312: [#responseSide] Buy, FIX Side 1.
+    int RESPONSE_SIDE_BUY = 1;
+    /// T-0312: [#responseSide] Sell, FIX Side 2.
+    int RESPONSE_SIDE_SELL = 2;
+
     /// Command type discriminator: an [RfqCommandType] wire value.
     ///
     /// @return the command type wire value
@@ -106,6 +113,15 @@ public interface RfqCommand {
     /// @return the reference, or 0
     default long requestRef() {
         return 0L;
+    }
+
+    /// T-0312 (RQ-12): on a requester's [RfqCommandType#QUOTE_RESPONSE] (a hit or a counter), the side it
+    /// named in Side (54): [#RESPONSE_SIDE_BUY], [#RESPONSE_SIDE_SELL], or [#RESPONSE_SIDE_NONE] when it
+    /// named none (a one-way request's hit may leave it out). A two-way request's side is chosen here.
+    ///
+    /// @return the side, FIX's Side values, 0 for none
+    default int responseSide() {
+        return RESPONSE_SIDE_NONE;
     }
 
     /// T-0363: the participant behind the sending session, the same on every logon of its CompID (a

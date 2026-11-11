@@ -76,7 +76,8 @@ public final class RfqCommandCodec {
                 .firmId(command.firmId())
                 .seqNo(seqNo)
                 .timestampMs(timestampMs)
-                .accountId(command.accountId());
+                .accountId(command.accountId())
+                .responseSide((short) command.responseSide());
         int named = command.namedDealerCount();
         RfqCommandEncoder.NamedDealersEncoder dealers = encoder.namedDealersCount(named);
         for (int i = 0; i < named; i++) {
@@ -148,11 +149,16 @@ public final class RfqCommandCodec {
         }
         long seqNo = decoder.seqNo();
         long timestampMs = decoder.timestampMs();
+        // T-0312: an entry written before reads its zeroed padding as 0, a version 9 one the null value.
+        int responseSide = decoder.responseSide();
+        if (responseSide != RfqCommand.RESPONSE_SIDE_BUY && responseSide != RfqCommand.RESPONSE_SIDE_SELL) {
+            responseSide = RfqCommand.RESPONSE_SIDE_NONE;
+        }
         Logged block = new Logged(decoder.commandType(), decoder.sessionId(), decoder.side(), decoder.timerType(),
                 decoder.quoteType(), decoder.rfqId(), decoder.quoteId(), decoder.instrumentId(), decoder.bidPrice(),
                 decoder.askPrice(), decoder.bidQuantity(), decoder.askQuantity(), decoder.quantity(),
                 decoder.expireTimeMs(), decoder.dealerId(), decoder.requestRef(), decoder.participantId(),
-                seqNo, timestampMs, firmId, List.of(), accountId);
+                seqNo, timestampMs, firmId, List.of(), accountId, List.of(), responseSide);
         RfqCommandDecoder.NamedDealersDecoder dealers = decoder.namedDealers();
         int count = dealers.count();
         Integer[] named = new Integer[count];
@@ -234,17 +240,56 @@ public final class RfqCommandCodec {
     /// @param namedDealers the dealer firms a QuoteRequest names (T-0311); empty when it asks all
     /// @param accountId the sender's account (T-0307), 0 when none
     /// @param lines an RFQ list's lines, or a pass's (T-0355); empty for anything else
+    /// @param responseSide the side a requester's QuoteResponse names (T-0312), 0 when none
     public record Logged(int commandType, int sessionId, int side, int timerType, int quoteType, long rfqId,
                          long quoteId, int instrumentId, long bidPrice, long askPrice, long bidQuantity,
                          long askQuantity, long quantity, long expireTimeMs, int dealerId, long requestRef,
                          int participantId, long seqNo, long timestampMs, int firmId, List<Integer> namedDealers,
-                         int accountId, List<Line> lines)
+                         int accountId, List<Line> lines, int responseSide)
             implements RfqCommand {
 
         /// Keeps unmodifiable copies of the named firms and the lines.
         public Logged {
             namedDealers = List.copyOf(namedDealers);
             lines = List.copyOf(lines);
+        }
+
+        /// A command naming no response side (T-0312).
+        ///
+        /// @param commandTypeArg the command type
+        /// @param sessionIdArg the session, or a dealer's id
+        /// @param sideArg the side
+        /// @param timerTypeArg the timer type
+        /// @param quoteTypeArg the QuoteType, 0xFF when not given
+        /// @param rfqIdArg the RFQ
+        /// @param quoteIdArg the quote
+        /// @param instrumentIdArg the instrument
+        /// @param bidPriceArg the bid
+        /// @param askPriceArg the offer
+        /// @param bidQuantityArg the bid size
+        /// @param askQuantityArg the offer size
+        /// @param quantityArg the quantity
+        /// @param expireTimeMsArg the expiry
+        /// @param dealerIdArg the dealer
+        /// @param requestRefArg the session layer's reference
+        /// @param participantIdArg the participant
+        /// @param seqNoArg its number in the log
+        /// @param timestampMsArg the venue time it was taken at
+        /// @param firmIdArg the requesting session's firm, 0 when none
+        /// @param namedDealersArg the dealer firms a QuoteRequest names
+        /// @param accountIdArg the sender's account, 0 when none
+        /// @param linesArg an RFQ list's lines, or a pass's
+        public Logged(final int commandTypeArg, final int sessionIdArg, final int sideArg, final int timerTypeArg,
+                      final int quoteTypeArg, final long rfqIdArg, final long quoteIdArg, final int instrumentIdArg,
+                      final long bidPriceArg, final long askPriceArg, final long bidQuantityArg,
+                      final long askQuantityArg, final long quantityArg, final long expireTimeMsArg,
+                      final int dealerIdArg, final long requestRefArg, final int participantIdArg, final long seqNoArg,
+                      final long timestampMsArg, final int firmIdArg, final List<Integer> namedDealersArg,
+                      final int accountIdArg, final List<Line> linesArg) {
+            this(commandTypeArg, sessionIdArg, sideArg, timerTypeArg, quoteTypeArg, rfqIdArg, quoteIdArg,
+                    instrumentIdArg, bidPriceArg, askPriceArg, bidQuantityArg, askQuantityArg, quantityArg,
+                    expireTimeMsArg, dealerIdArg, requestRefArg, participantIdArg, seqNoArg, timestampMsArg,
+                    firmIdArg, namedDealersArg, accountIdArg, linesArg, RfqCommand.RESPONSE_SIDE_NONE);
         }
 
         /// A command with no lines.
@@ -352,7 +397,7 @@ public final class RfqCommandCodec {
         private Logged with(final List<Integer> dealers, final List<Line> linesArg) {
             return new Logged(commandType, sessionId, side, timerType, quoteType, rfqId, quoteId, instrumentId,
                     bidPrice, askPrice, bidQuantity, askQuantity, quantity, expireTimeMs, dealerId, requestRef,
-                    participantId, seqNo, timestampMs, firmId, dealers, accountId, linesArg);
+                    participantId, seqNo, timestampMs, firmId, dealers, accountId, linesArg, responseSide);
         }
     }
 }
