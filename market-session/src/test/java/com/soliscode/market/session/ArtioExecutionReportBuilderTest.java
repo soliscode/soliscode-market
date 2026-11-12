@@ -501,6 +501,25 @@ class ArtioExecutionReportBuilderTest {
     }
 
     @Test
+    @DisplayName("the live route resolves a request and names it; a spare following its active leaves it")
+    void theLiveRouteResolvesARequestAndASpareFollowingLeavesIt() {
+        MutableOrderContext spare = withPendingRequest(makeCtx(), false, "CXL-1");
+        MutableOeExecReportView view = new MutableOeExecReportView();
+
+        assertThat(builder.fill(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 70), spare, 0, view, false)).isTrue();
+        assertThat(spare.pendingRequest()).as("the active's journal ends it").isNotNull();
+        assertThat(builder.resolvedRequest()).isNull();
+
+        MutableOrderContext active = withPendingRequest(makeCtx(), false, "CXL-1");
+        assertThat(builder.fill(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 71), active, 0, view, true)).isTrue();
+        assertThat(active.pendingRequest()).isNull();
+        assertThat(builder.resolvedRequest()).isEqualTo("CXL-1");
+
+        builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 72), makeCtx(), 0);
+        assertThat(builder.resolvedRequest()).as("reset for each event").isNull();
+    }
+
+    @Test
     @DisplayName("an acknowledgement with no request pending carries the order's current ClOrdID")
     void acknowledgementWithNoRequestPendingCarriesTheCurrentClOrdId() {
         MutableOrderContext ctx = makeCtx();

@@ -650,6 +650,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String cancelClOrdId = a.clOrdId().toString();
             // T-0219: remember what this request changes, in case it is refused.
             ctx.beginRequest(false, cancelClOrdId);
+            orderContextStore.requestBegun(ctx); // T-0378: for a restart or the spare
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
             // T-0214: the confirmation of this cancel answers a request, so it carries OrigClOrdID.
             ctx.setCancelRequested(true);
@@ -886,6 +887,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     preTradeValidator.lastSessionExposureChanged(), preTradeValidator.lastPriorSessionNotional(),
                     preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional(),
                     replacementCtx);
+            orderContextStore.requestBegun(origCtx); // T-0378: for a restart or the spare
             if (pegChanged) {
                 origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
             }

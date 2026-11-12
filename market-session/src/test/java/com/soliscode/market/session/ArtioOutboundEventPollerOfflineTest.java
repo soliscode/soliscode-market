@@ -53,7 +53,7 @@ class ArtioOutboundEventPollerOfflineTest {
     void setUp() {
         Transport<MatchingCommand, MatchingEvent> transport = mock(Transport.class);
         ArtioExecutionReportBuilder builder = mock(ArtioExecutionReportBuilder.class);
-        when(builder.fill(any(), any(), anyInt(), any())).thenReturn(true);
+        when(builder.fill(any(), any(), anyInt(), any(), anyBoolean())).thenReturn(true);
         poller = new ArtioOutboundEventPoller(transport, store, builder, loggedOn,
                 mock(PendingCancelAllRegistry.class), null, null, null, new SessionTradingStateCache(),
                 mock(ArtioMarketAcceptor.class), participant -> null, sender);
@@ -109,7 +109,7 @@ class ArtioOutboundEventPollerOfflineTest {
 
     private static ArtioExecutionReportBuilder fillingBuilder() {
         ArtioExecutionReportBuilder builder = mock(ArtioExecutionReportBuilder.class);
-        when(builder.fill(any(), any(), anyInt(), any())).thenReturn(true);
+        when(builder.fill(any(), any(), anyInt(), any(), anyBoolean())).thenReturn(true);
         return builder;
     }
 

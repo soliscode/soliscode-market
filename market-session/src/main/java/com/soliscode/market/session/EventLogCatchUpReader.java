@@ -88,9 +88,13 @@ public final class EventLogCatchUpReader {
                     continue;
                 }
                 MutableOrderContext ctx = orderContextStore.get(event.orderId());
-                if (ctx != null) {
-                    // Replay fill tracking — shardId 0 used during catch-up (dedup disabled)
-                    execReportBuilder.build(event, ctx, 0);
+                // T-0378: a refusal of a cancel or cancel/replace (ADR 038) changed the context
+                // only as the context log records (the rename undone, the request ended); taken
+                // for the order's own rejection it would close a live order. It still counts
+                // towards the high watermark below.
+                if (ctx != null && event.refusedCommandType() == 0) {
+                    // Replay fill tracking (dedup disabled); requests stay as the log left them
+                    execReportBuilder.rebuild(event, ctx);
                 }
                 if (event.eventSeqNo() > highWatermarks[0]) {
                     highWatermarks[0] = event.eventSeqNo();

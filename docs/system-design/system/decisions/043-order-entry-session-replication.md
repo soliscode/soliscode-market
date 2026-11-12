@@ -52,14 +52,21 @@ The user chose the industry pattern: nothing on the order or report path waits f
      number never counts a message whose request may not have reached the cluster;
    - each order context stored, removed or renamed (the `OrderContextStore` mutations that
      `OrderContextLogWriter` keeps for a restart);
+   - (T-0378) each cancel or cancel/replace request accepted for an order, recorded before its
+     rename (the order's `ClOrdID` before it, the overrides a refusal puts back, a replace's terms;
+     not the exposure it changed, since the trackers are not rebuilt), and its end, naming the
+     request, when its confirmation is routed or its refusal undone;
    - each event of the output stream the active has reported.
 
 3. **The spare keeps a current copy, and says how current.** It writes each message the active sent
    into its own Artio engine's log through a follower session (`FixLibrary.followerSession`, keyed as
    the participant's Logon), under the message's own sequence number; it applies the context records
    to its store; its outbound event poller routes an event only once the active's journal says the
-   active has reported it, and then only updates the order contexts (fills, pending requests,
-   refusals undone), sending nothing. Lag is reported as `session.replication.lag.bytes` and
+   active has reported it, and then only updates the order contexts (fills, leaves, closed
+   status), sending nothing. Requests it takes from the journal alone (T-0378): an event cannot be
+   tied to a request, so the spare leaves its pending requests to the active's records, which come
+   before the event's. After a takeover it routes and resolves requests as an active, and its
+   snapshot for its own spare records each context's pending request after the context. Lag is reported as `session.replication.lag.bytes` and
    `session.replication.lag.ms` (and logged every 5 s), with `session.replication.connected` and
    `session.replication.records`.
 

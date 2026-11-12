@@ -450,6 +450,32 @@ public final class MutableOrderContext {
     /// T-0219 — Forgets the pending request once it is resolved (applied, or undone).
     public void clearPendingRequest() { this.pendingRequest = null; }
 
+    /// T-0378 — Gives the order a request recovered from the context log or the session journal
+    /// (a restart, a spare): the request, and the flags its acceptance set (`pendingReplace` for a
+    /// cancel/replace, `cancelRequested` for a cancel).
+    /// @param request the recovered request
+    public void restoreRequest(final PendingRequest request) {
+        this.pendingRequest = request;
+        this.pendingReplace = request.cancelReplace();
+        this.cancelRequested = !request.cancelReplace();
+    }
+
+    /// T-0378 — Ends a recovered request when its end is read from the context log or the
+    /// session journal: only if it is the request pending, named by its `ClOrdID`, so an end
+    /// written just after the next request was accepted does not end that one.
+    /// @param requestClOrdId the ended request's `ClOrdID`
+    /// @return `true` if the pending request was that one and is ended
+    public boolean endRequest(final String requestClOrdId) {
+        PendingRequest pending = pendingRequest;
+        if (pending == null || !pending.requestClOrdId().equals(requestClOrdId)) {
+            return false;
+        }
+        this.pendingRequest = null;
+        this.pendingReplace = false;
+        this.cancelRequested = false;
+        return true;
+    }
+
     /// T-0274 — The `ClOrdID` of this order's latest refused request, which the store keeps as
     /// this order's until the order's `ClOrdID` retention ends.
     /// @return the `ClOrdID`, or `null` if no request of this order has been refused

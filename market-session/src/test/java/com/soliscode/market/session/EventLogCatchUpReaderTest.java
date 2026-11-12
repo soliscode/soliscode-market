@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -12,16 +13,17 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -125,7 +127,7 @@ class EventLogCatchUpReaderTest {
         verify(duplicateEventFilter).primeFromCatchUp(0, 30L);
         // Every event with a known context replayed through the builder.
         verify(execReportBuilder, org.mockito.Mockito.times(3))
-                .build(any(MatchingEvent.class), any(MutableOrderContext.class), eq(0));
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
     }
 
     @Test
@@ -147,7 +149,7 @@ class EventLogCatchUpReaderTest {
 
         assertThat(result.eventCount()).isEqualTo(1);
         verify(execReportBuilder, org.mockito.Mockito.times(1))
-                .build(any(MatchingEvent.class), any(MutableOrderContext.class), eq(0));
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
     }
 
     @Test
@@ -169,7 +171,7 @@ class EventLogCatchUpReaderTest {
         assertThat(result.highWatermark()).isEqualTo(20L);
         // Build invoked exactly once — only for the event with a known context.
         verify(execReportBuilder, org.mockito.Mockito.times(1))
-                .build(any(MatchingEvent.class), any(MutableOrderContext.class), anyInt());
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
     }
 
     @Test
@@ -184,7 +186,7 @@ class EventLogCatchUpReaderTest {
         assertThat(result.eventCount()).isZero();
         assertThat(result.highWatermark()).isZero();
         verify(execReportBuilder, never())
-                .build(any(MatchingEvent.class), any(MutableOrderContext.class), anyInt());
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
         verify(duplicateEventFilter).primeFromCatchUp(0, 0L);
     }
 
@@ -247,5 +249,77 @@ class EventLogCatchUpReaderTest {
 
         assertThat(openedAt[0]).isEqualTo(7L);
         assertThat(positions.rebuildFrom()).isEqualTo(9L);
+    }
+
+    // --- T-0378: the rebuild leaves requests as the context log left them ---
+
+    private static MatchingEvent execEvent(final long orderId, final long seqNo, final int execType,
+                                           final long leaves, final int refusedCommandType) {
+        return new MatchingEvent() {
+            @Override public int eventType() { return 1; }
+            @Override public long orderId() { return orderId; }
+            @Override public int execType() { return execType; }
+            @Override public long fillPrice() { return 0L; }
+            @Override public long fillQuantity() { return 0L; }
+            @Override public long leavesQuantity() { return leaves; }
+            @Override public long cumulativeQuantity() { return 0L; }
+            @Override public long eventSeqNo() { return seqNo; }
+            @Override public long receiptTimestampNs() { return 0L; }
+            @Override public long executionTimestampNs() { return 0L; }
+            @Override public String clOrdId() { return ""; }
+            @Override public int refusedCommandType() { return refusedCommandType; }
+        };
+    }
+
+    private static ArtioExecutionReportBuilder realBuilder() {
+        InMemoryInstrumentService instruments = new InMemoryInstrumentService();
+        return new ArtioExecutionReportBuilder(new ExecIdGenerator(0), new DuplicateEventFilter(2), instruments,
+                new LastTradePriceCache(16));
+    }
+
+    /// The previous run confirmed RPL-1 (its REPLACE event is in the window) and accepted RPL-2,
+    /// still pending when it stopped. RPL-1's confirmation must not be taken for RPL-2's.
+    @Test
+    @DisplayName("an earlier replace's confirmation in the window leaves the later pending replace as replayed")
+    void anEarlierReplacesConfirmationInTheWindowLeavesTheLaterPendingReplace() {
+        MutableOrderContext ctx = makeCtx(1L, "RPL-1");
+        orderContextStore.put(ctx);
+        OrderContext rpl2Terms = new OrderContext(1L, "RPL-2", 1, 1, 0, 0, 0,
+                20000L, 5L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        ctx.restoreRequest(PendingRequestCodec.recovered(true, "RPL-2", "RPL-1", "ORD-1", false, (byte) 0, 0,
+                0L, false, 0, rpl2Terms));
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(
+                execEvent(1L, 10L, ExecType.REPLACE.wireValue(), 10L, 0)));
+        var reader = new EventLogCatchUpReader(positions, orderContextStore, realBuilder(), duplicateEventFilter,
+                1, position -> new FakeTailer(events, 0L));
+
+        reader.catchUp();
+
+        MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+        assertThat(pending).as("RPL-2 still pending").isNotNull();
+        assertThat(Objects.requireNonNull(pending).requestClOrdId()).isEqualTo("RPL-2");
+        assertThat(ctx.isPendingReplace()).isTrue();
+        assertThat(ctx.price()).as("RPL-2's terms not taken").isEqualTo(10000L);
+        assertThat(ctx.leavesQty()).as("the event's leaves still applied").isEqualTo(10L);
+    }
+
+    /// A refusal of a cancel in the window (ADR 038) is not the order's rejection: the order stays
+    /// open, and the refusal still counts towards the watermark the duplicate filter is primed with.
+    @Test
+    @DisplayName("a refusal in the window leaves the order open and still raises the watermark")
+    void aRefusalInTheWindowLeavesTheOrderOpenAndRaisesTheWatermark() {
+        MutableOrderContext ctx = makeCtx(1L, "ORD-1");
+        orderContextStore.put(ctx);
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(execEvent(1L, 40L,
+                ExecType.REJECTED.wireValue(), 100L,
+                CommandType.CANCEL.wireValue())));
+        var reader = new EventLogCatchUpReader(positions, orderContextStore, realBuilder(), duplicateEventFilter,
+                1, position -> new FakeTailer(events, 0L));
+
+        EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
+
+        assertThat(ctx.closedStatus()).as("still open").isEqualTo((char) 0);
+        assertThat(result.highWatermark()).isEqualTo(40L);
+        assertThat(result.eventCount()).isEqualTo(1);
     }
 }

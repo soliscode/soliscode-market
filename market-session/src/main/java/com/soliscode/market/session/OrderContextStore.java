@@ -418,6 +418,53 @@ public final class OrderContextStore {
             }
         }
         existing.restoreAfterRefusal(request);
+        requestEnded(orderId, request.requestClOrdId());
+    }
+
+    /// T-0378 — Records that a cancel or cancel/replace request was accepted for an order, in
+    /// the context log (for a restart) and the session journal (for the spare), so a report or a
+    /// refusal routed after either finds it. Call right after [MutableOrderContext#beginRequest]
+    /// and before the request's rename ([#updateClOrdId]).
+    ///
+    /// @param ctx the order's context, its request just begun
+    public void requestBegun(final MutableOrderContext ctx) {
+        MutableOrderContext.PendingRequest request = ctx.pendingRequest();
+        if (request == null) {
+            return;
+        }
+        if (logWriter != null) {
+            logWriter.appendRequest(ctx.orderId(), request);
+        }
+        journal.onRequest(ctx.orderId(), request);
+    }
+
+    /// T-0378 — Records that an order's request, named by its `ClOrdID`, was resolved: its
+    /// confirmation routed, its refusal undone, or its dispatch failed. The context has already
+    /// forgotten it.
+    ///
+    /// @param orderId the order
+    /// @param requestClOrdId the request's `ClOrdID`
+    public void requestEnded(final long orderId, final String requestClOrdId) {
+        if (logWriter != null) {
+            logWriter.appendRequestEnd(orderId, requestClOrdId);
+        }
+        journal.onRequestEnded(orderId, requestClOrdId);
+    }
+
+    /// T-0378: a spare gives an order the request its active accepted, without recording it again.
+    ///
+    /// @param orderId the order
+    /// @param request the request
+    public void requestReplica(final long orderId, final MutableOrderContext.PendingRequest request) {
+        requestDirect(orderId, request);
+    }
+
+    /// T-0378: a spare ends an order's request as its active did, without recording it again.
+    ///
+    /// @param orderId the order
+    /// @param requestClOrdId the ended request's `ClOrdID`
+    public void requestEndedReplica(final long orderId, final String requestClOrdId) {
+        requestEndedDirect(orderId, requestClOrdId);
     }
 
     /// Returns the count of non-terminal (active) order entries for the
@@ -672,6 +719,22 @@ public final class OrderContextStore {
         }
         existing.applyTerms(recorded.terms());
         existing.restateLeaves();
+    }
+
+    /// T-0378: the order takes its recorded request; ignored for an order no longer held.
+    void requestDirect(final long orderId, final MutableOrderContext.PendingRequest request) {
+        MutableOrderContext existing = byOrderId.get(orderId);
+        if (existing != null) {
+            existing.restoreRequest(request);
+        }
+    }
+
+    /// T-0378: the order's recorded request ends, if it is the one named.
+    void requestEndedDirect(final long orderId, final String requestClOrdId) {
+        MutableOrderContext existing = byOrderId.get(orderId);
+        if (existing != null) {
+            existing.endRequest(requestClOrdId);
+        }
     }
 
     void removeDirect(final long orderId) {

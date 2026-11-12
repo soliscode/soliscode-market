@@ -1,16 +1,21 @@
 package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ExecType;
@@ -49,6 +54,10 @@ class CancelRefusalRoutingTest {
     private static final long ORDER_ID = ((long) SESSION_ID << 48) | 11L;
     private static final int FIRM_ID = 1;
 
+    /// T-0378: the context log of the restart tests.
+    @TempDir
+    Path logDir;
+
     private final List<String> sent = new ArrayList<>();
     private OrderContextStore store;
     private OpenOrderTrackers openOrders;
@@ -58,6 +67,7 @@ class CancelRefusalRoutingTest {
     private Map<Integer, Session> sessions;
     private ArtioOutboundEventPoller poller;
     private long seqNo = 1;
+    private @Nullable OrderContextLogWriter restartedLog;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -295,6 +305,90 @@ class CancelRefusalRoutingTest {
     }
 
     // ---------------------------------------------------------------- fixtures
+
+    // ---------------------------------------------------------------- T-0378: after a restart
+
+    @AfterEach
+    void closeLog() {
+        OrderContextLogWriter log = restartedLog;
+        if (log != null) {
+            log.close();
+        }
+    }
+
+    /// The previous run: the order stored, a request for it accepted (recorded, then the rename),
+    /// and the run stopped before the request's answer was routed. Replays its context log into the
+    /// poller's store, as a restart does.
+    private MutableOrderContext restartedWithRequest(final boolean cancelReplace, final String requestClOrdId,
+                                                     final @Nullable OrderContext replacement) {
+        OrderContextLogWriter previous = new OrderContextLogWriter(logDir.resolve("ocl").toString());
+        OrderContextStore previousStore = new OrderContextStore();
+        previousStore.setLogWriter(previous);
+        OrderContext immutable = new OrderContext(
+                ORDER_ID, "ORD-1", 1, SESSION_ID,
+                0, 0, 0, 1_000_000L, 100L, 0L, 0L, 1, FIRM_ID, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", "ACCT1", "CLIENT");
+        previousStore.put(ctx);
+        ctx.beginRequest(cancelReplace, requestClOrdId, false, -1L, false, -1L, replacement);
+        previousStore.requestBegun(ctx);
+        previousStore.updateClOrdId(ORDER_ID, requestClOrdId);
+        previous.close();
+
+        OrderContextLogWriter restarted = new OrderContextLogWriter(logDir.resolve("ocl").toString());
+        restarted.replayInto(store);
+        store.setLogWriter(restarted);
+        restartedLog = restarted;
+        return Objects.requireNonNull(store.get(ORDER_ID));
+    }
+
+    private OrderContextStore replayedAgain() {
+        OrderContextStore again = new OrderContextStore();
+        try (OrderContextLogWriter log = new OrderContextLogWriter(logDir.resolve("ocl").toString())) {
+            log.replayInto(again);
+        }
+        return again;
+    }
+
+    @Test
+    @DisplayName("a cancel accepted before a restart and refused after it is answered with a cancel reject")
+    void aCancelAcceptedBeforeARestartAndRefusedAfterItIsAnsweredWithACancelReject() {
+        MutableOrderContext order = restartedWithRequest(false, "CXL-1", null);
+        assertThat(order.clOrdId()).isEqualTo("CXL-1");
+        assertThat(order.isCancelRequested()).as("recovered with its request").isTrue();
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(sent).singleElement().satisfies(message ->
+                assertThat(body(message)).startsWith("35=9|37=" + ORDER_ID + "|11=CXL-1|41=ORD-1|"));
+        assertThat(order.clOrdId()).as("the order's ClOrdID back").isEqualTo("ORD-1");
+        assertThat(order.pendingRequest()).isNull();
+        assertThat(order.isCancelRequested()).isFalse();
+        MutableOrderContext replayed = Objects.requireNonNull(replayedAgain().get(ORDER_ID));
+        assertThat(replayed.pendingRequest()).as("the refusal's end recorded").isNull();
+        assertThat(replayed.clOrdId()).isEqualTo("ORD-1");
+    }
+
+    @Test
+    @DisplayName("a replace accepted before a restart and confirmed after it takes its terms, recorded")
+    void aReplaceAcceptedBeforeARestartAndConfirmedAfterItTakesItsTerms() {
+        OrderContext replacement = new OrderContext(
+                ORDER_ID, "RPL-1", 1, SESSION_ID,
+                0, 0, 0, 2_000_000L, 50L, 0L, 0L, 1, FIRM_ID, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext order = restartedWithRequest(true, "RPL-1", replacement);
+        assertThat(order.isPendingReplace()).isTrue();
+
+        poller.route(event(ExecType.REPLACE, 50L, 0));
+
+        assertThat(sent).singleElement().satisfies(message -> assertThat(body(message))
+                .contains("|11=RPL-1|").contains("|41=ORD-1|").contains("|150=5|"));
+        assertThat(order.price()).as("the replacement's terms").isEqualTo(2_000_000L);
+        assertThat(order.quantity()).isEqualTo(50L);
+        assertThat(order.pendingRequest()).isNull();
+        MutableOrderContext replayed = Objects.requireNonNull(replayedAgain().get(ORDER_ID));
+        assertThat(replayed.pendingRequest()).as("the request's end recorded").isNull();
+        assertThat(replayed.isPendingReplace()).isFalse();
+        assertThat(replayed.price()).as("the terms recorded").isEqualTo(2_000_000L);
+    }
 
     private MutableOrderContext order(final String clOrdId) {
         OrderContext immutable = new OrderContext(

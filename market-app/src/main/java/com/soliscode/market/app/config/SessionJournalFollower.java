@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.session.OrderContextCodec;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PendingRequestCodec;
 import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.artiogen.builder.HeaderEncoder;
 
@@ -353,18 +354,46 @@ public final class SessionJournalFollower implements AutoCloseable {
                         + "{} (epoch {})", buffer.getLong(body), buffer.getInt(body + 8));
                 case SessionJournalRecords.SENT -> onSent(buffer, body);
                 case SessionJournalRecords.SEQUENCE -> onSequence(buffer, body);
-                case SessionJournalRecords.PUT -> store.putReplica(OrderContextCodec.decode(buffer, body));
-                case SessionJournalRecords.REMOVE -> store.removeReplica(buffer.getLong(body));
-                case SessionJournalRecords.REPLACED -> store.replacedReplica(OrderContextCodec.decode(buffer, body));
-                case SessionJournalRecords.CL_ORD_ID -> store.clOrdIdReplica(buffer.getLong(body),
-                        OrderContextCodec.getString(buffer, body + 8));
                 case SessionJournalRecords.ROUTED -> routing.reported(buffer.getLong(body));
-                default -> LOG.warn("Session journal follower: record of unknown type {}", type);
+                default -> {
+                    if (!applyContextRecord(type, buffer, body, store)) {
+                        LOG.warn("Session journal follower: record of unknown type {}", type);
+                    }
+                }
             }
             records.incrementAndGet();
         } catch (final RuntimeException e) {
             LOG.error("Session journal follower: record of type {} could not be applied", type, e);
         }
+    }
+
+    /// Applies a record about an order context to the spare's store: a context stored, removed or
+    /// replaced, a new `ClOrdID`, and (T-0378) a request accepted or ended.
+    ///
+    /// @param type the record's type
+    /// @param buffer the record
+    /// @param body where its body starts
+    /// @param store the spare's store
+    /// @return `false` if the type is not one of these
+    static boolean applyContextRecord(final int type, final DirectBuffer buffer, final int body,
+            final OrderContextStore store) {
+        switch (type) {
+            case SessionJournalRecords.PUT -> store.putReplica(OrderContextCodec.decode(buffer, body));
+            case SessionJournalRecords.REMOVE -> store.removeReplica(buffer.getLong(body));
+            case SessionJournalRecords.REPLACED -> store.replacedReplica(OrderContextCodec.decode(buffer, body));
+            case SessionJournalRecords.CL_ORD_ID -> store.clOrdIdReplica(buffer.getLong(body),
+                    OrderContextCodec.getString(buffer, body + 8));
+            case SessionJournalRecords.REQUEST -> {
+                PendingRequestCodec.Decoded decoded = PendingRequestCodec.decode(buffer, body);
+                store.requestReplica(decoded.orderId(), decoded.request());
+            }
+            case SessionJournalRecords.REQUEST_END -> store.requestEndedReplica(buffer.getLong(body),
+                    OrderContextCodec.getString(buffer, body + 8));
+            default -> {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void onSent(final DirectBuffer buffer, final int body) {
