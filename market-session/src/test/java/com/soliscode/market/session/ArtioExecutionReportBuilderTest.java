@@ -18,6 +18,7 @@ import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.ExecutionReportDecoder;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -407,6 +408,107 @@ class ArtioExecutionReportBuilderTest {
         ExecutionReportEncoder encoder = Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 38), makeCtx(), 0));
         assertThat(decode(encoder).hasOrigClOrdID()).isFalse();
+    }
+
+    // --- T-0378: an acknowledgement while a cancel or replace is pending ---
+
+    /// Puts a cancel (or cancel/replace) for the order in flight, as the translator does when it
+    /// accepts the request before matching has acknowledged the order.
+    private static MutableOrderContext withPendingRequest(final MutableOrderContext ctx,
+                                                          final boolean cancelReplace,
+                                                          final String requestClOrdId) {
+        ctx.beginRequest(cancelReplace, requestClOrdId);
+        ctx.updateClOrdId(requestClOrdId);
+        if (cancelReplace) {
+            ctx.setPendingReplace(true);
+        } else {
+            ctx.setCancelRequested(true);
+        }
+        return ctx;
+    }
+
+    @Test
+    @DisplayName("an acknowledgement with a cancel pending carries the order's own ClOrdID, the cancel's confirmation "
+            + "the cancel's")
+    void acknowledgementWithACancelPendingCarriesTheOrdersOwnClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), false, "CXL-1");
+
+        ExecutionReportDecoder ack = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 60), ctx, 0)));
+        assertThat(ack.execType()).isEqualTo('0');
+        assertThat(ack.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(ack.hasOrigClOrdID()).isFalse();
+
+        ExecutionReportDecoder confirmation = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 61), ctx, 0)));
+        assertThat(confirmation.execType()).isEqualTo('4');
+        assertThat(confirmation.clOrdIDAsString()).isEqualTo("CXL-1");
+        assertThat(confirmation.origClOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("a stop's trigger report with a cancel pending carries the order's own ClOrdID, as its ack")
+    void stopTriggerReportWithACancelPendingCarriesTheOrdersOwnClOrdId() {
+        MutableOrderContext ctx = makeCtx();
+        ExecutionReportDecoder ack = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 67), ctx, 0)));
+        assertThat(ack.clOrdIDAsString()).isEqualTo("ORD-001");
+        withPendingRequest(ctx, false, "CXL-1");
+
+        ExecutionReportDecoder trigger = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 68), ctx, 0)));
+        assertThat(trigger.execType()).isEqualTo('0');
+        assertThat(trigger.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(trigger.hasOrigClOrdID()).isFalse();
+
+        ExecutionReportDecoder confirmation = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 69), ctx, 0)));
+        assertThat(confirmation.clOrdIDAsString()).isEqualTo("CXL-1");
+        assertThat(confirmation.origClOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("an acknowledgement with a replace pending carries the order's own ClOrdID, the replace's "
+            + "confirmation the replace's")
+    void acknowledgementWithAReplacePendingCarriesTheOrdersOwnClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+
+        ExecutionReportDecoder ack = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 62), ctx, 0)));
+        assertThat(ack.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(ack.hasOrigClOrdID()).isFalse();
+
+        ExecutionReportDecoder confirmation = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.REPLACE.wireValue(), 0, 0, 100, 63), ctx, 0)));
+        assertThat(confirmation.execType()).isEqualTo('5');
+        assertThat(confirmation.clOrdIDAsString()).isEqualTo("RPL-1");
+        assertThat(confirmation.origClOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("the dialect view of an acknowledgement with a cancel pending carries the order's own ClOrdID")
+    void dialectViewOfAnAcknowledgementWithACancelPendingCarriesTheOrdersOwnClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), false, "CXL-1");
+        MutableOeExecReportView view = new MutableOeExecReportView();
+
+        assertThat(builder.fill(event(ExecType.NEW.wireValue(), 0, 0, 100, 64), ctx, 0, view)).isTrue();
+        assertThat(view.clOrdId().toString()).isEqualTo("ORD-001");
+        assertThat(view.hasOrigClOrdId()).isFalse();
+
+        assertThat(builder.fill(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 65), ctx, 0, view)).isTrue();
+        assertThat(view.clOrdId().toString()).isEqualTo("CXL-1");
+        assertThat(view.origClOrdId().toString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("an acknowledgement with no request pending carries the order's current ClOrdID")
+    void acknowledgementWithNoRequestPendingCarriesTheCurrentClOrdId() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.updateClOrdId("ORD-002");
+
+        ExecutionReportDecoder ack = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 66), ctx, 0)));
+        assertThat(ack.clOrdIDAsString()).isEqualTo("ORD-002");
     }
 
     // --- ExpireDate (tag 432) for GTD orders ---

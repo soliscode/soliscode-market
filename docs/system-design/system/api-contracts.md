@@ -1324,6 +1324,8 @@ The trigger `ExecType=New` is emitted before the converted order's matching swee
 
 **OrigClOrdID on cancel reports (T-0214).** The `ExecType=Canceled` report that answers an `OrderCancelRequest` carries `ClOrdID (11)` = the cancel request's id and `OrigClOrdID (41)` = the id the order had before the cancel. A cancel the participant did not request carries no tag 41 and keeps the order's own `ClOrdID`: expiry, the unfilled remainder of an IOC/FOK order, self-match prevention, cancel-on-disconnect, mass cancel, admin and kill-switch cancels, and cancel-if-not-best.
 
+**An order acknowledged after a cancel or replace for it was accepted (T-0378).** A participant may send an `OrderCancelRequest` or `OrderCancelReplaceRequest` for an order before the order's acknowledgement reaches it; the session layer accepts the request at once (with a throttle's queue, Feature 027 Rule RL-15, the order and the request are often released together). The order's acknowledgement (`ExecType=New`) still carries the order's own `ClOrdID (11)` and no `OrigClOrdID (41)`, as its rejection on entry does (T-0219); so does every `ExecType=New` report while the request is pending, a stop order's trigger report among them (Stop Order Trigger Reporting, above: it shares the acceptance's `ClOrdID`). The request's confirmation that follows carries the request's `ClOrdID` and the order's as `OrigClOrdID`. Before T-0378 the acknowledgement carried the request's `ClOrdID`.
+
 **OrderCancelReject content (T-0214).**
 
 | Field | Known order | Unknown order |

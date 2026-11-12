@@ -719,13 +719,14 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         };
     }
 
-    /// Returns the `ClOrdID (11)` a report carries: the order's current id, except (T-0219)
-    /// when the order itself is rejected on entry while a cancel or replace for it is already
-    /// pending. The order was renamed to that request's id when the request was accepted, but
-    /// the rejection answers the new order, so it carries the order's own id.
+    /// Returns the `ClOrdID (11)` a report carries: the order's current id, except when the
+    /// order itself is acknowledged (T-0378) or rejected on entry (T-0219) while a cancel or
+    /// replace for it is already pending. The order was renamed to that request's id when the
+    /// request was accepted, but the acknowledgement or rejection answers the new order, so it
+    /// carries the order's own id. The request's confirmation then carries the request's id.
     private static String reportedClOrdId(final int execType, final MutableOrderContext ctx) {
         MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
-        if (execType == EXEC_REJECTED && pending != null) {
+        if ((execType == EXEC_NEW || execType == EXEC_REJECTED) && pending != null) {
             return pending.priorClOrdId();
         }
         return ctx.clOrdId();
