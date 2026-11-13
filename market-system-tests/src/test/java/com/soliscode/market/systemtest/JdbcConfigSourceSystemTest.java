@@ -74,6 +74,7 @@ class JdbcConfigSourceSystemTest {
     static void stopVenue() {
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

@@ -81,6 +81,7 @@ class BestPricesSystemTest {
         }
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

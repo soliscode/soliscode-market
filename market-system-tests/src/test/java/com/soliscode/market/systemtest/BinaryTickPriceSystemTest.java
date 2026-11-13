@@ -127,6 +127,7 @@ class BinaryTickPriceSystemTest {
         }
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

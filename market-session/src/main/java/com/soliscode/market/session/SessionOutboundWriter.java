@@ -2,7 +2,6 @@ package com.soliscode.market.session;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
@@ -104,9 +103,9 @@ public final class SessionOutboundWriter {
     /// a busy-spinning poller releases and re-acquires it back-to-back, so a
     /// waiting ER sender could lose the race repeatedly (measured: cancel-replace
     /// p99 7.5 ms -> 17-330 ms). The fair lock hands off FIFO, so a sender waits
-    /// for at most the poll in progress. Keyed by identity; lookups of an
-    /// existing entry do not allocate.
-    private static final ConcurrentHashMap<Object, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
+    /// for at most the poll in progress. Keyed by identity, weakly (T-0378): a closed
+    /// library's publication is not kept; lookups of an existing entry do not allocate.
+    private static final PublicationLocks LOCKS = new PublicationLocks();
 
     /// ADR 045: how long a send the library's publication refuses (back-pressure, shared by every
     /// session) is retried before it is given up and the caller told so. The engine being behind
@@ -326,8 +325,7 @@ public final class SessionOutboundWriter {
     }
 
     private static ReentrantLock lockFor(final Object publication) {
-        ReentrantLock lock = LOCKS.get(publication);
-        return lock != null ? lock : LOCKS.computeIfAbsent(publication, key -> new ReentrantLock(true));
+        return LOCKS.lockFor(publication);
     }
 
     /// Serialized `Session.trySend(Encoder)` (on the library's publication).
