@@ -63,7 +63,8 @@ final class PublicationLocks {
         @Nullable Object referent();
     }
 
-    /// Identity is the point: a publication is its own key, whatever `equals` it has.
+    // ReferenceEquality: identity is intended; a publication is its own key, whatever equals it has.
+    /// Whether `other` is `self`, or a key for the same (live) referent.
     @SuppressWarnings("ReferenceEquality")
     private static boolean sameReferent(final Key self, final @Nullable Object other) {
         if (self == other) {

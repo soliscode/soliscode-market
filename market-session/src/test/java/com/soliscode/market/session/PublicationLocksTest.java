@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -30,6 +31,7 @@ class PublicationLocksTest {
         assertThat(locksUnderTest.lockFor(publication)).isSameAs(lock);
         assertThat(lock.isFair()).isTrue();
         assertThat(locksUnderTest.size()).isEqualTo(1);
+        Reference.reachabilityFence(publication);
     }
 
     @Test
@@ -40,6 +42,8 @@ class PublicationLocksTest {
 
         assertThat(locksUnderTest.lockFor(first)).isNotSameAs(locksUnderTest.lockFor(second));
         assertThat(locksUnderTest.size()).isEqualTo(2);
+        Reference.reachabilityFence(first);
+        Reference.reachabilityFence(second);
     }
 
     @Test
