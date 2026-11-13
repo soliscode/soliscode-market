@@ -94,19 +94,31 @@ class SessionJournalRequestRecordsTest {
     }
 
     @Test
-    @DisplayName("a refused request's end puts the order back on the spare")
+    @DisplayName("a refused request's end puts the order back on the spare, an answered one does not")
     void aRefusedRequestsEndPutsTheOrderBack() {
+        assertThat(pegAfterEnd(true)).as("refused: the peg as before the replace").isZero();
+        assertThat(pegAfterEnd(false)).as("answered: the replace's peg").isEqualTo((byte) 2);
+    }
+
+    /// A replace that pegs the order, then its end; returns the order's peg type after it.
+    private byte pegAfterEnd(final boolean refused) {
+        OrderContextStore store = new OrderContextStore();
         OrderContextCodec.encode(order("ORD-1"), buffer, 0);
-        apply(SessionJournalRecords.PUT);
-        PendingRequestCodec.encode(ORDER_ID, cancel("CXL-1", "ORD-1"), buffer, 0);
-        apply(SessionJournalRecords.REQUEST);
+        SessionJournalFollower.applyContextRecord(SessionJournalRecords.PUT, buffer, 0, store);
+        OrderContext pegged = new OrderContext(ORDER_ID, "RPL-1", 1, 2, 0, 2, 0, 1_000_000L, 100L, 0L,
+                0L, 1, 1, 0L, 0L, null, 0L, (byte) 2, 3, 0L, 0);
+        PendingRequestCodec.encode(ORDER_ID, new MutableOrderContext.PendingRequest(true, "RPL-1", "ORD-1", null,
+                true, (byte) 0, 0, 0L, true, 0, false, -1L, false, -1L, pegged), buffer, 0);
+        SessionJournalFollower.applyContextRecord(SessionJournalRecords.REQUEST, buffer, 0, store);
+        MutableOrderContext ctx = Objects.requireNonNull(store.get(ORDER_ID));
+        assertThat(ctx.pegType()).as("the replace's peg, taken with its request").isEqualTo((byte) 2);
 
-        PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", true, buffer, 0);
-        assertThat(apply(SessionJournalRecords.REQUEST_END)).isTrue();
-
-        MutableOrderContext ctx = Objects.requireNonNull(storeUnderTest.get(ORDER_ID));
+        PendingRequestCodec.encodeEnd(ORDER_ID, "RPL-1", refused, buffer, 0);
+        assertThat(SessionJournalFollower.applyContextRecord(SessionJournalRecords.REQUEST_END, buffer, 0, store))
+                .isTrue();
         assertThat(ctx.pendingRequest()).isNull();
-        assertThat(ctx.isCancelRequested()).isFalse();
+        assertThat(ctx.isPendingReplace()).isFalse();
+        return ctx.pegType();
     }
 
     @Test

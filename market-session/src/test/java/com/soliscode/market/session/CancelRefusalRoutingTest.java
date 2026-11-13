@@ -35,6 +35,7 @@ import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -333,6 +334,65 @@ class CancelRefusalRoutingTest {
         poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
 
         assertThat(ends).containsExactly("CXL-1 refused after 1 sent");
+    }
+
+    @Test
+    @DisplayName("a refused request's end is recorded also if its cancel reject cannot be sent")
+    void aRefusedRequestsEndIsRecordedAlsoIfItsCancelRejectThrows() {
+        List<String> ends = recordEnds();
+        Session broken = session();
+        when(broken.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenThrow(new IllegalStateException("send failed"));
+        sessions.put(SESSION_ID, broken);
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        assertThatThrownBy(() -> poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE)))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(ends).containsExactly("CXL-1 refused after 0 sent");
+    }
+
+    @Test
+    @DisplayName("a confirmed request's end is recorded also if its report cannot be sent")
+    void aConfirmedRequestsEndIsRecordedAlsoIfItsReportThrows() {
+        List<String> ends = recordEnds();
+        Session broken = session();
+        when(broken.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenThrow(new IllegalStateException("send failed"));
+        sessions.put(SESSION_ID, broken);
+        MutableOrderContext order = order("ORD-1");
+        order.beginRequest(true, "RPL-1");
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        assertThatThrownBy(() -> poller.route(event(ExecType.REPLACE, 100, 0)))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(ends).containsExactly("RPL-1 answered after 0 sent");
+    }
+
+    /// A spare follows its active: the refusal's request was undone by the active's record of its
+    /// end before the refusal was admitted, and the request pending now is a later one.
+    @Test
+    @DisplayName("a following spare leaves a later request pending when it routes an earlier one's refusal")
+    void aFollowingSpareLeavesALaterRequestPending() {
+        List<String> ends = recordEnds();
+        poller.setRouting(new ReplicaRouting() {
+            @Override public boolean admit(final MatchingEvent event) { return true; }
+            @Override public boolean following() { return true; }
+            @Override public boolean uncertain(final MatchingEvent event) { return false; }
+        });
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-2");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(sent).isEmpty();
+        assertThat(ends).isEmpty();
+        assertThat(Objects.requireNonNull(order.pendingRequest()).requestClOrdId()).isEqualTo("CXL-2");
+        assertThat(order.clOrdId()).isEqualTo("CXL-2");
+        assertThat(order.isCancelRequested()).isTrue();
     }
 
     @Test

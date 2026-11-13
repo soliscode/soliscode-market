@@ -70,7 +70,7 @@ The user chose the industry pattern: nothing on the order or report path waits f
    tied to a request, so the spare leaves its pending requests to the active's records, which come
    before the event's. After a takeover it routes and resolves requests as an active, and its
    snapshot for its own spare records each context's pending request after the context (an order
-the snapshot shows already renamed to its request takes the link to its `ClOrdID` before it). Lag is reported as `session.replication.lag.bytes` and
+   the snapshot shows already renamed to its request takes the link to its `ClOrdID` before it). Lag is reported as `session.replication.lag.bytes` and
    `session.replication.lag.ms` (and logged every 5 s), with `session.replication.connected` and
    `session.replication.records`.
 

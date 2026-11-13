@@ -294,6 +294,34 @@ class PendingRequestDurabilityTest {
         assertThat(cinbIndexed(store)).as("not in the CINB index").isFalse();
     }
 
+    /// A replace refused, whose end is recorded after the participant's next request (a cancel)
+    /// began: the cancel's record puts the order back as it was.
+    @Test
+    @DisplayName("a restart puts back a refused replace whose end was recorded after the next request began")
+    void aRestartPutsBackARefusedReplaceWhoseEndCameAfterTheNextRequest() {
+        try (OrderContextLogWriter log = new OrderContextLogWriter(tempDir.resolve("ocl").toString())) {
+            OrderContextStore store = new OrderContextStore();
+            store.setLogWriter(log);
+            MutableOrderContext ctx = order("ORD-1");
+            store.put(ctx);
+            acceptPeggingReplace(store, ctx);
+            store.restoreRefused(ORDER_ID, Objects.requireNonNull(ctx.pendingRequest()));
+            ctx.beginRequest(false, "CXL-2");
+            store.requestBegun(ctx);
+            store.updateClOrdId(ORDER_ID, "CXL-2");
+            ctx.setCancelRequested(true);
+            store.requestEnded(ORDER_ID, "RPL-1", true);
+        }
+
+        OrderContextStore store = replayed();
+        MutableOrderContext restored = Objects.requireNonNull(store.get(ORDER_ID));
+
+        assertThat(Objects.requireNonNull(restored.pendingRequest()).requestClOrdId()).isEqualTo("CXL-2");
+        assertThat(restored.pegType()).as("the peg as entered").isZero();
+        assertThat(restored.execInst()).as("the ExecInst as entered").isZero();
+        assertThat(cinbIndexed(store)).as("not in the CINB index").isFalse();
+    }
+
     // ---------------------------------------------------------------- the spare
 
     @Test

@@ -599,8 +599,8 @@ public final class OrderContextStore {
     /// T-0346 — Records that a stored order's `ExecInst` has changed (a cancel/replace under
     /// `ALLOW_CHANGE`), so an order that has just taken CINB is in the CINB index. Call after
     /// [MutableOrderContext#updateExecInst]. It only ever adds: an order whose replace took CINB
-    /// away stays in the index (the enumeration checks the flag), because a refusal of that
-    /// replace gives CINB back without telling the store.
+    /// away stays in the index (the enumeration checks the flag). A refusal re-indexes the order
+    /// as it is put back (T-0378, [#restoreRefused]).
     ///
     /// @param ctx the order's context
     public void execInstChanged(final MutableOrderContext ctx) {

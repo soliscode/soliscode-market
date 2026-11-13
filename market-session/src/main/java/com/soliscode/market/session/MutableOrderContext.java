@@ -480,8 +480,10 @@ public final class MutableOrderContext {
 
     /// T-0378 — Gives the order a request recovered from the context log or the session journal
     /// (a restart, a spare), as recorded by [#recordedRequest()]: the request, the flags its
-    /// acceptance set (`pendingReplace` for a cancel/replace, `cancelRequested` for a cancel), and a
-    /// replace's peg and `ExecInst` values. An order already renamed to the request (a spare's
+    /// acceptance set (`pendingReplace` for a cancel/replace, `cancelRequested` for a cancel), and
+    /// the order's peg and `ExecInst` values: those a replace gives it, or a cancel's (the order's
+    /// as it was, which also puts back an earlier refused request whose end was recorded after
+    /// this one began). An order already renamed to the request (a spare's
     /// snapshot records the context after the rename) takes the link to its `ClOrdID` before it,
     /// which the rename would have set.
     /// @param request the recovered request
@@ -493,6 +495,13 @@ public final class MutableOrderContext {
         if (request.cancelReplace() && applied != null) {
             updatePegParams(applied.pegType(), applied.pegOffset(), applied.pegLimitPrice());
             updateExecInst(applied.execInst());
+        } else if (!request.cancelReplace()) {
+            if (request.priorPegOverridden()) {
+                updatePegParams(request.priorPegType(), request.priorPegOffset(), request.priorPegLimitPrice());
+            }
+            if (request.priorExecInstOverridden()) {
+                updateExecInst(request.priorExecInst());
+            }
         }
         if (request.requestClOrdId().equals(clOrdId()) && !request.requestClOrdId().equals(request.priorClOrdId())) {
             this.prevClOrdId = request.priorClOrdId();
