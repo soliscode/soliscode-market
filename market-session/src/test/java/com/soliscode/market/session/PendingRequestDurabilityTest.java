@@ -1,6 +1,8 @@
 package com.soliscode.market.session;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import org.agrona.concurrent.UnsafeBuffer;
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.features.ExecInstFlags;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -92,14 +95,17 @@ class PendingRequestDurabilityTest {
     }
 
     @Test
-    @DisplayName("the codec carries a request's end with its ClOrdID")
+    @DisplayName("the codec carries a request's end with its ClOrdID and whether it was refused")
     void theCodecCarriesARequestsEnd() {
         UnsafeBuffer buffer = new UnsafeBuffer(new byte[PendingRequestCodec.END_MAX_LENGTH]);
-        int length = PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", buffer, 0);
+        int length = PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", true, buffer, 0);
 
-        assertThat(length).isEqualTo(8 + 2 + 5);
+        assertThat(length).isEqualTo(8 + 2 + 5 + 1);
         assertThat(buffer.getLong(0)).isEqualTo(ORDER_ID);
         assertThat(OrderContextCodec.getString(buffer, 8)).isEqualTo("CXL-1");
+        assertThat(PendingRequestCodec.endRefused(buffer, 0)).isTrue();
+        PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", false, buffer, 0);
+        assertThat(PendingRequestCodec.endRefused(buffer, 0)).isFalse();
     }
 
     // ---------------------------------------------------------------- the context log
@@ -166,7 +172,7 @@ class PendingRequestDurabilityTest {
             ctx.beginRequest(false, "CXL-1");
             store.requestBegun(ctx);
             store.updateClOrdId(ORDER_ID, "CXL-1");
-            store.requestEnded(ORDER_ID, "CXL-1");
+            store.requestEnded(ORDER_ID, "CXL-1", false);
         }
 
         MutableOrderContext restored = Objects.requireNonNull(replayed().get(ORDER_ID));
@@ -183,7 +189,7 @@ class PendingRequestDurabilityTest {
         try (OrderContextLogWriter log = new OrderContextLogWriter(tempDir.resolve("ocl").toString())) {
             log.appendPut(order("RPL-1"));
             log.appendRequest(ORDER_ID, replaceRequest());
-            log.appendRequestEnd(ORDER_ID, "RPL-1");
+            log.appendRequestEnd(ORDER_ID, "RPL-1", false);
         }
 
         MutableOrderContext restored = Objects.requireNonNull(replayed().get(ORDER_ID));
@@ -199,7 +205,7 @@ class PendingRequestDurabilityTest {
             log.appendPut(order("ORD-1"));
             log.appendRemove(ORDER_ID);
             log.appendRequest(ORDER_ID, replaceRequest());
-            log.appendRequestEnd(ORDER_ID, "RPL-2");
+            log.appendRequestEnd(ORDER_ID, "RPL-2", false);
         }
 
         assertThat(replayed().get(ORDER_ID)).isNull();
@@ -225,7 +231,97 @@ class PendingRequestDurabilityTest {
         assertThat(restored.clOrdId()).isEqualTo("ORD-1");
     }
 
+    /// A replace that pegs the order and adds CINB, accepted as the translator accepts it: begun,
+    /// applied, recorded, renamed.
+    private static void acceptPeggingReplace(final OrderContextStore store, final MutableOrderContext ctx) {
+        ctx.beginRequest(true, "RPL-1", false, -1L, false, -1L, terms("RPL-1", 2_000_000L, 50L, ExecInstFlags.CINB));
+        ctx.updatePegParams((byte) 2, 3, 1_100_000L);
+        ctx.updateExecInst(ExecInstFlags.CINB);
+        store.execInstChanged(ctx);
+        store.requestBegun(ctx);
+        ctx.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+    }
+
+    private static boolean cinbIndexed(final OrderContextStore store) {
+        List<MutableOrderContext> cinb = new ArrayList<>();
+        store.enumerateCinbByInstrument(4, cinb::add);
+        return cinb.stream().anyMatch(c -> c.orderId() == ORDER_ID);
+    }
+
+    @Test
+    @DisplayName("a restart gives a pending replace's peg and ExecInst changes to the order, CINB index included")
+    void aRestartGivesAPendingReplacesPegAndExecInstChanges() {
+        try (OrderContextLogWriter log = new OrderContextLogWriter(tempDir.resolve("ocl").toString())) {
+            OrderContextStore store = new OrderContextStore();
+            store.setLogWriter(log);
+            MutableOrderContext ctx = order("ORD-1");
+            store.put(ctx);
+            acceptPeggingReplace(store, ctx);
+        }
+
+        OrderContextStore store = replayed();
+        MutableOrderContext restored = Objects.requireNonNull(store.get(ORDER_ID));
+
+        assertThat(restored.pegType()).isEqualTo((byte) 2);
+        assertThat(restored.pegOffset()).isEqualTo(3);
+        assertThat(restored.pegLimitPrice()).isEqualTo(1_100_000L);
+        assertThat(restored.execInst()).isEqualTo(ExecInstFlags.CINB);
+        assertThat(cinbIndexed(store)).as("in the CINB index").isTrue();
+    }
+
+    @Test
+    @DisplayName("a restart after a replace was refused finds the order as before the replace")
+    void aRestartAfterARefusedReplaceFindsTheOrderAsBefore() {
+        try (OrderContextLogWriter log = new OrderContextLogWriter(tempDir.resolve("ocl").toString())) {
+            OrderContextStore store = new OrderContextStore();
+            store.setLogWriter(log);
+            MutableOrderContext ctx = order("ORD-1");
+            store.put(ctx);
+            acceptPeggingReplace(store, ctx);
+            store.restoreAfterRefusal(ORDER_ID, Objects.requireNonNull(ctx.pendingRequest()));
+        }
+
+        OrderContextStore store = replayed();
+        MutableOrderContext restored = Objects.requireNonNull(store.get(ORDER_ID));
+
+        assertThat(restored.pendingRequest()).isNull();
+        assertThat(restored.isPendingReplace()).isFalse();
+        assertThat(restored.clOrdId()).isEqualTo("ORD-1");
+        assertThat(restored.pegType()).as("the peg as entered").isZero();
+        assertThat(restored.pegOffset()).isZero();
+        assertThat(restored.execInst()).as("the ExecInst as entered").isZero();
+        assertThat(cinbIndexed(store)).as("not in the CINB index").isFalse();
+    }
+
     // ---------------------------------------------------------------- the spare
+
+    @Test
+    @DisplayName("a spare built from a snapshot puts a refused replace's peg back to the order's as entered")
+    void aSpareFromASnapshotPutsARefusedReplacesPegBack() {
+        OrderContextStore active = new OrderContextStore();
+        MutableOrderContext ctx = order("ORD-1");
+        active.put(ctx);
+        acceptPeggingReplace(active, ctx);
+        // The snapshot: the context as it is now (pegged, renamed), then its request.
+        UnsafeBuffer buffer = new UnsafeBuffer(new byte[PendingRequestCodec.MAX_LENGTH + 1024]);
+        OrderContextCodec.encode(ctx, buffer, 0);
+        OrderContextStore spare = new OrderContextStore();
+        spare.putReplica(OrderContextCodec.decode(buffer, 0));
+        PendingRequestCodec.encode(ORDER_ID, Objects.requireNonNull(ctx.recordedRequest()), buffer, 0);
+        PendingRequestCodec.Decoded decoded = PendingRequestCodec.decode(buffer, 0);
+        spare.requestReplica(decoded.orderId(), decoded.request());
+        MutableOrderContext taken = Objects.requireNonNull(spare.get(ORDER_ID));
+        assertThat(taken.prevClOrdId()).as("the snapshot's rename linked").isEqualTo("ORD-1");
+
+        spare.clOrdIdReplica(ORDER_ID, "ORD-1");
+        spare.requestEndedReplica(ORDER_ID, "RPL-1", true);
+
+        assertThat(taken.pendingRequest()).isNull();
+        assertThat(taken.pegType()).as("the peg as entered").isZero();
+        assertThat(taken.execInst()).as("the ExecInst as entered").isZero();
+        assertThat(cinbIndexed(spare)).isFalse();
+    }
 
     @Test
     @DisplayName("a spare takes its active's request and ends it only when its end names it")
@@ -237,10 +333,10 @@ class PendingRequestDurabilityTest {
         MutableOrderContext ctx = Objects.requireNonNull(spare.get(ORDER_ID));
         assertThat(ctx.isPendingReplace()).isTrue();
 
-        spare.requestEndedReplica(ORDER_ID, "RPL-1");
+        spare.requestEndedReplica(ORDER_ID, "RPL-1", false);
         assertThat(ctx.pendingRequest()).as("another request's end").isNotNull();
 
-        spare.requestEndedReplica(ORDER_ID, "RPL-2");
+        spare.requestEndedReplica(ORDER_ID, "RPL-2", false);
         assertThat(ctx.pendingRequest()).isNull();
         assertThat(ctx.isPendingReplace()).isFalse();
     }

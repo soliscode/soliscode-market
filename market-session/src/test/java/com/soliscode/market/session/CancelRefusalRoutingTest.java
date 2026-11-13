@@ -288,6 +288,53 @@ class CancelRefusalRoutingTest {
         assertThat(body(sent.get(0))).contains("|11=RPL-1|41=ORD-1|").contains("|150=5|");
     }
 
+    /// Records each request end with the number of messages sent before it.
+    private List<String> recordEnds() {
+        List<String> ends = new ArrayList<>();
+        store.setJournal(new SessionJournal() {
+            @Override public boolean covers(final Session session) { return false; }
+            @Override public void onSent(final Session session, final DirectBuffer b, final int offset,
+                    final int length, final int seqNum, final long messageType) { }
+            @Override public void onPut(final MutableOrderContext ctx) { }
+            @Override public void onRemove(final long orderId) { }
+            @Override public void onClOrdId(final long orderId, final String clOrdId) { }
+            @Override public void onReplaced(final MutableOrderContext ctx) { }
+            @Override public void onRouted(final long streamEventId) { }
+            @Override public void onRequest(final long orderId, final MutableOrderContext.PendingRequest r) { }
+            @Override public void onRequestEnded(final long orderId, final String requestClOrdId,
+                    final boolean refused) {
+                ends.add(requestClOrdId + (refused ? " refused" : " answered") + " after " + sent.size() + " sent");
+            }
+        });
+        return ends;
+    }
+
+    @Test
+    @DisplayName("a confirmed request's end is recorded once its report is sent")
+    void aConfirmedRequestsEndIsRecordedOnceItsReportIsSent() {
+        List<String> ends = recordEnds();
+        MutableOrderContext order = order("ORD-1");
+        order.beginRequest(true, "RPL-1");
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        poller.route(event(ExecType.REPLACE, 100, 0));
+
+        assertThat(ends).containsExactly("RPL-1 answered after 1 sent");
+    }
+
+    @Test
+    @DisplayName("a refused request's end is recorded once its cancel reject is sent")
+    void aRefusedRequestsEndIsRecordedOnceItsCancelRejectIsSent() {
+        List<String> ends = recordEnds();
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(ends).containsExactly("CXL-1 refused after 1 sent");
+    }
+
     @Test
     @DisplayName("unsolicited cancel while a replace is pending leaves the replace to be refused")
     void unsolicitedCancelWhileAReplaceIsPendingLeavesTheReplaceToBeRefused() {

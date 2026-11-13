@@ -60,7 +60,7 @@ public interface SessionJournal {
         }
 
         @Override
-        public void onRequestEnded(final long orderId, final String requestClOrdId) {
+        public void onRequestEnded(final long orderId, final String requestClOrdId, final boolean refused) {
             // nothing recorded
         }
     };
@@ -123,5 +123,6 @@ public interface SessionJournal {
     ///
     /// @param orderId the order
     /// @param requestClOrdId the request's `ClOrdID`
-    void onRequestEnded(long orderId, String requestClOrdId);
+    /// @param refused whether the request was undone (refused, or its dispatch failed)
+    void onRequestEnded(long orderId, String requestClOrdId, boolean refused);
 }

@@ -139,17 +139,19 @@ public final class OrderContextLogWriter implements AutoCloseable {
     }
 
     /// T-0378 — Appends a REQUEST_END record: the order's request named by its `ClOrdID` is
-    /// resolved (confirmed, refused, or never forwarded). Replay ends the order's request only
-    /// if it is that one.
+    /// resolved (answered, refused, or never forwarded). Replay ends the order's request only
+    /// if it is that one, and undoes it if it was refused.
     ///
     /// @param orderId the order
     /// @param requestClOrdId the request's `ClOrdID`
-    public void appendRequestEnd(final long orderId, final String requestClOrdId) {
+    /// @param refused whether the request was undone (refused, or its dispatch failed)
+    public void appendRequestEnd(final long orderId, final String requestClOrdId, final boolean refused) {
         try (DocumentContext dc = appender().writingDocument()) {
             Bytes<?> b = dc.wire().bytes();
             b.writeByte(RECORD_REQUEST_END);
             b.writeLong(orderId);
             b.writeUtf8(requestClOrdId);
+            b.writeBoolean(refused);
         }
     }
 
@@ -190,8 +192,9 @@ public final class OrderContextLogWriter implements AutoCloseable {
                         case RECORD_REQUEST_END -> {
                             long orderId = b.readLong();
                             String requestClOrdId = readNullableUtf8(b);
+                            boolean refused = b.readBoolean();
                             if (requestClOrdId != null) {
-                                store.requestEndedDirect(orderId, requestClOrdId);
+                                store.requestEndedDirect(orderId, requestClOrdId, refused);
                             }
                         }
                         case RECORD_UPDATE_CLORDID -> {

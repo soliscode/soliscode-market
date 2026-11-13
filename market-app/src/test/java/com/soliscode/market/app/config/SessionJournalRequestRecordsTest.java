@@ -62,7 +62,7 @@ class SessionJournalRequestRecordsTest {
         assertThat(Objects.requireNonNull(ctx.pendingRequest()).priorClOrdId()).isEqualTo("ORD-1");
         assertThat(ctx.isCancelRequested()).isTrue();
 
-        PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", buffer, 0);
+        PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", false, buffer, 0);
         assertThat(apply(SessionJournalRecords.REQUEST_END)).isTrue();
         assertThat(ctx.pendingRequest()).isNull();
         assertThat(ctx.isCancelRequested()).isFalse();
@@ -75,10 +75,38 @@ class SessionJournalRequestRecordsTest {
         apply(SessionJournalRecords.PUT);
         PendingRequestCodec.encode(ORDER_ID, cancel("CXL-2", "ORD-1"), buffer, 0);
         apply(SessionJournalRecords.REQUEST);
-        PendingRequestCodec.encodeEnd(ORDER_ID, "RPL-1", buffer, 0);
+        PendingRequestCodec.encodeEnd(ORDER_ID, "RPL-1", false, buffer, 0);
         apply(SessionJournalRecords.REQUEST_END);
 
         assertThat(Objects.requireNonNull(storeUnderTest.get(ORDER_ID)).pendingRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("a spare's snapshot of a renamed order and its request links the order to its ClOrdID before it")
+    void aSnapshotOfARenamedOrderLinksItsPriorClOrdId() {
+        OrderContextCodec.encode(order("CXL-1"), buffer, 0);
+        apply(SessionJournalRecords.PUT);
+        PendingRequestCodec.encode(ORDER_ID, cancel("CXL-1", "ORD-1"), buffer, 0);
+        apply(SessionJournalRecords.REQUEST);
+
+        MutableOrderContext ctx = Objects.requireNonNull(storeUnderTest.get(ORDER_ID));
+        assertThat(ctx.prevClOrdId()).as("the cancel's confirmation carries it as OrigClOrdID").isEqualTo("ORD-1");
+    }
+
+    @Test
+    @DisplayName("a refused request's end puts the order back on the spare")
+    void aRefusedRequestsEndPutsTheOrderBack() {
+        OrderContextCodec.encode(order("ORD-1"), buffer, 0);
+        apply(SessionJournalRecords.PUT);
+        PendingRequestCodec.encode(ORDER_ID, cancel("CXL-1", "ORD-1"), buffer, 0);
+        apply(SessionJournalRecords.REQUEST);
+
+        PendingRequestCodec.encodeEnd(ORDER_ID, "CXL-1", true, buffer, 0);
+        assertThat(apply(SessionJournalRecords.REQUEST_END)).isTrue();
+
+        MutableOrderContext ctx = Objects.requireNonNull(storeUnderTest.get(ORDER_ID));
+        assertThat(ctx.pendingRequest()).isNull();
+        assertThat(ctx.isCancelRequested()).isFalse();
     }
 
     @Test
@@ -118,7 +146,8 @@ class SessionJournalRequestRecordsTest {
             @Override public void onRequest(final long orderId, final MutableOrderContext.PendingRequest r) {
                 recorded.add("REQUEST " + orderId + " " + r.requestClOrdId());
             }
-            @Override public void onRequestEnded(final long orderId, final String requestClOrdId) { }
+            @Override public void onRequestEnded(final long orderId, final String requestClOrdId,
+                    final boolean refused) { }
         };
     }
 }

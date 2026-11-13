@@ -23,8 +23,9 @@ public final class PendingRequestCodec {
     /// bytes, and the terms.
     public static final int MAX_LENGTH = 8 + 1 + 1 + 1 + 4 + 8 + 1 + 4 + 3 * (2 + 255) + 1 + TERMS_MAX_LENGTH;
 
-    /// The longest encoded end of a request: the order id and the request's `ClOrdID`.
-    public static final int END_MAX_LENGTH = 8 + 2 + 255;
+    /// The longest encoded end of a request: the order id, the request's `ClOrdID` and whether it
+    /// was refused.
+    public static final int END_MAX_LENGTH = 8 + 2 + 255 + 1;
 
     private PendingRequestCodec() {
     }
@@ -103,13 +104,26 @@ public final class PendingRequestCodec {
     ///
     /// @param orderId the order
     /// @param requestClOrdId the ended request's `ClOrdID`
+    /// @param refused whether the request was undone (refused, or its dispatch failed)
     /// @param buffer where to encode it
     /// @param offset where to start
     /// @return the encoded length
-    public static int encodeEnd(final long orderId, final String requestClOrdId, final MutableDirectBuffer buffer,
-                                final int offset) {
+    public static int encodeEnd(final long orderId, final String requestClOrdId, final boolean refused,
+                                final MutableDirectBuffer buffer, final int offset) {
         buffer.putLong(offset, orderId);
-        return OrderContextCodec.putString(buffer, offset + 8, requestClOrdId) - offset;
+        int at = OrderContextCodec.putString(buffer, offset + 8, requestClOrdId);
+        buffer.putByte(at++, (byte) (refused ? 1 : 0));
+        return at - offset;
+    }
+
+    /// Reads whether an end written by [#encodeEnd] was of a refused request.
+    ///
+    /// @param buffer the encoded end
+    /// @param offset where it starts
+    /// @return whether the request was undone
+    public static boolean endRefused(final DirectBuffer buffer, final int offset) {
+        int at = offset + 8;
+        return buffer.getByte(at + 2 + buffer.getShort(at)) != 0;
     }
 
     /// A request recovered from the context log or the session journal: as accepted, with no

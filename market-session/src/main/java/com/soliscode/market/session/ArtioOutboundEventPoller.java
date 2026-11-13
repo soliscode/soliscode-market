@@ -573,11 +573,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (reportable && !following && event.execType() == ExecType.REPLACE.wireValue()) {
             orderContextStore.replaced(ctx);
         }
-        // T-0378: then the request's end, so a restart between the two resolves it again.
+        // T-0378: the request this event answered; its end is recorded once the report is sent
+        // (below), so a restart before then answers it again.
         final String resolved = execReportBuilder.resolvedRequest();
-        if (resolved != null) {
-            orderContextStore.requestEnded(ctx.orderId(), resolved);
-        }
         // T-0271: a closed order's context is kept for the retention, then released.
         if (event.execType() == ExecType.FILL.wireValue() || ctx.closedStatus() != 0) {
             orderContextStore.closed(ctx, RealTime.millis());
@@ -635,6 +633,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
             }
         }
 
+        if (resolved != null) {
+            orderContextStore.requestEnded(ctx.orderId(), resolved, false);
+        }
         if (gtd != null) {
             gtd.onEvent(event, ctx);
         }
@@ -772,7 +773,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
             if (exposureReleaseHandler != null) {
                 exposureReleaseHandler.undoRequest(ctx, request);
             }
-            orderContextStore.restoreAfterRefusal(orderId, request);
+            // T-0378: the request's end is recorded once the refusal is answered (below), so a
+            // restart before then answers it again.
+            orderContextStore.restoreRefused(orderId, request);
             LOG.info("Matching refused {} orderId={} reason={}",
                     cancelReplace ? "cancel/replace" : "cancel", orderId, reason);
             // T-0237: to the session held offline if the participant has logged off since.
@@ -785,6 +788,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target.compositeKey());
                 }
             }
+            orderContextStore.requestEnded(orderId, request.requestClOrdId(), true);
             return;
         }
         // A cancel the venue generated for this order.

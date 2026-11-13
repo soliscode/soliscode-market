@@ -388,7 +388,7 @@ public final class SessionJournalFollower implements AutoCloseable {
                 store.requestReplica(decoded.orderId(), decoded.request());
             }
             case SessionJournalRecords.REQUEST_END -> store.requestEndedReplica(buffer.getLong(body),
-                    OrderContextCodec.getString(buffer, body + 8));
+                    OrderContextCodec.getString(buffer, body + 8), PendingRequestCodec.endRefused(buffer, body));
             default -> {
                 return false;
             }

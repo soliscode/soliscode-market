@@ -401,11 +401,23 @@ public final class OrderContextStore {
     ///
     /// @param orderId the order
     /// @param request the refused request (from [MutableOrderContext#pendingRequest()])
-    public synchronized void restoreAfterRefusal(final long orderId,
-            final MutableOrderContext.PendingRequest request) {
+    public void restoreAfterRefusal(final long orderId, final MutableOrderContext.PendingRequest request) {
+        if (restoreRefused(orderId, request)) {
+            requestEnded(orderId, request.requestClOrdId(), true);
+        }
+    }
+
+    /// T-0378 — Undoes a refused request as [#restoreAfterRefusal] does, without recording the
+    /// request's end: for a caller that answers the refusal first and then records the end
+    /// ([#requestEnded]), so that a restart between the two answers it again.
+    ///
+    /// @param orderId the order
+    /// @param request the refused request (from [MutableOrderContext#pendingRequest()])
+    /// @return `false` if the order is no longer held
+    public synchronized boolean restoreRefused(final long orderId, final MutableOrderContext.PendingRequest request) {
         MutableOrderContext existing = byOrderId.get(orderId);
         if (existing == null) {
-            return;
+            return false;
         }
         String refused = request.requestClOrdId();
         if (refused.equals(existing.clOrdId())) {
@@ -418,17 +430,19 @@ public final class OrderContextStore {
             }
         }
         existing.restoreAfterRefusal(request);
-        requestEnded(orderId, request.requestClOrdId());
+        indexCinb(existing);
+        return true;
     }
 
     /// T-0378 — Records that a cancel or cancel/replace request was accepted for an order, in
     /// the context log (for a restart) and the session journal (for the spare), so a report or a
-    /// refusal routed after either finds it. Call right after [MutableOrderContext#beginRequest]
-    /// and before the request's rename ([#updateClOrdId]).
+    /// refusal routed after either finds it. Call once the request is applied (its peg and
+    /// `ExecInst` changes made: see [MutableOrderContext#recordedRequest()]) and before its rename
+    /// ([#updateClOrdId]).
     ///
-    /// @param ctx the order's context, its request just begun
+    /// @param ctx the order's context, its request just begun and applied
     public void requestBegun(final MutableOrderContext ctx) {
-        MutableOrderContext.PendingRequest request = ctx.pendingRequest();
+        MutableOrderContext.PendingRequest request = ctx.recordedRequest();
         if (request == null) {
             return;
         }
@@ -439,16 +453,18 @@ public final class OrderContextStore {
     }
 
     /// T-0378 — Records that an order's request, named by its `ClOrdID`, was resolved: its
-    /// confirmation routed, its refusal undone, or its dispatch failed. The context has already
-    /// forgotten it.
+    /// confirmation routed, its refusal undone and answered, or its dispatch failed. The context
+    /// has already forgotten it. A refused request's end tells a replay and the spare to put back
+    /// what the request changed.
     ///
     /// @param orderId the order
     /// @param requestClOrdId the request's `ClOrdID`
-    public void requestEnded(final long orderId, final String requestClOrdId) {
+    /// @param refused whether the request was undone (refused, or its dispatch failed)
+    public void requestEnded(final long orderId, final String requestClOrdId, final boolean refused) {
         if (logWriter != null) {
-            logWriter.appendRequestEnd(orderId, requestClOrdId);
+            logWriter.appendRequestEnd(orderId, requestClOrdId, refused);
         }
-        journal.onRequestEnded(orderId, requestClOrdId);
+        journal.onRequestEnded(orderId, requestClOrdId, refused);
     }
 
     /// T-0378: a spare gives an order the request its active accepted, without recording it again.
@@ -463,8 +479,9 @@ public final class OrderContextStore {
     ///
     /// @param orderId the order
     /// @param requestClOrdId the ended request's `ClOrdID`
-    public void requestEndedReplica(final long orderId, final String requestClOrdId) {
-        requestEndedDirect(orderId, requestClOrdId);
+    /// @param refused whether the request was undone
+    public void requestEndedReplica(final long orderId, final String requestClOrdId, final boolean refused) {
+        requestEndedDirect(orderId, requestClOrdId, refused);
     }
 
     /// Returns the count of non-terminal (active) order entries for the
@@ -726,14 +743,15 @@ public final class OrderContextStore {
         MutableOrderContext existing = byOrderId.get(orderId);
         if (existing != null) {
             existing.restoreRequest(request);
+            indexCinb(existing);
         }
     }
 
-    /// T-0378: the order's recorded request ends, if it is the one named.
-    void requestEndedDirect(final long orderId, final String requestClOrdId) {
+    /// T-0378: the order's recorded request ends, if it is the one named; a refused one is undone.
+    void requestEndedDirect(final long orderId, final String requestClOrdId, final boolean refused) {
         MutableOrderContext existing = byOrderId.get(orderId);
-        if (existing != null) {
-            existing.endRequest(requestClOrdId);
+        if (existing != null && existing.endRequest(requestClOrdId, refused) && refused) {
+            indexCinb(existing);
         }
     }
 

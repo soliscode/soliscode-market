@@ -887,7 +887,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     preTradeValidator.lastSessionExposureChanged(), preTradeValidator.lastPriorSessionNotional(),
                     preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional(),
                     replacementCtx);
-            orderContextStore.requestBegun(origCtx); // T-0378: for a restart or the spare
             if (pegChanged) {
                 origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
             }
@@ -895,6 +894,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 origCtx.updateExecInst(replacementExecInst);
                 orderContextStore.execInstChanged(origCtx); // T-0346: the CINB index
             }
+            orderContextStore.requestBegun(origCtx); // T-0378: as applied, for a restart or the spare
             origCtx.setPendingReplace(true);
             orderContextStore.updateClOrdId(orderId, clOrdId);
 

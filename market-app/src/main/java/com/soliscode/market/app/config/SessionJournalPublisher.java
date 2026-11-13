@@ -149,7 +149,7 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     /// @param ctx the context
     static void snapshotContext(final SessionJournal journal, final MutableOrderContext ctx) {
         journal.onPut(ctx);
-        MutableOrderContext.PendingRequest request = ctx.pendingRequest();
+        MutableOrderContext.PendingRequest request = ctx.recordedRequest();
         if (request != null) {
             journal.onRequest(ctx.orderId(), request);
         }
@@ -235,9 +235,10 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     }
 
     @Override
-    public void onRequestEnded(final long orderId, final String requestClOrdId) {
+    public void onRequestEnded(final long orderId, final String requestClOrdId, final boolean refused) {
         UnsafeBuffer b = begin(SessionJournalRecords.REQUEST_END);
-        int length = PendingRequestCodec.encodeEnd(orderId, requestClOrdId, b, SessionJournalRecords.BODY_OFFSET);
+        int length = PendingRequestCodec.encodeEnd(orderId, requestClOrdId, refused, b,
+                SessionJournalRecords.BODY_OFFSET);
         offer(b, SessionJournalRecords.BODY_OFFSET + length);
     }
 
