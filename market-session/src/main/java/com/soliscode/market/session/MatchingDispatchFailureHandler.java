@@ -86,31 +86,24 @@ public final class MatchingDispatchFailureHandler {
         } else if (ct == CommandType.CANCEL.wireValue() || ct == CommandType.CANCEL_REPLACE.wireValue()) {
             // The request was never forwarded: undo everything accepting it changed (T-0219).
             MutableOrderContext ctx = orderContextStore.get(orderId);
-            String undone = null;
             if (ctx != null) {
                 MutableOrderContext.PendingRequest request = ctx.pendingRequest();
                 if (request != null) {
                     if (exposureReleaseHandler != null) {
                         exposureReleaseHandler.undoRequest(ctx, request);
                     }
-                    // T-0378: its end is recorded once the reject is sent (below).
-                    if (orderContextStore.restoreRefused(orderId, request)) {
-                        undone = request.requestClOrdId();
-                    }
+                    // T-0378: the end is recorded before the reject, unlike the poller's refusal: matching
+                    // never had the command, so no event would answer it after a restart, and a request
+                    // left pending would refuse every later one.
+                    orderContextStore.restoreAfterRefusal(orderId, request);
                 } else {
                     // A derived cancel (mass cancel, cancel-on-disconnect) changed nothing.
                     ctx.setPendingReplace(false);
                     ctx.setCancelRequested(false);
                 }
             }
-            try {
-                if (rejectCallback != null) {
-                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
-                }
-            } finally {
-                if (undone != null) {
-                    orderContextStore.requestEnded(orderId, undone, true);
-                }
+            if (rejectCallback != null) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
             }
         }
         // Broadcast / derived command types: bookkeeping is the caller's

@@ -69,9 +69,11 @@ class MatchingDispatchFailureHandlerTest {
         assertThat(rejects.orderRejects).isEmpty();
     }
 
+    /// No event will answer a request matching never had, so its end comes first: a restart
+    /// between the two must not leave it pending.
     @Test
-    @DisplayName("a failed cancel's end is recorded once its reject is sent, refused")
-    void aFailedCancelsEndIsRecordedOnceItsRejectIsSent() {
+    @DisplayName("a failed cancel's end is recorded, refused, before its reject")
+    void aFailedCancelsEndIsRecordedBeforeItsReject() {
         List<String> ends = new ArrayList<>();
         store.setJournal(new SessionJournal() {
             @Override public boolean covers(final Session session) { return false; }
@@ -96,7 +98,8 @@ class MatchingDispatchFailureHandlerTest {
 
         handler.onDispatchFailure(command(CommandType.CANCEL, 202L), rejects);
 
-        assertThat(ends).containsExactly("CXL-2 refused=true after 1 rejects");
+        assertThat(ends).containsExactly("CXL-2 refused=true after 0 rejects");
+        assertThat(rejects.cancelRejects).isEqualTo(1);
     }
 
     @Test
