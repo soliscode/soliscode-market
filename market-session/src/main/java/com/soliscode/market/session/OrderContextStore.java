@@ -409,7 +409,8 @@ public final class OrderContextStore {
 
     /// T-0378 — Undoes a refused request as [#restoreAfterRefusal] does, without recording the
     /// request's end: for a caller that answers the refusal first and then records the end
-    /// ([#requestEnded]), so that a restart between the two answers it again.
+    /// ([#requestEnded]), so that a restart between the two answers it again (the poller's
+    /// refusal, [MatchingDispatchFailureHandler]'s dispatch failure).
     ///
     /// @param orderId the order
     /// @param request the refused request (from [MutableOrderContext#pendingRequest()])

@@ -86,21 +86,31 @@ public final class MatchingDispatchFailureHandler {
         } else if (ct == CommandType.CANCEL.wireValue() || ct == CommandType.CANCEL_REPLACE.wireValue()) {
             // The request was never forwarded: undo everything accepting it changed (T-0219).
             MutableOrderContext ctx = orderContextStore.get(orderId);
+            String undone = null;
             if (ctx != null) {
                 MutableOrderContext.PendingRequest request = ctx.pendingRequest();
                 if (request != null) {
                     if (exposureReleaseHandler != null) {
                         exposureReleaseHandler.undoRequest(ctx, request);
                     }
-                    orderContextStore.restoreAfterRefusal(orderId, request);
+                    // T-0378: its end is recorded once the reject is sent (below).
+                    if (orderContextStore.restoreRefused(orderId, request)) {
+                        undone = request.requestClOrdId();
+                    }
                 } else {
                     // A derived cancel (mass cancel, cancel-on-disconnect) changed nothing.
                     ctx.setPendingReplace(false);
                     ctx.setCancelRequested(false);
                 }
             }
-            if (rejectCallback != null) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
+            try {
+                if (rejectCallback != null) {
+                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
+                }
+            } finally {
+                if (undone != null) {
+                    orderContextStore.requestEnded(orderId, undone, true);
+                }
             }
         }
         // Broadcast / derived command types: bookkeeping is the caller's
