@@ -72,12 +72,12 @@ shortcuts are now *flags you pass*, not defaults:
 
 ### The parent build (T-0371)
 
-The root POM's parent is `com.soliscode:soliscode-parent:0.1.6`, the shared build of the
-SolisCode libraries (`~/aidev/soliscode-parent`, released locally into `~/.m2`; its guide is
+The root POM's parent is `com.soliscode:soliscode-parent:0.1.8`, the shared build of the
+SolisCode libraries (`~/dev/soliscode-parent`, released locally into `~/.m2`; its guide is
 `docs/guide/`, and "What a child adds" in its `docs/design/reference/build-and-test.md` is the
 reference). Each module's parent is still market's root. Market keeps its own `revision`.
 
-**From the parent (0.1.6).** Java 25 (`maven.compiler.release`), every plugin version, the
+**From the parent (0.1.8).** Java 25 (`maven.compiler.release`), every plugin version, the
 managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3 and opentest4j, and
 these gates, each fixed in the parent so that no `-D` switch or child property turns it off:
 
@@ -535,7 +535,7 @@ This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backin
 **IntelliJ IDEA setup:**
 
 1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
-2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.6.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.6/`, or `~/aidev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
+2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.8.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.8/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
 3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
 
 ### Test Framework

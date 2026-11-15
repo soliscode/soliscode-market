@@ -12,7 +12,7 @@
     <parent>
         <groupId>com.soliscode</groupId>
         <artifactId>soliscode-parent</artifactId>
-        <version>0.1.6</version>
+        <version>0.1.8</version>
         <relativePath/>
     </parent>
 
@@ -144,7 +144,7 @@
              `webui-release` profile of the framework's docs/consuming/README.md section 1), so only
              the version is committed here. Every release carries sources and javadoc jars: the SPI's
              contracts live in its javadoc, so attach them in an IDE. -->
-        <webui.version>0.1.1</webui.version>
+        <webui.version>0.1.2</webui.version>
         <!-- T-0163: default build runs everything. System tests run on a
              plain `mvn install`; the fast path opts OUT explicitly with
              `-Dskip.system.tests=true`. Container tests stay opt-in (they

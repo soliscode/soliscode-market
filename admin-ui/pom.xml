@@ -49,7 +49,7 @@
              2. Separately, the plugin must be LOADABLE on the host: same major, host minor >=
                 plugin minor. So you may build against an older SPI than the host runs, never newer.
 
-             Host SPI is 0.5.0 (webui HostSpi.VERSION as of 2026-09-25). -->
+             The host SPI is 0.6.0 as of webui 0.1.2; the plugin declares 0.5.0. -->
         <solis.spi.version>0.5.0</solis.spi.version>
         <!-- T-0195: the ACTION SPI version (a separate interface, versioned separately), written into
              the manifest as SolisCode-Action-SPI-Version and required to EQUAL the version

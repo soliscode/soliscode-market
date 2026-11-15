@@ -7,7 +7,7 @@
 #
 # The release is the build's `webui.version` (root pom.xml); its source is a detached worktree of tag
 # v<version> at $WEBUI_SRC (default ~/.soliscode/webui-src/<version>), added from the framework
-# checkout $WEBUI_REPO (default ~/aidev/webui) if it is not there yet. `buf` must be on PATH: the
+# checkout $WEBUI_REPO (default ~/dev/soliscode-webui) if it is not there yet. `buf` must be on PATH: the
 # protocol package generates its sources at build time.
 #
 # Usage: admin-ui/e2e/webui-shell.sh      (VITE_SWP_URL set by the caller; Playwright's webServer)
@@ -20,7 +20,7 @@ VERSION="$(mvn -q -f "$ROOT/pom.xml" -N help:evaluate -Dexpression=webui.version
 case "$VERSION" in
   ''|*SNAPSHOT*) echo "webui-shell: webui.version is '$VERSION'; a release is required" >&2; exit 2 ;;
 esac
-WEBUI_REPO="${WEBUI_REPO:-$HOME/aidev/webui}"
+WEBUI_REPO="${WEBUI_REPO:-$HOME/dev/soliscode-webui}"
 WEBUI_SRC="${WEBUI_SRC:-$HOME/.soliscode/webui-src/$VERSION}"
 
 if [[ ! -d "$WEBUI_SRC" ]]; then

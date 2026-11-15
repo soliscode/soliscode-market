@@ -89,7 +89,7 @@ Not routine:
 
 ## Static-analysis gates
 
-The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.6` (`~/aidev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code, ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage, the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch turns it off. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
+The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.8` (`~/dev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code, ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage, the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch turns it off. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
 
 Before calling Java work done:
 1. Run `mvn -pl <modules> -am validate compile`, or the gated install.
