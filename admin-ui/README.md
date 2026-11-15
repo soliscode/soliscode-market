@@ -22,8 +22,8 @@ How the admin UI gets its data (ADR-037, amended by T-0196):
 
 The build depends on a **release** of the framework (webui ADR-0043): one immutable `0.1.N` for every
 artifact, tagged `v0.1.N`, listed in the framework's `RELEASES.md`. The version is the root POM's
-`webui.version` (currently `0.1.1`). The host SPI version is set separately in `admin-ui/pom.xml`
-(`solis.spi.version`, currently `0.5.0`): SPI versions are independent of the artifact version.
+`webui.version` (currently `0.1.2`). The plugin's declared SPI version is set separately in `admin-ui/pom.xml`
+(`solis.spi.version`, currently `0.5.0`; the host runs 0.6.0 as of webui 0.1.2): SPI versions are independent of the artifact version.
 
 Releases are published to a repository that the POM does not name. Declare it once in
 `~/.m2/settings.xml` with the `webui-release` profile from the framework's
@@ -276,7 +276,7 @@ at startup by `market.trading-scheduler.publish-market-open-on-start`), the even
 the monolith on :8090 with the market definition. The shell is WebUI's `client/apps/demo`.
 `webui-shell.sh` builds it from the **released** source of `webui.version`: a detached worktree of tag
 `v<version>` at `$WEBUI_SRC` (default `~/.soliscode/webui-src/<version>`), added from `$WEBUI_REPO`
-(default `~/aidev/webui`) if absent, then `pnpm install --frozen-lockfile`. `buf` must be on your
+(default `~/dev/soliscode-webui`) if absent, then `pnpm install --frozen-lockfile`. `buf` must be on your
 `PATH`. It is never built from whatever a checkout has on it. The specs open every panel, check that each one shows the
 venue's current state and follows live changes (order flow over a minimal FIX client, admin
 mutations behind the UI), and drive commands from the panels.

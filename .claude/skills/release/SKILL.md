@@ -17,7 +17,7 @@ A release covers every task merged since the previous `v0.1.*` tag. `release.sh`
    - There must be at least one task merged since the last tag (`git log --first-parent --oneline $(git describe --tags --abbrev=0 --match 'v0.1.*')..HEAD`). If there is none, say so and stop.
 2. **Suite record.** `release.sh` needs a green full suite on record for HEAD's tree, in `.git/release-evidence/$(git rev-parse 'HEAD^{tree}')`.
    - A task branch's run counts when the squash merge's tree is identical to the branch's.
-   - If there is no record, wait until the simulator is idle (`pgrep -f 'aidev/simulator'` finds nothing), then run `scripts/release/system-suite.sh` once on `master`.
+   - If there is no record, wait until the simulator is idle (`pgrep -f 'soliscode-simulator'` finds nothing), then run `scripts/release/system-suite.sh` once on `master`.
    - If it is not green, stop and report by signature (see `CLAUDE.md`, "Test policy").
 3. **Caller-visible changes.** Write them to a file in the scratchpad. Draw them from the merged tasks' commit messages and closing notes, and say what a caller of the venue sees differently: start-up behaviour, refusals, configuration keys, defaults, file names, wire behaviour. Group them by task, and write "None." if nothing changes. If the user gave notes with `/release`, use those. If `RELEASES.md` has an `## Unreleased` section, start from its "Caller-visible changes" (the tasks wrote them as they merged); `release.sh` replaces that section with the release's.
 4. **Release:** `scripts/release/release.sh --caller-visible <file> --push`. Pass `--public` only if the user asked for a public release.
