@@ -165,6 +165,26 @@ class InstrumentProcessorAuctionPendingQueueTest {
                 .anyMatch(e -> e.orderId() == 302L && e.execType() == ExecType.EXPIRED.wireValue());
     }
 
+    /// #374: the test-only RESET clears the staged orders with the book, their entries back to the
+    /// engine's pool: one test's staged MOC was drained into the next test's book and took its fill.
+    @Test
+    @DisplayName("should discard the staged orders on reset")
+    void shouldDiscardTheStagedOrdersOnReset() {
+        Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS);
+        int available = f.engine.orderEntryPool().available();
+        f.processor.processCommand(f.nextSeqNo++, mocSell(501L, 10));
+        f.processor.processCommand(f.nextSeqNo++, mooBuy(502L, 10));
+        assertThat(f.processor.auctionPendingQueueForTest().sizeClosing()).isEqualTo(1);
+        assertThat(f.processor.auctionPendingQueueForTest().sizeOpening()).isEqualTo(1);
+
+        f.processor.processCommand(f.nextSeqNo++, new MutableMatchingCommand()
+                .commandType(CommandType.RESET.wireValue()).instrumentId(INSTRUMENT_ID));
+
+        assertThat(f.processor.auctionPendingQueueForTest().size()).isZero();
+        assertThat(f.engine.orderEntryPool().available()).as("the entries are back in the pool")
+                .isEqualTo(available);
+    }
+
     /// -------------------------------------------------------------------------
     /// Fixture
     /// -------------------------------------------------------------------------

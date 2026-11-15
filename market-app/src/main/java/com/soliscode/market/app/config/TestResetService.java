@@ -46,8 +46,9 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// **What is reset (T-0048):**
 /// - `OrderContextStore`, `PendingCancelAllRegistry`, per-`SessionHandler`
 ///   counters, `TradePairingCoordinator` — see steps 3–5.
-/// - Matching engine state (order books, stop lists, AON registry, etc.)
-///   via two `CommandType.RESET` commands — steps 6 + 8.
+/// - Matching engine state (order books, stop lists, AON registry, the
+///   auction pending queue's staged MOO/LOO/MOC/LOC orders, etc.) via two
+///   `CommandType.RESET` commands — steps 6 + 8.
 /// - `DepthCacheStore`, `MarketDataArtioAcceptor` subscriptions and pending
 ///   events — step 10 (skipped on topology-C primary; the relay owns MD
 ///   state independently).

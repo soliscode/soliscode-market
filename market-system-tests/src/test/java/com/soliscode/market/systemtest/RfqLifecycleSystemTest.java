@@ -268,6 +268,10 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
                 Principal.SYSTEM, "T-0303 rfq-cancel-on-disconnect off").get();
         otherDealer().stop();
         otherDealer = null;
+        // #374: stop() returns before the venue has dropped the connection, and Artio refuses a Logon
+        // for a session still logged on (closing the new connection without a reply). The session is
+        // held offline once the venue has handled the disconnect.
+        awaitHeld("ARTIOCLIENT3");
         ResumingOrderEntryClient away = new ResumingOrderEntryClient("ARTIOCLIENT3", VENUE);
         try {
             assertThat(away.connect("localhost", oePort, true, TIMEOUT)).as("the dealer's logon").isTrue();

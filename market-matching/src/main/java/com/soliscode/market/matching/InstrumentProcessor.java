@@ -195,6 +195,8 @@ public final class InstrumentProcessor implements Runnable {
     private final Consumer<OrderEntry> insertOpeningIntoBookSink;
     private final Consumer<OrderEntry> insertClosingIntoBookSink;
     private final Consumer<OrderEntry> expireStagedOrderSink;
+    /// #374: the test-only RESET discards the staged orders, back to the engine's pool.
+    private final Consumer<OrderEntry> releaseStagedOrderSink;
 
     /// F-035 T1-6b — defence-in-depth observability. When non-null,
     /// matching-layer phase rejections (STAGED-policy rejections from
@@ -432,6 +434,7 @@ public final class InstrumentProcessor implements Runnable {
         this.insertOpeningIntoBookSink = tifSupport::insertOpeningIntoBook;
         this.insertClosingIntoBookSink = tifSupport::insertClosingIntoBook;
         this.expireStagedOrderSink     = tifSupport::expireStagedOrder;
+        this.releaseStagedOrderSink    = matchingEngineArg.orderEntryPool()::release;
         this.phaseChangeEvent          = new ClobMatchingEngine.MutableMatchingEventImpl();
         // T-0213: matching is on or off as the initial state says, not as the engine defaults.
         updateMatchingGate(stateStoreArg.getState());
@@ -893,6 +896,10 @@ public final class InstrumentProcessor implements Runnable {
         //     (their seqNo < RESET seqNo) while new commands after
         //     RESET pass (seqNo > RESET seqNo).
         if (commandType == CommandType.RESET.wireValue()) {
+            // #374: the staged auction orders too, or one test's staged MOC is drained into the
+            // next test's book at its PRE_CLOSE and takes the fill meant for that test's order.
+            auctionPendingQueue.drainOpening(releaseStagedOrderSink);
+            auctionPendingQueue.drainClosing(releaseStagedOrderSink);
             orderManager.reset(matchingEngine);
             stateStore.resetToDefault();
             lastAppliedSeqNo = seqNo;
