@@ -8,7 +8,6 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -42,6 +41,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///    vocabulary in `Text (58)`.
 /// 3. A `QuoteRequest (35=R)` on the order-entry port is rejected with
 ///    `BusinessMessageReject (35=j) BusinessRejectReason=3`.
+/// 4. An incremental `MarketDataRequest (35=V)` is rejected with
+///    `MarketDataRequestReject (35=Y) MDReqRejReason=6` and the canonical vocabulary.
 @Tag("system")
 class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
 
@@ -218,12 +219,23 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
                 .isEqualTo("Feature QUOTE_MANAGEMENT.RFQ is not enabled at this venue");
     }
 
+    /// T-0394: the restricted catalog has `MARKET_DATA.SNAPSHOT` only. The reject itself comes
+    /// from the market-data gateway's boot-time incremental switch
+    /// (`market.market-data.incremental.enabled`, off on `topology-a`), not from the runtime
+    /// catalog, which this request does not consult.
     @Test
-    @Disabled("Awaits T-0035 — explicit MarketDataRequest catalog gate")
     @DisplayName("market data incremental request is rejected with catalog vocab")
     void marketDataIncrementalRequestIsRejectedWithCatalogVocab() {
-        // Once T-0035 lands, send a MarketDataRequest (35=V) with
-        // MDUpdateType=1 (Incremental) and assert MarketDataRequestReject
-        // (35=Y) MDReqRejReason=6 (unsupported MDUpdateType; T-0217).
+        String reqId = artioMarketDataClient.subscribeIncrementalAndReturnReqId("AAPL");
+
+        FixView reject = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
+        org.assertj.core.api.Assertions.assertThat(reject.msgType()).isEqualTo("Y");
+        org.assertj.core.api.Assertions.assertThat(reject.getString(FixTags.MD_REQ_ID))
+                .isEqualTo(reqId);
+        // MDReqRejReason=6 (unsupported MDUpdateType; T-0217)
+        org.assertj.core.api.Assertions.assertThat(reject.getString(FixTags.MD_REQ_REJ_REASON))
+                .isEqualTo("6");
+        org.assertj.core.api.Assertions.assertThat(reject.getString(FixTags.TEXT))
+                .isEqualTo("Feature MARKET_DATA.INCREMENTAL is not enabled at this venue");
     }
 }
