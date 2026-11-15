@@ -127,7 +127,8 @@ contexts replayed to their final state and an earlier replace's confirmation wou
 request pending now. It skips refusals of requests (ADR 038), which the log records. A crash
 between a request's end being logged and reported being written routes its answer again with the
 request ended, the "possibly reported" case below: the answer was sent, and the copy sent again
-(the same `ExecID`, which the client drops as a duplicate) may lack the request's `OrigClOrdID`. The
+(the same `ExecID`, which the client drops as a duplicate) may lack the request's `OrigClOrdID`, and
+a refusal's `OrderCancelReject` is not sent again. The
 poller then reads the events after reported and reports them as usual, to the live session or to
 the participant's session held offline (T-0237): the events the previous run made but did not
 report (while the session layer was down) are reported then. Logons are accepted once the rebuild
