@@ -5,6 +5,29 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## 0.1.33 — 2026-11-15
+
+Commit `c7f29cf0`. Full system suite: Tests run: 801, Failures: 0, Errors: 0, Skipped: 6, Flakes: 3.
+
+Install coordinates: `com.soliscode:<module>:0.1.33`; the venue's executable jar is
+`com.soliscode:market-app:0.1.33:jar:boot`.
+
+### Caller-visible changes
+
+None.
+
+- T-0393: build only. The market now builds on soliscode-parent 0.1.8 and webui 0.1.2; no wire, start-up, settings or default changes. The admin UI's plugin still declares SPI 0.5.0 and loads in the 0.6.0 host.
+- T-0394: test only. A system test for the incremental MarketDataRequest reject (35=Y, 281=6); the venue's behaviour is unchanged.
+
+### Settings
+
+The first release with a published settings catalog: 440 settings, in `market-settings.json` (`META-INF/` in the venue's jar, and `com.soliscode:market-app:<version>:json:settings`). See docs/tech-design/reference/settings.md.
+
+### Tasks
+
+- T-0394: FullyRestrictedVenueSystemTest: the incremental MarketDataRequest reject test, written now that the gate it waited for is built (it was @Disabled "Awaits T-0035", an empty body, one of the suite's 7 skipped tests). marketDataIncrementalRequestIsRejectedWithCatalogVocab sends a MarketDataRequest (35=V) with MDUpdateType=1 for AAPL and asserts the MarketDataRequestReject (35=Y): its MDReqID, MDReqRejReason=6 (unsupported MDUpdateType, T-0217) and the canonical Text "Feature MARKET_DATA.INCREMENTAL is not enabled at this venue"; @Disabled and its import removed; the class Javadoc lists it. Its comment records that the reject comes from the market-data gateway's boot-time switch (market.market-data.incremental.enabled, off on topology-a), not from the runtime catalog the test restricts, which MdArtioRequestAdapter does not consult. MR reviewed by the stand-in (one round, approved: two optional comment Nits left as they are, and an existing defect outside the branch reported, the catalog's MARKET_DATA.INCREMENTAL not gating incremental requests against Feature 034 AC-11); Codex (0.169.0, gpt-6.1-sol) at its usage limit, so the stand-in's approval stands. Gated install green; FullyRestrictedVenueSystemTest green (10, 0 skipped); suite green on the branch (801 tests, 0 failures, 0 errors, 6 skipped, 3 rerun-recovered flakes: two in #374's family, one in #383's), after a first run red on #374's :273 dealer-logon signature failing all three attempts.
+- T-0393: Move to soliscode-parent 0.1.8 and webui 0.1.2. The parent 0.1.6 and webui 0.1.1 releases are no longer in the local repositories. Parent 0.1.7 and 0.1.8 leave the build unchanged; webui 0.1.2 needs no code change (SPI 0.6.0 still loads a 0.5.0 plugin, market uses no webui-protocol generated classes). Docs naming the versions updated (CLAUDE.md, build-and-test.md, static-analysis.md, market-rules.xml, admin-ui/README.md), the parent's checkout path corrected to ~/dev/soliscode-parent. From the review: admin-ui's e2e webui checkout default moved to ~/dev/soliscode-webui (webui-shell.sh, README), the SPI note says the host runs 0.6.0 and the plugin declares 0.5.0, and the release skill's simulator-idle check looks for soliscode-simulator. MR reviewed by the stand-in (one round, approved: a Minor, the stale webui checkout default, and two Nits, the SPI wording and the simulator check's path, all fixed; none changes behaviour); Codex (0.169.0, gpt-6.1-sol) at its usage limit, so the stand-in's approval stands. Gated install green with the CVE scan; admin-ui and market-event-feed unit tests green; suite green on the branch (801 tests, 0 failures, 0 errors, 7 skipped, 2 rerun-recovered flakes, both in #374's family).
+
 ## 0.1.32 — 2026-11-11
 
 Commit `9ac91828`. Full system suite: Tests run: 801, Failures: 0, Errors: 0, Skipped: 7, Flakes: 2.
