@@ -443,8 +443,10 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
         assertThat(toDealer.getString(FixTags.QUOTE_ID)).isEqualTo(own);
         assertThat(toDealer.getString(FixTags.QUOTE_REQ_ID)).isEqualTo(venueRfq);
 
+        // An instrument no test of this class opens an RFQ on: the halt test leaves one open on
+        // RFQHALT once it has resumed, so asking there depended on the order the tests ran in (#374).
         String none = "SR-N-" + id("");
-        requester.send(statusRequest(none, "RFQHALT", ""));
+        requester.send(statusRequest(none, "RFQNODLR", ""));
         assertThat(awaitWith(requester, "AI", 649, none).getString(297)).as("Quote Not Found").isEqualTo("9");
     }
 

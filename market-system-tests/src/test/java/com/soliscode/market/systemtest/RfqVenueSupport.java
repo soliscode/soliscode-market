@@ -113,6 +113,7 @@ abstract class RfqVenueSupport {
         }
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

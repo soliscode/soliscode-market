@@ -22,6 +22,11 @@ import com.soliscode.market.api.OrderContext;
 ///   0 (PUT)            — full context snapshot written on every `put()` call
 ///   1 (REMOVE)         — orderId written on every `remove()` call
 ///   2 (UPDATE_CLORDID) — orderId + newClOrdId written on every `updateClOrdId()` call
+///   3 (REPLACE)        — a confirmed replace's terms, in the PUT layout (T-0286)
+///   4 (REQUEST)        — a cancel or cancel/replace request accepted for an order (T-0378)
+///   5 (REQUEST_END)    — orderId + the request's ClOrdID, when that request is resolved (T-0378)
+///
+/// An older reader skips a record type it does not know, with a WARN.
 ///
 /// Thread safety: append methods are safe to call from multiple session-dispatcher
 /// threads concurrently — each thread gets its own `ExcerptAppender` via ThreadLocal.
@@ -33,6 +38,10 @@ public final class OrderContextLogWriter implements AutoCloseable {
     static final byte RECORD_UPDATE_CLORDID = 2;
     /// T-0286: a confirmed replace: the order's new terms, in the PUT record's layout.
     static final byte RECORD_REPLACE        = 3;
+    /// T-0378: a pending cancel or cancel/replace request; see [#appendRequest].
+    static final byte RECORD_REQUEST        = 4;
+    /// T-0378: the end of a request; see [#appendRequestEnd].
+    static final byte RECORD_REQUEST_END    = 5;
 
     private static final Logger LOG = LoggerFactory.getLogger(OrderContextLogWriter.class);
 
@@ -98,6 +107,54 @@ public final class OrderContextLogWriter implements AutoCloseable {
         }
     }
 
+    /// T-0378 — Appends a REQUEST record: a cancel or cancel/replace request accepted for an order
+    /// and forwarded, with what a report or a refusal of it needs after a restart (the order's
+    /// `ClOrdID` before it, the overrides a refusal puts back, a replace's terms). Written before
+    /// the request's rename, so replay finds the order under its prior `ClOrdID`. The exposure the
+    /// request changed is not written (see [PendingRequestCodec]).
+    ///
+    /// @param orderId the order
+    /// @param request the request
+    public void appendRequest(final long orderId, final MutableOrderContext.PendingRequest request) {
+        try (DocumentContext dc = appender().writingDocument()) {
+            Bytes<?> b = dc.wire().bytes();
+            b.writeByte(RECORD_REQUEST);
+            b.writeLong(orderId);
+            b.writeBoolean(request.cancelReplace());
+            b.writeUtf8(request.requestClOrdId());
+            b.writeUtf8(request.priorClOrdId());
+            b.writeUtf8(request.priorPrevClOrdId());
+            b.writeBoolean(request.priorPegOverridden());
+            b.writeByte(request.priorPegType());
+            b.writeInt(request.priorPegOffset());
+            b.writeLong(request.priorPegLimitPrice());
+            b.writeBoolean(request.priorExecInstOverridden());
+            b.writeInt(request.priorExecInst());
+            OrderContext terms = request.replacement();
+            b.writeBoolean(terms != null);
+            if (terms != null) {
+                writeTerms(b, terms); // last: its layout is its own
+            }
+        }
+    }
+
+    /// T-0378 — Appends a REQUEST_END record: the order's request named by its `ClOrdID` is
+    /// resolved (answered, refused, or never forwarded). Replay ends the order's request only
+    /// if it is that one, and undoes it if it was refused.
+    ///
+    /// @param orderId the order
+    /// @param requestClOrdId the request's `ClOrdID`
+    /// @param refused whether the request was undone (refused, or its dispatch failed)
+    public void appendRequestEnd(final long orderId, final String requestClOrdId, final boolean refused) {
+        try (DocumentContext dc = appender().writingDocument()) {
+            Bytes<?> b = dc.wire().bytes();
+            b.writeByte(RECORD_REQUEST_END);
+            b.writeLong(orderId);
+            b.writeUtf8(requestClOrdId);
+            b.writeBoolean(refused);
+        }
+    }
+
     /// Reads all records from the beginning of the log and rebuilds the
     /// given store. Calls `putDirect`, `removeDirect`, and
     /// `updateClOrdIdDirect` to bypass log writes during replay.
@@ -128,6 +185,18 @@ public final class OrderContextLogWriter implements AutoCloseable {
                             store.removeDirect(orderId);
                         }
                         case RECORD_REPLACE -> store.replacedDirect(readPutFields(b));
+                        case RECORD_REQUEST -> {
+                            long orderId = b.readLong();
+                            store.requestDirect(orderId, readRequest(b));
+                        }
+                        case RECORD_REQUEST_END -> {
+                            long orderId = b.readLong();
+                            String requestClOrdId = readNullableUtf8(b);
+                            boolean refused = b.readBoolean();
+                            if (requestClOrdId != null) {
+                                store.requestEndedDirect(orderId, requestClOrdId, refused);
+                            }
+                        }
                         case RECORD_UPDATE_CLORDID -> {
                             long orderId = b.readLong();
                             String newClOrdId = readNullableUtf8(b);
@@ -223,6 +292,75 @@ public final class OrderContextLogWriter implements AutoCloseable {
                 symbol != null ? symbol : "",
                 resolvedAccount,
                 resolvedSenderCompId);
+    }
+
+    private static MutableOrderContext.PendingRequest readRequest(final Bytes<?> b) {
+        boolean cancelReplace = b.readBoolean();
+        String requestClOrdId = readNullableUtf8(b);
+        String priorClOrdId = readNullableUtf8(b);
+        String priorPrevClOrdId = readNullableUtf8(b);
+        boolean priorPegOverridden = b.readBoolean();
+        byte priorPegType = b.readByte();
+        int priorPegOffset = b.readInt();
+        long priorPegLimitPrice = b.readLong();
+        boolean priorExecInstOverridden = b.readBoolean();
+        int priorExecInst = b.readInt();
+        OrderContext terms = b.readBoolean() ? readTerms(b) : null;
+        return PendingRequestCodec.recovered(cancelReplace, requestClOrdId != null ? requestClOrdId : "",
+                priorClOrdId != null ? priorClOrdId : "", priorPrevClOrdId, priorPegOverridden, priorPegType,
+                priorPegOffset, priorPegLimitPrice, priorExecInstOverridden, priorExecInst, terms);
+    }
+
+    /// T-0378: a replace's terms, `ExecInst` included (unlike the PUT layout).
+    private static void writeTerms(final Bytes<?> b, final OrderContext terms) {
+        b.writeLong(terms.orderId());
+        b.writeInt(terms.instrumentId());
+        b.writeInt(terms.sessionId());
+        b.writeByte((byte) terms.side());
+        b.writeByte((byte) terms.orderType());
+        b.writeByte((byte) terms.timeInForce());
+        b.writeLong(terms.price());
+        b.writeLong(terms.quantity());
+        b.writeLong(terms.displayQuantity());
+        b.writeLong(terms.minQuantity());
+        b.writeInt(terms.accountId());
+        b.writeInt(terms.firmId());
+        b.writeLong(terms.gtdExpireAt());
+        b.writeLong(terms.receiptTimestampNs());
+        b.writeLong(terms.stopPx());
+        b.writeByte(terms.pegType());
+        b.writeInt(terms.pegOffset());
+        b.writeLong(terms.pegLimitPrice());
+        b.writeInt(terms.execInst());
+        b.writeUtf8(terms.clOrdId());
+        b.writeUtf8(terms.expireDate());
+    }
+
+    private static OrderContext readTerms(final Bytes<?> b) {
+        long orderId = b.readLong();
+        int instrumentId = b.readInt();
+        int sessionId = b.readInt();
+        int side = b.readByte();
+        int orderType = b.readByte();
+        int timeInForce = b.readByte();
+        long price = b.readLong();
+        long quantity = b.readLong();
+        long displayQty = b.readLong();
+        long minQty = b.readLong();
+        int accountId = b.readInt();
+        int firmId = b.readInt();
+        long gtdExpireAt = b.readLong();
+        long receiptTsNs = b.readLong();
+        long stopPx = b.readLong();
+        byte pegType = b.readByte();
+        int pegOffset = b.readInt();
+        long pegLimitPrice = b.readLong();
+        int execInst = b.readInt();
+        String clOrdId = readNullableUtf8(b);
+        String expireDate = readNullableUtf8(b);
+        return new OrderContext(orderId, clOrdId != null ? clOrdId : "", instrumentId, sessionId, side, orderType,
+                timeInForce, price, quantity, displayQty, minQty, accountId, firmId, gtdExpireAt, receiptTsNs,
+                expireDate, stopPx, pegType, pegOffset, pegLimitPrice, execInst);
     }
 
     private static @Nullable String readNullableUtf8(final Bytes<?> b) {

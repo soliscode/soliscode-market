@@ -53,6 +53,16 @@ public interface SessionJournal {
         public void onRouted(final long streamEventId) {
             // nothing recorded
         }
+
+        @Override
+        public void onRequest(final long orderId, final MutableOrderContext.PendingRequest request) {
+            // nothing recorded
+        }
+
+        @Override
+        public void onRequestEnded(final long orderId, final String requestClOrdId, final boolean refused) {
+            // nothing recorded
+        }
     };
 
     /// Whether messages sent on a session are recorded: the order-entry sessions are, others
@@ -100,4 +110,19 @@ public interface SessionJournal {
     ///
     /// @param streamEventId the event's [com.soliscode.market.api.MatchingEvent#streamEventId]
     void onRouted(long streamEventId);
+
+    /// T-0378: a cancel or cancel/replace request was accepted for an order and is being
+    /// forwarded. Recorded before the request's rename ([#onClOrdId]).
+    ///
+    /// @param orderId the order
+    /// @param request the request
+    void onRequest(long orderId, MutableOrderContext.PendingRequest request);
+
+    /// T-0378: an order's request, named by its `ClOrdID`, was resolved (confirmed, refused, or
+    /// never forwarded).
+    ///
+    /// @param orderId the order
+    /// @param requestClOrdId the request's `ClOrdID`
+    /// @param refused whether the request was undone (refused, or its dispatch failed)
+    void onRequestEnded(long orderId, String requestClOrdId, boolean refused);
 }

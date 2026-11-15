@@ -22,6 +22,7 @@ import com.soliscode.market.api.RealTime;
 import com.soliscode.market.cluster.ClusterSessionTransport;
 import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OrderContextCodec;
+import com.soliscode.market.session.PendingRequestCodec;
 import com.soliscode.market.session.SessionJournal;
 import com.soliscode.market.session.SessionOutboundWriter;
 
@@ -133,11 +134,24 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     /// @param contexts each context, given to the consumer
     /// @param reportedThrough the last record of each shard reported
     public void snapshot(final Consumer<Consumer<MutableOrderContext>> contexts, final long[] reportedThrough) {
-        contexts.accept(this::onPut);
+        contexts.accept(ctx -> snapshotContext(this, ctx));
         for (int shard = 0; shard < reportedThrough.length; shard++) {
             if (reportedThrough[shard] > 0) {
                 onRouted(((long) (shard + 1) << 48) | reportedThrough[shard]);
             }
+        }
+    }
+
+    /// Records one order context of a snapshot: the context, then (T-0378) the request pending for
+    /// it, if any.
+    ///
+    /// @param journal where to record it
+    /// @param ctx the context
+    static void snapshotContext(final SessionJournal journal, final MutableOrderContext ctx) {
+        journal.onPut(ctx);
+        MutableOrderContext.PendingRequest request = ctx.recordedRequest();
+        if (request != null) {
+            journal.onRequest(ctx.orderId(), request);
         }
     }
 
@@ -211,6 +225,21 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
         b.putLong(SessionJournalRecords.BODY_OFFSET, orderId);
         int end = OrderContextCodec.putString(b, SessionJournalRecords.BODY_OFFSET + 8, clOrdId);
         offer(b, end);
+    }
+
+    @Override
+    public void onRequest(final long orderId, final MutableOrderContext.PendingRequest request) {
+        UnsafeBuffer b = begin(SessionJournalRecords.REQUEST);
+        int length = PendingRequestCodec.encode(orderId, request, b, SessionJournalRecords.BODY_OFFSET);
+        offer(b, SessionJournalRecords.BODY_OFFSET + length);
+    }
+
+    @Override
+    public void onRequestEnded(final long orderId, final String requestClOrdId, final boolean refused) {
+        UnsafeBuffer b = begin(SessionJournalRecords.REQUEST_END);
+        int length = PendingRequestCodec.encodeEnd(orderId, requestClOrdId, refused, b,
+                SessionJournalRecords.BODY_OFFSET);
+        offer(b, SessionJournalRecords.BODY_OFFSET + length);
     }
 
     @Override

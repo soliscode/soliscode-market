@@ -92,6 +92,9 @@ public final class MatchingDispatchFailureHandler {
                     if (exposureReleaseHandler != null) {
                         exposureReleaseHandler.undoRequest(ctx, request);
                     }
+                    // T-0378: the end is recorded before the reject, unlike the poller's refusal: matching
+                    // never had the command, so no event would answer it after a restart, and a request
+                    // left pending would refuse every later one.
                     orderContextStore.restoreAfterRefusal(orderId, request);
                 } else {
                     // A derived cancel (mass cancel, cancel-on-disconnect) changed nothing.

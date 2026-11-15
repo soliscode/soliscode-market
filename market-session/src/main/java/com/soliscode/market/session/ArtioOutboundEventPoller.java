@@ -565,12 +565,17 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
         // T-0269: the event's changes to the order's context are made whether or not the participant
         // is logged on (a spare following its active makes the same ones, with no session).
-        final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView);
+        // T-0378: only the live route resolves a request; a spare takes their ends from its
+        // active's journal.
+        final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView, !following);
         // T-0286: the terms a confirmed replace gave the order are recorded, for a restart and for
         // the spare (which takes them from the record, not from a request it never saw).
         if (reportable && !following && event.execType() == ExecType.REPLACE.wireValue()) {
             orderContextStore.replaced(ctx);
         }
+        // T-0378: the request this event answered; its end is recorded once the report is sent
+        // (below), so a restart before then answers it again.
+        final String resolved = execReportBuilder.resolvedRequest();
         // T-0271: a closed order's context is kept for the retention, then released.
         if (event.execType() == ExecType.FILL.wireValue() || ctx.closedStatus() != 0) {
             orderContextStore.closed(ctx, RealTime.millis());
@@ -578,56 +583,64 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (following) {
             return;
         }
-        if (session != null) {
-            if (reportable) {
-                // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
-                long pos = oeSender.sendExecutionReport(session, reportView, routing.uncertain(event));
-                if (pos < 0L) {
-                    // ADR 045: not lost. A back-pressured send was already retried; a session that
-                    // has just disconnected sends no more, and the report goes to its session held
-                    // offline, for the participant's resend request.
-                    final Session away = offlineSessionOf(ctx.senderCompID());
-                    // The live and the offline session are told apart by identity: the same
-                    // Artio Session object is the same session.
-                    @SuppressWarnings("ReferenceEquality")
-                    final long offline = away != null && away != session
-                            ? oeSender.sendExecutionReport(away, reportView, routing.uncertain(event)) : pos;
-                    if (offline < 0L) {
-                        LOG.warn("Execution report not sent rc={} session={}", pos, session.compositeKey());
+        try {
+            if (session != null) {
+                if (reportable) {
+                    // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
+                    long pos = oeSender.sendExecutionReport(session, reportView, routing.uncertain(event));
+                    if (pos < 0L) {
+                        // ADR 045: not lost. A back-pressured send was already retried; a session that
+                        // has just disconnected sends no more, and the report goes to its session held
+                        // offline, for the participant's resend request.
+                        final Session away = offlineSessionOf(ctx.senderCompID());
+                        // The live and the offline session are told apart by identity: the same
+                        // Artio Session object is the same session.
+                        @SuppressWarnings("ReferenceEquality")
+                        final long offline = away != null && away != session
+                                ? oeSender.sendExecutionReport(away, reportView, routing.uncertain(event)) : pos;
+                        if (offline < 0L) {
+                            LOG.warn("Execution report not sent rc={} session={}", pos, session.compositeKey());
+                        }
+                    }
+                }
+                // T-0041 — after the per-order ER=4 is on the wire, record the
+                // confirmation. Under CONFIRMED semantics the acceptor emits
+                // the deferred 35=r once the mass-cancel completes (no-op under
+                // DISPATCHED, or when this orderId is not part of a mass-cancel).
+                if (event.execType() == ExecType.CANCELLED.wireValue()) {
+                    massCancelConfirmationSink.recordMassCancelConfirmation(event.orderId());
+                }
+            } else {
+                // T-0237: the participant is logged off. The report goes to its session held offline:
+                // Artio numbers it there and keeps it for the participant's resend request.
+                final Session away = reportable ? offlineSessionOf(ctx.senderCompID()) : null;
+                if (away != null) {
+                    long pos = oeSender.sendExecutionReport(away, reportView, routing.uncertain(event));
+                    if (pos < 0L) {
+                        LOG.warn("Artio backpressure on an offline ER rc={} session={}", pos, away.compositeKey());
+                    }
+                }
+                if (event.execType() == ExecType.CANCELLED.wireValue()) {
+                    // Session disconnected; if this is a CancelAll-driven cancel,
+                    // clear the pending gate so the participant can reconnect.
+                    // T-0148: prefer the restart-stable participant CompID — for
+                    // recovered orders the encoded sessionId predates the gate's
+                    // registration and would never match.
+                    if (ctx.senderCompID() != null) {
+                        pendingCancelAllRegistry.decrementByParticipant(ctx.senderCompID());
+                    } else {
+                        pendingCancelAllRegistry.decrementBySessionId(sessionId);
                     }
                 }
             }
-            // T-0041 — after the per-order ER=4 is on the wire, record the
-            // confirmation. Under CONFIRMED semantics the acceptor emits
-            // the deferred 35=r once the mass-cancel completes (no-op under
-            // DISPATCHED, or when this orderId is not part of a mass-cancel).
-            if (event.execType() == ExecType.CANCELLED.wireValue()) {
-                massCancelConfirmationSink.recordMassCancelConfirmation(event.orderId());
-            }
-        } else {
-            // T-0237: the participant is logged off. The report goes to its session held offline:
-            // Artio numbers it there and keeps it for the participant's resend request.
-            final Session away = reportable ? offlineSessionOf(ctx.senderCompID()) : null;
-            if (away != null) {
-                long pos = oeSender.sendExecutionReport(away, reportView, routing.uncertain(event));
-                if (pos < 0L) {
-                    LOG.warn("Artio backpressure on an offline ER rc={} session={}", pos, away.compositeKey());
-                }
-            }
-            if (event.execType() == ExecType.CANCELLED.wireValue()) {
-                // Session disconnected; if this is a CancelAll-driven cancel,
-                // clear the pending gate so the participant can reconnect.
-                // T-0148: prefer the restart-stable participant CompID — for
-                // recovered orders the encoded sessionId predates the gate's
-                // registration and would never match.
-                if (ctx.senderCompID() != null) {
-                    pendingCancelAllRegistry.decrementByParticipant(ctx.senderCompID());
-                } else {
-                    pendingCancelAllRegistry.decrementBySessionId(sessionId);
-                }
+
+        } finally {
+            // T-0378: once the report is sent or held offline (also if it threw: the records then
+            // match the context, which has let the request go).
+            if (resolved != null) {
+                orderContextStore.requestEnded(ctx.orderId(), resolved, false);
             }
         }
-
         if (gtd != null) {
             gtd.onEvent(event, ctx);
         }
@@ -752,11 +765,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
         final boolean cancelReplace = event.refusedCommandType() == CommandType.CANCEL_REPLACE.wireValue();
         final RefusalReason reason = RefusalReason.fromWire(event.refusalReason());
         if (routing.following()) {
-            // T-0269: a spare puts the order's context back as its active does, and sends nothing.
-            MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
-            if (pending != null && pending.cancelReplace() == cancelReplace) {
-                orderContextStore.restoreAfterRefusal(orderId, pending);
-            }
+            // T-0378: a spare sends nothing and leaves its order's request to its active's records:
+            // the refused request's end, recorded before this event is admitted, has undone it, and
+            // the request pending now (if any) is a later one this refusal does not answer.
             return;
         }
         Session session = sessionFor(ctx, sessionId);
@@ -765,18 +776,25 @@ public final class ArtioOutboundEventPoller implements Runnable {
             if (exposureReleaseHandler != null) {
                 exposureReleaseHandler.undoRequest(ctx, request);
             }
-            orderContextStore.restoreAfterRefusal(orderId, request);
+            // T-0378: the request's end is recorded once the refusal is answered (below), so a
+            // restart before then answers it again.
+            orderContextStore.restoreRefused(orderId, request);
             LOG.info("Matching refused {} orderId={} reason={}",
                     cancelReplace ? "cancel/replace" : "cancel", orderId, reason);
             // T-0237: to the session held offline if the participant has logged off since.
-            final Session target = session != null ? session : offlineSessionOf(ctx.senderCompID());
-            if (target != null) {
-                CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
-                        request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
-                long pos = oeSender.sendOrderCancelReject(target, cancelRejectView);
-                if (pos < 0L) {
-                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target.compositeKey());
+            try {
+                final Session target = session != null ? session : offlineSessionOf(ctx.senderCompID());
+                if (target != null) {
+                    CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
+                            request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
+                    long pos = oeSender.sendOrderCancelReject(target, cancelRejectView);
+                    if (pos < 0L) {
+                        LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target.compositeKey());
+                    }
                 }
+            } finally {
+                // Also if the answer threw: the records then match the context, which has let it go.
+                orderContextStore.requestEnded(orderId, request.requestClOrdId(), true);
             }
             return;
         }

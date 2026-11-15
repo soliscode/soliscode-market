@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.OrderContext;
+
+import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -64,6 +67,39 @@ class MatchingDispatchFailureHandlerTest {
         assertThat(ctx.pendingRequest()).isNull();
         assertThat(rejects.cancelRejects).isEqualTo(1);
         assertThat(rejects.orderRejects).isEmpty();
+    }
+
+    /// No event will answer a request matching never had, so its end comes first: a restart
+    /// between the two must not leave it pending.
+    @Test
+    @DisplayName("a failed cancel's end is recorded, refused, before its reject")
+    void aFailedCancelsEndIsRecordedBeforeItsReject() {
+        List<String> ends = new ArrayList<>();
+        store.setJournal(new SessionJournal() {
+            @Override public boolean covers(final Session session) { return false; }
+            @Override public void onSent(final Session session, final DirectBuffer b, final int offset,
+                    final int length, final int seqNum, final long messageType) { }
+            @Override public void onPut(final MutableOrderContext ctx) { }
+            @Override public void onRemove(final long orderId) { }
+            @Override public void onClOrdId(final long orderId, final String clOrdId) { }
+            @Override public void onReplaced(final MutableOrderContext ctx) { }
+            @Override public void onRouted(final long streamEventId) { }
+            @Override public void onRequest(final long orderId, final MutableOrderContext.PendingRequest r) { }
+            @Override public void onRequestEnded(final long orderId, final String requestClOrdId,
+                    final boolean refused) {
+                ends.add(requestClOrdId + " refused=" + refused + " after " + rejects.cancelRejects + " rejects");
+            }
+        });
+        MutableOrderContext order = context(202L, "ORIG-2");
+        store.put(order);
+        order.beginRequest(false, "CXL-2");
+        store.updateClOrdId(202L, "CXL-2");
+        order.setCancelRequested(true);
+
+        handler.onDispatchFailure(command(CommandType.CANCEL, 202L), rejects);
+
+        assertThat(ends).containsExactly("CXL-2 refused=true after 0 rejects");
+        assertThat(rejects.cancelRejects).isEqualTo(1);
     }
 
     @Test

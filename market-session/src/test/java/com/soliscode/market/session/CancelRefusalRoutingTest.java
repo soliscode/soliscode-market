@@ -1,16 +1,21 @@
 package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ExecType;
@@ -30,6 +35,7 @@ import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -49,6 +55,10 @@ class CancelRefusalRoutingTest {
     private static final long ORDER_ID = ((long) SESSION_ID << 48) | 11L;
     private static final int FIRM_ID = 1;
 
+    /// T-0378: the context log of the restart tests.
+    @TempDir
+    Path logDir;
+
     private final List<String> sent = new ArrayList<>();
     private OrderContextStore store;
     private OpenOrderTrackers openOrders;
@@ -58,6 +68,7 @@ class CancelRefusalRoutingTest {
     private Map<Integer, Session> sessions;
     private ArtioOutboundEventPoller poller;
     private long seqNo = 1;
+    private @Nullable OrderContextLogWriter restartedLog;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -278,6 +289,112 @@ class CancelRefusalRoutingTest {
         assertThat(body(sent.get(0))).contains("|11=RPL-1|41=ORD-1|").contains("|150=5|");
     }
 
+    /// Records each request end with the number of messages sent before it.
+    private List<String> recordEnds() {
+        List<String> ends = new ArrayList<>();
+        store.setJournal(new SessionJournal() {
+            @Override public boolean covers(final Session session) { return false; }
+            @Override public void onSent(final Session session, final DirectBuffer b, final int offset,
+                    final int length, final int seqNum, final long messageType) { }
+            @Override public void onPut(final MutableOrderContext ctx) { }
+            @Override public void onRemove(final long orderId) { }
+            @Override public void onClOrdId(final long orderId, final String clOrdId) { }
+            @Override public void onReplaced(final MutableOrderContext ctx) { }
+            @Override public void onRouted(final long streamEventId) { }
+            @Override public void onRequest(final long orderId, final MutableOrderContext.PendingRequest r) { }
+            @Override public void onRequestEnded(final long orderId, final String requestClOrdId,
+                    final boolean refused) {
+                ends.add(requestClOrdId + (refused ? " refused" : " answered") + " after " + sent.size() + " sent");
+            }
+        });
+        return ends;
+    }
+
+    @Test
+    @DisplayName("a confirmed request's end is recorded once its report is sent")
+    void aConfirmedRequestsEndIsRecordedOnceItsReportIsSent() {
+        List<String> ends = recordEnds();
+        MutableOrderContext order = order("ORD-1");
+        order.beginRequest(true, "RPL-1");
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        poller.route(event(ExecType.REPLACE, 100, 0));
+
+        assertThat(ends).containsExactly("RPL-1 answered after 1 sent");
+    }
+
+    @Test
+    @DisplayName("a refused request's end is recorded once its cancel reject is sent")
+    void aRefusedRequestsEndIsRecordedOnceItsCancelRejectIsSent() {
+        List<String> ends = recordEnds();
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(ends).containsExactly("CXL-1 refused after 1 sent");
+    }
+
+    @Test
+    @DisplayName("a refused request's end is recorded also if its cancel reject cannot be sent")
+    void aRefusedRequestsEndIsRecordedAlsoIfItsCancelRejectThrows() {
+        List<String> ends = recordEnds();
+        Session broken = session();
+        when(broken.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenThrow(new IllegalStateException("send failed"));
+        sessions.put(SESSION_ID, broken);
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        assertThatThrownBy(() -> poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE)))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(ends).containsExactly("CXL-1 refused after 0 sent");
+    }
+
+    @Test
+    @DisplayName("a confirmed request's end is recorded also if its report cannot be sent")
+    void aConfirmedRequestsEndIsRecordedAlsoIfItsReportThrows() {
+        List<String> ends = recordEnds();
+        Session broken = session();
+        when(broken.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenThrow(new IllegalStateException("send failed"));
+        sessions.put(SESSION_ID, broken);
+        MutableOrderContext order = order("ORD-1");
+        order.beginRequest(true, "RPL-1");
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        assertThatThrownBy(() -> poller.route(event(ExecType.REPLACE, 100, 0)))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(ends).containsExactly("RPL-1 answered after 0 sent");
+    }
+
+    /// A spare follows its active: the refusal's request was undone by the active's record of its
+    /// end before the refusal was admitted, and the request pending now is a later one.
+    @Test
+    @DisplayName("a following spare leaves a later request pending when it routes an earlier one's refusal")
+    void aFollowingSpareLeavesALaterRequestPending() {
+        List<String> ends = recordEnds();
+        poller.setRouting(new ReplicaRouting() {
+            @Override public boolean admit(final MatchingEvent event) { return true; }
+            @Override public boolean following() { return true; }
+            @Override public boolean uncertain(final MatchingEvent event) { return false; }
+        });
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-2");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(sent).isEmpty();
+        assertThat(ends).isEmpty();
+        assertThat(Objects.requireNonNull(order.pendingRequest()).requestClOrdId()).isEqualTo("CXL-2");
+        assertThat(order.clOrdId()).isEqualTo("CXL-2");
+        assertThat(order.isCancelRequested()).isTrue();
+    }
+
     @Test
     @DisplayName("unsolicited cancel while a replace is pending leaves the replace to be refused")
     void unsolicitedCancelWhileAReplaceIsPendingLeavesTheReplaceToBeRefused() {
@@ -295,6 +412,90 @@ class CancelRefusalRoutingTest {
     }
 
     // ---------------------------------------------------------------- fixtures
+
+    // ---------------------------------------------------------------- T-0378: after a restart
+
+    @AfterEach
+    void closeLog() {
+        OrderContextLogWriter log = restartedLog;
+        if (log != null) {
+            log.close();
+        }
+    }
+
+    /// The previous run: the order stored, a request for it accepted (recorded, then the rename),
+    /// and the run stopped before the request's answer was routed. Replays its context log into the
+    /// poller's store, as a restart does.
+    private MutableOrderContext restartedWithRequest(final boolean cancelReplace, final String requestClOrdId,
+                                                     final @Nullable OrderContext replacement) {
+        OrderContextLogWriter previous = new OrderContextLogWriter(logDir.resolve("ocl").toString());
+        OrderContextStore previousStore = new OrderContextStore();
+        previousStore.setLogWriter(previous);
+        OrderContext immutable = new OrderContext(
+                ORDER_ID, "ORD-1", 1, SESSION_ID,
+                0, 0, 0, 1_000_000L, 100L, 0L, 0L, 1, FIRM_ID, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", "ACCT1", "CLIENT");
+        previousStore.put(ctx);
+        ctx.beginRequest(cancelReplace, requestClOrdId, false, -1L, false, -1L, replacement);
+        previousStore.requestBegun(ctx);
+        previousStore.updateClOrdId(ORDER_ID, requestClOrdId);
+        previous.close();
+
+        OrderContextLogWriter restarted = new OrderContextLogWriter(logDir.resolve("ocl").toString());
+        restarted.replayInto(store);
+        store.setLogWriter(restarted);
+        restartedLog = restarted;
+        return Objects.requireNonNull(store.get(ORDER_ID));
+    }
+
+    private OrderContextStore replayedAgain() {
+        OrderContextStore again = new OrderContextStore();
+        try (OrderContextLogWriter log = new OrderContextLogWriter(logDir.resolve("ocl").toString())) {
+            log.replayInto(again);
+        }
+        return again;
+    }
+
+    @Test
+    @DisplayName("a cancel accepted before a restart and refused after it is answered with a cancel reject")
+    void aCancelAcceptedBeforeARestartAndRefusedAfterItIsAnsweredWithACancelReject() {
+        MutableOrderContext order = restartedWithRequest(false, "CXL-1", null);
+        assertThat(order.clOrdId()).isEqualTo("CXL-1");
+        assertThat(order.isCancelRequested()).as("recovered with its request").isTrue();
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(sent).singleElement().satisfies(message ->
+                assertThat(body(message)).startsWith("35=9|37=" + ORDER_ID + "|11=CXL-1|41=ORD-1|"));
+        assertThat(order.clOrdId()).as("the order's ClOrdID back").isEqualTo("ORD-1");
+        assertThat(order.pendingRequest()).isNull();
+        assertThat(order.isCancelRequested()).isFalse();
+        MutableOrderContext replayed = Objects.requireNonNull(replayedAgain().get(ORDER_ID));
+        assertThat(replayed.pendingRequest()).as("the refusal's end recorded").isNull();
+        assertThat(replayed.clOrdId()).isEqualTo("ORD-1");
+    }
+
+    @Test
+    @DisplayName("a replace accepted before a restart and confirmed after it takes its terms, recorded")
+    void aReplaceAcceptedBeforeARestartAndConfirmedAfterItTakesItsTerms() {
+        OrderContext replacement = new OrderContext(
+                ORDER_ID, "RPL-1", 1, SESSION_ID,
+                0, 0, 0, 2_000_000L, 50L, 0L, 0L, 1, FIRM_ID, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext order = restartedWithRequest(true, "RPL-1", replacement);
+        assertThat(order.isPendingReplace()).isTrue();
+
+        poller.route(event(ExecType.REPLACE, 50L, 0));
+
+        assertThat(sent).singleElement().satisfies(message -> assertThat(body(message))
+                .contains("|11=RPL-1|").contains("|41=ORD-1|").contains("|150=5|"));
+        assertThat(order.price()).as("the replacement's terms").isEqualTo(2_000_000L);
+        assertThat(order.quantity()).isEqualTo(50L);
+        assertThat(order.pendingRequest()).isNull();
+        MutableOrderContext replayed = Objects.requireNonNull(replayedAgain().get(ORDER_ID));
+        assertThat(replayed.pendingRequest()).as("the request's end recorded").isNull();
+        assertThat(replayed.isPendingReplace()).isFalse();
+        assertThat(replayed.price()).as("the terms recorded").isEqualTo(2_000_000L);
+    }
 
     private MutableOrderContext order(final String clOrdId) {
         OrderContext immutable = new OrderContext(

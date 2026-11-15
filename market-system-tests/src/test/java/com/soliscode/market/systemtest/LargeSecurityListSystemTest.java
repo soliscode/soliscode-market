@@ -104,6 +104,7 @@ class LargeSecurityListSystemTest {
         }
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

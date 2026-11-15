@@ -119,6 +119,7 @@ class SbeFeedSystemTest {
         }
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

@@ -12,6 +12,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RefusalReason;
@@ -112,6 +113,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
 
     // Per-session rate-limit context — set by the session handler at Logon.
     private @Nullable SessionRateLimitContext sessionRateLimitCtx;
+    private @Nullable String resolvedRequest;
 
     // Source of TransactTime (60); replaceable so the wire-parity test can hold it fixed.
     private LongSupplier clock = VenueClock.SYSTEM::millis;
@@ -190,7 +192,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// @return populated encoder, or `null` for a duplicate event
     @Nullable
     ExecutionReportEncoder build(final MatchingEvent event, final MutableOrderContext ctx, final int shardId) {
-        if (!applyEvent(event, ctx, shardId)) {
+        if (!applyEvent(event, ctx, shardId, true)) {
             return null;
         }
         final int execType = event.execType();
@@ -247,13 +249,42 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         return encoder;
     }
 
+    /// T-0378 — Applies an event the start-up rebuild reads again (one the previous run reported)
+    /// to the order's context: its fills, leaves and closed status, as [#build] does, but it leaves
+    /// the order's pending request, its terms and its flags alone. A confirmation carries nothing
+    /// that ties it to a request, and the rebuild applies the previous run's events to contexts
+    /// replayed to their final state, so an earlier replace's confirmation would be taken for the
+    /// request pending now. What the previous run resolved is in the context log already.
+    ///
+    /// @param event the matching event
+    /// @param ctx the order's context
+    public void rebuild(final MatchingEvent event, final MutableOrderContext ctx) {
+        applyEvent(event, ctx, 0, false);
+    }
+
+    /// T-0378 — The `ClOrdID` of the pending request the last event applied resolved (its
+    /// confirmation), or `null` if it resolved none. The caller records the end
+    /// ([OrderContextStore#requestEnded]) after anything else the event makes it record (a replace's
+    /// terms), so a restart between the two finds the request and resolves it again.
+    ///
+    /// @return the resolved request's `ClOrdID`, or `null`
+    public @Nullable String resolvedRequest() {
+        return resolvedRequest;
+    }
+
     /// Applies a matching event's side effects to the order's context, once: the duplicate
     /// filter, fill tracking, the last-trade price, the order-to-trade monitor and the
     /// pending-replace flag. Shared by the dialect-plugin path ([#fill]) and the generated-codec
     /// path ([#build]).
     ///
+    /// @param resolveRequests T-0378: whether the event may resolve the order's pending request
+    ///        (apply a replace's terms, clear the request and its flags); only on the live route,
+    ///        not in the start-up rebuild ([#rebuild]) nor on a spare while it follows its active,
+    ///        which takes requests' ends from the active's journal
     /// @return `false` if the event is a duplicate and must not be reported
-    private boolean applyEvent(final MatchingEvent event, final MutableOrderContext ctx, final int shardId) {
+    private boolean applyEvent(final MatchingEvent event, final MutableOrderContext ctx, final int shardId,
+                               final boolean resolveRequests) {
+        resolvedRequest = null;
         if (!duplicateEventFilter.accept(event, shardId)) {
             return false;
         }
@@ -284,7 +315,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 || execType == EXEC_REJECTED
                 || execType == EXEC_REPLACE
                 || execType == EXEC_EXPIRED;
-        if (isResolution) {
+        if (isResolution && resolveRequests) {
             ctx.setPendingReplace(false);
         }
         // T-0214: remember how the order ended, for the status a later cancel reject reports.
@@ -307,15 +338,19 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         // Without the request (the start-up rebuild, a spare following its active) the terms come
         // from the context log or the session journal instead.
         if (execType == EXEC_REPLACE) {
-            if (pending != null && pending.cancelReplace() && pending.replacement() != null) {
-                ctx.applyTerms(pending.replacement());
+            if (resolveRequests && pending != null && pending.cancelReplace()) {
+                OrderContext replacement = pending.replacement();
+                if (replacement != null) {
+                    ctx.applyTerms(replacement);
+                }
             }
             ctx.replaced(event.leavesQuantity());
         }
-        if (pending != null
+        if (resolveRequests && pending != null
                 && ((execType == EXEC_REPLACE && pending.cancelReplace())
                     || (execType == EXEC_CANCELLED && !pending.cancelReplace()))) {
             ctx.clearPendingRequest();
+            resolvedRequest = pending.requestClOrdId();
         }
         return true;
     }
@@ -331,7 +366,22 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// @return `false` if the event is a duplicate and nothing must be sent
     public boolean fill(final MatchingEvent event, final MutableOrderContext ctx, final int shardId,
                         final MutableOeExecReportView view) {
-        if (!applyEvent(event, ctx, shardId)) {
+        return fill(event, ctx, shardId, view, true);
+    }
+
+    /// As [#fill(MatchingEvent, MutableOrderContext, int, MutableOeExecReportView)], saying whether
+    /// the event may resolve the order's pending request (T-0378: not on a spare while it follows
+    /// its active).
+    ///
+    /// @param event the matching event
+    /// @param ctx the order's context
+    /// @param shardId the matching shard the event came from
+    /// @param view the reusable view to fill
+    /// @param resolveRequests whether the event may resolve the order's pending request
+    /// @return `false` if the event is a duplicate and nothing must be sent
+    public boolean fill(final MatchingEvent event, final MutableOrderContext ctx, final int shardId,
+                        final MutableOeExecReportView view, final boolean resolveRequests) {
+        if (!applyEvent(event, ctx, shardId, resolveRequests)) {
             return false;
         }
         final int execType = event.execType();
@@ -719,13 +769,14 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         };
     }
 
-    /// Returns the `ClOrdID (11)` a report carries: the order's current id, except (T-0219)
-    /// when the order itself is rejected on entry while a cancel or replace for it is already
-    /// pending. The order was renamed to that request's id when the request was accepted, but
-    /// the rejection answers the new order, so it carries the order's own id.
+    /// Returns the `ClOrdID (11)` a report carries: the order's current id, except when the
+    /// order itself is acknowledged (T-0378) or rejected on entry (T-0219) while a cancel or
+    /// replace for it is already pending. The order was renamed to that request's id when the
+    /// request was accepted, but the acknowledgement or rejection answers the new order, so it
+    /// carries the order's own id. The request's confirmation then carries the request's id.
     private static String reportedClOrdId(final int execType, final MutableOrderContext ctx) {
         MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
-        if (execType == EXEC_REJECTED && pending != null) {
+        if ((execType == EXEC_NEW || execType == EXEC_REJECTED) && pending != null) {
             return pending.priorClOrdId();
         }
         return ctx.clOrdId();

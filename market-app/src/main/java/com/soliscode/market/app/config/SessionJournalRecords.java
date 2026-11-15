@@ -36,6 +36,11 @@ public final class SessionJournalRecords {
     public static final int ROUTED = 6;
     /// T-0286: an order's terms after a confirmed replace, in the PUT body's layout.
     public static final int REPLACED = 7;
+    /// T-0378: a cancel or cancel/replace request accepted for an order, in
+    /// `PendingRequestCodec`'s layout. A spare of an older version skips it.
+    public static final int REQUEST = 8;
+    /// T-0378: an order's request ended: the order id and the request's `ClOrdID`.
+    public static final int REQUEST_END = 9;
 
     /// Where the type is.
     public static final int TYPE_OFFSET = 0;

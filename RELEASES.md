@@ -5,6 +5,25 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **An order's acknowledgement carries the order's own ClOrdID when a cancel or replace for it was accepted first (T-0378).** A cancel or cancel/replace sent before the order's acknowledgement (ExecutionReport 150=0) arrived made the acknowledgement carry the request's ClOrdID (11), so the client could not match it to its order; it now carries the order's ClOrdID and no OrigClOrdID (41), as the order's rejection on entry has since T-0219. So does a stop order's trigger report (150=0) while a cancel or replace for it is pending. The request's confirmation (150=4 or 150=5) carries the request's ClOrdID and the order's as OrigClOrdID, as before. A throttle's queue (Feature 027 Rule RL-15) made this routine: a queued order and the cancel behind it are released together.
+- **A cancel or replace accepted before a session-layer restart or a spare's takeover is answered after it as it would have been without one (T-0378).** The request is now recorded when it is accepted (the context log, for a restart; the session journal, for the spare), with the peg and `ExecInst` changes a replace makes, and its end once its answer is sent, so a restart in between answers it again. Until now an answer matching made before the restart or takeover and reported after it found no request: the order's acknowledgement or rejection carried the request's ClOrdID; a cancel confirmation (150=4) carried no OrigClOrdID (41); a replace confirmation (150=5) left the order on its old terms (and recorded them); and a refusal of the request was taken for a venue cancel, so no OrderCancelReject (35=9) was sent and the order kept the request's ClOrdID. Exposure is not recovered with the request (the trackers are not rebuilt after a restart or takeover, as before).
+- **The restart's rebuild no longer takes a refused cancel or replace for the order's rejection (T-0378, #389 item 1).** A refusal (ADR 038) among the events the previous run reported marked the order, still open in matching, closed, so a later cancel or replace of it was refused "Order already terminal".
+
+### Settings
+
+None.
+
+### Tasks
+
+- T-0378: An order's acknowledgement carries the ClOrdID of a cancel sent before it was acknowledged
+
 ## 0.1.33 — 2026-11-15
 
 Commit `c7f29cf0`. Full system suite: Tests run: 801, Failures: 0, Errors: 0, Skipped: 6, Flakes: 3.

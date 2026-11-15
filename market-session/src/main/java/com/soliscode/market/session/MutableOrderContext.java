@@ -380,7 +380,7 @@ public final class MutableOrderContext {
 
     /// T-0219 — Records a cancel or cancel/replace request about to be forwarded, capturing
     /// the state it is about to change. Call **before** renaming the order or applying the
-    /// request's peg / `ExecInst` changes.
+    /// request's peg / `ExecInst` changes (and record it, T-0378, after applying them).
     /// @param cancelReplace `true` for a cancel/replace request
     /// @param requestClOrdId the request's `ClOrdID`
     /// @param sessionExposureChanged whether the request changed the order's session exposure
@@ -449,6 +449,87 @@ public final class MutableOrderContext {
 
     /// T-0219 — Forgets the pending request once it is resolved (applied, or undone).
     public void clearPendingRequest() { this.pendingRequest = null; }
+
+    /// T-0378 — The pending request as the context log and the session journal record it, or
+    /// `null` if none is pending. Call once the request has been applied (its peg and `ExecInst`
+    /// changes made). What a refusal puts back is recorded as the values the order had (overridden
+    /// or as entered), and a replace's terms carry the peg and `ExecInst` values the request gave
+    /// the order, so a recovered request puts back and applies the same values whatever the
+    /// recovering context was built from (its entry, or a spare's snapshot of it).
+    /// @return the request to record, or `null`
+    public @Nullable PendingRequest recordedRequest() {
+        PendingRequest r = pendingRequest;
+        if (r == null) {
+            return null;
+        }
+        OrderContext t = r.replacement();
+        OrderContext applied = t == null ? null : new OrderContext(t.orderId(), t.clOrdId(), t.instrumentId(),
+                t.sessionId(), t.side(), t.orderType(), t.timeInForce(), t.price(), t.quantity(),
+                t.displayQuantity(), t.minQuantity(), t.accountId(), t.firmId(), t.gtdExpireAt(),
+                t.receiptTimestampNs(), t.expireDate(), t.stopPx(), pegType(), pegOffset(), pegLimitPrice(),
+                execInst());
+        boolean peg = r.priorPegOverridden();
+        boolean inst = r.priorExecInstOverridden();
+        return new PendingRequest(r.cancelReplace(), r.requestClOrdId(), r.priorClOrdId(), r.priorPrevClOrdId(),
+                true, peg ? r.priorPegType() : immutable.pegType(), peg ? r.priorPegOffset() : immutable.pegOffset(),
+                peg ? r.priorPegLimitPrice() : immutable.pegLimitPrice(),
+                true, inst ? r.priorExecInst() : immutable.execInst(),
+                r.sessionExposureChanged(), r.priorSessionNotional(), r.firmExposureChanged(), r.priorFirmNotional(),
+                applied);
+    }
+
+    /// T-0378 — Gives the order a request recovered from the context log or the session journal
+    /// (a restart, a spare), as recorded by [#recordedRequest()]: the request, the flags its
+    /// acceptance set (`pendingReplace` for a cancel/replace, `cancelRequested` for a cancel), and
+    /// the order's peg and `ExecInst` values: those a replace gives it, or a cancel's (the order's
+    /// as it was, which also puts back an earlier refused request whose end was recorded after
+    /// this one began). An order already renamed to the request (a spare's
+    /// snapshot records the context after the rename) takes the link to its `ClOrdID` before it,
+    /// which the rename would have set.
+    /// @param request the recovered request
+    public void restoreRequest(final PendingRequest request) {
+        this.pendingRequest = request;
+        this.pendingReplace = request.cancelReplace();
+        this.cancelRequested = !request.cancelReplace();
+        OrderContext applied = request.replacement();
+        if (request.cancelReplace() && applied != null) {
+            updatePegParams(applied.pegType(), applied.pegOffset(), applied.pegLimitPrice());
+            updateExecInst(applied.execInst());
+        } else if (!request.cancelReplace()) {
+            if (request.priorPegOverridden()) {
+                updatePegParams(request.priorPegType(), request.priorPegOffset(), request.priorPegLimitPrice());
+            }
+            if (request.priorExecInstOverridden()) {
+                updateExecInst(request.priorExecInst());
+            }
+        }
+        if (request.requestClOrdId().equals(clOrdId()) && !request.requestClOrdId().equals(request.priorClOrdId())) {
+            this.prevClOrdId = request.priorClOrdId();
+        }
+    }
+
+    /// T-0378 — Ends a recovered request when its end is read from the context log or the
+    /// session journal: only if it is the request pending, named by its `ClOrdID`, so an end
+    /// written just after the next request was accepted does not end that one. A refused request's
+    /// peg and `ExecInst` values and previous-`ClOrdID` link are put back, as [#restoreAfterRefusal]
+    /// does (its `ClOrdID` is put back by its own record).
+    /// @param requestClOrdId the ended request's `ClOrdID`
+    /// @param refused whether the request was refused (rather than answered, or never forwarded)
+    /// @return `true` if the pending request was that one and is ended
+    public boolean endRequest(final String requestClOrdId, final boolean refused) {
+        PendingRequest pending = pendingRequest;
+        if (pending == null || !pending.requestClOrdId().equals(requestClOrdId)) {
+            return false;
+        }
+        if (refused) {
+            restoreAfterRefusal(pending);
+            return true;
+        }
+        this.pendingRequest = null;
+        this.pendingReplace = false;
+        this.cancelRequested = false;
+        return true;
+    }
 
     /// T-0274 — The `ClOrdID` of this order's latest refused request, which the store keeps as
     /// this order's until the order's `ClOrdID` retention ends.

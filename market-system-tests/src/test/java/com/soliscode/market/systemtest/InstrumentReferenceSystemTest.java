@@ -102,6 +102,7 @@ class InstrumentReferenceSystemTest {
         }
         if (venue != null) {
             venue.close();
+            venue = null;
         }
     }
 

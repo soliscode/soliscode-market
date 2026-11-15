@@ -123,6 +123,7 @@ class TreasuryWeekSystemTest {
         if (venue != null) {
             VenueTestClock.reset(venue);
             venue.close();
+            venue = null;
         }
     }
 

@@ -140,7 +140,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | Class | Responsibility |
 |-------|----------------|
 | `AdminCommandHandler` | Handles session-layer admin commands from the admin transport. |
-| `ArtioExecutionReportBuilder` | Artio sibling of ExecutionReportBuilder — builds |
+| `ArtioExecutionReportBuilder` | (T-0378: only the live route resolves an order's pending request, `fill(..., resolveRequests)`, `resolvedRequest()`; an acknowledgement or rejection while one is pending carries the order's own `ClOrdID`.) Artio sibling of ExecutionReportBuilder — builds |
 | `ArtioFixDecoders` | Package-private support types for ArtioFixTranslator: per-message |
 | `ArtioFixTranslator` | Artio sibling of FIXTranslator — decodes inbound FIX 4.4 bytes into |
 | `ArtioKillSwitchNotifier` | Artio sibling of KillSwitchNotifier — constructs `TradingSessionStatus` |
@@ -165,7 +165,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `DropCopySessionState` | Mutable holder for one drop-copy subscription. |
 | `DropCopyTradeRecord` | T-0307: also `mechanism` (`ORDER_BOOK`, `RFQ`), `matchId` (TrdMatchID 880) and `secondaryExecId` (527, RFQ); a side's `orderIdText` (an RFQ side's `R<n>-1` / `R<n>-2`). Immutable snapshot of a paired trade, queued for delivery to drop |
 | `DuplicateEventFilter` | Per-session duplicate event detection using `eventSeqNo` from `MatchingEvent`. |
-| `EventLogCatchUpReader` | On startup (Topology B/C): reads the matching-layer event log from the last watermark position |
+| `EventLogCatchUpReader` | (T-0378: applies events through `ArtioExecutionReportBuilder.rebuild`, which leaves pending requests as the context log left them, and skips refusals of requests.) On startup (Topology B/C): reads the matching-layer event log from the last watermark position |
 | `ExecIdGenerator` | Generates monotonically increasing ExecID (FIX tag 17) values as decimal strings. |
 | `ExecInstCancelReplacePolicy` | Policy applied when an inbound `OrderCancelReplaceRequest (35=G)` |
 | `ExposureReleaseHandler` | Releases open-order exposure from `OpenOrderTracker` and |
@@ -191,7 +191,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `OeOrderMappings` | Package-private: `ArtioFixTranslator`'s static mappings of FIX order-entry values (side, order type, peg type, auction order types, feature catalog). Moved out of the translator unchanged (T-0375). |
 | `OeRejectSender` | Package-private: the rejects `ArtioMarketAcceptor` sends (`ExecutionReport` rejects, `OrderCancelReject`, `QuoteStatusReport` refusals, `BusinessMessageReject`). Moved out of the acceptor unchanged (T-0375). |
 | `OpenOrderTracker` | Tracks open order exposure per session for Rule R-2 (resting-order count) and Rule N-2 |
-| `OrderContextLogWriter` | Chronicle Queue-backed writer and replayer for `OrderContextStore` state. |
+| `OrderContextLogWriter` | Chronicle Queue-backed writer and replayer for `OrderContextStore` state. Records: PUT, REMOVE, UPDATE_CLORDID, REPLACE (T-0286), and (T-0378) REQUEST (a cancel or cancel/replace accepted, written by `OrderContextStore.requestBegun` once applied and before the rename, from `MutableOrderContext.recordedRequest()`: the prior `ClOrdID`s, the peg and `ExecInst` values a refusal puts back, a replace's terms carrying those it applies, no exposure; replay restores them and the CINB index) and REQUEST_END (the order id, the request's `ClOrdID` and whether it was refused, written once the answer is sent; replay ends the request only if it is that one, and undoes a refused one). An older reader skips them with a WARN. |
 | `OrderContextStore` | Thread-safe map of orderId to `MutableOrderContext`, with a |
 | `OrderEntryAuthenticationStrategy` | Artio replacement for the former QFJ `ForceLogoutIoFilter`. T-0129 Slice 3 — runs |
 | `OrderIdAllocator` | Venue-wide allocator for the lower-48-bit counter portion of an |
@@ -201,6 +201,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `PasswordAuthenticator` | Verifies FIX Password (tag 554) against bcrypt hashes from the `market_sessions` JDBC table. |
 | `PendingCancelAllRegistry` | Tracks sessionIds with in-flight `CancelAll` commands. |
 | `PendingMassCancelRegistry` | Registry of in-flight mass-cancel requests (one entry per request) |
+| `PendingRequestCodec` | T-0378 — an order's pending request and a request's end as the session journal carries them to the spare (`SessionJournalRecords.REQUEST`, `REQUEST_END`), `OrderContextCodec`'s conventions; a recovered request has no exposure to undo. |
 | `PositionFillHandler` | Updates `PositionStore` and `DailyVolumeStore` on every fill; T-0307 `onRfqTrade` for each RFQ leg, on the leg's account |
 | `PositionRecord` | Tracks cumulative filled quantity for a single |
 | `PositionStore` | Tracks cumulative filled quantity per (accountId, instrumentId) pair across all trading sessions. T-0307: two writer threads; copy-on-write map as `DailyVolumeStore`. |

@@ -150,12 +150,18 @@ class RateLimitSystemTest extends TopologyASystemTest {
                 .side('1').build(), cancelId);
         assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
         // Both are released together when the bucket refills: the order is acknowledged, then
-        // cancelled. As for any cancel sent before its order's acknowledgement, the acknowledgement
-        // carries the cancel's ClOrdID (#378), so both reports are correlated on it.
-        List<FixView> reports = other.awaitReports(cancelId, 2, TIMEOUT);
-        assertThat(reports).allMatch(r -> "8".equals(r.msgType()), "not a cancel of an unknown order (35=9)");
-        assertThat(reports.get(0).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
-        assertThat(reports.get(1).getChar(FixTags.EXEC_TYPE)).isEqualTo('4');
+        // cancelled. The acknowledgement carries the order's own ClOrdID, though the cancel was
+        // accepted before it (#378); the cancel's confirmation carries the cancel's, and the order's
+        // as OrigClOrdID.
+        FixView ack = other.awaitExecReport(queued, TIMEOUT);
+        assertThat(ack.msgType()).isEqualTo("8");
+        assertThat(ack.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        FixView cancelled = other.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(cancelled.msgType()).as("not a cancel of an unknown order (35=9)").isEqualTo("8");
+        assertThat(cancelled.getChar(FixTags.EXEC_TYPE)).isEqualTo('4');
+        assertThat(cancelled.getString(FixTags.ORIG_CL_ORD_ID)).isEqualTo(queued);
+        List<FixView> captured = other.capturedMessages();
+        assertThat(captured.indexOf(ack)).as("acknowledged before cancelled").isLessThan(captured.indexOf(cancelled));
     }
 
     @Test
@@ -175,10 +181,13 @@ class RateLimitSystemTest extends TopologyASystemTest {
                 .build(), replaceId);
         assertThat(other.awaitExecReport(first, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
         // Released one after the other as the bucket refills (the replace weighs 1). The order's
-        // acknowledgement may carry the replace's ClOrdID if the two are close (#378), so the test
-        // waits for the replace's own report, and refuses an OrderCancelReject on the way.
-        FixView replaced = other.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        // acknowledgement carries its own ClOrdID however close the replace is behind it (#378).
+        FixView ack = other.awaitExecReport(queued, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        FixView replaced = other.awaitExecReport(replaceId, TIMEOUT);
         assertThat(replaced.msgType()).isEqualTo("8");
+        assertThat(replaced.getChar(FixTags.EXEC_TYPE)).isEqualTo('5');
+        assertThat(replaced.getString(FixTags.ORIG_CL_ORD_ID)).isEqualTo(queued);
         assertThat(other.capturedMessages()).noneMatch(m -> "9".equals(m.msgType()));
     }
 

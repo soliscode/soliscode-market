@@ -118,7 +118,17 @@ positions, in a memory-mapped file next to the event log (`<event-log-path>-sess
 
 At start-up the order contexts are replayed from their log (as today), then the journal is read
 from **rebuild-from**: up to **reported** each event is applied to its order's context and nothing
-is sent (`EventLogCatchUpReader`, now this rebuild); then rebuild-from moves up to reported. The
+is sent (`EventLogCatchUpReader`, now this rebuild); then rebuild-from moves up to reported.
+(T-0378) The rebuild applies fills, leaves and closed status only: it leaves each order's pending
+cancel or cancel/replace request as the context log left it (the log records a request when it is
+accepted, and its end once its answer is sent or held for the participant offline, so a restart
+before then answers it again; a refused request's end puts back what the request changed), since it applies the previous run's events to
+contexts replayed to their final state and an earlier replace's confirmation would be taken for the
+request pending now. It skips refusals of requests (ADR 038), which the log records. A crash
+between a request's end being logged and reported being written routes its answer again with the
+request ended, the "possibly reported" case below: the answer was sent, and the copy sent again
+(the same `ExecID`, which the client drops as a duplicate) may lack the request's `OrigClOrdID`, and
+a refusal's `OrderCancelReject` is not sent again. The
 poller then reads the events after reported and reports them as usual, to the live session or to
 the participant's session held offline (T-0237): the events the previous run made but did not
 report (while the session layer was down) are reported then. Logons are accepted once the rebuild

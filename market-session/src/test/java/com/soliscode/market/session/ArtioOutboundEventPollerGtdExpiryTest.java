@@ -25,6 +25,7 @@ import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -59,7 +60,7 @@ class ArtioOutboundEventPollerGtdExpiryTest {
 
         // The builder is asked to fill a report from the event as the poller chose to report it.
         ArtioExecutionReportBuilder builder = mock(ArtioExecutionReportBuilder.class);
-        when(builder.fill(any(), any(), anyInt(), any())).thenAnswer(call -> {
+        when(builder.fill(any(), any(), anyInt(), any(), anyBoolean())).thenAnswer(call -> {
             MatchingEvent reported = call.getArgument(0);
             reportedExecTypes.add(reported.execType());
             reportedCumQty.add(reported.cumulativeQuantity());

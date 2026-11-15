@@ -650,6 +650,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String cancelClOrdId = a.clOrdId().toString();
             // T-0219: remember what this request changes, in case it is refused.
             ctx.beginRequest(false, cancelClOrdId);
+            orderContextStore.requestBegun(ctx); // T-0378: for a restart or the spare
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
             // T-0214: the confirmation of this cancel answers a request, so it carries OrigClOrdID.
             ctx.setCancelRequested(true);
@@ -893,6 +894,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 origCtx.updateExecInst(replacementExecInst);
                 orderContextStore.execInstChanged(origCtx); // T-0346: the CINB index
             }
+            orderContextStore.requestBegun(origCtx); // T-0378: as applied, for a restart or the spare
             origCtx.setPendingReplace(true);
             orderContextStore.updateClOrdId(orderId, clOrdId);
 

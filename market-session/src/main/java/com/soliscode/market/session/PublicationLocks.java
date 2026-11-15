@@ -1,0 +1,130 @@
+package com.soliscode.market.session;
+
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.jspecify.annotations.Nullable;
+
+/// The fair send lock of each outbound publication ([SessionOutboundWriter]), keyed by the
+/// publication's identity and held weakly.
+///
+/// T-0378: a strong key kept every publication the process ever had, and through it its library,
+/// its Aeron client and everything they reach: a venue closed in a process that starts another one
+/// (the system tests start hundreds in one JVM) stayed in memory whole. A weak key lets a closed
+/// library's publication go; its entry is removed when a new one is added.
+///
+/// A lookup of an existing entry does not allocate: it probes the map with the calling thread's
+/// reusable key.
+final class PublicationLocks {
+
+    private final ConcurrentHashMap<Key, ReentrantLock> locks = new ConcurrentHashMap<>();
+    private final ReferenceQueue<Object> cleared = new ReferenceQueue<>();
+    private final ThreadLocal<Probe> probes = ThreadLocal.withInitial(Probe::new);
+
+    /// Returns `publication`'s lock, made on its first use.
+    ///
+    /// @param publication the publication (or the object standing for it)
+    /// @return its lock
+    ReentrantLock lockFor(final Object publication) {
+        Probe probe = probes.get();
+        probe.set(publication);
+        ReentrantLock lock;
+        try {
+            lock = locks.get(probe);
+        } finally {
+            probe.set(null);
+        }
+        if (lock != null) {
+            return lock;
+        }
+        expunge();
+        return locks.computeIfAbsent(new WeakKey(publication, cleared), key -> new ReentrantLock(true));
+    }
+
+    /// Returns the number of locks held, after removing those of publications since collected.
+    ///
+    /// @return the count
+    int size() {
+        expunge();
+        return locks.size();
+    }
+
+    private void expunge() {
+        for (Reference<?> ref = cleared.poll(); ref != null; ref = cleared.poll()) {
+            locks.remove((WeakKey) ref);
+        }
+    }
+
+    /// A map key: the referent's identity and its identity hash.
+    private interface Key {
+        @Nullable Object referent();
+    }
+
+    // ReferenceEquality: identity is intended; a publication is its own key, whatever equals it has.
+    /// Whether `other` is `self`, or a key for the same (live) referent.
+    @SuppressWarnings("ReferenceEquality")
+    private static boolean sameReferent(final Key self, final @Nullable Object other) {
+        if (self == other) {
+            return true;
+        }
+        if (!(other instanceof Key key)) {
+            return false;
+        }
+        Object referent = self.referent();
+        return referent != null && referent == key.referent();
+    }
+
+    /// The key of an entry; once its publication is collected it equals only itself.
+    private static final class WeakKey extends WeakReference<Object> implements Key {
+        private final int hash;
+
+        WeakKey(final Object publication, final ReferenceQueue<Object> queue) {
+            super(publication, queue);
+            this.hash = System.identityHashCode(publication);
+        }
+
+        @Override
+        public @Nullable Object referent() {
+            return get();
+        }
+
+        @Override
+        public boolean equals(final @Nullable Object other) {
+            return sameReferent(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+    }
+
+    /// The calling thread's lookup key, holding the publication only for the lookup.
+    private static final class Probe implements Key {
+        private @Nullable Object target;
+        private int hash;
+
+        void set(final @Nullable Object publication) {
+            this.target = publication;
+            this.hash = publication == null ? 0 : System.identityHashCode(publication);
+        }
+
+        @Override
+        public @Nullable Object referent() {
+            return target;
+        }
+
+        @Override
+        public boolean equals(final @Nullable Object other) {
+            return sameReferent(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+    }
+}
