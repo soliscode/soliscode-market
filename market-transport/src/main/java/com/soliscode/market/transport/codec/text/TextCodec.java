@@ -86,6 +86,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
                 case "cumulativeQuantity"   -> mutableEvent.cumulativeQuantity(Long.parseLong(val));
                 case "eventSeqNo"           -> mutableEvent.eventSeqNo(Long.parseLong(val));
                 case "fillId"               -> mutableEvent.fillId(Long.parseLong(val));
+                case "replaceFill"          -> mutableEvent.replaceFill("1".equals(val)); // T-0387
                 case "refusedCommandType"   -> refusedCommandType = Integer.parseInt(val);
                 case "refusalReason"        -> refusalReason = Integer.parseInt(val);
                 default -> { /* ignore unknown keys */ }
@@ -109,6 +110,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         sb.append("|fillId=").append(event.fillId());
         sb.append("|refusedCommandType=").append(event.refusedCommandType());
         sb.append("|refusalReason=").append(event.refusalReason());
+        sb.append("|replaceFill=").append(event.isReplaceFill() ? 1 : 0); // T-0387
         byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
         buffer.position(offset);
         buffer.put(bytes);

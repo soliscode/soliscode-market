@@ -102,6 +102,34 @@ class OrderManagerCancelReplacePriceCrossTest {
     }
 
     @Test
+    @DisplayName("a replacement's own fills are marked as the replace's, the resting order's not (T-0387)")
+    void replacementsOwnFillsAreMarkedAsTheReplaces() {
+        orderManager.process(MatchingCommandFixtures.limitSell(10L, 10100L, 40L), engine);
+        orderManager.process(MatchingCommandFixtures.limitSell(11L, 10200L, 40L), engine);
+        List<MatchingEvent> entry = orderManager.process(MatchingCommandFixtures.limitBuy(20L, 10100L, 100L), engine);
+        assertThat(entry).as("a new order's fills").noneMatch(MatchingEvent::isReplaceFill);
+
+        List<MatchingEvent> events = orderManager.process(
+                cancelReplace(20L, 0, 10200L, 100L).clOrdId("RPL-1"), engine);
+
+        MatchingEvent aggressorFill = events.stream()
+                .filter(e -> e.orderId() == 20L && e.fillQuantity() > 0)
+                .findFirst().orElseThrow();
+        assertThat(aggressorFill.isReplaceFill()).isTrue();
+        assertThat(aggressorFill.clOrdId()).isEmpty();
+        MatchingEvent restingFill = events.stream()
+                .filter(e -> e.orderId() == 11L && e.fillQuantity() > 0)
+                .findFirst().orElseThrow();
+        assertThat(restingFill.isReplaceFill()).isFalse();
+        assertThat(events).filteredOn(e -> e.execType() == ExecType.REPLACE.wireValue())
+                .noneMatch(MatchingEvent::isReplaceFill);
+        assertThat(events.indexOf(aggressorFill))
+                .as("the fill comes before the replace's confirmation")
+                .isLessThan(events.stream().filter(e -> e.execType() == ExecType.REPLACE.wireValue())
+                        .findFirst().map(events::indexOf).orElseThrow());
+    }
+
+    @Test
     @DisplayName("price up replacement crosses book partial fill residual rests")
     void priceUpReplacementCrossesBookPartialFillResidualRests() {
         // Resting sell qty=40 @10100

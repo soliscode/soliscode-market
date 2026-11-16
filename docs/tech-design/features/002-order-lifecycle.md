@@ -345,6 +345,8 @@ char deriveOrdStatus(MatchingEvent event) {
 
 #### `clOrdId` update on ExecType=Replace
 
+> **Superseded (T-0219, T-0387).** `pendingNewClOrdId` was never built. The session layer renames the order to the request's `ClOrdID` when it accepts a cancel or cancel/replace (`orderContextStore.updateClOrdId`) and records what it changed in `MutableOrderContext.PendingRequest`. Until the request is confirmed, `ArtioExecutionReportBuilder` reports the order under `MutableOrderContext.lastAcceptedClOrdId()`, the request's `priorClOrdId`; only the request's confirmation carries the request's `ClOrdID`. The design below is kept as it was written.
+
 When `execType=REPLACE` is received, `ExecutionReportBuilder` calls `orderContextStore.updateClOrdId()` to apply the new `clOrdId` that was stored on the `OrderContext` by `FIXTranslator` at the time of the `CancelReplaceRequest`:
 
 ```java

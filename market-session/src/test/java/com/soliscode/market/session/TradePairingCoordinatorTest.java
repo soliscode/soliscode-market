@@ -155,9 +155,47 @@ class TradePairingCoordinatorTest {
         assertThat(disabled.hasPendingPair()).isFalse();
     }
 
+    @Test
+    @DisplayName("a side with a cancel pending carries its order's last accepted ClOrdID (T-0387)")
+    void sideWithACancelPendingCarriesTheLastAcceptedClOrdId() {
+        seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
+        seedOrder(orderId(SESSION_B, 200), FIRM_B, "PAS-1");
+        pendRequest(orderId(SESSION_A, 100), false, "AGG-CXL");
+        pendRequest(orderId(SESSION_B, 200), false, "PAS-CXL");
+
+        coordinator.onEvent(fillEvent(orderId(SESSION_A, 100), 10_0000L, 50L, 50L));
+        coordinator.onEvent(fillEvent(orderId(SESSION_B, 200), 10_0000L, 50L, 50L));
+
+        DropCopyTradeRecord tcr = pollOnly(FIRM_A);
+        assertThat(tcr.aggressorSide().clOrdId()).isEqualTo("AGG-1");
+        assertThat(tcr.passiveSide().clOrdId()).isEqualTo("PAS-1");
+    }
+
+    @Test
+    @DisplayName("the aggressor side of a replace's own fill carries the replace's ClOrdID (T-0387)")
+    void aggressorSideOfAReplacesOwnFillCarriesTheReplacesClOrdId() {
+        seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
+        seedOrder(orderId(SESSION_B, 200), FIRM_B, "PAS-1");
+        pendRequest(orderId(SESSION_A, 100), true, "AGG-RPL");
+
+        coordinator.onEvent(fillEvent(orderId(SESSION_A, 100), 10_0000L, 50L, 0L, true));
+        coordinator.onEvent(fillEvent(orderId(SESSION_B, 200), 10_0000L, 50L, 50L));
+
+        DropCopyTradeRecord tcr = pollOnly(FIRM_A);
+        assertThat(tcr.aggressorSide().clOrdId()).isEqualTo("AGG-RPL");
+        assertThat(tcr.passiveSide().clOrdId()).isEqualTo("PAS-1");
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /// Accepts a cancel (or cancel/replace) for the order and renames it, as the translator does.
+    private void pendRequest(final long orderId, final boolean cancelReplace, final String requestClOrdId) {
+        MutableOrderContext ctx = java.util.Objects.requireNonNull(store.get(orderId));
+        ctx.beginRequest(cancelReplace, requestClOrdId);
+        ctx.updateClOrdId(requestClOrdId);
+    }
 
     private static long orderId(final int sessionId, final int counter) {
         return ((long) sessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
@@ -175,6 +213,12 @@ class TradePairingCoordinatorTest {
 
     private static MatchingEvent fillEvent(final long orderId, final long fillPx,
                                            final long fillQty, final long leavesQty) {
+        return fillEvent(orderId, fillPx, fillQty, leavesQty, false);
+    }
+
+    /// A fill, marked (T-0387) or not as made by the cancel/replace being applied.
+    private static MatchingEvent fillEvent(final long orderId, final long fillPx,
+                                           final long fillQty, final long leavesQty, final boolean replaceFill) {
         return new MatchingEvent() {
             @Override public int  eventType()           { return 1; }
             @Override public long orderId()             { return orderId; }
@@ -187,6 +231,7 @@ class TradePairingCoordinatorTest {
             @Override public long receiptTimestampNs()  { return 0L; }
             @Override public long executionTimestampNs() { return 0L; }
             @Override public String clOrdId()           { return ""; }
+            @Override public boolean isReplaceFill()    { return replaceFill; }
         };
     }
 

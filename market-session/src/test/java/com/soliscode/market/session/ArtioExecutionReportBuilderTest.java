@@ -53,6 +53,12 @@ class ArtioExecutionReportBuilderTest {
 
     private MatchingEvent event(final int execType, final long fillPx, final long fillQty, final long leavesQty,
                                 final long seqNo) {
+        return event(execType, fillPx, fillQty, leavesQty, seqNo, false);
+    }
+
+    /// An event, marked (T-0387) or not as a fill made by the cancel/replace being applied.
+    private MatchingEvent event(final int execType, final long fillPx, final long fillQty, final long leavesQty,
+                                final long seqNo, final boolean replaceFill) {
         return new MatchingEvent() {
             @Override public int eventType() { return 1; }
             @Override public long orderId() { return (1L << 48) | 1L; }
@@ -65,6 +71,7 @@ class ArtioExecutionReportBuilderTest {
             @Override public long receiptTimestampNs() { return 0L; }
             @Override public long executionTimestampNs() { return 0L; }
             @Override public String clOrdId() { return "ORD-001"; }
+            @Override public boolean isReplaceFill() { return replaceFill; }
         };
     }
 
@@ -528,6 +535,132 @@ class ArtioExecutionReportBuilderTest {
         ExecutionReportDecoder ack = decode(Objects.requireNonNull(
                 builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 66), ctx, 0)));
         assertThat(ack.clOrdIDAsString()).isEqualTo("ORD-002");
+    }
+
+    // --- T-0387: fills and status answers while a cancel or replace is pending ---
+
+    @Test
+    @DisplayName("a fill with a cancel pending carries the order's last accepted ClOrdID, the cancel's confirmation "
+            + "the cancel's")
+    void fillWithACancelPendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = makeCtx();
+        builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 80), ctx, 0);
+        withPendingRequest(ctx, false, "CXL-1");
+
+        ExecutionReportDecoder fill = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 40, 60, 81), ctx, 0)));
+        assertThat(fill.execType()).isEqualTo('F');
+        assertThat(fill.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(fill.hasOrigClOrdID()).isFalse();
+        assertThat(ctx.pendingRequest()).as("a fill leaves the request pending").isNotNull();
+
+        ExecutionReportDecoder confirmation = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 82), ctx, 0)));
+        assertThat(confirmation.clOrdIDAsString()).isEqualTo("CXL-1");
+        assertThat(confirmation.origClOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("a full fill made before a pending replace carries the order's last accepted ClOrdID")
+    void fullFillWithAReplacePendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+
+        ExecutionReportDecoder fill = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 83), ctx, 0)));
+        assertThat(fill.ordStatus()).isEqualTo('2');
+        assertThat(fill.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(fill.hasOrigClOrdID()).isFalse();
+    }
+
+    @Test
+    @DisplayName("the dialect view of a fill with a cancel pending carries the order's last accepted ClOrdID")
+    void dialectViewOfAFillWithACancelPendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), false, "CXL-1");
+        MutableOeExecReportView view = new MutableOeExecReportView();
+
+        assertThat(builder.fill(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 40, 60, 84), ctx, 0, view)).isTrue();
+        assertThat(view.clOrdId().toString()).isEqualTo("ORD-001");
+        assertThat(view.hasOrigClOrdId()).isFalse();
+    }
+
+    @Test
+    @DisplayName("an expiry with a replace pending carries the order's last accepted ClOrdID and no OrigClOrdID")
+    void expiryWithAReplacePendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+
+        ExecutionReportDecoder expiry = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.EXPIRED.wireValue(), 0, 0, 0, 85), ctx, 0)));
+        assertThat(expiry.execType()).isEqualTo('C');
+        assertThat(expiry.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(expiry.hasOrigClOrdID()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a replace's own fill, marked by matching, carries the replace's ClOrdID before its confirmation")
+    void replacesOwnFillCarriesTheReplacesClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+
+        ExecutionReportDecoder fill = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.FILL.wireValue(), PX_1, 100, 0, 87, true), ctx, 0)));
+        assertThat(fill.clOrdIDAsString()).isEqualTo("RPL-1");
+        assertThat(fill.hasOrigClOrdID()).isFalse();
+
+        ExecutionReportDecoder confirmation = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.REPLACE.wireValue(), 0, 0, 0, 88), ctx, 0)));
+        assertThat(confirmation.clOrdIDAsString()).isEqualTo("RPL-1");
+        assertThat(confirmation.origClOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("a marked fill with a cancel pending carries the order's last accepted ClOrdID")
+    void markedFillWithACancelPendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), false, "CXL-1");
+
+        ExecutionReportDecoder fill = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), PX_1, 40, 60, 90, true), ctx, 0)));
+        assertThat(fill.clOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("an unsolicited cancel with a replace pending carries the order's last accepted ClOrdID and no "
+            + "OrigClOrdID")
+    void unsolicitedCancelWithAReplacePendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+
+        ExecutionReportDecoder cancel = decode(Objects.requireNonNull(
+                builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 89), ctx, 0)));
+        assertThat(cancel.execType()).isEqualTo('4');
+        assertThat(cancel.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(cancel.hasOrigClOrdID()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a spare's replace confirmation, which leaves the request, carries the replace's ClOrdID")
+    void sparesReplaceConfirmationCarriesTheRequestsClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+        MutableOeExecReportView view = new MutableOeExecReportView();
+
+        assertThat(builder.fill(event(ExecType.REPLACE.wireValue(), 0, 0, 100, 86), ctx, 0, view, false)).isTrue();
+        assertThat(ctx.pendingRequest()).isNotNull();
+        assertThat(view.clOrdId().toString()).isEqualTo("RPL-1");
+        assertThat(view.origClOrdId().toString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    @DisplayName("an order-status answer with a request pending carries the order's last accepted ClOrdID")
+    void orderStatusWithARequestPendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext ctx = withPendingRequest(makeCtx(), true, "RPL-1");
+        ExecutionReportDecoder status = decode(builder.buildOrderStatus(ctx, "MS-REQ-9"));
+        assertThat(status.execType()).isEqualTo('I');
+        assertThat(status.clOrdIDAsString()).isEqualTo("ORD-001");
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        builder.fillOrderStatus(ctx, "MS-REQ-10", view);
+        assertThat(view.clOrdId().toString()).isEqualTo("ORD-001");
+
+        ctx.clearPendingRequest();
+        builder.fillOrderStatus(ctx, "MS-REQ-11", view);
+        assertThat(view.clOrdId().toString()).as("once the request is confirmed").isEqualTo("RPL-1");
     }
 
     // --- ExpireDate (tag 432) for GTD orders ---

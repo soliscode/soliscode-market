@@ -99,6 +99,7 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         eventEncoder.instrumentId(event.instrumentId()); // T-0271
         eventEncoder.accountId(event.accountId());
         eventEncoder.side((short) event.side());
+        eventEncoder.replaceFill((short) (event.isReplaceFill() ? 1 : 0)); // T-0387
         return eventEncoder.encodedLength();
     }
 

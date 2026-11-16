@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEngine;
@@ -782,12 +783,17 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 if (tradePrintListener != null) {
                     tradePrintListener.onTradePrint(currentFillId, fillPx, fillQty, commandIsBuy);
                 }
+                // T-0387: a replace's own fills are marked. They come before its Replace event, so
+                // this is how the session tells them from fills made before the replace, which it
+                // reports under the order's ClOrdID before the replace. Only the aggressor's: the
+                // resting order's fills answer none of its requests.
                 emitFillEvent(command.orderId(), fillQty, remaining,
-                        command.quantity() - remaining, fillPx, true, command.side(), command.accountId());
+                        command.quantity() - remaining, fillPx, true, command.side(), command.accountId(),
+                        command.commandType() == CommandType.CANCEL_REPLACE.wireValue());
                 // The resting order is on the other side (its entry's side is not always set).
                 emitFillEvent(resting.orderId(), fillQty, newRestingQty,
                         0, fillPx, false, commandIsBuy ? Side.SELL.wireValue() : Side.BUY.wireValue(),
-                        resting.accountId());
+                        resting.accountId(), false);
 
                 // Update resting order
                 if (newRestingQty == 0) {
@@ -1042,7 +1048,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
     @SuppressWarnings("UnusedVariable") // aggressive reserved for future aggressor-side annotation
     private void emitFillEvent(final long orderId, final long fillQty, final long leavesQty, final long cumQty,
-                               final long fillPx, final boolean aggressive, final int side, final int accountId) {
+                               final long fillPx, final boolean aggressive, final int side, final int accountId,
+                               final boolean replaceFill) {
         int execType = leavesQty == 0
                 ? ExecType.FILL.wireValue()
                 : ExecType.PARTIAL_FILL.wireValue();
@@ -1061,6 +1068,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
              .receiptTimestampNs(0)
              .executionTimestampNs(0)
              .clOrdId("")
+             .replaceFill(replaceFill)
              .attribution(0, side, accountId); // T-0271: the instrument is the processor's
     }
 
@@ -1323,6 +1331,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         private int instrumentId;
         private int side;
         private int accountId;
+        private boolean replaceFill;
 
         @Override public int eventType()              { return eventType; }
         @Override public long orderId()               { return orderId; }
@@ -1341,6 +1350,13 @@ public final class ClobMatchingEngine implements MatchingEngine {
         @Override public int instrumentId()           { return instrumentId; }
         @Override public int side()                   { return side; }
         @Override public int accountId()              { return accountId; }
+        @Override public boolean isReplaceFill()      { return replaceFill; }
+
+        /// T-0387: marks a fill as made by the cancel/replace being applied.
+        MutableMatchingEventImpl replaceFill(final boolean v) {
+            this.replaceFill = v;
+            return this;
+        }
 
         /// T-0271: the instrument, side and account of the order the execution belongs to.
         MutableMatchingEventImpl attribution(final int instrumentIdArg, final int sideArg, final int accountIdArg) {
@@ -1379,6 +1395,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
             instrumentId = 0;
             side = 0;
             accountId = 0;
+            replaceFill = false;
         }
 
         /// Copies every field from `src` into this entry (T-0147 — used by
@@ -1404,6 +1421,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
             instrumentId         = src.instrumentId();
             side                 = src.side();
             accountId            = src.accountId();
+            replaceFill          = src.isReplaceFill();
         }
     }
 }

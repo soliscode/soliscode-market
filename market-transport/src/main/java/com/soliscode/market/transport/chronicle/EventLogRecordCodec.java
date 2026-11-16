@@ -27,6 +27,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | fillId | long — T-0209; absent in entries written before it (read as 0) |
 /// | refusedCommandType, refusalReason | 2 bytes — T-0219; absent in entries written before it (read as 0) |
 /// | instrumentId, accountId, side | int, int, byte — T-0271: the order's, on executions; absent before (0) |
+/// | replaceFill | byte — T-0387: 1 for a fill made by the cancel/replace being applied; absent before (0) |
 ///
 /// The venue-state events (T-0190) reuse the envelope:
 ///
@@ -106,6 +107,10 @@ public final class EventLogRecordCodec {
             int accountId = bytes.readInt();
             int side = bytes.readUnsignedByte();
             into.attribution(instrumentId, side, accountId);
+        }
+        // T-0387: whether a fill was made by the cancel/replace being applied, when the entry says.
+        if (bytes.readRemaining() >= 1) {
+            into.replaceFill(bytes.readUnsignedByte() == 1);
         }
     }
 

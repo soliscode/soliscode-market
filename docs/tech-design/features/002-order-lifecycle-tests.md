@@ -243,7 +243,7 @@ Tests `ExecutionReportBuilder.build()` against all SBE execType values and all e
 | `should_clear_pendingReplace_when_execType_Expired_received` | pendingReplace cleared on SBE 6 |
 | `should_not_clear_pendingReplace_when_execType_PartialFill_received` | pendingReplace stays true on SBE 1 |
 | `should_callUpdateClOrdId_when_execType_Replace_received` | `orderContextStore.updateClOrdId()` called with old and new clOrdId |
-| `should_use_current_clOrdId_on_fill_reports_while_pendingReplace_is_true` | Fill reports while pendingReplace=true use the current (pre-replace) clOrdId |
+| `should_use_current_clOrdId_on_fill_reports_while_pendingReplace_is_true` | Fill reports while pendingReplace=true use the last accepted (pre-replace) clOrdId. Built as `ArtioExecutionReportBuilderTest.fillWithACancelPendingCarriesTheLastAcceptedClOrdId` and its neighbours (T-0387) |
 | `should_detect_stop_trigger_report_when_orderType_changed` | execType=NEW with differing orderType → trigger report path taken |
 | `should_set_triggeredOrdType_on_orderContext_when_trigger_report_received` | ctx.triggeredOrdType set from event.orderType() on trigger detection |
 
@@ -310,7 +310,7 @@ Tests the interaction scenarios between `pendingReplace` flag management and con
 
 | Method | Purpose |
 |--------|---------|
-| `should_emitPartialFillReport_on_currentClOrdId_while_pendingReplace_true` | Fill event while pendingReplace=true uses pre-replace clOrdId, flag stays true |
+| `should_emitPartialFillReport_on_currentClOrdId_while_pendingReplace_true` | Fill event while pendingReplace=true uses the last accepted (pre-replace) clOrdId, though the order is already renamed to the request's (T-0387); flag stays true |
 | `should_emitReplaceReport_on_newClOrdId_after_partialFill_while_pending` | ExecType=Replace after partial fill: clOrdId updated, report uses new clOrdId |
 | `should_clearPendingReplace_and_not_emitReplaceReport_when_fullFill_preempts_replace` | Full fill arrives before replace: pendingReplace cleared; no replace report |
 | `should_emit_orderCancelReject_for_second_cancelReplace_while_pending` | Second CancelReplaceRequest while first in-flight → immediate reject, no command forwarded |

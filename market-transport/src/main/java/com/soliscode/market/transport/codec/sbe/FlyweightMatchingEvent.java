@@ -51,6 +51,12 @@ public class FlyweightMatchingEvent implements MatchingEvent {
     }
 
     @Override
+    public boolean isReplaceFill() {
+        short v = decoder.replaceFill();
+        return v == 1;
+    }
+
+    @Override
     public int side() {
         short v = decoder.side();
         return v == MatchingEventDecoder.sideNullValue() ? 0 : v;

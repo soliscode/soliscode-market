@@ -2,11 +2,15 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="15"
+                   version="16"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 16 (T-0387): MatchingEvent marks a fill made by the cancel/replace being
+       applied (replaceFill, uint8 at offset 149, in the block's padding; block 152): 1 for the
+       replaced order's fills as its new terms cross the book, else 0. A version 15 event reads as
+       0 (the null value, 255, is mapped to 0 too). -->
   <!-- Schema version 15 (T-0312, RQ-12): RfqCommand carries the side a requester's QuoteResponse
        names (responseSide, uint8 at offset 116, in the block's padding; block 120): 0 none, 1 buy,
        2 sell. A command-log entry has no version, so one written before reads its zeroed padding as
@@ -178,7 +182,9 @@
     <!-- T-0271: the account and side of the order an execution belongs to (0 when not set). -->
     <field name="accountId"              id="16" type="int32"  offset="144" sinceVersion="5"/>
     <field name="side"                   id="17" type="uint8"  offset="148" sinceVersion="5"/>
-    <!-- total = 148 + 1, padded to 152 bytes -->
+    <!-- T-0387: 1 for a fill made by the cancel/replace being applied, else 0. -->
+    <field name="replaceFill"            id="18" type="uint8"  offset="149" sinceVersion="16"/>
+    <!-- total = 149 + 1, padded to 152 bytes -->
   </sbe:message>
 
   <!--

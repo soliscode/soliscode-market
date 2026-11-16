@@ -258,4 +258,37 @@ class ChronicleLogCodecsTest {
         assertThat(older.accountId()).isZero();
         assertThat(older.side()).isZero();
     }
+
+    /// T-0387: a fill made by the cancel/replace being applied ends with a marker; an entry written
+    /// before has none (read as not marked).
+    @Test
+    @DisplayName("event log codec reads the trailing replace-fill marker when the entry has it")
+    void eventLogCodecReadsTheTrailingReplaceFillMarkerWhenTheEntryHasIt() {
+        for (final int marker : new int[] {1, 0}) {
+            MutableMatchingEvent event = new MutableMatchingEvent();
+            Bytes<?> entry = eventLogEntry(5L, "");
+            entry.writeLong(9L);
+            entry.writeByte((byte) 0);
+            entry.writeByte((byte) 0);
+            entry.writeInt(3);
+            entry.writeInt(44);
+            entry.writeByte((byte) 1);
+            entry.writeByte((byte) marker);
+            assertThat(EventLogRecordCodec.decode(entry, event)).isTrue();
+            assertThat(event.isReplaceFill()).as("marker %d", marker).isEqualTo(marker == 1);
+            assertThat(event.side()).isEqualTo(1);
+            assertThat(entry.readRemaining()).isZero();
+        }
+
+        MutableMatchingEvent older = new MutableMatchingEvent();
+        Bytes<?> old = eventLogEntry(5L, "");
+        old.writeLong(9L);
+        old.writeByte((byte) 0);
+        old.writeByte((byte) 0);
+        old.writeInt(3);
+        old.writeInt(44);
+        old.writeByte((byte) 1);
+        assertThat(EventLogRecordCodec.decode(old, older)).isTrue();
+        assertThat(older.isReplaceFill()).isFalse();
+    }
 }

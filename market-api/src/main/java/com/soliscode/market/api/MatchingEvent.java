@@ -124,6 +124,17 @@ public interface MatchingEvent {
         return 0;
     }
 
+    /// T-0387: whether this is a fill a cancel/replace made against the book as it was applied.
+    /// The matching engine reports those fills before the replace's `Replace` event, and the
+    /// session layer reports them under the replace's `ClOrdID` where other fills of an order
+    /// with a request pending carry the order's last accepted one. Set on the replaced order's
+    /// side only (the resting orders' fills answer none of their requests).
+    ///
+    /// @return `true` for a fill made by the replace being applied
+    default boolean isReplaceFill() {
+        return false;
+    }
+
     /// T-0269 (ADR 043): the event's place in the matching cluster's output streams, the same in
     /// every process that reads them: `(shard + 1) << 48 | recordNumber`. 0 where the events do not
     /// come from the cluster (the other topologies). An `ExecutionReport` for the event takes its

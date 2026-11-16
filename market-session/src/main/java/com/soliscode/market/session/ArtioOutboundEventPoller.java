@@ -730,6 +730,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         @Override public int instrumentId() { return e().instrumentId(); }
         @Override public int side() { return e().side(); }
         @Override public int accountId() { return e().accountId(); }
+        @Override public boolean isReplaceFill() { return e().isReplaceFill(); }
     }
 
     /// T-0219 — Handles the matching engine's refusal of a cancel or cancel/replace.

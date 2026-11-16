@@ -2,6 +2,8 @@ package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.WideSum;
 
@@ -38,7 +40,6 @@ public final class MutableOrderContext {
     public static final char CLOSED_EXPIRED = 'C';
     /// [#closedStatus()] value: the order was rejected when it was entered.
     public static final char CLOSED_REJECTED = '8';
-
 
     private final OrderContext immutable;
     /// T-0286 — the order's current terms: the order as entered, or as its latest replace the
@@ -415,6 +416,40 @@ public final class MutableOrderContext {
     /// T-0219 — Returns the forwarded, unresolved cancel or cancel/replace request, or `null`.
     /// @return the pending request, or `null`
     public @Nullable PendingRequest pendingRequest() { return pendingRequest; }
+
+    /// T-0387 — The order's last accepted `ClOrdID`: the id it had before a pending cancel or
+    /// cancel/replace renamed it, or its current id when none is pending. Reports other than the
+    /// request's own confirmation carry it (FIX 4.4 Volume 4, Appendix D).
+    /// @return the last accepted `ClOrdID`
+    public String lastAcceptedClOrdId() {
+        PendingRequest pending = pendingRequest;
+        return pending != null ? pending.priorClOrdId() : clOrdId();
+    }
+
+    /// T-0387 — The `ClOrdID (11)` a report of a matching event for this order carries: its last
+    /// accepted id ([#lastAcceptedClOrdId()]) while a cancel or cancel/replace is pending, whatever
+    /// the event (the order's acknowledgement, T-0378, its rejection on entry, T-0219, a fill, an
+    /// unsolicited cancel or expiry), except for two that follow the request and carry its id:
+    ///
+    ///   - its confirmation: a replace for a cancel/replace, a cancel for a cancel (the pairing
+    ///     the report builder resolves the request by; on the live route it has cleared the
+    ///     request by now, and on a following spare it has not);
+    ///   - the fills a replace makes against the book, which matching reports before the replace's
+    ///     confirmation and marks ([MatchingEvent#isReplaceFill()]).
+    /// @param event the matching event being reported
+    /// @return the `ClOrdID` to report
+    public String reportedClOrdId(final MatchingEvent event) {
+        PendingRequest pending = pendingRequest;
+        if (pending == null) {
+            return clOrdId();
+        }
+        int execType = event.execType();
+        boolean confirms = pending.cancelReplace()
+                ? execType == ExecType.REPLACE.wireValue()
+                : execType == ExecType.CANCELLED.wireValue();
+        boolean replaceFill = pending.cancelReplace() && event.isReplaceFill();
+        return confirms || replaceFill ? clOrdId() : pending.priorClOrdId();
+    }
 
     /// T-0219 — Records a cancel or cancel/replace request about to be forwarded, capturing
     /// the state it is about to change. Call **before** renaming the order or applying the

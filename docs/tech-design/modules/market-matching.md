@@ -134,6 +134,8 @@ com.soliscode.market.matching/
 
 The first `MatchingEngine` implementation. One instance per instrument, owned by `InstrumentProcessor`. Manages two `OrderBook` sides and executes price-time priority matching.
 
+A cancel/replace whose new terms cross the book sweeps it before its `Replace` event, and the aggressor's fill events are marked `replaceFill` (T-0387; the resting orders' fills and every other fill are not). The session layer reports a marked fill of an order with a cancel/replace pending under the replace's `ClOrdID`, and other fills of an order with a request pending under its last accepted one. `EventRouter`, `MutableMatchingEventImpl.copyFrom`, `EventLogWriter` (a trailing byte), the SBE `MatchingEvent` (offset 149, schema version 16) and the cluster's copy carry it.
+
 ```java
 public final class ClobMatchingEngine implements MatchingEngine {
 

@@ -210,6 +210,16 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
+    @DisplayName("encodes and decodes the replace-fill marker (T-0387)")
+    void encodesAndDecodesTheReplaceFillMarker() {
+        codec.encodeEvent(partialFillEvent(1L).replaceFill(true), buffer, 0);
+        assertThat(codec.decode(buffer, 0).isReplaceFill()).isTrue();
+
+        codec.encodeEvent(partialFillEvent(1L), buffer, 0);
+        assertThat(codec.decode(buffer, 0).isReplaceFill()).isFalse();
+    }
+
+    @Test
     @DisplayName("should encode and decode zero values when all fields zero")
     void shouldEncodeAndDecodeZeroValuesWhenAllFieldsZero() {
         MutableMatchingEvent evt = new MutableMatchingEvent()

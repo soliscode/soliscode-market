@@ -156,6 +156,27 @@ class ArtioTradeCaptureReportBuilderTest {
         assertThat(g2.side()).isEqualTo('2');
     }
 
+    @Test
+    @DisplayName("a side with a cancel or replace pending carries its order's last accepted ClOrdID (T-0387)")
+    void sideWithARequestPendingCarriesTheLastAcceptedClOrdId() {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 0, 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", 1, 2);
+        resting.beginRequest(false, "PAS-CXL");
+        resting.updateClOrdId("PAS-CXL");
+        aggressor.addFill(10L, 10_0000L);
+        resting.addFill(10L, 10_0000L);
+
+        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(
+                fillEvent(1001L, 10_0000L, 10L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 90L), resting,
+                1_700_000_000_000L, 0));
+
+        SidesGroupDecoder g1 = decoder.sidesGroup();
+        assertThat(asString(g1.clOrdID(), g1.clOrdIDLength())).isEqualTo("AGG-1");
+        SidesGroupDecoder g2 = g1.next();
+        assertThat(asString(g2.clOrdID(), g2.clOrdIDLength())).isEqualTo("PAS-1");
+    }
+
     private static TradeCaptureReportDecoder decodeFrom(final TradeCaptureReportEncoder encoder) {
         ArtioOutboundTestSupport.EncodedFrame frame = ArtioOutboundTestSupport.encode(encoder);
         TradeCaptureReportDecoder decoder = new TradeCaptureReportDecoder();

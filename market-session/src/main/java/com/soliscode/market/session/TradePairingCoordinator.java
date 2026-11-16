@@ -70,6 +70,7 @@ public final class TradePairingCoordinator implements VenueClockAware {
     private long pendingAggressorFillQty;
     private long pendingAggressorLeavesQty;
     private long pendingAggressorCumQty;
+    private @Nullable String pendingAggressorClOrdId;
     private @Nullable MutableOrderContext pendingAggressorCtx;
 
     /// T-0218: the venue clock; see [#setVenueClock].
@@ -142,6 +143,8 @@ public final class TradePairingCoordinator implements VenueClockAware {
             pendingAggressorLeavesQty = event.leavesQuantity();
             pendingAggressorCumQty    = event.cumulativeQuantity();
             pendingAggressorCtx       = ctx;
+            // T-0387: as the fill's ExecutionReport reports it, taken while the fill is current.
+            pendingAggressorClOrdId   = ctx.reportedClOrdId(event);
             return;
         }
 
@@ -157,7 +160,7 @@ public final class TradePairingCoordinator implements VenueClockAware {
                 new DropCopyTradeRecord.DropCopySideSnapshot(
                         aggressorCtx.side(),
                         pendingAggressorOrderId,
-                        aggressorCtx.clOrdId(),
+                        Objects.requireNonNull(pendingAggressorClOrdId),
                         pendingAggressorCumQty,
                         pendingAggressorLeavesQty,
                         aggressorCtx.account(),
@@ -168,7 +171,7 @@ public final class TradePairingCoordinator implements VenueClockAware {
                 new DropCopyTradeRecord.DropCopySideSnapshot(
                         ctx.side(),
                         event.orderId(),
-                        ctx.clOrdId(),
+                        ctx.reportedClOrdId(event),
                         event.cumulativeQuantity(),
                         event.leavesQuantity(),
                         ctx.account(),
@@ -195,6 +198,7 @@ public final class TradePairingCoordinator implements VenueClockAware {
         // Clear pending state.
         pendingValid              = false;
         pendingAggressorCtx       = null;
+        pendingAggressorClOrdId   = null;
         pendingAggressorOrderId   = 0L;
         pendingAggressorFillPrice = 0L;
         pendingAggressorFillQty   = 0L;
@@ -208,6 +212,7 @@ public final class TradePairingCoordinator implements VenueClockAware {
     public void reset() {
         pendingValid              = false;
         pendingAggressorCtx       = null;
+        pendingAggressorClOrdId   = null;
         pendingAggressorOrderId   = 0L;
         pendingAggressorFillPrice = 0L;
         pendingAggressorFillQty   = 0L;

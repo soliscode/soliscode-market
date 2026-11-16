@@ -274,19 +274,58 @@ class OrderCancelSystemTest extends TopologyASystemTest {
                 org.assertj.core.api.Assertions.assertThat(answer.getChar(434)).isEqualTo('1');
                 org.assertj.core.api.Assertions.assertThat(answer.getString(41)).isEqualTo(buyId);
             } else {
-                // The cancel won (150=4), or the fill is reported under the cancel's ClOrdID
-                // while the cancel is still pending (150=F) and the reject follows.
+                // The cancel won (150=4). T-0387: a fill while the cancel is pending is reported
+                // under the order's ClOrdID, never the cancel's, so the only report under the
+                // cancel's id is its answer.
                 org.assertj.core.api.Assertions.assertThat(answer.msgType()).isEqualTo("8");
-                if (answer.getChar(150) == 'F') {
-                    FixView reject = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-                    org.assertj.core.api.Assertions.assertThat(reject.msgType())
-                            .as("iteration %d: reject after the fill", i).isEqualTo("9");
-                    org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(0);
-                } else {
-                    org.assertj.core.api.Assertions.assertThat(answer.getChar(150))
-                            .as("iteration %d", i).isEqualTo('4');
-                }
+                org.assertj.core.api.Assertions.assertThat(answer.getChar(150))
+                        .as("iteration %d", i).isEqualTo('4');
+                org.assertj.core.api.Assertions.assertThat(answer.getString(41)).isEqualTo(buyId);
             }
+            client2.clearCaptured();
+            artioOrderEntryClient.clearCaptured();
+        }
+    }
+
+    /// T-0387: an order that partly fills on entry, with a cancel sent right behind it. The session
+    /// layer accepts the cancel (and renames the order to it) before matching's fill comes back,
+    /// but until the cancel is confirmed the order's reports carry its last accepted ClOrdID (FIX
+    /// 4.4 Volume 4, Appendix D): the ack and the fill carry the order's own id, and only the
+    /// cancel's confirmation carries the cancel's, with the order's in OrigClOrdID (41). Repeated,
+    /// as the order and its cancel are sent back to back and the window is a matter of timing.
+    @Test
+    void fillWhileACancelIsPendingCarriesTheOrdersClOrdId() {
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+
+        for (int i = 0; i < 20; i++) {
+            String sellId = UUID.randomUUID().toString().substring(0, 8);
+            String buyId = UUID.randomUUID().toString().substring(0, 8);
+            String cancelId = UUID.randomUUID().toString().substring(0, 8);
+            client2.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+                    .quantity("40").price("100").build(), sellId);
+            client2.awaitExecReport(sellId, TIMEOUT);
+
+            // The crossing buy and its cancel are sent back to back, without waiting.
+            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                    .quantity("100").price("100").build(), buyId);
+            artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                    .origClOrdId(buyId).clOrdId(cancelId).symbol("AAPL").side('1').build(), cancelId);
+
+            FixView fill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+            assertThat(fill).hasClOrdId(buyId).hasCumQty(new BigDecimal("40")).hasLeavesQty(new BigDecimal("60"));
+            org.assertj.core.api.Assertions.assertThat(fill.isSetField(41))
+                    .as("iteration %d: the fill answers no request", i).isFalse();
+
+            FixView confirmation = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+            assertThat(confirmation)
+                    .isCancelled()
+                    .hasClOrdId(cancelId)
+                    .hasCumQty(new BigDecimal("40"))
+                    .hasLeavesQty(BigDecimal.ZERO);
+            org.assertj.core.api.Assertions.assertThat(confirmation.getString(41))
+                    .as("iteration %d", i).isEqualTo(buyId);
             client2.clearCaptured();
             artioOrderEntryClient.clearCaptured();
         }

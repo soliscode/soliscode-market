@@ -89,6 +89,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal {
             bytes.writeInt(event.instrumentId()); // T-0271
             bytes.writeInt(event.accountId());
             bytes.writeByte((byte) event.side());
+            bytes.writeByte((byte) (event.isReplaceFill() ? 1 : 0)); // T-0387
             return appender.lastIndexAppended();
         } catch (final Exception e) {
             LOG.error("FATAL: Event log append failed", e);

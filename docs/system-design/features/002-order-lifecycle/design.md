@@ -65,11 +65,13 @@ Partial fills (`ExecType=PartialFill`) arriving while `pendingReplace=true` are 
 
 Because the matching queue is FIFO but the session thread and matching thread are decoupled, a fill can arrive at the session layer between the moment the `CancelReplaceRequest` is forwarded and the moment `ExecType=Replace` is received. The correct handling is:
 
-1. Fill event arrives (`ExecType=PartialFill` or `ExecType=Fill`) while `pendingReplace=true` → process fill normally; emit ExecType=Trade report on the **current** `clOrdId` (not the pending new `clOrdId`).
+1. Fill event arrives (`ExecType=PartialFill` or `ExecType=Fill`) while `pendingReplace=true` → process fill normally; emit ExecType=Trade report on the order's **last accepted** `clOrdId`, the one before the request, with no `origClOrdId` (T-0387, FIX 4.4 Volume 4, Appendix D). The session layer has already renamed the order to the request's `clOrdId` when it accepted the request (T-0219), so the report takes the id from the pending request, not the order's current one. The same holds for an `OrderCancelRequest` pending, and for every other report about the order until the request is confirmed (an unsolicited cancel or expiry, an order-status answer, the order's side of a drop-copy trade capture report).
 2. If `ExecType=Fill` arrives: order is terminal; clear `pendingReplace`; the matching layer will subsequently either return `ExecType=Rejected` for the replace (order already filled) or the replace was the last command processed before the fill, in which case the fill is the terminal event. In either case the sequence is consistent.
-3. `ExecType=Replace` arrives after a partial fill: clear `pendingReplace`; update `clOrdId` in `OrderContext`; emit `ExecType=Replace` report on the **new** `clOrdId` with current fill state.
+3. `ExecType=Replace` arrives after a partial fill: clear `pendingReplace`; update `clOrdId` in `OrderContext`; emit `ExecType=Replace` report on the **new** `clOrdId`, with the old one as `origClOrdId`, and current fill state.
 
 The client sees: fill report(s) on `oldClOrdId` → replace confirmation on `newClOrdId` (or `OrderCancelReject` on `newClOrdId` if the order was fully filled before the replace was processed).
+
+A replace whose new terms cross the book fills as it is applied. The matching layer emits those fills before the `Replace` event and marks them as the replace's (the replaced order's side only, T-0387), so the session layer reports them on `newClOrdId`: fill report(s) on `newClOrdId` → replace confirmation on `newClOrdId`, with the fill state the sweep left.
 
 ## Data Flow
 

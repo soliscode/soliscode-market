@@ -140,7 +140,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | Class | Responsibility |
 |-------|----------------|
 | `AdminCommandHandler` | Handles session-layer admin commands from the admin transport. |
-| `ArtioExecutionReportBuilder` | (T-0378: only the live route resolves an order's pending request, `fill(..., resolveRequests)`, `resolvedRequest()`; an acknowledgement or rejection while one is pending carries the order's own `ClOrdID`.) Artio sibling of ExecutionReportBuilder — builds |
+| `ArtioExecutionReportBuilder` | (T-0378: only the live route resolves an order's pending request, `fill(..., resolveRequests)`, `resolvedRequest()`; an acknowledgement or rejection while one is pending carries the order's own `ClOrdID`. T-0387: so does every report about the order until the request's confirmation, a fill and an order-status answer among them, through `MutableOrderContext.reportedClOrdId(MatchingEvent)`, which also gives a replace's own fills (marked by matching, `MatchingEvent.isReplaceFill()`) the replace's id; `TradePairingCoordinator` snapshots it for each drop-copy side.) Artio sibling of ExecutionReportBuilder — builds |
 | `ArtioFixDecoders` | Package-private support types for ArtioFixTranslator: per-message |
 | `ArtioFixTranslator` | Artio sibling of FIXTranslator — decodes inbound FIX 4.4 bytes into |
 | `ArtioKillSwitchNotifier` | Artio sibling of KillSwitchNotifier — constructs `TradingSessionStatus` |

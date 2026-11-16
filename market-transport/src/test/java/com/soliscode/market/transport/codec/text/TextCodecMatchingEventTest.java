@@ -57,6 +57,17 @@ class TextCodecMatchingEventTest {
     }
 
     @Test
+    @DisplayName("round trips the replace-fill marker (T-0387)")
+    void roundTripsTheReplaceFillMarker() {
+        for (final boolean marked : new boolean[] {true, false}) {
+            buffer.clear();
+            codec.encodeEvent(fillEvent().replaceFill(marked), buffer, 0);
+            buffer.flip();
+            assertThat(codec.decode(buffer, 0).isReplaceFill()).as("marked %s", marked).isEqualTo(marked);
+        }
+    }
+
+    @Test
     @DisplayName("should encode non zero bytes")
     void shouldEncodeNonZeroBytes() {
         MutableMatchingEvent event = fillEvent();

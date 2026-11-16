@@ -205,7 +205,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         encoder.execID(execIdFor(event));
         encoder.execType(mapExecType(execType));
         encoder.ordStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty()));
-        encoder.clOrdID(reportedClOrdId(execType, ctx));
+        encoder.clOrdID(ctx.reportedClOrdId(event));
         final String origClOrdId = origClOrdIdFor(execType, ctx);
         if (origClOrdId != null) {
             encoder.origClOrdID(origClOrdId);
@@ -393,7 +393,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         view.execId(execIdFor(event));
         view.execType(oeExecType(mapExecType(execType)));
         view.ordStatus(oeOrdStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty())));
-        view.clOrdId(reportedClOrdId(execType, ctx));
+        view.clOrdId(ctx.reportedClOrdId(event));
         final String origClOrdId = origClOrdIdFor(execType, ctx);
         if (origClOrdId != null) {
             view.origClOrdId(origClOrdId);
@@ -475,7 +475,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         view.ordStatus(ctx.isSuspended()
                 ? OeOrdStatus.SUSPENDED
                 : oeOrdStatus(deriveOrderStatusForStatus(leavesQty, cumQty)));
-        view.clOrdId(ctx.clOrdId());
+        view.clOrdId(ctx.lastAcceptedClOrdId());
         fillInstrumentAndOrderShape(view, ctx, leavesQty);
         view.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0);
         view.massStatusReqId(massStatusReqId);
@@ -587,7 +587,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         encoder.ordStatus(ctx.isSuspended()
                 ? FIX_ORDSTATUS_SUSPENDED
                 : deriveOrderStatusForStatus(leavesQty, cumQty));
-        encoder.clOrdID(ctx.clOrdId());
+        encoder.clOrdID(ctx.lastAcceptedClOrdId());
         populateInstrumentAndOrderShape(encoder, ctx, leavesQty);
         final long avgPx = cumQty > 0 ? computeAvgPxFixed(ctx) : 0;
         encoder.avgPx(PriceScale.mantissa(avgPx), PriceScale.exponent(avgPx));
@@ -767,19 +767,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                                       ? FIX_ORDSTATUS_PARTIAL : FIX_ORDSTATUS_NEW;
             default                -> FIX_ORDSTATUS_NEW;
         };
-    }
-
-    /// Returns the `ClOrdID (11)` a report carries: the order's current id, except when the
-    /// order itself is acknowledged (T-0378) or rejected on entry (T-0219) while a cancel or
-    /// replace for it is already pending. The order was renamed to that request's id when the
-    /// request was accepted, but the acknowledgement or rejection answers the new order, so it
-    /// carries the order's own id. The request's confirmation then carries the request's id.
-    private static String reportedClOrdId(final int execType, final MutableOrderContext ctx) {
-        MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
-        if ((execType == EXEC_NEW || execType == EXEC_REJECTED) && pending != null) {
-            return pending.priorClOrdId();
-        }
-        return ctx.clOrdId();
     }
 
     /// Returns the `OrigClOrdID (41)` a report carries, or `null` for none. A report that

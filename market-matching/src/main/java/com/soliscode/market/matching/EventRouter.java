@@ -88,6 +88,7 @@ final class EventRouter {
             .receiptTimestampNs(src.receiptTimestampNs())
             .executionTimestampNs(src.executionTimestampNs())
             .clOrdId(src.clOrdId())
+            .replaceFill(src.isReplaceFill())
             .attribution(src.instrumentId() != 0 ? src.instrumentId() : instrumentId, src.side(), src.accountId());
         return copy;
     }

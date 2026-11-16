@@ -123,7 +123,8 @@ public final class ArtioTradeCaptureReportBuilder {
         // Sell (means Buy to a compliant decoder).
         group.side(ctx.side() == 0 ? '1' : '2');
         group.orderID(Long.toString(ctx.orderId()));
-        group.clOrdID(ctx.clOrdId() != null ? ctx.clOrdId() : "");
+        // T-0387: the ClOrdID the fill's ExecutionReport carries.
+        group.clOrdID(ctx.reportedClOrdId(event));
         if (ctx.account() != null && !ctx.account().isEmpty()) {
             group.account(ctx.account());
         }

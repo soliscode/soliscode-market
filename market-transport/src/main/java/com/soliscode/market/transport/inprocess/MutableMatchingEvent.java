@@ -28,6 +28,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     private int instrumentId;
     private int side;
     private int accountId;
+    private boolean replaceFill;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -52,6 +53,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public int instrumentId()           { return instrumentId; }
     @Override public int side()                   { return side; }
     @Override public int accountId()              { return accountId; }
+    @Override public boolean isReplaceFill()      { return replaceFill; }
 
     // --- Fluent mutators ---
 
@@ -118,6 +120,11 @@ public class MutableMatchingEvent implements MatchingEvent {
     /// @return this instance for chaining
     public MutableMatchingEvent streamEventId(final long v)        { this.streamEventId = v;         return this; }
 
+    /// Marks the event as a fill made by the cancel/replace being applied (T-0387).
+    /// @param v whether it is
+    /// @return this instance for chaining
+    public MutableMatchingEvent replaceFill(final boolean v)       { this.replaceFill = v;           return this; }
+
     /// Sets the instrument, side and account of the order an execution belongs to (T-0271).
     /// @param instrumentIdArg the instrument id
     /// @param sideArg the side wire value
@@ -152,6 +159,7 @@ public class MutableMatchingEvent implements MatchingEvent {
         this.instrumentId = source.instrumentId();
         this.side = source.side();
         this.accountId = source.accountId();
+        this.replaceFill = source.isReplaceFill();
         return this;
     }
 
@@ -175,6 +183,7 @@ public class MutableMatchingEvent implements MatchingEvent {
         instrumentId = 0;
         side = 0;
         accountId = 0;
+        replaceFill = false;
     }
 
     @Override
