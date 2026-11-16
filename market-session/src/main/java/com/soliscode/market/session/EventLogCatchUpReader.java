@@ -1,5 +1,9 @@
 package com.soliscode.market.session;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -13,7 +17,9 @@ import com.soliscode.market.api.MatchingEvent;
 ///
 /// It reads the events after the kept **rebuild-from** position, up to the **reported** position
 /// ([SessionJournalPosition]), and applies each execution to its order's context through the
-/// report builder, sending nothing. Then rebuild-from moves up to reported. The outbound-event
+/// report builder, sending nothing. Then it records each changed order's fill state in the context
+/// log, as of reported, and rebuild-from moves up to reported (T-0389: the context log holds no
+/// other fill state, so the next start's rebuild begins from those records). The outbound-event
 /// poller then reads the events after reported and reports them as usual: those the previous run
 /// made but did not report (while the session layer was down, for example) are reported then.
 ///
@@ -73,12 +79,14 @@ public final class EventLogCatchUpReader {
 
         long[] highWatermarks = new long[shardCount];
         long eventCount = 0;
+        Set<MutableOrderContext> rebuiltOrders = Collections.newSetFromMap(new IdentityHashMap<>());
 
         EventLogTailer tailer = tailerSupplier.openAt(from);
         try {
             MatchingEvent event;
             while (upTo > from && (event = tailer.poll()) != null) {
-                if (tailer.currentPosition() > upTo) {
+                long position = tailer.currentPosition();
+                if (position > upTo) {
                     break; // not reported yet: the poller reports it
                 }
                 // T-0190: skip venue-state events (PHASE_CHANGE, KILL_SWITCH_ACK, PRICE_REFERENCE,
@@ -92,17 +100,26 @@ public final class EventLogCatchUpReader {
                 // only as the context log records (the rename undone, the request ended); taken
                 // for the order's own rejection it would close a live order. It still counts
                 // towards the high watermark below.
-                if (ctx != null && event.refusedCommandType() == 0) {
+                // T-0389: an event at or before the position the order's recorded fill state is as
+                // of is in that state already (a restart after the record, before rebuild-from moved).
+                if (ctx != null && event.refusedCommandType() == 0 && position > ctx.fillStateAsOf()) {
                     // Replay fill tracking (dedup disabled); requests stay as the log left them
                     execReportBuilder.rebuild(event, ctx);
+                    rebuiltOrders.add(ctx);
                 }
                 if (event.eventSeqNo() > highWatermarks[0]) {
                     highWatermarks[0] = event.eventSeqNo();
                 }
                 eventCount++;
             }
+            // T-0389: the context log keeps no fill state as it changes, so before rebuild-from
+            // moves past these events it records each changed order's state as of upTo.
+            for (final MutableOrderContext ctx : rebuiltOrders) {
+                orderContextStore.fillStateRebuilt(ctx, upTo);
+            }
             positions.rebuildFrom(upTo);
-            LOG.info("Order contexts rebuilt: {} events applied; rebuild-from is now {}", eventCount, upTo);
+            LOG.info("Order contexts rebuilt: {} events read, {} orders' fill state recorded; rebuild-from is now {}",
+                    eventCount, rebuiltOrders.size(), upTo);
         } catch (final RuntimeException e) {
             LOG.error("Event-journal rebuild failed", e);
             throw new IllegalStateException("Event-journal rebuild failed", e);

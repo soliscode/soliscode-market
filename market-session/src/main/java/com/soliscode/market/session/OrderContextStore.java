@@ -708,6 +708,18 @@ public final class OrderContextStore {
         journal.onReplaced(ctx);
     }
 
+    /// T-0389 — Records in the context log the order's fill state as the start-up rebuild left it,
+    /// as of a journal position, so the next start need not read the journal before it.
+    ///
+    /// @param ctx the order's context
+    /// @param asOf the journal position the rebuild read up to
+    public void fillStateRebuilt(final MutableOrderContext ctx, final long asOf) {
+        if (logWriter != null) {
+            logWriter.appendFillState(ctx, asOf);
+        }
+        ctx.fillStateRecorded(asOf);
+    }
+
     /// T-0286: a spare gives its copy of an order the terms its active's confirmed replace gave
     /// it, without recording them again.
     ///
@@ -737,6 +749,15 @@ public final class OrderContextStore {
         }
         existing.applyTerms(recorded.terms());
         existing.restateLeaves();
+    }
+
+    /// T-0389: the order takes its recorded fill state; ignored for an order no longer held.
+    void fillStateDirect(final long orderId, final long cum, final long notionalHi, final long notionalLo,
+                         final long leaves, final char closed, final long asOf) {
+        MutableOrderContext existing = byOrderId.get(orderId);
+        if (existing != null) {
+            existing.restoreFillState(cum, notionalHi, notionalLo, leaves, closed, asOf);
+        }
     }
 
     /// T-0378: the order takes its recorded request; ignored for an order no longer held.

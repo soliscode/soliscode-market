@@ -25,6 +25,7 @@ import com.soliscode.market.api.OrderContext;
 ///   3 (REPLACE)        — a confirmed replace's terms, in the PUT layout (T-0286)
 ///   4 (REQUEST)        — a cancel or cancel/replace request accepted for an order (T-0378)
 ///   5 (REQUEST_END)    — orderId + the request's ClOrdID, when that request is resolved (T-0378)
+///   6 (FILL_STATE)     — an order's fill state as of a journal position, after the rebuild (T-0389)
 ///
 /// An older reader skips a record type it does not know, with a WARN.
 ///
@@ -42,6 +43,8 @@ public final class OrderContextLogWriter implements AutoCloseable {
     static final byte RECORD_REQUEST        = 4;
     /// T-0378: the end of a request; see [#appendRequestEnd].
     static final byte RECORD_REQUEST_END    = 5;
+    /// T-0389: an order's fill state after the start-up rebuild; see [#appendFillState].
+    static final byte RECORD_FILL_STATE     = 6;
 
     private static final Logger LOG = LoggerFactory.getLogger(OrderContextLogWriter.class);
 
@@ -155,6 +158,28 @@ public final class OrderContextLogWriter implements AutoCloseable {
         }
     }
 
+    /// T-0389 — Appends a FILL_STATE record: the order's cumulative quantity and notional, leaves
+    /// and closed status, as of a position in matching's event journal (ADR 045). Written by the
+    /// start-up rebuild for each order it changed, before rebuild-from moves past those events;
+    /// replay restores the state, and the next rebuild applies only the order's events after the
+    /// position, so a restart between the two applies none of them twice.
+    ///
+    /// @param ctx the order's context
+    /// @param asOf the journal position the state is as of
+    public void appendFillState(final MutableOrderContext ctx, final long asOf) {
+        try (DocumentContext dc = appender().writingDocument()) {
+            Bytes<?> b = dc.wire().bytes();
+            b.writeByte(RECORD_FILL_STATE);
+            b.writeLong(ctx.orderId());
+            b.writeLong(ctx.cumQty());
+            b.writeLong(ctx.cumNotionalHi());
+            b.writeLong(ctx.cumNotionalLo());
+            b.writeLong(ctx.leavesQty());
+            b.writeByte((byte) ctx.closedStatus()); // an ASCII ExecType, or 0
+            b.writeLong(asOf);
+        }
+    }
+
     /// Reads all records from the beginning of the log and rebuilds the
     /// given store. Calls `putDirect`, `removeDirect`, and
     /// `updateClOrdIdDirect` to bypass log writes during replay.
@@ -196,6 +221,16 @@ public final class OrderContextLogWriter implements AutoCloseable {
                             if (requestClOrdId != null) {
                                 store.requestEndedDirect(orderId, requestClOrdId, refused);
                             }
+                        }
+                        case RECORD_FILL_STATE -> {
+                            long orderId = b.readLong();
+                            long cum = b.readLong();
+                            long notionalHi = b.readLong();
+                            long notionalLo = b.readLong();
+                            long leaves = b.readLong();
+                            char closed = (char) b.readByte();
+                            long asOf = b.readLong();
+                            store.fillStateDirect(orderId, cum, notionalHi, notionalLo, leaves, closed, asOf);
                         }
                         case RECORD_UPDATE_CLORDID -> {
                             long orderId = b.readLong();

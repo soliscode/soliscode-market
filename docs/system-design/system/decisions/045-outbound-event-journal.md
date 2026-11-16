@@ -119,6 +119,12 @@ positions, in a memory-mapped file next to the event log (`<event-log-path>-sess
 At start-up the order contexts are replayed from their log (as today), then the journal is read
 from **rebuild-from**: up to **reported** each event is applied to its order's context and nothing
 is sent (`EventLogCatchUpReader`, now this rebuild); then rebuild-from moves up to reported.
+(T-0389) The context log records no fill state as it changes, so before rebuild-from moves the
+rebuild records in it each order whose fill state it changed: its cumulative quantity and
+notional, leaves and closed status, as of reported (record type 6, FILL_STATE). Replay restores
+it, and a rebuild applies an order's events only after the position its recorded state is as of,
+so a restart between the record and the move of rebuild-from applies none of them twice. Without
+it, a second restart lost every fill before the first restart's reported position.
 (T-0378) The rebuild applies fills, leaves and closed status only: it leaves each order's pending
 cancel or cancel/replace request as the context log left it (the log records a request when it is
 accepted, and its end once its answer is sent or held for the participant offline, so a restart
@@ -192,9 +198,9 @@ before decode as DAY, as then.
 - A slow session layer delays reports; it does not lose them or slow matching. A slow client
   delays only its own reports, and past its limit is disconnected and recovers them.
 - A restart reports what the previous run had not, from where it stopped, and no more. The
-  rebuild of fill state still replays from the previous rebuild point, as today; a long-running
-  process makes that replay long. Compacting it (a snapshot of the order contexts' fill state) is
-  outside this ADR.
+  rebuild of fill state replays the previous run's events only, on top of the fill state the
+  previous rebuild recorded in the context log (T-0389). The context log itself is still replayed
+  whole; compacting it is outside this ADR.
 - The session layer gains a dependency on reading the journal (Chronicle or the relay) in every
   topology with persistence; `market-session` keeps to `market-api` (the readers are injected by
   `market-app`, as the transports are).

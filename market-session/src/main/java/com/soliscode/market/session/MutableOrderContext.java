@@ -53,6 +53,9 @@ public final class MutableOrderContext {
     private long cumNotionalHi;
     private long cumNotionalLo;
     private long leavesQty;
+    // T-0389: the journal position the fill state recorded in the context log is as of; the
+    // start-up rebuild applies only this order's events after it. 0 if none is recorded.
+    private long fillStateAsOf;
     private volatile boolean pendingReplace;
     // resolved from InstrumentService at order-entry time
     private String symbol;
@@ -308,6 +311,41 @@ public final class MutableOrderContext {
     /// Returns the remaining (leaves) quantity.
     /// @return the leaves quantity
     public synchronized long leavesQty()   { return leavesQty; }
+    /// T-0389 — Returns the high half of the cumulative quantity × price ([WideSum]).
+    /// @return the high 64 bits
+    public synchronized long cumNotionalHi() { return cumNotionalHi; }
+    /// T-0389 — Returns the low half of the cumulative quantity × price ([WideSum]).
+    /// @return the low 64 bits
+    public synchronized long cumNotionalLo() { return cumNotionalLo; }
+    /// T-0389 — Returns the journal position the order's recorded fill state is as of.
+    /// @return the position, or 0 if no fill state is recorded
+    public synchronized long fillStateAsOf() { return fillStateAsOf; }
+
+    /// T-0389 — Records that the order's fill state, as it is now, is recorded as of a journal
+    /// position: the start-up rebuild then applies only the order's events after it.
+    /// @param position the journal position
+    public synchronized void fillStateRecorded(final long position) {
+        this.fillStateAsOf = position;
+    }
+
+    /// T-0389 — Takes the fill state the context log recorded: the quantities, the closed status
+    /// and the journal position they are as of.
+    /// @param cum the cumulative quantity
+    /// @param notionalHi the cumulative quantity × price, high 64 bits
+    /// @param notionalLo the cumulative quantity × price, low 64 bits
+    /// @param leaves the leaves quantity
+    /// @param closed the closed status, or 0
+    /// @param asOf the journal position the state is as of
+    public synchronized void restoreFillState(final long cum, final long notionalHi, final long notionalLo,
+                                              final long leaves, final char closed, final long asOf) {
+        this.cumQty = cum;
+        this.cumNotionalHi = notionalHi;
+        this.cumNotionalLo = notionalLo;
+        this.leavesQty = leaves;
+        this.closedStatus = closed;
+        this.fillStateAsOf = asOf;
+    }
+
     /// Returns `true` if a cancel/replace is pending for this order.
     /// @return the pending-replace flag
     public boolean isPendingReplace() { return pendingReplace; }

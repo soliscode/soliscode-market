@@ -15,6 +15,7 @@ replaces this section with the release's own.
 - **An order's acknowledgement carries the order's own ClOrdID when a cancel or replace for it was accepted first (T-0378).** A cancel or cancel/replace sent before the order's acknowledgement (ExecutionReport 150=0) arrived made the acknowledgement carry the request's ClOrdID (11), so the client could not match it to its order; it now carries the order's ClOrdID and no OrigClOrdID (41), as the order's rejection on entry has since T-0219. So does a stop order's trigger report (150=0) while a cancel or replace for it is pending. The request's confirmation (150=4 or 150=5) carries the request's ClOrdID and the order's as OrigClOrdID, as before. A throttle's queue (Feature 027 Rule RL-15) made this routine: a queued order and the cancel behind it are released together.
 - **A cancel or replace accepted before a session-layer restart or a spare's takeover is answered after it as it would have been without one (T-0378).** The request is now recorded when it is accepted (the context log, for a restart; the session journal, for the spare), with the peg and `ExecInst` changes a replace makes, and its end once its answer is sent, so a restart in between answers it again. Until now an answer matching made before the restart or takeover and reported after it found no request: the order's acknowledgement or rejection carried the request's ClOrdID; a cancel confirmation (150=4) carried no OrigClOrdID (41); a replace confirmation (150=5) left the order on its old terms (and recorded them); and a refusal of the request was taken for a venue cancel, so no OrderCancelReject (35=9) was sent and the order kept the request's ClOrdID. Exposure is not recovered with the request (the trackers are not rebuilt after a restart or takeover, as before).
 - **The restart's rebuild no longer takes a refused cancel or replace for the order's rejection (T-0378, #389 item 1).** A refusal (ADR 038) among the events the previous run reported marked the order, still open in matching, closed, so a later cancel or replace of it was refused "Order already terminal".
+- **An order's fills survive a second session-layer restart (T-0389).** Each restart's rebuild re-applied only the events after the previous rebuild, and the context log kept no fill state, so after two restarts in a row (Topologies B and C) an order filled before the first came back with no fills: its CumQty (14), LeavesQty (151) and AvgPx (6) were reported as if unfilled, and a fully filled order was taken for open (a cancel of it went to matching instead of being refused "Order already terminal"). The rebuild now records each order's fill state in the context log (a new record type, 6) before it moves its starting point on.
 
 ### Settings
 
@@ -23,6 +24,7 @@ None.
 ### Tasks
 
 - T-0378: An order's acknowledgement carries the ClOrdID of a cancel sent before it was acknowledged
+- T-0389: Restart rebuild: a refused cancel closes a live order; fill state after a second restart
 
 ## 0.1.33 — 2026-11-15
 
