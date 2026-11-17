@@ -165,6 +165,64 @@ class InstrumentProcessorAuctionPendingQueueTest {
                 .anyMatch(e -> e.orderId() == 302L && e.execType() == ExecType.EXPIRED.wireValue());
     }
 
+    /// Limit-on-open and limit-on-close orders are staged in their own partitions, with their price.
+    @Test
+    @DisplayName("should stage loo and loc orders in the opening and closing partitions")
+    void shouldStageLooAndLocOrdersInTheOpeningAndClosingPartitions() {
+        Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS);
+
+        f.processor.processCommand(f.nextSeqNo++, mooBuy(701L, 10).orderType(OrderType.LOO.wireValue())
+                .price(99_0000L));
+        f.processor.processCommand(f.nextSeqNo++, mocSell(702L, 10).orderType(OrderType.LOC.wireValue())
+                .price(101_0000L));
+
+        assertThat(f.processor.auctionPendingQueueForTest().sizeOpening()).isEqualTo(1);
+        assertThat(f.processor.auctionPendingQueueForTest().sizeClosing()).isEqualTo(1);
+        assertThat(f.engine.bids().orderCount() + f.engine.asks().orderCount()).as("not in the book").isZero();
+        assertThat(f.sessionTransport.events).filteredOn(e -> e.eventType() == 1)
+                .extracting(MatchingEvent::execType)
+                .containsExactly(ExecType.NEW.wireValue(), ExecType.NEW.wireValue());
+    }
+
+    /// An order the queue has no entry left for is rejected, not lost.
+    @Test
+    @DisplayName("should reject an order to stage when no order entry is left")
+    void shouldRejectAnOrderToStageWhenNoOrderEntryIsLeft() {
+        Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS);
+        while (f.engine.orderEntryPool().claim() != null) {
+            // take every entry
+        }
+
+        f.processor.processCommand(f.nextSeqNo++, mocSell(801L, 10));
+
+        assertThat(f.processor.auctionPendingQueueForTest().size()).isZero();
+        assertThat(f.sessionTransport.events).filteredOn(e -> e.eventType() == 1).singleElement().satisfies(e -> {
+            assertThat(e.orderId()).isEqualTo(801L);
+            assertThat(e.execType()).isEqualTo(ExecType.REJECTED.wireValue());
+        });
+    }
+
+    /// F-035 TD-11: the close expires what is still staged in both partitions.
+    @Test
+    @DisplayName("should expire the staged orders of both partitions at the close")
+    void shouldExpireTheStagedOrdersOfBothPartitionsAtTheClose() {
+        Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS);
+        f.processor.processCommand(f.nextSeqNo++, mooBuy(601L, 10));
+        f.processor.processCommand(f.nextSeqNo++, mocSell(602L, 10));
+        assertThat(f.processor.auctionPendingQueueForTest().sizeOpening()).isEqualTo(1);
+        assertThat(f.processor.auctionPendingQueueForTest().sizeClosing()).isEqualTo(1);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, stateTransitionTo(TradingState.CLOSED));
+
+        assertThat(f.processor.auctionPendingQueueForTest().size()).isZero();
+        assertThat(f.sessionTransport.events)
+                .filteredOn(e -> e.execType() == ExecType.EXPIRED.wireValue())
+                .extracting(MatchingEvent::orderId)
+                .containsExactlyInAnyOrder(601L, 602L);
+        assertThat(f.engine.bids().orderCount() + f.engine.asks().orderCount()).as("not in the book").isZero();
+    }
+
     /// #374: the test-only RESET clears the staged orders with the book, their entries back to the
     /// engine's pool: one test's staged MOC was drained into the next test's book and took its fill.
     @Test

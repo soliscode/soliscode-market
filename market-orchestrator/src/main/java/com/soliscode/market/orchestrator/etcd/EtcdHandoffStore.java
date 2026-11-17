@@ -70,9 +70,9 @@ public final class EtcdHandoffStore implements HandoffStore {
             return Optional.of(new RecordWithRevision(record, kv.getModRevision()));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading handoff record", e);
+            throw new EtcdStoreException("interrupted reading handoff record", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading handoff record", e);
+            throw new EtcdStoreException("failed reading handoff record", e);
         }
     }
 
@@ -100,9 +100,9 @@ public final class EtcdHandoffStore implements HandoffStore {
             return Optional.of(newRev);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted writing handoff record", e);
+            throw new EtcdStoreException("interrupted writing handoff record", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed writing handoff record", e);
+            throw new EtcdStoreException("failed writing handoff record", e);
         }
     }
 
@@ -113,9 +113,9 @@ public final class EtcdHandoffStore implements HandoffStore {
             client.getKVClient().delete(key).get(5, TimeUnit.SECONDS);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted deleting handoff record", e);
+            throw new EtcdStoreException("interrupted deleting handoff record", e);
         } catch (final ExecutionException | TimeoutException e) {
-            throw new RuntimeException("failed deleting handoff record", e);
+            throw new EtcdStoreException("failed deleting handoff record", e);
         }
     }
 

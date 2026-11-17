@@ -43,9 +43,9 @@ public final class EtcdWorkerReportStore implements WorkerReportStore {
                 ByteSequence.from(body)).get(5, TimeUnit.SECONDS);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted publishing worker report", e);
+            throw new EtcdStoreException("interrupted publishing worker report", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed publishing worker report", e);
+            throw new EtcdStoreException("failed publishing worker report", e);
         }
     }
 
@@ -64,9 +64,9 @@ public final class EtcdWorkerReportStore implements WorkerReportStore {
                 WorkerReport.class);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading worker report", e);
+            throw new EtcdStoreException("interrupted reading worker report", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading worker report", e);
+            throw new EtcdStoreException("failed reading worker report", e);
         }
     }
 

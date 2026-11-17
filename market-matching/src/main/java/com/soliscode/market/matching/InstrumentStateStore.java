@@ -1,5 +1,9 @@
 package com.soliscode.market.matching;
 
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.Objects;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +21,10 @@ import com.soliscode.market.api.TradingState;
 public class InstrumentStateStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(InstrumentStateStore.class);
+
+    /// The transition table: the states each state may move to (Feature 016 Rule PH-1). A move to
+    /// the same state is handled before it is read.
+    private static final EnumMap<TradingState, EnumSet<TradingState>> LEGAL_TRANSITIONS = legalTransitions();
 
     /// Callback fired once per legal state transition (T-0102). Used by
     /// `InstrumentProcessor` to bridge transitions to the F-037 SBE
@@ -375,25 +383,33 @@ public class InstrumentStateStore {
         if (from == to) {
             return true;
         }
-        return switch (from) {
-            case CLOSED        -> to == TradingState.PRE_OPEN || to == TradingState.POST_CLOSE;
-            case PRE_OPEN      -> to == TradingState.OPENING_AUCTION || to == TradingState.CONTINUOUS
-                                   || to == TradingState.HALTED || to == TradingState.SUSPENDED;
-            case OPENING_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
-                                   || to == TradingState.SUSPENDED;
-            case CONTINUOUS    -> to == TradingState.INTRADAY_AUCTION || to == TradingState.PRE_CLOSE
-                                   || to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
-                                   || to == TradingState.SUSPENDED || to == TradingState.CLOSED;
-            case INTRADAY_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
-                                   || to == TradingState.SUSPENDED;
-            case PRE_CLOSE     -> to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
-                                   || to == TradingState.SUSPENDED;
-            case CLOSING_AUCTION -> to == TradingState.POST_CLOSE || to == TradingState.CLOSED
-                                   || to == TradingState.HALTED || to == TradingState.SUSPENDED;
-            case POST_CLOSE    -> to == TradingState.CLOSED;
-            case HALTED        -> to == TradingState.CONTINUOUS || to == TradingState.OPENING_AUCTION
-                                   || to == TradingState.INTRADAY_AUCTION || to == TradingState.SUSPENDED;
-            case SUSPENDED     -> to == TradingState.CONTINUOUS || to == TradingState.HALTED;
-        };
+        return Objects.requireNonNull(LEGAL_TRANSITIONS.get(from)).contains(to);
+    }
+
+    private static EnumMap<TradingState, EnumSet<TradingState>> legalTransitions() {
+        EnumMap<TradingState, EnumSet<TradingState>> table = new EnumMap<>(TradingState.class);
+        allow(table, TradingState.CLOSED, TradingState.PRE_OPEN, TradingState.POST_CLOSE);
+        allow(table, TradingState.PRE_OPEN, TradingState.OPENING_AUCTION, TradingState.CONTINUOUS,
+                TradingState.HALTED, TradingState.SUSPENDED);
+        allow(table, TradingState.OPENING_AUCTION, TradingState.CONTINUOUS, TradingState.HALTED,
+                TradingState.SUSPENDED);
+        allow(table, TradingState.CONTINUOUS, TradingState.INTRADAY_AUCTION, TradingState.PRE_CLOSE,
+                TradingState.CLOSING_AUCTION, TradingState.HALTED, TradingState.SUSPENDED, TradingState.CLOSED);
+        allow(table, TradingState.INTRADAY_AUCTION, TradingState.CONTINUOUS, TradingState.HALTED,
+                TradingState.SUSPENDED);
+        allow(table, TradingState.PRE_CLOSE, TradingState.CLOSING_AUCTION, TradingState.HALTED,
+                TradingState.SUSPENDED);
+        allow(table, TradingState.CLOSING_AUCTION, TradingState.POST_CLOSE, TradingState.CLOSED,
+                TradingState.HALTED, TradingState.SUSPENDED);
+        allow(table, TradingState.POST_CLOSE, TradingState.CLOSED);
+        allow(table, TradingState.HALTED, TradingState.CONTINUOUS, TradingState.OPENING_AUCTION,
+                TradingState.INTRADAY_AUCTION, TradingState.SUSPENDED);
+        allow(table, TradingState.SUSPENDED, TradingState.CONTINUOUS, TradingState.HALTED);
+        return table;
+    }
+
+    private static void allow(final EnumMap<TradingState, EnumSet<TradingState>> table, final TradingState from,
+                              final TradingState first, final TradingState... rest) {
+        table.put(from, EnumSet.of(first, rest));
     }
 }

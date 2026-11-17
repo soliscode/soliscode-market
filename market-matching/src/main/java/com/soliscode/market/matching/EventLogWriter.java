@@ -92,7 +92,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
     ///
     /// @param event the matching event to append
     /// @return the Chronicle Queue index of the appended entry
-    /// @throws RuntimeException if the append fails (FATAL -- caller
+    /// @throws IllegalStateException if the append fails (FATAL -- caller
     ///         must terminate)
     @Override
     public long append(final MatchingEvent event) {
@@ -138,7 +138,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
             return appender.lastIndexAppended();
         } catch (final Exception e) {
             LOG.error("FATAL: Event log append failed", e);
-            throw new RuntimeException(
+            throw new IllegalStateException(
                     "Event log append failed -- matching thread must exit", e);
         }
     }

@@ -109,7 +109,7 @@ class HostDrainerTest {
     }
 
     private static final class FakeAgent
-            implements com.soliscode.market.orchestrator.coordinator.AgentClient {
+            implements com.soliscode.market.orchestrator.agentclient.AgentClient {
         final List<String> stops = Collections.synchronizedList(new ArrayList<>());
         final java.util.Set<String> failStopFor = Collections.synchronizedSet(
             new java.util.HashSet<>());

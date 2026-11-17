@@ -222,6 +222,50 @@ class MissingEventsRecoveryTest {
         }
     }
 
+    @Test
+    @DisplayName("an event log ahead of the command log is left as it is")
+    void anEventLogAheadOfTheCommandLogIsLeftAsItIs() {
+        List<MatchingCommand> scenario = scenario();
+        CommandLog commands = new CommandLog();
+        Path events = dir.resolve("ahead");
+        List<Rec> before;
+        try (Venue live = new Venue(events, commands, true)) {
+            live.instruments.start();
+            for (int i = 0; i < 4; i++) {
+                live.shard.onCommand(scenario.get(i));
+            }
+            before = counted(live.log);
+        }
+        try (Venue recovered = new Venue(events, commands.firstOnly(2), true)) {
+            recovered.recover(() -> true); // the command log has lost the commands with records
+            assertThat(counted(recovered.log)).isEqualTo(before);
+        }
+    }
+
+    @Test
+    @DisplayName("a command whose replay does not match its last record or makes fewer events has no more written")
+    void aCommandWhoseReplayDoesNotMatchItsLastRecordOrMakesFewerEventsHasNothingMoreWritten() {
+        List<MatchingCommand> scenario = scenario();
+        MatchingCommand[] replacements = {
+            buy(201, I1, PX + 2 * TICK, 25), // the same order, another quantity: diverges
+            cancel(999, I1),                 // one event where the log holds two: fewer
+        };
+        for (final MatchingCommand replacement : replacements) {
+            CommandLog commands = new CommandLog();
+            Path events = dir.resolve("replaced-" + System.nanoTime());
+            runUntilStop(events, commands, scenario.subList(0, 4), 4, Stop.afterRecords(2));
+            List<Rec> beforeStop;
+            try (Venue reader = new Venue(events, new CommandLog(), true)) {
+                beforeStop = counted(reader.log);
+            }
+            commands.replace(3, replacement);
+            try (Venue recovered = new Venue(events, commands, true)) {
+                recovered.recover(() -> true);
+                assertThat(counted(recovered.log)).as("replaced by %s", replacement).isEqualTo(beforeStop);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- harness
 
     /// Applies `scenario` up to command `stopAt`, stopping as `stop` says, then recovers and
@@ -337,6 +381,19 @@ class MissingEventsRecoveryTest {
 
         void stopAfterLogging(final long seqNo) {
             stopAfter = seqNo;
+        }
+
+        /// A copy of this log holding its first `count` commands only.
+        CommandLog firstOnly(final int count) {
+            CommandLog copy = new CommandLog();
+            copy.seqNos.addAll(seqNos.subList(0, count));
+            copy.commands.addAll(commands.subList(0, count));
+            return copy;
+        }
+
+        /// Puts another command in place of the one at `index`, under the same sequence number.
+        void replace(final int index, final MatchingCommand command) {
+            commands.set(index, command);
         }
 
         @Override

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import com.soliscode.market.api.AuctionStrategy;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
@@ -138,6 +139,49 @@ class ScheduleReconcileTest {
         assertThat(second.canonical()).isEqualTo(first.canonical());
         assertThat(second.eventStrings()).isEqualTo(first.eventStrings());
         assertThat(first.fills(2L)).as("it trades after the reconciled open").isEqualTo(4L);
+    }
+
+    @Test
+    @DisplayName("a schedule that arrives while an auction uncrosses changes nothing")
+    void aScheduleThatArrivesWhileAnAuctionUncrossesChangesNothing() {
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        venue.processor().stateStore().transition(TradingState.CLOSING_AUCTION, AuctionSubPhase.UNCROSSING);
+
+        venue.apply(reconcile(TradingState.CLOSED, AuctionSubPhase.NONE, 0L));
+
+        assertThat(venue.state()).isEqualTo(TradingState.CLOSING_AUCTION);
+        assertThat(venue.processor().stateStore().getSubPhase()).isEqualTo(AuctionSubPhase.UNCROSSING);
+        assertThat(phaseChanges(venue)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a schedule giving the state the instrument is in changes nothing and keeps a call's deadline")
+    void aScheduleGivingTheStateTheInstrumentIsInChangesNothingAndKeepsACallsDeadline() {
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        venue.apply(reconcile(TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L));
+        assertThat(phaseChanges(venue)).isEmpty();
+
+        venue.apply(reconcile(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING, 5_000L));
+        venue.apply(reconcile(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING, 0L));
+
+        assertThat(venue.processor().stateStore().getAuctionUncrossDeadlineNanos())
+                .as("no new deadline given").isEqualTo(5_000L);
+        assertThat(phaseChanges(venue)).containsExactly(TradingState.CLOSING_AUCTION);
+    }
+
+    @Test
+    @DisplayName("an instrument whose crossed book cannot be uncrossed is not put into continuous")
+    void anInstrumentWhoseCrossedBookCannotBeUncrossedIsNotPutIntoContinuous() {
+        AuctionStrategy noUncross = (bids, asks, referencePrice) -> new MutableAuctionResult();
+        TestVenue venue = new TestVenue(TradingState.PRE_OPEN, noUncross);
+        venue.apply(order(1L, 0, 101_0000L, 10));
+        venue.apply(order(2L, 1, 100_0000L, 10));
+
+        venue.apply(reconcile(TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L));
+
+        assertThat(venue.state()).isEqualTo(TradingState.PRE_OPEN);
+        assertThat(venue.engine().isMatchingEnabled()).isFalse();
+        assertThat(phaseChanges(venue)).isEmpty();
     }
 
     private static List<TradingState> phaseChanges(final TestVenue venue) {

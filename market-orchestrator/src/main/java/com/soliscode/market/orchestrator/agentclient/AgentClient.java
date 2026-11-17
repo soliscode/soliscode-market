@@ -1,4 +1,4 @@
-package com.soliscode.market.orchestrator.coordinator;
+package com.soliscode.market.orchestrator.agentclient;
 
 import java.util.List;
 import java.util.Optional;

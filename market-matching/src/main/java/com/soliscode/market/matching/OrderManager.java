@@ -258,34 +258,87 @@ public final class OrderManager {
         // happens when InstrumentProcessor re-submits a stop order via a synthetic
         // NEW_ORDER after trigger — the OrderState was created on the original
         // submission and must be updated in place, not replaced.
-        OrderState state = orderStates.get(command.orderId());
-        boolean isResubmit = (state != null);
+        OrderState existing = orderStates.get(command.orderId());
+        boolean isResubmit = existing != null;
 
-        // T-0222: an order the book has no room for is turned away before anything is created
-        // for it. (F-001 AC-CLOB-26.)
-        RefusalReason noRoom = capacityRefusal(command, engine);
-        if (noRoom != RefusalReason.NONE) {
-            if (state != null) {
-                // A triggered stop order: it was acknowledged when it was entered, so it ends
-                // as a cancellation, not a rejection.
-                releaseState(state);
-                emitCancelledEvent(command.orderId(), 0, 0, noRoom, results);
-            } else {
-                emitRejected(command.orderId(), command.quantity(), noRoom, results);
-            }
+        if (turnedAwayForCapacity(command, engine, existing, results)) {
             return;
         }
 
+        OrderState state = existing != null ? existing : statePool.claim();
+        if (state == null) {
+            // Pool exhausted — emit rejected event
+            emitRejected(command.orderId(), command.quantity(), RefusalReason.ORDER_CAPACITY, results);
+            return;
+        }
+        initState(state, command, orderType);
+
+        // Register in state map and indexes (only on first submission)
         if (!isResubmit) {
-            state = statePool.claim();
-            if (state == null) {
-                // Pool exhausted — emit rejected event
-                emitRejected(command.orderId(), command.quantity(), RefusalReason.ORDER_CAPACITY, results);
-                return;
-            }
+            register(state, command);
         }
 
-        // Initialize state
+        // Stop/StopLimit: add to stop list, do not submit to engine
+        if (orderType == OrderType.STOP.wireValue()
+                || orderType == OrderType.STOP_LIMIT.wireValue()) {
+            restStopOrder(command, engine, state, orderType, results);
+            return;
+        }
+
+        if (cancelledOrHeldBeforeMatching(command, engine, state, orderType, results)) {
+            return;
+        }
+
+        // Emit ExecType=New before matching (acknowledgement)
+        emitNew(command.orderId(), command.quantity(), results);
+
+        // Submit to engine for matching (counted form — allocation-free, T-0142)
+        int engineEventCount = engine.submitCounted(command);
+        mergeAndUpdateState(state, engine, engineEventCount, results);
+
+        // IOC residual cancellation
+        if (orderType == OrderType.IOC.wireValue()
+                && state.leavesQty() > 0
+                && state.status() == OrderState.WORKING) {
+            cancelOrderFromBook(command.orderId(), state, engine, results);
+        }
+    }
+
+    /// T-0222: an order the book has no room for is turned away before anything is created for it
+    /// (F-001 AC-CLOB-26). A triggered stop order (one already tracked) was acknowledged when it was
+    /// entered, so it ends as a cancellation, not a rejection.
+    ///
+    /// @return whether the order was turned away
+    private boolean turnedAwayForCapacity(final MatchingCommand command, final ClobMatchingEngine engine,
+            final @Nullable OrderState existing, final List<MatchingEvent> results) {
+        RefusalReason noRoom = capacityRefusal(command, engine);
+        if (noRoom == RefusalReason.NONE) {
+            return false;
+        }
+        if (existing != null) {
+            releaseState(existing);
+            emitCancelledEvent(command.orderId(), 0, 0, noRoom, results);
+        } else {
+            emitRejected(command.orderId(), command.quantity(), noRoom, results);
+        }
+        return true;
+    }
+
+    /// Adds a new order to the state map and to the session, firm and account indexes.
+    private void register(final OrderState state, final MatchingCommand command) {
+        orderStates.put(command.orderId(), state);
+        addToIndex(sessionOrders, indexKey(command), command.orderId());
+        if (command.firmId() != 0) {
+            addToIndex(firmOrders, command.firmId(), command.orderId());
+        }
+        if (command.accountId() != 0) {
+            addToIndex(accountOrders, command.accountId(), command.orderId());
+        }
+    }
+
+    /// Initialises a new order's state from its command (an iceberg's display and hidden
+    /// quantities too, Feature 023).
+    private static void initState(final OrderState state, final MatchingCommand command, final int orderType) {
         state.orderId(command.orderId())
              .sessionId(command.sessionId())
              .side(command.side())
@@ -304,123 +357,72 @@ public final class OrderManager {
             state.displayQty(command.displayQuantity())
                     .hiddenQty(command.quantity() - command.displayQuantity());
         }
+    }
 
-        // Register in state map and indexes (only on first submission)
-        if (!isResubmit) {
-            orderStates.put(command.orderId(), state);
-            addToIndex(sessionOrders, indexKey(command), command.orderId());
-            if (command.firmId() != 0) {
-                addToIndex(firmOrders, command.firmId(), command.orderId());
-            }
-            if (command.accountId() != 0) {
-                addToIndex(accountOrders, command.accountId(), command.orderId());
-            }
-        }
-
-        // Stop/StopLimit: add to stop list, do not submit to engine
-        if (orderType == OrderType.STOP.wireValue()
-                || orderType == OrderType.STOP_LIMIT.wireValue()) {
-            StopEntry stopEntry = stopList.canAdd(command.side(), command.stopPrice()) ? stopList.claim() : null;
-            if (stopEntry == null) {
-                // Pool exhausted — clean up and reject
-                orderStates.remove(command.orderId());
-                removeFromIndex(sessionOrders, indexKey(command), command.orderId());
-                if (command.firmId() != 0) {
-                    removeFromIndex(firmOrders, command.firmId(), command.orderId());
-                }
-                if (command.accountId() != 0) {
-                    removeFromIndex(accountOrders, command.accountId(), command.orderId());
-                }
-                statePool.release(state);
-                emitRejected(command.orderId(), command.quantity(),
-                        stopList.canAdd(command.side(), command.stopPrice())
-                                ? RefusalReason.ORDER_CAPACITY : RefusalReason.PRICE_LEVEL_LIMIT, results);
-                return;
-            }
-            stopEntry.orderId(command.orderId())
-                     .stopPrice(command.stopPrice())
-                     .orderType(orderType)
-                     .limitPrice(command.price())
-                     .side(command.side())
-                     .quantity(command.quantity())
-                     .accountId(command.accountId())
-                     .firmId(command.firmId())
-                     .sessionId(command.sessionId())
-                     .state(StopEntry.RESTING)
-                     .entryNanos(engine.clock().nanos())
-                     .displayQty(command.displayQuantity())
-                     .minQty(command.minQuantity());
-            stopList.add(stopEntry);
-            // Emit ExecType=New for the stop order ack
-            emitNew(command.orderId(), command.quantity(), results);
+    /// Rests a stop or stop-limit order in the stop list and acknowledges it, or rejects it when
+    /// the stop list has no room (no entry left, or no room at its stop price).
+    private void restStopOrder(final MatchingCommand command, final ClobMatchingEngine engine,
+                               final OrderState state, final int orderType, final List<MatchingEvent> results) {
+        StopEntry stopEntry = stopList.canAdd(command.side(), command.stopPrice()) ? stopList.claim() : null;
+        if (stopEntry == null) {
+            // Pool exhausted — clean up and reject
+            unregister(state, command.orderId());
+            statePool.release(state);
+            emitRejected(command.orderId(), command.quantity(),
+                    stopList.canAdd(command.side(), command.stopPrice())
+                            ? RefusalReason.ORDER_CAPACITY : RefusalReason.PRICE_LEVEL_LIMIT, results);
             return;
         }
-
-        // FOK: dry-run check before emitting New ack
-        if (orderType == OrderType.FOK.wireValue()) {
-            long fillable = engine.computeFillableQty(command);
-            if (fillable < command.quantity()) {
-                // Insufficient liquidity — cancel immediately, no fills, no New ack
-                orderStates.remove(command.orderId());
-                removeFromIndex(sessionOrders, indexKey(command), command.orderId());
-                if (command.firmId() != 0) {
-                    removeFromIndex(firmOrders, command.firmId(), command.orderId());
-                }
-                if (command.accountId() != 0) {
-                    removeFromIndex(accountOrders, command.accountId(), command.orderId());
-                }
-                state.status(OrderState.CANCELLED);
-                statePool.release(state);
-                emitCancelledEvent(command.orderId(), 0, 0, results);
-                return;
-            }
-        }
-
-        // T-0044 — All-Or-None gate. AON requires the entire order to clear in a single
-        // sweep. For IOC/FOK semantics the partial case is cancelled outright (mirrors FOK
-        // pre-check). For DAY/GTC/GTD the order rests off-ladder in the AON facility and
-        // is re-evaluated on every contra-side book change.
-        boolean isAon = (command.execInstFlags() & ExecInstFlags.AON) != 0;
-        if (isAon && orderType != OrderType.FOK.wireValue()) {
-            long aonFillable = engine.computeFillableQty(command);
-            if (aonFillable < command.quantity()) {
-                if (orderType == OrderType.IOC.wireValue()
-                        || orderType == OrderType.MARKET.wireValue()) {
-                    orderStates.remove(command.orderId());
-                    removeFromIndex(sessionOrders, indexKey(command), command.orderId());
-                    if (command.firmId() != 0) {
-                        removeFromIndex(firmOrders, command.firmId(), command.orderId());
-                    }
-                    if (command.accountId() != 0) {
-                        removeFromIndex(accountOrders, command.accountId(), command.orderId());
-                    }
-                    state.status(OrderState.CANCELLED);
-                    statePool.release(state);
-                    emitCancelledEvent(command.orderId(), 0, 0, results);
-                    return;
-                }
-                // DAY / GTC / GTD — park off-ladder. Emit only the New ack.
-                state.aonResting(true);
-                restingAonByOrderId.put(command.orderId(), state);
-                aonFifo.addLong(command.orderId());
-                emitNew(command.orderId(), command.quantity(), results);
-                return;
-            }
-        }
-
-        // Emit ExecType=New before matching (acknowledgement)
+        stopEntry.orderId(command.orderId())
+                 .stopPrice(command.stopPrice())
+                 .orderType(orderType)
+                 .limitPrice(command.price())
+                 .side(command.side())
+                 .quantity(command.quantity())
+                 .accountId(command.accountId())
+                 .firmId(command.firmId())
+                 .sessionId(command.sessionId())
+                 .state(StopEntry.RESTING)
+                 .entryNanos(engine.clock().nanos())
+                 .displayQty(command.displayQuantity())
+                 .minQty(command.minQuantity());
+        stopList.add(stopEntry);
+        // Emit ExecType=New for the stop order ack
         emitNew(command.orderId(), command.quantity(), results);
+    }
 
-        // Submit to engine for matching (counted form — allocation-free, T-0142)
-        int engineEventCount = engine.submitCounted(command);
-        mergeAndUpdateState(state, engine, engineEventCount, results);
-
-        // IOC residual cancellation
-        if (orderType == OrderType.IOC.wireValue()
-                && state.leavesQty() > 0
-                && state.status() == OrderState.WORKING) {
-            cancelOrderFromBook(command.orderId(), state, engine, results);
+    /// The fill-or-kill and all-or-none checks before an order is matched. A FOK order the book
+    /// cannot fill in full is cancelled with no New ack. T-0044: an AON order the book cannot fill
+    /// in full in one sweep is cancelled outright if it is IOC or MARKET (mirroring the FOK
+    /// pre-check); a DAY/GTC/GTD one rests off-ladder in the AON facility and is re-evaluated on
+    /// every contra-side book change.
+    ///
+    /// @return whether the order was cancelled or put in the AON facility (it is then not matched)
+    private boolean cancelledOrHeldBeforeMatching(final MatchingCommand command, final ClobMatchingEngine engine,
+            final OrderState state, final int orderType, final List<MatchingEvent> results) {
+        boolean fok = orderType == OrderType.FOK.wireValue();
+        boolean aon = (command.execInstFlags() & ExecInstFlags.AON) != 0;
+        if (!fok && !aon) {
+            return false;
         }
+        // FOK: dry-run check before emitting New ack
+        if (engine.computeFillableQty(command) >= command.quantity()) {
+            return false;
+        }
+        if (fok || orderType == OrderType.IOC.wireValue() || orderType == OrderType.MARKET.wireValue()) {
+            // Insufficient liquidity — cancel immediately, no fills, no New ack
+            unregister(state, command.orderId());
+            state.status(OrderState.CANCELLED);
+            statePool.release(state);
+            emitCancelledEvent(command.orderId(), 0, 0, results);
+            return true;
+        }
+        // DAY / GTC / GTD — park off-ladder. Emit only the New ack.
+        state.aonResting(true);
+        restingAonByOrderId.put(command.orderId(), state);
+        aonFifo.addLong(command.orderId());
+        emitNew(command.orderId(), command.quantity(), results);
+        return true;
     }
 
     private void processCancel(final MatchingCommand command, final ClobMatchingEngine engine,
@@ -543,53 +545,20 @@ public final class OrderManager {
         if (state.aonResting()) {
             removeFromAonFacility(orderId);
             state.aonResting(false);
-            orderStates.remove(orderId);
-            removeFromIndex(sessionOrders, indexKey(state), orderId);
-            if (state.firmId() != 0) {
-                removeFromIndex(firmOrders, state.firmId(), orderId);
-            }
-            if (state.accountId() != 0) {
-                removeFromIndex(accountOrders, state.accountId(), orderId);
-            }
-            state.status(OrderState.CANCELLED);
-            statePool.release(state);
-            if (results != null) {
-                emitCancelledEvent(orderId, 0, state.cumQty(), results);
-            }
-            return;
-        }
-
-        // Remove from book or stop list
-        boolean removedFromBook = false;
-
-        if (state.side() == Side.BUY.wireValue()) {
-            OrderEntry removed = engine.bids().remove(orderId, state.price());
-            if (removed != null) {
-                engine.orderEntryPool().release(removed);
-                removedFromBook = true;
-            }
         } else {
-            OrderEntry removed = engine.asks().remove(orderId, state.price());
+            // Remove from book or stop list
+            OrderBook book = state.side() == Side.BUY.wireValue() ? engine.bids() : engine.asks();
+            OrderEntry removed = book.remove(orderId, state.price());
             if (removed != null) {
                 engine.orderEntryPool().release(removed);
-                removedFromBook = true;
+            } else {
+                // Try stop list
+                stopList.remove(orderId);
             }
-        }
-
-        if (!removedFromBook) {
-            // Try stop list
-            stopList.remove(orderId);
         }
 
         // Remove from state map and indexes
-        orderStates.remove(orderId);
-        removeFromIndex(sessionOrders, indexKey(state), orderId);
-        if (state.firmId() != 0) {
-            removeFromIndex(firmOrders, state.firmId(), orderId);
-        }
-        if (state.accountId() != 0) {
-            removeFromIndex(accountOrders, state.accountId(), orderId);
-        }
+        unregister(state, orderId);
 
         state.status(OrderState.CANCELLED);
         statePool.release(state);
@@ -637,49 +606,43 @@ public final class OrderManager {
                 boolean cancelledMidSweep =
                         event.execType() == ExecType.CANCELLED.wireValue();
                 if (fullyFilled || cancelledMidSweep) {
-                    state.status(fullyFilled ? OrderState.FILLED : OrderState.CANCELLED);
                     // Remove from indexes
-                    orderStates.remove(state.orderId());
-                    removeFromIndex(sessionOrders, indexKey(state), state.orderId());
-                    if (state.firmId()
-                            != 0) {
-                        removeFromIndex(firmOrders, state.firmId(), state.orderId());
-                    }
-                    if (state.accountId()
-                            != 0) {
-                        removeFromIndex(accountOrders, state.accountId(), state.orderId());
-                    }
-                    statePool.release(state);
+                    releaseWithStatus(state, state.orderId(),
+                            fullyFilled ? OrderState.FILLED : OrderState.CANCELLED);
                     aggressorReleased = true;
                 }
             } else {
-                // Passive (resting) side: update its OrderState so subsequent
-                // lifecycle operations (cancel/replace) see the correct cumQty.
-                // The engine emits resting-side fill events with cumulativeQuantity=0,
-                // so we accumulate fillQuantity into the existing state instead of
-                // overwriting. Fully-filled resting orders are released.
-                int passiveExec = event.execType();
-                if (passiveExec == ExecType.FILL.wireValue()
-                        || passiveExec == ExecType.PARTIAL_FILL.wireValue()) {
-                    OrderState passiveState = orderStates.get(event.orderId());
-                    if (passiveState != null) {
-                        passiveState.cumQty(passiveState.cumQty() + event.fillQuantity())
-                                    .leavesQty(event.leavesQuantity());
-                        if (event.leavesQuantity() == 0) {
-                            releasePassiveState(passiveState, event.orderId(), OrderState.FILLED);
-                        }
-                    }
-                } else if (passiveExec == ExecType.CANCELLED.wireValue()) {
-                    // Resting order cancelled by the engine (e.g., SMP CANCEL_RESTING /
-                    // CANCEL_BOTH). Release its state and indexes so it stops appearing
-                    // in cancel-all targets and the live order count.
-                    OrderState passiveState = orderStates.get(event.orderId());
-                    if (passiveState != null) {
-                        releasePassiveState(passiveState, event.orderId(), OrderState.CANCELLED);
-                    }
-                }
+                updatePassiveState(event);
             }
             results.add(copyToPool(event));
+        }
+    }
+
+    /// Passive (resting) side of an engine event: updates its OrderState so subsequent
+    /// lifecycle operations (cancel/replace) see the correct cumQty. The engine emits
+    /// resting-side fill events with cumulativeQuantity=0, so fillQuantity is accumulated into
+    /// the existing state instead of overwriting it. Fully-filled resting orders are released,
+    /// and so are resting orders the engine cancelled (e.g., SMP CANCEL_RESTING / CANCEL_BOTH),
+    /// so they stop appearing in cancel-all targets and the live order count.
+    private void updatePassiveState(final MatchingEvent event) {
+        int passiveExec = event.execType();
+        boolean fill = passiveExec == ExecType.FILL.wireValue()
+                || passiveExec == ExecType.PARTIAL_FILL.wireValue();
+        if (!fill && passiveExec != ExecType.CANCELLED.wireValue()) {
+            return;
+        }
+        OrderState passiveState = orderStates.get(event.orderId());
+        if (passiveState == null) {
+            return;
+        }
+        if (!fill) {
+            releaseWithStatus(passiveState, event.orderId(), OrderState.CANCELLED);
+            return;
+        }
+        passiveState.cumQty(passiveState.cumQty() + event.fillQuantity())
+                    .leavesQty(event.leavesQuantity());
+        if (event.leavesQuantity() == 0) {
+            releaseWithStatus(passiveState, event.orderId(), OrderState.FILLED);
         }
     }
 
@@ -796,16 +759,22 @@ public final class OrderManager {
 
     /// Removes an order's state and index entries and returns the state to the pool.
     private void releaseState(final OrderState state) {
-        orderStates.remove(state.orderId());
-        removeFromIndex(sessionOrders, indexKey(state), state.orderId());
-        if (state.firmId() != 0) {
-            removeFromIndex(firmOrders, state.firmId(), state.orderId());
-        }
-        if (state.accountId() != 0) {
-            removeFromIndex(accountOrders, state.accountId(), state.orderId());
-        }
+        unregister(state, state.orderId());
         state.status(OrderState.CANCELLED);
         statePool.release(state);
+    }
+
+    /// Removes an order from the state map and from the session, firm and account indexes it was
+    /// added to (by the keys its state holds, the same ones its command was indexed by).
+    private void unregister(final OrderState state, final long orderId) {
+        orderStates.remove(orderId);
+        removeFromIndex(sessionOrders, indexKey(state), orderId);
+        if (state.firmId() != 0) {
+            removeFromIndex(firmOrders, state.firmId(), orderId);
+        }
+        if (state.accountId() != 0) {
+            removeFromIndex(accountOrders, state.accountId(), orderId);
+        }
     }
 
     /// Reports a new order the venue turned away, with the reason (T-0222). Not a request
@@ -873,7 +842,7 @@ public final class OrderManager {
         state.cumQty(state.cumQty() + fillQty).leavesQty(resting);
         lastAuctionFillCumQty = state.cumQty();
         if (resting == 0) {
-            releasePassiveState(state, orderId, OrderState.FILLED);
+            releaseWithStatus(state, orderId, OrderState.FILLED);
         }
         return resting;
     }
@@ -885,17 +854,11 @@ public final class OrderManager {
         return lastAuctionFillCumQty;
     }
 
-    private void releasePassiveState(final OrderState passiveState, final long orderId, final int terminalStatus) {
-        passiveState.status(terminalStatus);
-        orderStates.remove(orderId);
-        removeFromIndex(sessionOrders, indexKey(passiveState), orderId);
-        if (passiveState.firmId() != 0) {
-            removeFromIndex(firmOrders, passiveState.firmId(), orderId);
-        }
-        if (passiveState.accountId() != 0) {
-            removeFromIndex(accountOrders, passiveState.accountId(), orderId);
-        }
-        statePool.release(passiveState);
+    /// Ends an order with a terminal status: unregisters it and returns its state to the pool.
+    private void releaseWithStatus(final OrderState state, final long orderId, final int terminalStatus) {
+        state.status(terminalStatus);
+        unregister(state, orderId);
+        statePool.release(state);
     }
 
     /// T-0219 — Why a cancel/replace cannot be applied to an open order, or

@@ -1,6 +1,8 @@
 package com.soliscode.market.cluster;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -75,6 +77,30 @@ class ClusterCommandClientSessionTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             assertThat(cluster.service(leader).commandNumber()).isEqualTo(2L);
             client.close();
+        }
+    }
+
+    @Test
+    @DisplayName("a producer of an older epoch is refused, acknowledges nothing and applies nothing")
+    void aProducerOfAnOlderEpochIsRefused() {
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("session-stale"), 3,
+                new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
+            cluster.awaitLeader(TIMEOUT);
+            ClusterCommandClient newer = cluster.client(1, 2, (request, outcome, command) -> { });
+            assertThat(newer.send(order(1))).isEqualTo(1L);
+            SpikeCluster.await(() -> newer.unacknowledged() == 0, TIMEOUT, newer::poll, "the newer epoch's order");
+
+            List<Integer> outcomes = new ArrayList<>();
+            ClusterCommandClient older = cluster.client(1, 1, (request, outcome, command) -> outcomes.add(outcome));
+            assertThat(older.send(order(2))).isEqualTo(1L);
+            assertThat(older.send(order(3))).isEqualTo(2L);
+            SpikeCluster.await(() -> outcomes.size() >= 2, TIMEOUT, older::poll, "both refusals");
+
+            assertThat(outcomes).containsOnly(ClusterProtocol.STALE_EPOCH);
+            assertThat(older.unacknowledged()).as("a refusal acknowledges nothing").isEqualTo(2L);
+            assertThat(cluster.service(cluster.awaitLeader(TIMEOUT)).commandNumber()).isEqualTo(1L);
+            older.close();
+            newer.close();
         }
     }
 

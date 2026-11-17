@@ -62,69 +62,49 @@ public record CoordinatorProperties(
 ) {
     /// Validates required fields and applies defaults for unset optional values.
     public CoordinatorProperties {
-        if (coordinatorId == null || coordinatorId.isBlank()) {
-            throw new IllegalArgumentException("market.orchestrator.coordinator.coordinator-id is required");
-        }
-        if (etcdEndpoints == null || etcdEndpoints.isBlank()) {
-            throw new IllegalArgumentException("market.orchestrator.coordinator.etcd-endpoints is required");
-        }
-        if (etcdManifestKey == null || etcdManifestKey.isBlank()) {
-            etcdManifestKey = "/market/orchestrator/manifest";
-        }
-        if (etcdDeploysKeyPrefix == null || etcdDeploysKeyPrefix.isBlank()) {
-            etcdDeploysKeyPrefix = "/market/orchestrator/deploys/";
-        }
-        if (etcdMigrationsKeyPrefix == null || etcdMigrationsKeyPrefix.isBlank()) {
-            etcdMigrationsKeyPrefix = "/market/orchestrator/migrations/";
-        }
-        if (etcdSessionBindingsKeyPrefix == null || etcdSessionBindingsKeyPrefix.isBlank()) {
-            etcdSessionBindingsKeyPrefix = "/market/orchestrator/session/";
-        }
-        if (etcdHostsKeyPrefix == null || etcdHostsKeyPrefix.isBlank()) {
-            etcdHostsKeyPrefix = "/market/orchestrator/hosts/";
-        }
-        if (etcdHostsTtlSeconds <= 0) {
-            etcdHostsTtlSeconds = 4;
-        }
-        if (etcdAuditKeyPrefix == null || etcdAuditKeyPrefix.isBlank()) {
-            etcdAuditKeyPrefix = "/market/orchestrator/audit/";
-        }
-        if (etcdLeaseKeyPath == null || etcdLeaseKeyPath.isBlank()) {
-            etcdLeaseKeyPath = "/market/orchestrator/coordinator/lease";
-        }
-        if (leaseTtlSeconds <= 0) {
-            leaseTtlSeconds = 10;
-        }
-        if (migrationPhasePollInterval == null) {
-            migrationPhasePollInterval = Duration.ofMillis(100);
-        }
-        if (migrationPhaseTimeout == null) {
-            migrationPhaseTimeout = Duration.ofSeconds(60);
-        }
-        if (migrationCatchUpGapThreshold <= 0) {
-            migrationCatchUpGapThreshold = 10L;
-        }
-        if (migrationSubscribeForwarderLagAbortThreshold <= 0) {
-            migrationSubscribeForwarderLagAbortThreshold = 1000L;
-        }
-        if (warmStabilitySeconds <= 0) {
-            warmStabilitySeconds = 30L;
-        }
-        if (minEtcdQuorum <= 0) {
-            minEtcdQuorum = 1;
-        }
-        if (agentBaseUrlPattern == null || agentBaseUrlPattern.isBlank()) {
-            agentBaseUrlPattern = "http://{address}:9999";
-        }
-        if (handoffPhaseTimeout == null) {
-            handoffPhaseTimeout = Duration.ofSeconds(10);
-        }
-        if (transportRoot == null || transportRoot.isBlank()) {
-            transportRoot = "/tmp/market-orchestrator-transport";
-        }
+        required(coordinatorId, "market.orchestrator.coordinator.coordinator-id is required");
+        required(etcdEndpoints, "market.orchestrator.coordinator.etcd-endpoints is required");
+        etcdManifestKey = orDefault(etcdManifestKey, "/market/orchestrator/manifest");
+        etcdDeploysKeyPrefix = orDefault(etcdDeploysKeyPrefix, "/market/orchestrator/deploys/");
+        etcdMigrationsKeyPrefix = orDefault(etcdMigrationsKeyPrefix, "/market/orchestrator/migrations/");
+        etcdSessionBindingsKeyPrefix = orDefault(etcdSessionBindingsKeyPrefix, "/market/orchestrator/session/");
+        etcdHostsKeyPrefix = orDefault(etcdHostsKeyPrefix, "/market/orchestrator/hosts/");
+        etcdHostsTtlSeconds = positiveOr(etcdHostsTtlSeconds, 4);
+        etcdAuditKeyPrefix = orDefault(etcdAuditKeyPrefix, "/market/orchestrator/audit/");
+        etcdLeaseKeyPath = orDefault(etcdLeaseKeyPath, "/market/orchestrator/coordinator/lease");
+        leaseTtlSeconds = positiveOr(leaseTtlSeconds, 10);
+        migrationPhasePollInterval = orDefault(migrationPhasePollInterval, Duration.ofMillis(100));
+        migrationPhaseTimeout = orDefault(migrationPhaseTimeout, Duration.ofSeconds(60));
+        migrationCatchUpGapThreshold = positiveOr(migrationCatchUpGapThreshold, 10L);
+        migrationSubscribeForwarderLagAbortThreshold = positiveOr(migrationSubscribeForwarderLagAbortThreshold, 1000L);
+        warmStabilitySeconds = positiveOr(warmStabilitySeconds, 30L);
+        minEtcdQuorum = positiveOr(minEtcdQuorum, 1);
+        agentBaseUrlPattern = orDefault(agentBaseUrlPattern, "http://{address}:9999");
+        handoffPhaseTimeout = orDefault(handoffPhaseTimeout, Duration.ofSeconds(10));
+        transportRoot = orDefault(transportRoot, "/tmp/market-orchestrator-transport");
         agentBaseUrls = agentBaseUrls == null ? java.util.Map.of() : java.util.Map.copyOf(agentBaseUrls);
-        if (aeronBasePort <= 0) {
-            aeronBasePort = ManifestHostResolver.DEFAULT_AERON_BASE_PORT;
+        aeronBasePort = positiveOr(aeronBasePort, ManifestHostResolver.DEFAULT_AERON_BASE_PORT);
+    }
+
+    private static void required(final String value, final String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(message);
         }
+    }
+
+    private static String orDefault(final String value, final String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static Duration orDefault(final Duration value, final Duration fallback) {
+        return value == null ? fallback : value;
+    }
+
+    private static long positiveOr(final long value, final long fallback) {
+        return value <= 0 ? fallback : value;
+    }
+
+    private static int positiveOr(final int value, final int fallback) {
+        return value <= 0 ? fallback : value;
     }
 }

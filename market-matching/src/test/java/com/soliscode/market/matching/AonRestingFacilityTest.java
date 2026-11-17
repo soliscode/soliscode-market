@@ -312,6 +312,65 @@ class AonRestingFacilityTest {
                         .isIn(1L, 2L, 10L, 11L));
     }
 
+    /// AC-AON-03 for a market order: an AON market order the book cannot fill in full is
+    /// cancelled outright, with no New ack and no fill.
+    @Test
+    @DisplayName("aon market partial available cancels immediately")
+    void aonMarketPartialAvailableCancelsImmediately() {
+        orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 40L), engine);
+
+        List<MatchingEvent> events = List.copyOf(orderManager.process(
+                aonBuyWithType(1L, 0L, 100L, /*orderType=*/1 /*MARKET*/), engine));
+
+        assertThat(events).extracting(MatchingEvent::execType).containsExactly(ExecType.CANCELLED.wireValue());
+        assertThat(orderManager.getState(1L)).isNull();
+        assertThat(orderManager.aonRestingCount()).isZero();
+        assertThat(engine.asks().orderCount()).isEqualTo(1);
+    }
+
+    /// An AON fill-or-kill order the book can fill in full trades at once, never parked.
+    @Test
+    @DisplayName("aon fok with enough liquidity fills on submission")
+    void aonFokWithEnoughLiquidityFillsOnSubmission() {
+        orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 100L), engine);
+
+        List<MatchingEvent> events = List.copyOf(orderManager.process(
+                aonBuyWithType(1L, 10000L, 100L, /*orderType=*/3 /*FOK*/), engine));
+
+        assertThat(events).filteredOn(e -> e.orderId() == 1L).extracting(MatchingEvent::execType)
+                .containsExactly(ExecType.NEW.wireValue(), ExecType.FILL.wireValue());
+        assertThat(orderManager.aonRestingCount()).isZero();
+    }
+
+    /// T-0044: a replace of a parked AON order takes it out of the facility; the replacement
+    /// rests in the book as a plain order.
+    @Test
+    @DisplayName("a replace of a parked aon order moves it into the book")
+    void aReplaceOfAParkedAonOrderMovesItIntoTheBook() {
+        orderManager.process(aonBuy(1L, 10000L, 100L, 0), engine);
+        assertThat(orderManager.aonRestingCount()).isEqualTo(1);
+
+        List<MatchingEvent> events = List.copyOf(orderManager.process(
+                MatchingCommandFixtures.cancelReplace(1L, 10000L, 100L), engine));
+
+        assertThat(events).extracting(MatchingEvent::execType).containsExactly(ExecType.REPLACE.wireValue());
+        assertThat(orderManager.aonRestingCount()).isZero();
+        assertThat(engine.bids().orderCount()).isEqualTo(1);
+        assertThat(orderManager.getState(1L).aonResting()).isFalse();
+    }
+
+    @Test
+    @DisplayName("re-evaluating an empty facility adds no events")
+    void reEvaluatingAnEmptyFacilityAddsNoEvents() {
+        orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 100L), engine);
+        List<MatchingEvent> events = new ArrayList<>();
+
+        orderManager.reEvaluateAonFacility(syntheticCommand, engine, events);
+
+        assertThat(events).isEmpty();
+        assertThat(engine.asks().orderCount()).isEqualTo(1);
+    }
+
     private static MutableMatchingCommand aonBuy(final long orderId, final long price, final long qty, final int tif) {
         return MatchingCommandFixtures.limitBuy(orderId, price, qty)
                 .timeInForce(tif)

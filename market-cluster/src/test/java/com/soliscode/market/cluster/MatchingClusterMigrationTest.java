@@ -20,6 +20,7 @@ import com.soliscode.market.matching.FillIdAllocator;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// ADR 041 (T-0092) — an instrument moves between two shards, each its own matching cluster, while
 /// it trades: bids rest on the source, more arrive while the target catches up, and after the
@@ -76,9 +77,12 @@ class MatchingClusterMigrationTest {
             send(venue, order(STAYING, 0, 100));
         }
         SpikeCluster.await(() -> newAcks.size() == sent.size(), TIMEOUT, work, "the first bids");
+        refusedAndCancelledMoves(agent);
 
         // The move starts; more bids arrive while the target catches up.
         agent.begin(MOVING, 1);
+        assertThatThrownBy(() -> agent.begin(MOVING, 1)).as("already moving")
+                .isInstanceOf(IllegalStateException.class);
         for (int i = 0; i < DURING; i++) {
             send(venue, order(MOVING, 0, 99));
             work.run();
@@ -90,6 +94,7 @@ class MatchingClusterMigrationTest {
 
         // The cut-over, with orders sent while it happens.
         agent.cutOver(MOVING);
+        assertThat(agent.cancel(MOVING)).as("fenced: too late to cancel").isFalse();
         for (int i = 0; i < 10; i++) {
             send(venue, order(MOVING, 1, 100));
         }
@@ -115,6 +120,27 @@ class MatchingClusterMigrationTest {
                 .allMatch(id -> FillIdAllocator.shardOf(id) == 1);
         agreeOnState(source, work);
         agreeOnState(target, work);
+    }
+
+    /// A move to the shard the instrument is on, or to none, is refused; a move abandoned before its
+    /// fence is cancelled once, and can start again.
+    private static void refusedAndCancelledMoves(final ShardMigrationAgent agent) {
+        assertThatThrownBy(() -> agent.begin(MOVING, 0)).as("already on that shard")
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> agent.begin(MOVING, 2)).as("no such shard")
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> agent.begin(MOVING, -1)).as("no such shard")
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(agent.cancel(MOVING)).as("nothing to cancel").isFalse();
+        assertThat(agent.progress(MOVING)).isEmpty();
+
+        assertThat(agent.begin(STAYING, 1).state()).isEqualTo(ShardMigrationAgent.State.COPYING);
+        assertThat(agent.cancel(STAYING)).isTrue();
+        assertThat(agent.progress(STAYING).orElseThrow().state()).isEqualTo(ShardMigrationAgent.State.CANCELLED);
+        assertThat(agent.cancel(STAYING)).as("already cancelled").isFalse();
+        assertThat(agent.begin(STAYING, 1).state()).as("a cancelled move starts again")
+                .isEqualTo(ShardMigrationAgent.State.COPYING);
+        assertThat(agent.cancel(STAYING)).isTrue();
     }
 
     /// T-0092 criterion 1: the hot path stays allocation-free while an instrument moves. Once warm,

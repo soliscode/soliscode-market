@@ -17,6 +17,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
 
+import com.soliscode.market.orchestrator.agentclient.AgentClient;
 import com.soliscode.market.orchestrator.audit.AuditMirror;
 import com.soliscode.market.orchestrator.deploy.DeployDriver;
 import com.soliscode.market.orchestrator.deploy.DeployPreconditionGate;

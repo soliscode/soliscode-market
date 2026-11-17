@@ -98,9 +98,9 @@ public final class EtcdAuditMirror implements AuditMirror {
             return out;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading audit mirror", e);
+            throw new EtcdStoreException("interrupted reading audit mirror", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading audit mirror", e);
+            throw new EtcdStoreException("failed reading audit mirror", e);
         }
     }
 

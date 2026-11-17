@@ -37,39 +37,39 @@ public record AgentProperties(
 ) {
     /// Validates required fields and applies defaults for unset optional values.
     public AgentProperties {
-        if (hostId == null || hostId.isBlank()) {
-            throw new IllegalArgumentException("market.orchestrator.agent.host-id is required");
+        required(hostId, "market.orchestrator.agent.host-id is required");
+        required(agentVersion, "market.orchestrator.agent.agent-version is required");
+        reportInterval = orDefault(reportInterval, Duration.ofSeconds(2));
+        respawnTimeout = orDefault(respawnTimeout, Duration.ofSeconds(5));
+        healthPollInterval = orDefault(healthPollInterval, Duration.ofSeconds(2));
+        healthFailureThreshold = positiveOr(healthFailureThreshold, 3);
+        circuitBreakerConsecutiveFailures = positiveOr(circuitBreakerConsecutiveFailures, 3);
+        circuitBreakerWindow = orDefault(circuitBreakerWindow, Duration.ofMinutes(5));
+        gracefulShutdownTimeout = orDefault(gracefulShutdownTimeout, Duration.ofSeconds(30));
+        etcdHostsKeyPrefix = orDefault(etcdHostsKeyPrefix, "/market/orchestrator/hosts/");
+        // 2 × reportInterval default
+        etcdHostsTtlSeconds = positiveOr(etcdHostsTtlSeconds, 4);
+    }
+
+    private static void required(final String value, final String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(message);
         }
-        if (agentVersion == null || agentVersion.isBlank()) {
-            throw new IllegalArgumentException("market.orchestrator.agent.agent-version is required");
-        }
-        if (reportInterval == null) {
-            reportInterval = Duration.ofSeconds(2);
-        }
-        if (respawnTimeout == null) {
-            respawnTimeout = Duration.ofSeconds(5);
-        }
-        if (healthPollInterval == null) {
-            healthPollInterval = Duration.ofSeconds(2);
-        }
-        if (healthFailureThreshold <= 0) {
-            healthFailureThreshold = 3;
-        }
-        if (circuitBreakerConsecutiveFailures <= 0) {
-            circuitBreakerConsecutiveFailures = 3;
-        }
-        if (circuitBreakerWindow == null) {
-            circuitBreakerWindow = Duration.ofMinutes(5);
-        }
-        if (gracefulShutdownTimeout == null) {
-            gracefulShutdownTimeout = Duration.ofSeconds(30);
-        }
-        if (etcdHostsKeyPrefix == null || etcdHostsKeyPrefix.isBlank()) {
-            etcdHostsKeyPrefix = "/market/orchestrator/hosts/";
-        }
-        if (etcdHostsTtlSeconds <= 0) {
-            // 2 × reportInterval default
-            etcdHostsTtlSeconds = 4;
-        }
+    }
+
+    private static String orDefault(final String value, final String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static Duration orDefault(final Duration value, final Duration fallback) {
+        return value == null ? fallback : value;
+    }
+
+    private static long positiveOr(final long value, final long fallback) {
+        return value <= 0 ? fallback : value;
+    }
+
+    private static int positiveOr(final int value, final int fallback) {
+        return value <= 0 ? fallback : value;
     }
 }

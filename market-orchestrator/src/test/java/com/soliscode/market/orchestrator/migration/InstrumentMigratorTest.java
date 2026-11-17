@@ -254,6 +254,78 @@ class InstrumentMigratorTest {
     }
 
     @Test
+    @DisplayName("a target that does not catch up within the phase timeout fails the migration")
+    void aTargetNotCaughtUpWithinThePhaseTimeoutFails() {
+        eventStream.report(0L, 5L);
+        assertThat(migrateWithTimeout(Duration.ofMillis(100)))
+            .isEqualTo("CATCH_UP: instrument 42 not done within PT0.1S (applied 0, lag 5)");
+    }
+
+    @Test
+    @DisplayName("a lag not yet known does not abort the migration, only the timeout fails it")
+    void anUnknownLagDoesNotAbort() {
+        eventStream.report(0L, Long.MAX_VALUE);
+        assertThat(migrateWithTimeout(Duration.ofMillis(100)))
+            .isEqualTo("CATCH_UP: instrument 42 not done within PT0.1S (applied 0, lag " + Long.MAX_VALUE + ")");
+    }
+
+    @Test
+    @DisplayName("a forwarder lagging beyond the abort threshold fails the migration")
+    void aForwarderLaggingBeyondTheThresholdFails() {
+        eventStream.report(0L, 20_000L);
+        assertThat(migrateWithTimeout(Duration.ofSeconds(5)))
+            .isEqualTo("CATCH_UP: forwarder lag 20000 exceeds 10000 (ADR-028 hot-path neutrality rule)");
+    }
+
+    @Test
+    @DisplayName("a migration cancelled while the target catches up is aborted")
+    void aMigrationCancelledDuringCatchUpIsAborted() {
+        eventStream.report(0L, 0L);
+        InstrumentMigrator slow = new InstrumentMigrator(migrationStore, handoff, reportStore, snapshotProvider,
+            eventStream, audit, instrumentId -> true,
+            new InstrumentMigrator.Settings(10L, 10_000L, Duration.ofMillis(5), Duration.ofSeconds(30)));
+        try {
+            MigrationHandle handle = slow.migrate(42, 1, 2, MigrationRecord.MigrationReason.OPERATOR, "alice");
+            awaitPhase(handle, MigrationRecord.Phase.CATCH_UP);
+            handle.cancel();
+            MigrationStatus finalStatus = handle.await(Duration.ofSeconds(5));
+            assertThat(finalStatus.overall()).isEqualTo(MigrationStatus.Overall.CANCELLED);
+            assertThat(audit.readAll()).extracting(AuditRecord::eventType)
+                .contains(AuditRecord.EventType.MIGRATION_ABORTED);
+        } finally {
+            slow.close();
+        }
+    }
+
+    /// Runs a migration of instrument 42 with the given phase timeout to its end.
+    ///
+    /// @return the error it failed with
+    private String migrateWithTimeout(final Duration phaseTimeout) {
+        InstrumentMigrator m = new InstrumentMigrator(migrationStore, handoff, reportStore, snapshotProvider,
+            eventStream, audit, instrumentId -> true,
+            new InstrumentMigrator.Settings(10L, 10_000L, Duration.ofMillis(5), phaseTimeout));
+        try {
+            MigrationStatus finalStatus = m.migrate(42, 1, 2, MigrationRecord.MigrationReason.OPERATOR, "alice")
+                .await(Duration.ofSeconds(10));
+            assertThat(finalStatus.overall()).isEqualTo(MigrationStatus.Overall.FAILED);
+            return finalStatus.errorMessage();
+        } finally {
+            m.close();
+        }
+    }
+
+    private static void awaitPhase(final MigrationHandle handle, final MigrationRecord.Phase phase) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (System.nanoTime() < deadline) {
+            if (handle.status().record().map(r -> r.phase() == phase).orElse(false)) {
+                return;
+            }
+            LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
+        }
+        throw new AssertionError("migration never reached " + phase + ": " + handle.status());
+    }
+
+    @Test
     @DisplayName("status for unknown instrument returns not found")
     void statusForUnknownInstrumentReturnsNotFound() {
         MigrationStatus s = migrator.status(99999);
@@ -357,21 +429,29 @@ class InstrumentMigratorTest {
 
     private static final class FakeInstrumentEventStream implements InstrumentEventStream {
         private final Map<Integer, Subscription> subs = new HashMap<>();
+        /// What every subscription reports: caught up to the snapshot (500) with no lag, unless a test
+        /// says otherwise.
+        private volatile long applied = 500L;
+        private volatile long lag;
 
         @Override
         public Subscription subscribe(final int instrumentId, final EventConsumer consumer) {
-            FakeSubscription s = new FakeSubscription(instrumentId);
+            FakeSubscription s = new FakeSubscription(this);
             subs.put(instrumentId, s);
             return s;
         }
         Map<Integer, Subscription> subscriptions() { return subs; }
+        void report(final long appliedArg, final long lagArg) {
+            applied = appliedArg;
+            lag = lagArg;
+        }
         @Override public void close() { subs.clear(); }
 
         private static final class FakeSubscription implements Subscription {
-            private final int instrumentId;
-            FakeSubscription(final int instrumentIdArg) { this.instrumentId = instrumentIdArg; }
-            @Override public long appliedSeqNum() { return 500L; }
-            @Override public long lagEventsFromHead() { return 0; }
+            private final FakeInstrumentEventStream stream;
+            FakeSubscription(final FakeInstrumentEventStream streamArg) { this.stream = streamArg; }
+            @Override public long appliedSeqNum() { return stream.applied; }
+            @Override public long lagEventsFromHead() { return stream.lag; }
             @Override public void close() { /* no-op */ }
         }
     }

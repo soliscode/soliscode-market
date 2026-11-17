@@ -267,6 +267,27 @@ class DeployDriverTest {
             .containsExactly("host-1:matching-primary", "host-2:matching-standby");
     }
 
+    /// A process the agent has no record of yet holds its step at AWAIT_HEALTH_UP, naming what it
+    /// waits for; the deploy moves on once the agent reports it running.
+    @Test
+    @DisplayName("a process the agent does not know yet holds the step until it runs")
+    void aProcessTheAgentDoesNotKnowHoldsTheStep() {
+        agent.unknownProbes = 2;
+        DeployHandle handle = driver.startDeploy(singleProcessManifest(), "alice");
+
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        DeployStatus status = handle.status();
+        for (int i = 0; i < 20 && status.overall() != DeployStatus.Overall.COMPLETED; i++) {
+            status = driver.advance(handle.deployId());
+            if (status.blockedReason() != null) {
+                reasons.add(status.blockedReason());
+            }
+        }
+
+        assertThat(status.overall()).isEqualTo(DeployStatus.Overall.COMPLETED);
+        assertThat(reasons).as("held while unknown").contains("awaiting matching-primary on host host-1");
+    }
+
     /// T-0092: a running process that is not ready yet (a cluster member still catching up) holds
     /// its step at AWAIT_ROLE_READY; the deploy moves on once it is ready.
     @Test

@@ -12,7 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.soliscode.market.orchestrator.coordinator.AgentClient;
+import com.soliscode.market.orchestrator.agentclient.AgentClient;
 import com.soliscode.market.orchestrator.host.HostStateReport;
 import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
@@ -54,6 +54,20 @@ class MarketDataLayerTest {
             .singleElement().asString().contains("MD4").contains("slot 3");
         assertThat(layer.refusals(manifest(overlay, 4, 1), manifest(overlay, 4, 0))).isEmpty();
         assertThat(layer.refusals(manifest(overlay, 3, 1), manifest(overlay, 4, 1))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a first layer is never refused, and removing the layer refuses every assigned participant")
+    void aFirstLayerIsNeverRefusedAndRemovingTheLayerRefusesEveryParticipant() throws IOException {
+        MarketDataLayer layer = new MarketDataLayer(agent(), MarketDataParticipants::of);
+        Path overlay = overlay();
+        assertThat(layer.refusals(null, manifest(overlay, 2, 0))).isEmpty();
+        assertThat(layer.refusals(manifest(overlay, 2, 0).withMarketData(null), manifest(overlay, 2, 0))).isEmpty();
+        assertThat(layer.refusals(manifest(overlay, 4, 1), manifest(overlay, 4, 1).withMarketData(null)))
+            .hasSize(3)
+            .anyMatch(r -> r.contains("MD1") && r.contains("slot 0") && r.contains("marketData.actives 4 → 0"))
+            .anyMatch(r -> r.contains("INFRA") && r.contains("slot 1"))
+            .anyMatch(r -> r.contains("MD4") && r.contains("slot 3"));
     }
 
     @Test

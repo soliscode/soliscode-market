@@ -33,7 +33,6 @@ import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.api.UpdateAction;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -93,6 +92,19 @@ public final class InstrumentProcessor implements Runnable {
     /// Entries are stored here when moved to dormant so they can be re-inserted
     /// on activation without losing minQty or other fields not held in OrderState.
     Long2ObjectHashMap<OrderEntry> dormantEntries;
+
+    /// The peg state of the order the CANCEL being applied names, captured before the order
+    /// manager removes it (`preCancelSubIdx` -1 and `preCancelOrderId` 0 when none); set by
+    /// `PegSupport.captureBeforeOrderManager` on every order command.
+    int preCancelSubIdx = -1;
+    boolean preCancelDormant;
+    long preCancelOrderId;
+
+    /// The peg state of the order the CANCEL_REPLACE being applied names, captured before the
+    /// order manager replaces it (`preCrSubIdx` -1 when none).
+    int preCrSubIdx = -1;
+    byte preCrPegType;
+    boolean preCrDormant;
 
     private final StopList stopList;
     private final BookChangedBufferPool bookChangedPool;
@@ -520,6 +532,24 @@ public final class InstrumentProcessor implements Runnable {
         stateStore.restoreSnapshot(in);
         int pending = in.getInt();
         pendingStateTransition = pending < 0 ? null : TradingState.fromWireValue(pending);
+        restorePublishedBook(in);
+        matchingEngine.restoreSnapshot(in);
+        orderManager.restoreSnapshot(in, matchingEngine.orderEntryPool());
+        stopList.restoreSnapshot(in);
+        restorePegState(in);
+        auctionPendingQueue.restoreSnapshot(in, matchingEngine.orderEntryPool());
+        closingPriceStore.set(instrumentId, in.getLong());
+        restoreCircuitBreaker(in);
+        int end = in.getInt();
+        if (end != SNAPSHOT_SECTION_END) {
+            throw new IllegalStateException("Snapshot section for instrument " + instrumentId
+                    + " is misaligned (end marker " + Integer.toHexString(end) + ")");
+        }
+        updateMatchingGate(stateStore.getState());
+    }
+
+    /// Restores the book sequence number and the last published best prices and depth.
+    private void restorePublishedBook(final SnapshotBuffer in) {
         bookSeqNo = in.getLong();
         previousBestBid = in.getLong();
         previousBestAsk = in.getLong();
@@ -533,9 +563,10 @@ public final class InstrumentProcessor implements Runnable {
             previousAskPrices[i] = in.getLong();
             previousAskQtys[i] = in.getLong();
         }
-        matchingEngine.restoreSnapshot(in);
-        orderManager.restoreSnapshot(in, matchingEngine.orderEntryPool());
-        stopList.restoreSnapshot(in);
+    }
+
+    /// Restores the peg index, the dormant peg list and the dormant pegs' order entries.
+    private void restorePegState(final SnapshotBuffer in) {
         for (int sub = 0; sub < PegSupport.PEG_INDEX_COUNT; sub++) {
             int size = in.getInt();
             if (size > pegIndex[sub].length) {
@@ -552,8 +583,10 @@ public final class InstrumentProcessor implements Runnable {
             OrderEntry entry = SnapshotSections.readEntry(in, matchingEngine.orderEntryPool());
             dormantEntries.put(entry.orderId(), entry);
         }
-        auctionPendingQueue.restoreSnapshot(in, matchingEngine.orderEntryPool());
-        closingPriceStore.set(instrumentId, in.getLong());
+    }
+
+    /// Restores the circuit breaker's state, if the snapshot has one.
+    private void restoreCircuitBreaker(final SnapshotBuffer in) {
         boolean hasBreaker = in.getBoolean();
         if (hasBreaker) {
             if (cbMonitor == null) {
@@ -562,12 +595,6 @@ public final class InstrumentProcessor implements Runnable {
             }
             cbMonitor.restoreSnapshot(in);
         }
-        int end = in.getInt();
-        if (end != SNAPSHOT_SECTION_END) {
-            throw new IllegalStateException("Snapshot section for instrument " + instrumentId
-                    + " is misaligned (end marker " + Integer.toHexString(end) + ")");
-        }
-        updateMatchingGate(stateStore.getState());
     }
 
     /// T-0209: sets the fill-id allocator shared by the registry's instruments.
@@ -855,233 +882,223 @@ public final class InstrumentProcessor implements Runnable {
 
         int commandType = command.commandType();
 
+        // 2-3c. Commands with no order of their own (each sets lastAppliedSeqNo as it applies)
+        if (applyControlCommand(seqNo, commandType, command)) {
+            return;
+        }
+
+        // 4. Pre-order state guards: a refused or queued command goes no further
+        if (refusedOrQueuedByState(commandType, command)) {
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+
+        applyOrderCommand(commandType, command);
+
+        // 10. Update sequence (T-0210: venue snapshots are taken between commands by the
+        // registry; recovery no longer uses a watermark)
+        lastAppliedSeqNo = seqNo;
+    }
+
+    /// Applies a command that carries no order of its own: a state transition, the test-only
+    /// RESET, CANCEL_ALL_DAY or a kill switch.
+    ///
+    /// @return whether the command was one of these (it is then fully applied)
+    private boolean applyControlCommand(final long seqNo, final int commandType, final MatchingCommand command) {
         // 2. State transition
         if (commandType == CommandType.STATE_TRANSITION.wireValue()) {
-            // quantity encodes target TradingState ordinal;
-            // displayQuantity encodes AuctionSubPhase ordinal + 1 (sentinel
-            // encoding so that 0 = "not set / NONE" regardless of the
-            // underlying enum order). Wire mapping: 0 = NONE (default /
-            // not-set), 1 = COLLECTING (ordinal 0 + 1),
-            // 2 = UNCROSSING (ordinal 1 + 1), 3 = NONE (ordinal 2 + 1,
-            // also lands as NONE).
-            // price encodes the auction-uncross deadline in nanoseconds
-            // (Feature 035 / TD-22). Zero when not entering an auction
-            // COLLECTING sub-phase.
-            TradingState target = TradingState.fromWireValue((int) command.quantity());
-            if (target == null) {
-                return;
-            }
-            int subPhaseWire = (int) command.displayQuantity();
-            AuctionSubPhase subPhase = subPhaseWire <= 0
-                    ? AuctionSubPhase.NONE
-                    : AuctionSubPhase.fromWireValue(subPhaseWire - 1);
-            if (subPhase == null) {
-                subPhase = AuctionSubPhase.NONE;
-            }
-            long deadlineNanos = command.price();
-            // T-0190: an admin transition's token (stopPrice) is echoed on its PHASE_CHANGEs.
-            transitionToken = Math.max(0L, command.stopPrice());
-            try {
-                if (ScheduleReconcile.admit(this, command.minQuantity(), target, subPhase, deadlineNanos)) {
-                    handleStateTransition(target, subPhase, deadlineNanos);
-                }
-            } finally {
-                transitionToken = 0L;
-            }
-            lastAppliedSeqNo = seqNo;
-            return;
+            applyStateTransition(seqNo, command);
+            return true;
         }
-
         // 3a. Test-only RESET command — clears all matching state.
-        //     Set lastAppliedSeqNo to the RESET's own seqNo so that
-        //     stale commands queued before the RESET are rejected
-        //     (their seqNo < RESET seqNo) while new commands after
-        //     RESET pass (seqNo > RESET seqNo).
         if (commandType == CommandType.RESET.wireValue()) {
-            // #374: the staged auction orders too, or one test's staged MOC is drained into the
-            // next test's book at its PRE_CLOSE and takes the fill meant for that test's order.
-            auctionPendingQueue.drainOpening(releaseStagedOrderSink);
-            auctionPendingQueue.drainClosing(releaseStagedOrderSink);
-            orderManager.reset(matchingEngine);
-            stateStore.resetToDefault();
-            lastAppliedSeqNo = seqNo;
-            previousBestBid = Long.MIN_VALUE;
-            previousBestAsk = Long.MIN_VALUE;
-            previousBidDepth = -1;
-            previousAskDepth = -1;
-            previousBidDepthHash = 0L;
-            previousAskDepthHash = 0L;
-            LOG.info("Matching engine reset for instrument {}", instrumentId);
-            return;
+            applyReset(seqNo);
+            return true;
         }
-
         // 3b. CANCEL_ALL_DAY — cancel all DAY orders, preserve GTC/GTD (Feature 029)
         if (commandType == CommandType.CANCEL_ALL_DAY.wireValue()) {
-            orderManager.cancelAllByTimeInForce(
-                    TimeInForce.DAY.wireValue(),
-                    this::routeEvent, matchingEngine);
-            // Feature 026 Rule IMD-09: EOD / CANCEL_ALL_DAY publishes a
-            // snapshot of the post-cancel book state (typically empty depth
-            // if only DAY orders were resting) to every subscriber, skipping
-            // the delta path. A series of DELETE deltas is functionally
-            // equivalent but Rule IMD-09 specifies a single empty/full 35=W
-            // as the canonical clearing signal. Skipped when the book
-            // didn't actually change (no resting DAY orders).
-            emitBookSnapshot(/*onlyIfChanged=*/true);
-            lastAppliedSeqNo = seqNo;
-            return;
+            applyCancelAllDay(seqNo);
+            return true;
         }
-
         // 3c. T-0190: sequenced kill switch — cancel this instrument's orders for the target.
         //     MatchingInstruments fans the command out to every instrument and emits the single
         //     KILL_SWITCH_ACK. A release has no order effect here (the block lives in the
         //     session layer); it is sequenced so it reaches the command and event logs.
         if (commandType == CommandType.KILL_SWITCH_SESSION.wireValue()) {
             onKillSwitchSession(command.sessionId());
-            lastAppliedSeqNo = seqNo;
-            return;
-        }
-        if (commandType == CommandType.KILL_SWITCH_FIRM.wireValue()) {
+        } else if (commandType == CommandType.KILL_SWITCH_FIRM.wireValue()) {
             onKillSwitchFirm(command.firmId());
-            lastAppliedSeqNo = seqNo;
-            return;
-        }
-        if (commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
+        } else if (commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
             onKillSwitchAccount(command.accountId());
-            lastAppliedSeqNo = seqNo;
-            return;
+        } else if (commandType != CommandType.KILL_SWITCH_RELEASE.wireValue()) {
+            return false;
         }
-        if (commandType == CommandType.KILL_SWITCH_RELEASE.wireValue()) {
-            lastAppliedSeqNo = seqNo;
-            return;
-        }
+        lastAppliedSeqNo = seqNo;
+        return true;
+    }
 
-        // 4. Pre-order state guard
+    /// Applies a STATE_TRANSITION command.
+    ///
+    /// `quantity` encodes the target TradingState ordinal; `displayQuantity` encodes the
+    /// AuctionSubPhase ordinal + 1 (sentinel encoding so that 0 = "not set / NONE" regardless of
+    /// the underlying enum order). Wire mapping: 0 = NONE (default / not-set), 1 = COLLECTING
+    /// (ordinal 0 + 1), 2 = UNCROSSING (ordinal 1 + 1), 3 = NONE (ordinal 2 + 1, also lands as
+    /// NONE). `price` encodes the auction-uncross deadline in nanoseconds (Feature 035 / TD-22),
+    /// zero when not entering an auction COLLECTING sub-phase. An unknown target is ignored and
+    /// leaves the applied sequence number where it was.
+    private void applyStateTransition(final long seqNo, final MatchingCommand command) {
+        TradingState target = TradingState.fromWireValue((int) command.quantity());
+        if (target == null) {
+            return;
+        }
+        int subPhaseWire = (int) command.displayQuantity();
+        AuctionSubPhase subPhase = subPhaseWire <= 0
+                ? AuctionSubPhase.NONE
+                : AuctionSubPhase.fromWireValue(subPhaseWire - 1);
+        if (subPhase == null) {
+            subPhase = AuctionSubPhase.NONE;
+        }
+        long deadlineNanos = command.price();
+        // T-0190: an admin transition's token (stopPrice) is echoed on its PHASE_CHANGEs.
+        transitionToken = Math.max(0L, command.stopPrice());
+        try {
+            if (ScheduleReconcile.admit(this, command.minQuantity(), target, subPhase, deadlineNanos)) {
+                handleStateTransition(target, subPhase, deadlineNanos);
+            }
+        } finally {
+            transitionToken = 0L;
+        }
+        lastAppliedSeqNo = seqNo;
+    }
+
+    /// Applies the test-only RESET command, which clears all matching state. lastAppliedSeqNo is
+    /// set to the RESET's own seqNo so that stale commands queued before the RESET are rejected
+    /// (their seqNo < RESET seqNo) while new commands after RESET pass (seqNo > RESET seqNo).
+    private void applyReset(final long seqNo) {
+        // #374: the staged auction orders too, or one test's staged MOC is drained into the
+        // next test's book at its PRE_CLOSE and takes the fill meant for that test's order.
+        auctionPendingQueue.drainOpening(releaseStagedOrderSink);
+        auctionPendingQueue.drainClosing(releaseStagedOrderSink);
+        orderManager.reset(matchingEngine);
+        stateStore.resetToDefault();
+        lastAppliedSeqNo = seqNo;
+        previousBestBid = Long.MIN_VALUE;
+        previousBestAsk = Long.MIN_VALUE;
+        previousBidDepth = -1;
+        previousAskDepth = -1;
+        previousBidDepthHash = 0L;
+        previousAskDepthHash = 0L;
+        LOG.info("Matching engine reset for instrument {}", instrumentId);
+    }
+
+    /// Applies CANCEL_ALL_DAY: cancels all DAY orders and keeps GTC/GTD ones (Feature 029).
+    private void applyCancelAllDay(final long seqNo) {
+        orderManager.cancelAllByTimeInForce(
+                TimeInForce.DAY.wireValue(),
+                this::routeEvent, matchingEngine);
+        // Feature 026 Rule IMD-09: EOD / CANCEL_ALL_DAY publishes a
+        // snapshot of the post-cancel book state (typically empty depth
+        // if only DAY orders were resting) to every subscriber, skipping
+        // the delta path. A series of DELETE deltas is functionally
+        // equivalent but Rule IMD-09 specifies a single empty/full 35=W
+        // as the canonical clearing signal. Skipped when the book
+        // didn't actually change (no resting DAY orders).
+        emitBookSnapshot(/*onlyIfChanged=*/true);
+        lastAppliedSeqNo = seqNo;
+    }
+
+    /// The state gates in front of the order manager.
+    ///
+    /// @return whether the command was refused, rejected or queued here (it then goes no further)
+    private boolean refusedOrQueuedByState(final int commandType, final MatchingCommand command) {
         if (commandType == CommandType.NEW_ORDER.wireValue()) {
-            // F-035 Rule FRZ-1 — new-order freeze gate (allocation-free).
-            if (stateStore.isNewOrderFrozen(matchingEngine.clock().nanos())) {
-                emitRejectedEvent(command);
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
-            if (stateStore.isBookFrozen()) {
-                emitRejectedEvent(command);
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
-            if (stateStore.getState()
-                    == TradingState.POST_CLOSE && postCloseManager != null) {
-                if (!postCloseManager.validateOrder(command, instrumentId)) {
-                    emitRejectedEvent(command);
-                    lastAppliedSeqNo = seqNo;
-                    return;
-                }
-            }
-            // F-035 Rules POL-1 / POL-2: route auction-only orderTypes
-            // (MOO/LOO/MOC/LOC) through the EntryPolicy table before the
-            // generic non-matching guard below.
-            int auctionTifResult = tifSupport.tryNewOrder(command);
-            if (auctionTifResult == AuctionTifSupport.HANDLED) {
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
-            // Feature 016: during non-matching phases (auction COLLECTING, PRE_OPEN, etc.)
-            // only LIMIT orders (and the auction-only TIFs handled above) may rest.
-            // Market/IOC/FOK are meaningless without matching; STOP/STOP_LIMIT must
-            // not enter the stop list — block them all here before OrderManager can
-            // add stops to the stop list.
-            if (!matchingEngine.isMatchingEnabled()
-                    && command.orderType() != OrderType.LIMIT.wireValue()
-                    && auctionTifResult != AuctionTifSupport.BOOK) {
-                emitRejectedEvent(command);
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
+            return rejectedOrQueuedNewOrder(command);
         }
-
-        // F-035 Rule FRZ-2 — cancel freeze gate + queued-cancel short-circuit.
         if (commandType == CommandType.CANCEL.wireValue()) {
-            RefusalReason cancelRefusal = stateStore.cancelRefusal(matchingEngine.clock().nanos());
-            if (cancelRefusal != RefusalReason.NONE) {
-                // T-0219: a refusal, not a rejected order: the order stays as it is.
-                emitRefusedEvent(command, cancelRefusal);
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
-            if (tifSupport.tryCancelFromQueue(command)) {
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
+            return refusedOrQueuedCancel(command);
         }
-
-        // T-0219 — cancel/replace state gate (venue-wide setting): refuse a replace wherever a
-        // new order is refused, before anything in the book changes.
         if (commandType == CommandType.CANCEL_REPLACE.wireValue()) {
-            RefusalReason replaceRefusal = stateStore.cancelReplaceRefusal(matchingEngine.clock().nanos());
-            if (replaceRefusal == RefusalReason.NONE && stateStore.isCancelReplaceGated()
-                    && !matchingEngine.isMatchingEnabled()
-                    && command.orderType() != OrderType.LIMIT.wireValue()) {
-                // Only limit orders may rest while matching is off (auction collecting, pre-open).
-                replaceRefusal = RefusalReason.TRADING_STATE;
-            }
-            if (replaceRefusal != RefusalReason.NONE) {
-                emitRefusedEvent(command, replaceRefusal);
-                lastAppliedSeqNo = seqNo;
-                return;
-            }
+            return refusedCancelReplace(command);
         }
+        return false;
+    }
 
-        // 4b. Peg pre-cancel hook: capture peg state before OrderManager removes it
-        int  preCancelSubIdx  = -1;
-        boolean preCancelDormant = false;
-        long preCancelOrderId = 0;
-        if (pegConfig.enabled() && commandType == CommandType.CANCEL.wireValue()) {
-            OrderState cancelState = orderManager.getState(command.orderId());
-            if (cancelState != null && cancelState.pegType() != 0) {
-                preCancelOrderId  = command.orderId();
-                preCancelDormant  = cancelState.isDormant();
-                preCancelSubIdx   = PegSupport.resolveSubArrayIndex(cancelState.pegType(),
-                                        (byte) cancelState.side());
-                if (preCancelDormant) {
-                    // Remove from dormant list before OrderManager tries to remove from book
-                    DormantEntry dormantEntry = dormantPegList.remove(preCancelOrderId);
-                    if (dormantEntry != null) {
-                        dormantPegList.releaseEntry(dormantEntry);
-                    }
-                    // Also release the stored OrderEntry for this dormant order
-                    OrderEntry dormantOe = dormantEntries.remove(preCancelOrderId);
-                    if (dormantOe != null) {
-                        matchingEngine.orderEntryPool().release(dormantOe);
-                    }
-                    cancelState.isDormant(false);
-                }
-            }
+    /// The new-order gates.
+    ///
+    /// @return whether the order was rejected, or taken by the auction queue
+    private boolean rejectedOrQueuedNewOrder(final MatchingCommand command) {
+        // F-035 Rule FRZ-1 — new-order freeze gate (allocation-free), the book freeze, and the
+        // post-close session's own order rules.
+        if (stateStore.isNewOrderFrozen(matchingEngine.clock().nanos())
+                || stateStore.isBookFrozen()
+                || refusedPostClose(command)) {
+            emitRejectedEvent(command);
+            return true;
         }
+        // F-035 Rules POL-1 / POL-2: route auction-only orderTypes
+        // (MOO/LOO/MOC/LOC) through the EntryPolicy table before the
+        // generic non-matching guard below.
+        int auctionTifResult = tifSupport.tryNewOrder(command);
+        if (auctionTifResult == AuctionTifSupport.HANDLED) {
+            return true;
+        }
+        // Feature 016: during non-matching phases (auction COLLECTING, PRE_OPEN, etc.)
+        // only LIMIT orders (and the auction-only TIFs handled above) may rest.
+        // Market/IOC/FOK are meaningless without matching; STOP/STOP_LIMIT must
+        // not enter the stop list — block them all here before OrderManager can
+        // add stops to the stop list.
+        if (!matchingEngine.isMatchingEnabled()
+                && command.orderType() != OrderType.LIMIT.wireValue()
+                && auctionTifResult != AuctionTifSupport.BOOK) {
+            emitRejectedEvent(command);
+            return true;
+        }
+        return false;
+    }
 
-        // 4c. Peg pre-CANCEL_REPLACE hook: capture existing peg state; de-dormant if needed
-        int     preCrSubIdx   = -1;
-        byte    preCrPegType  = 0;
-        boolean preCrDormant  = false;
-        if (pegConfig.enabled() && commandType == CommandType.CANCEL_REPLACE.wireValue()) {
-            OrderState crState = orderManager.getState(command.orderId());
-            if (crState != null && crState.pegType() != 0) {
-                preCrPegType = crState.pegType();
-                preCrSubIdx  = PegSupport.resolveSubArrayIndex(crState.pegType(), (byte) crState.side());
-                preCrDormant = crState.isDormant();
-                if (preCrDormant) {
-                    // Release dormant tracking; OrderManager will re-submit to book via engine.submit()
-                    DormantEntry dormantCrEntry = dormantPegList.remove(command.orderId());
-                    if (dormantCrEntry != null) {
-                        dormantPegList.releaseEntry(dormantCrEntry);
-                    }
-                    OrderEntry dormantCrOe = dormantEntries.remove(command.orderId());
-                    if (dormantCrOe != null) {
-                        matchingEngine.orderEntryPool().release(dormantCrOe);
-                    }
-                    crState.isDormant(false);
-                }
-            }
+    /// Whether the post-close session refuses a new order (only in POST_CLOSE, with a manager).
+    private boolean refusedPostClose(final MatchingCommand command) {
+        return stateStore.getState() == TradingState.POST_CLOSE && postCloseManager != null
+                && !postCloseManager.validateOrder(command, instrumentId);
+    }
+
+    /// F-035 Rule FRZ-2 — cancel freeze gate + queued-cancel short-circuit.
+    ///
+    /// @return whether the cancel was refused, or applied to the auction queue
+    private boolean refusedOrQueuedCancel(final MatchingCommand command) {
+        RefusalReason cancelRefusal = stateStore.cancelRefusal(matchingEngine.clock().nanos());
+        if (cancelRefusal != RefusalReason.NONE) {
+            // T-0219: a refusal, not a rejected order: the order stays as it is.
+            emitRefusedEvent(command, cancelRefusal);
+            return true;
         }
+        return tifSupport.tryCancelFromQueue(command);
+    }
+
+    /// T-0219 — cancel/replace state gate (venue-wide setting): refuse a replace wherever a
+    /// new order is refused, before anything in the book changes.
+    ///
+    /// @return whether the replace was refused
+    private boolean refusedCancelReplace(final MatchingCommand command) {
+        RefusalReason replaceRefusal = stateStore.cancelReplaceRefusal(matchingEngine.clock().nanos());
+        if (replaceRefusal == RefusalReason.NONE && stateStore.isCancelReplaceGated()
+                && !matchingEngine.isMatchingEnabled()
+                && command.orderType() != OrderType.LIMIT.wireValue()) {
+            // Only limit orders may rest while matching is off (auction collecting, pre-open).
+            replaceRefusal = RefusalReason.TRADING_STATE;
+        }
+        if (replaceRefusal != RefusalReason.NONE) {
+            emitRefusedEvent(command, replaceRefusal);
+            return true;
+        }
+        return false;
+    }
+
+    /// Applies an order command that passed the state gates: the order manager, then the peg,
+    /// stop, AON, circuit-breaker and market-data passes it sets off, in that order.
+    private void applyOrderCommand(final int commandType, final MatchingCommand command) {
+        // 4b/4c. Peg pre-cancel and pre-replace hooks: capture peg state before OrderManager removes it
+        PegSupport.captureBeforeOrderManager(this, commandType, command);
 
         // 4d. Capture pre-command best prices for peg reprice
         long preBestBid = matchingEngine.bids().bestPrice();
@@ -1105,30 +1122,8 @@ public final class InstrumentProcessor implements Runnable {
             LatencyTaps.record(LatencyTaps.T4_PROCESS_POST, command.clOrdId());
         }
 
-        // 5b. Peg post-cancel cleanup: remove from pegIndex after cancel
-        if (pegConfig.enabled() && preCancelOrderId != 0 && preCancelSubIdx >= 0
-                && !preCancelDormant) {
-            // The order was resting in the book — remove from pegIndex.
-            // OrderState is already freed by OrderManager, so we drive the swap-remove
-            // via the slot stored in pegIndex. We do a linear search here because
-            // the order was just cancelled (rare, non-hot path).
-            PegSupport.pegIndexRemoveById(this, preCancelSubIdx, preCancelOrderId);
-        }
-
-        // 5b-cr. Peg CANCEL_REPLACE hook: propagate new peg params and reprice
-        if (pegConfig.enabled() && preCrSubIdx >= 0) {
-            PegSupport.onCancelReplacePegOrder(this, command, preCrPegType, preCrSubIdx, preCrDormant);
-        }
-
-        // 5c. Peg new-order hook: register new peg orders in index or dormant list
-        if (pegConfig.enabled() && commandType == CommandType.NEW_ORDER.wireValue()
-                && command.pegType() != 0) {
-            PegSupport.onNewPegOrder(this, command, preBestBid, preBestAsk);
-        }
-
-        // 5d. Passive peg fill cleanup: remove fully-filled passive peg orders from pegIndex
         if (pegConfig.enabled()) {
-            PegSupport.removeFilledPegOrders(this, events, command.orderId());
+            PegSupport.afterOrderManager(this, commandType, command, events, preBestBid, preBestAsk);
         }
 
         // 6. Route events (indexed — the list is the OrderManager's reused
@@ -1138,9 +1133,34 @@ public final class InstrumentProcessor implements Runnable {
             routeEvent(events.get(i));
         }
 
-        // 7. Stop trigger check after fills
         long sweepHigh = matchingEngine.sweepHighPx();
-        long sweepLow  = matchingEngine.sweepLowPx();
+        runStopAndAonPasses(sweepHigh);
+
+        // 7b. Peg reprice passes after book mutation
+        if (pegConfig.enabled()) {
+            PegSupport.repriceAfterCommand(this, preBestBid, preBestAsk, preLastTradePx);
+        }
+
+        // 8. Circuit breaker check
+        if (cbMonitor != null && sweepHigh > 0
+                && stateStore.getState() == TradingState.CONTINUOUS) {
+            cbMonitor.checkFill(matchingEngine.lastTradePx(),
+                    matchingEngine.lastTradePx(), matchingEngine.clock().nanos());
+        }
+
+        // 9. Emit BookChanged if book changed
+        emitBookChangedIfNeeded();
+
+        // 9b. T-0213: a crossed-book breach in this command (or a stop, AON or peg pass it set off)
+        if (matchingEngine.takeBookInvariantBreach()) {
+            CrossedBookGuard.onBreach(this, command);
+        }
+    }
+
+    /// 7/7a. The stop-trigger pass after fills, then the All-Or-None facility re-evaluation.
+    private void runStopAndAonPasses(final long sweepHigh) {
+        // 7. Stop trigger check after fills
+        long sweepLow = matchingEngine.sweepLowPx();
         if (sweepHigh > 0 && !stopList.isEmpty()) {
             processTriggers(sweepHigh, sweepLow, 0);
         }
@@ -1159,44 +1179,6 @@ public final class InstrumentProcessor implements Runnable {
                 routeEvent(aonResults.get(i));
             }
         }
-
-        // 7b. Peg reprice passes after book mutation
-        if (pegConfig.enabled()) {
-            long postBestBid = matchingEngine.bids().bestPrice();
-            long postBestAsk = matchingEngine.asks().bestPrice();
-            if (preBestBid != postBestBid || preBestAsk != postBestAsk) {
-                PegSupport.runRepricePasses(this, preBestBid, preBestAsk, postBestBid, postBestAsk, 0);
-            }
-            // T-0065: LAST-peg reprice fires on print events (lastTradePx
-            // change), independently of BBO movement. A fill that doesn't
-            // shift the top of book (e.g., consuming the full level)
-            // still moves the LAST reference; without this branch LAST
-            // pegs would stay stale until the next BBO change.
-            long postLastTradePx = matchingEngine.lastTradePx();
-            if (preLastTradePx != postLastTradePx
-                    && pegIndexSizes[PEG_IDX_LAST] > 0) {
-                PegSupport.runLastPegPass(this, postBestBid, postBestAsk);
-            }
-        }
-
-        // 8. Circuit breaker check
-        if (cbMonitor != null && sweepHigh > 0
-                && stateStore.getState() == TradingState.CONTINUOUS) {
-            cbMonitor.checkFill(matchingEngine.lastTradePx(),
-                    matchingEngine.lastTradePx(), matchingEngine.clock().nanos());
-        }
-
-        // 9. Emit BookChanged if book changed
-        emitBookChangedIfNeeded();
-
-        // 9b. T-0213: a crossed-book breach in this command (or a stop, AON or peg pass it set off)
-        if (matchingEngine.takeBookInvariantBreach()) {
-            CrossedBookGuard.onBreach(this, command);
-        }
-
-        // 10. Update sequence (T-0210: venue snapshots are taken between commands by the
-        // registry; recovery no longer uses a watermark)
-        lastAppliedSeqNo = seqNo;
     }
 
     private void onCommand(final MatchingCommand command) {
@@ -1307,50 +1289,12 @@ public final class InstrumentProcessor implements Runnable {
 
     private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase,
                                        final long auctionUncrossDeadlineNanos) {
-        // Defer non-emergency transitions only while an auction is uncrossing.
-        // HALTED/SUSPENDED also "freeze" the book but resuming from them is an
-        // operator action that must take effect immediately — it must not be
-        // deferred behind an auction barrier that does not exist.
-        boolean inAuctionUncrossing = stateStore.isAuctionState()
-                && stateStore.getSubPhase() == AuctionSubPhase.UNCROSSING;
-        if (inAuctionUncrossing
-                && target != TradingState.HALTED
-                && target != TradingState.SUSPENDED) {
-            pendingStateTransition = target;
+        if (deferredOrRefused(target)) {
             return;
         }
 
-        // T-0244: a transition the table does not allow changes nothing. The state the instrument is
-        // in is announced again (with an admin transition's token), which corrects whoever assumed
-        // the move and tells an operator that it was refused.
-        if (!stateStore.isLegalTransitionTo(target)) {
-            ScheduleReconcile.refused(this, target);
-            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L, 0L);
-            return;
-        }
-
-        // F-035 TD-9 — drain queue partitions BEFORE the transition flips
-        // matchingEnabled. STAGED policy only; STRICT keeps queue empty.
         TradingState fromState = stateStore.getState();
-        if (entryPolicy == EntryPolicy.STAGED) {
-            if (fromState == TradingState.CLOSED && target == TradingState.PRE_OPEN
-                    && auctionPendingQueue.sizeOpening() > 0) {
-                auctionPendingQueue.drainOpening(insertOpeningIntoBookSink);
-            } else if (fromState == TradingState.CONTINUOUS && target == TradingState.PRE_CLOSE
-                    && auctionPendingQueue.sizeClosing() > 0) {
-                auctionPendingQueue.drainClosing(insertClosingIntoBookSink);
-            }
-        }
-
-        // F-035 TD-11 — flush residual staged orders at CLOSED transition.
-        if (target == TradingState.CLOSED) {
-            if (auctionPendingQueue.sizeOpening() > 0) {
-                auctionPendingQueue.drainOpening(expireStagedOrderSink);
-            }
-            if (auctionPendingQueue.sizeClosing() > 0) {
-                auctionPendingQueue.drainClosing(expireStagedOrderSink);
-            }
-        }
+        drainStagedOrders(fromState, target);
 
         // T-0213: orders that cross may rest while matching is off (an auction call, pre-open, a
         // halt taken during a call). Matching is not switched on over a crossed book: the book is
@@ -1363,17 +1307,7 @@ public final class InstrumentProcessor implements Runnable {
 
         stateStore.transition(target, subPhase);
         updateMatchingGate(target);
-
-        // F-035 — clear deadline on exit from auction COLLECTING (chunk 3
-        // wires deadline injection from the scheduler). When entering an
-        // auction COLLECTING sub-phase the scheduler supplies the
-        // pre-computed deadline via the third constructor arg.
-        if (subPhase == AuctionSubPhase.NONE && fromState != target) {
-            stateStore.setAuctionUncrossDeadlineNanos(0L);
-        } else if (subPhase == AuctionSubPhase.COLLECTING
-                && auctionUncrossDeadlineNanos > 0L) {
-            stateStore.setAuctionUncrossDeadlineNanos(auctionUncrossDeadlineNanos);
-        }
+        updateAuctionUncrossDeadline(fromState, target, subPhase, auctionUncrossDeadlineNanos);
 
         // Feature 025: move resting peg orders to dormant (or re-activate) on phase change
         if (pegConfig.enabled()) {
@@ -1396,64 +1330,7 @@ public final class InstrumentProcessor implements Runnable {
                 || target == TradingState.INTRADAY_AUCTION
                 || target == TradingState.CLOSING_AUCTION;
         if (isAuctionTarget && subPhase == AuctionSubPhase.UNCROSSING) {
-            AuctionResult result = auctionManager.runAuction(
-                    matchingEngine.bids(), matchingEngine.asks(),
-                    matchingEngine.lastTradePx(),
-                    target == TradingState.CLOSING_AUCTION, pegTickSize);
-
-            // T-0190: the auction/UNCROSSING transition happened first, so it is reported first.
-            // Emitted after it, the auto-transition below is the state a consumer applying
-            // PHASE_CHANGE events in order ends in (previously the order was reversed).
-            emitPhaseChange(target, subPhase, 0L, 0L);
-            if (result.hasCrossing()) {
-                applyAuctionFills(result);
-                emitPriceReference(result.executionPrice(), PRICE_REFERENCE_AUCTION_UNCROSS);
-                // Feature 026 Rule IMD-10 (auction uncross clause): emit
-                // one BookDelta reflecting all affected level changes
-                // after the uncross completes. The STATE_TRANSITION path
-                // returns early without calling the normal step-9 emit,
-                // so without this call the post-uncross book-state
-                // changes would be silent to the market-data layer.
-                emitBookChangedIfNeeded();
-            }
-
-            // F-035 TD-11 — expire residual auction-only orders post-uncross.
-            if (target == TradingState.OPENING_AUCTION) {
-                tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOO, OrderType.LOO));
-            } else if (target == TradingState.CLOSING_AUCTION) {
-                tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOC, OrderType.LOC));
-            }
-
-            // Auto-transition after uncrossing completes:
-            // OPENING_AUCTION/INTRADAY_AUCTION → CONTINUOUS
-            // CLOSING_AUCTION → CLOSED
-            TradingState autoNext;
-            if (pendingStateTransition != null) {
-                autoNext = pendingStateTransition;
-                pendingStateTransition = null;
-            } else if (target == TradingState.CLOSING_AUCTION) {
-                autoNext = TradingState.CLOSED;
-            } else {
-                autoNext = TradingState.CONTINUOUS;
-            }
-            // T-0213: an uncross that could not clear every crossing order (self-match
-            // prevention, MinQty) must not hand a crossed book to continuous matching.
-            if (isMatchingState(autoNext) && matchingEngine.isCrossed()) {
-                LOG.error("Instrument {}: book still crossed after the {} uncross (bestBid={} bestAsk={});"
-                        + " halting instead of entering {}", instrumentId, target,
-                        matchingEngine.bids().bestPrice(), matchingEngine.asks().bestPrice(), autoNext);
-                autoNext = TradingState.HALTED;
-            }
-            stateStore.transition(autoNext, AuctionSubPhase.NONE);
-            updateMatchingGate(autoNext);
-            stateStore.setAuctionUncrossDeadlineNanos(0L);
-
-            // F-035 / TD-20: emit a PHASE_CHANGE event for the
-            // auto-transition so the session-side cache observes the
-            // exit from UNCROSSING.
-            emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L, 0L);
-            emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
-            triggerStopsAfterAuction();
+            uncrossAndLeaveAuction(target, subPhase);
             return;
         }
 
@@ -1465,6 +1342,139 @@ public final class InstrumentProcessor implements Runnable {
                 subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L, 0L);
         emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
         triggerStopsAfterAuction();
+    }
+
+    /// Defers a transition that arrives while an auction is uncrossing, or refuses one the table
+    /// does not allow.
+    ///
+    /// @return whether the transition was deferred or refused (it then goes no further)
+    private boolean deferredOrRefused(final TradingState target) {
+        // Defer non-emergency transitions only while an auction is uncrossing.
+        // HALTED/SUSPENDED also "freeze" the book but resuming from them is an
+        // operator action that must take effect immediately — it must not be
+        // deferred behind an auction barrier that does not exist.
+        boolean inAuctionUncrossing = stateStore.isAuctionState()
+                && stateStore.getSubPhase() == AuctionSubPhase.UNCROSSING;
+        if (inAuctionUncrossing
+                && target != TradingState.HALTED
+                && target != TradingState.SUSPENDED) {
+            pendingStateTransition = target;
+            return true;
+        }
+
+        // T-0244: a transition the table does not allow changes nothing. The state the instrument is
+        // in is announced again (with an admin transition's token), which corrects whoever assumed
+        // the move and tells an operator that it was refused.
+        if (!stateStore.isLegalTransitionTo(target)) {
+            ScheduleReconcile.refused(this, target);
+            emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(), 0L, 0L);
+            return true;
+        }
+        return false;
+    }
+
+    /// Drains the staged auction orders a transition releases, before it flips matchingEnabled.
+    private void drainStagedOrders(final TradingState fromState, final TradingState target) {
+        // F-035 TD-9 — drain queue partitions BEFORE the transition flips
+        // matchingEnabled. STAGED policy only; STRICT keeps queue empty.
+        if (entryPolicy == EntryPolicy.STAGED) {
+            if (fromState == TradingState.CLOSED && target == TradingState.PRE_OPEN
+                    && auctionPendingQueue.sizeOpening() > 0) {
+                auctionPendingQueue.drainOpening(insertOpeningIntoBookSink);
+            } else if (fromState == TradingState.CONTINUOUS && target == TradingState.PRE_CLOSE
+                    && auctionPendingQueue.sizeClosing() > 0) {
+                auctionPendingQueue.drainClosing(insertClosingIntoBookSink);
+            }
+        }
+
+        // F-035 TD-11 — flush residual staged orders at CLOSED transition.
+        if (target == TradingState.CLOSED) {
+            if (auctionPendingQueue.sizeOpening() > 0) {
+                auctionPendingQueue.drainOpening(expireStagedOrderSink);
+            }
+            if (auctionPendingQueue.sizeClosing() > 0) {
+                auctionPendingQueue.drainClosing(expireStagedOrderSink);
+            }
+        }
+    }
+
+    /// Sets or clears the auction-uncross deadline for the sub-phase just entered.
+    private void updateAuctionUncrossDeadline(final TradingState fromState, final TradingState target,
+            final AuctionSubPhase subPhase, final long auctionUncrossDeadlineNanos) {
+        // F-035 — clear deadline on exit from auction COLLECTING (chunk 3
+        // wires deadline injection from the scheduler). When entering an
+        // auction COLLECTING sub-phase the scheduler supplies the
+        // pre-computed deadline via the third constructor arg.
+        if (subPhase == AuctionSubPhase.NONE && fromState != target) {
+            stateStore.setAuctionUncrossDeadlineNanos(0L);
+        } else if (subPhase == AuctionSubPhase.COLLECTING
+                && auctionUncrossDeadlineNanos > 0L) {
+            stateStore.setAuctionUncrossDeadlineNanos(auctionUncrossDeadlineNanos);
+        }
+    }
+
+    /// Runs an auction's uncross (the auction target in its UNCROSSING sub-phase), then the
+    /// automatic transition out of the auction.
+    private void uncrossAndLeaveAuction(final TradingState target, final AuctionSubPhase subPhase) {
+        AuctionResult result = auctionManager.runAuction(
+                matchingEngine.bids(), matchingEngine.asks(),
+                matchingEngine.lastTradePx(),
+                target == TradingState.CLOSING_AUCTION, pegTickSize);
+
+        // T-0190: the auction/UNCROSSING transition happened first, so it is reported first.
+        // Emitted after it, the auto-transition below is the state a consumer applying
+        // PHASE_CHANGE events in order ends in (previously the order was reversed).
+        emitPhaseChange(target, subPhase, 0L, 0L);
+        if (result.hasCrossing()) {
+            applyAuctionFills(result);
+            emitPriceReference(result.executionPrice(), PRICE_REFERENCE_AUCTION_UNCROSS);
+            // Feature 026 Rule IMD-10 (auction uncross clause): emit
+            // one BookDelta reflecting all affected level changes
+            // after the uncross completes. The STATE_TRANSITION path
+            // returns early without calling the normal step-9 emit,
+            // so without this call the post-uncross book-state
+            // changes would be silent to the market-data layer.
+            emitBookChangedIfNeeded();
+        }
+
+        // F-035 TD-11 — expire residual auction-only orders post-uncross.
+        if (target == TradingState.OPENING_AUCTION) {
+            tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOO, OrderType.LOO));
+        } else if (target == TradingState.CLOSING_AUCTION) {
+            tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOC, OrderType.LOC));
+        }
+
+        TradingState autoNext = stateAfterUncross(target);
+        // T-0213: an uncross that could not clear every crossing order (self-match
+        // prevention, MinQty) must not hand a crossed book to continuous matching.
+        if (isMatchingState(autoNext) && matchingEngine.isCrossed()) {
+            LOG.error("Instrument {}: book still crossed after the {} uncross (bestBid={} bestAsk={});"
+                    + " halting instead of entering {}", instrumentId, target,
+                    matchingEngine.bids().bestPrice(), matchingEngine.asks().bestPrice(), autoNext);
+            autoNext = TradingState.HALTED;
+        }
+        stateStore.transition(autoNext, AuctionSubPhase.NONE);
+        updateMatchingGate(autoNext);
+        stateStore.setAuctionUncrossDeadlineNanos(0L);
+
+        // F-035 / TD-20: emit a PHASE_CHANGE event for the
+        // auto-transition so the session-side cache observes the
+        // exit from UNCROSSING.
+        emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L, 0L);
+        emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+        triggerStopsAfterAuction();
+    }
+
+    /// The state an auction moves to once its uncross completes: a transition deferred during the
+    /// uncross if there is one (it is then taken), else CLOSED after the closing auction and
+    /// CONTINUOUS after the opening and intraday auctions.
+    private TradingState stateAfterUncross(final TradingState target) {
+        TradingState deferred = pendingStateTransition;
+        if (deferred != null) {
+            pendingStateTransition = null;
+            return deferred;
+        }
+        return target == TradingState.CLOSING_AUCTION ? TradingState.CLOSED : TradingState.CONTINUOUS;
     }
 
     /// T-0190: emits a [EventType#PRICE_REFERENCE] event to the event log only (no session
@@ -1681,8 +1691,8 @@ public final class InstrumentProcessor implements Runnable {
         int bidCount = matchingEngine.bids().depthSnapshot(MAX_DEPTH, bidPrices, bidQtys);
         int askCount = matchingEngine.asks().depthSnapshot(MAX_DEPTH, askPrices, askQtys);
 
-        long bidHash = depthHash(bidPrices, bidQtys, bidCount);
-        long askHash = depthHash(askPrices, askQtys, askCount);
+        long bidHash = BookDepthDiff.depthHash(bidPrices, bidQtys, bidCount);
+        long askHash = BookDepthDiff.depthHash(askPrices, askQtys, askCount);
         long bestBid = bidCount > 0 ? bidPrices[0] : Long.MIN_VALUE;
         long bestAsk = askCount > 0 ? askPrices[0] : Long.MIN_VALUE;
 
@@ -1737,8 +1747,8 @@ public final class InstrumentProcessor implements Runnable {
         }
         int bidCount = matchingEngine.bids().depthSnapshot(MAX_DEPTH, bidPrices, bidQtys);
         int askCount = matchingEngine.asks().depthSnapshot(MAX_DEPTH, askPrices, askQtys);
-        long bidHash = depthHash(bidPrices, bidQtys, bidCount);
-        long askHash = depthHash(askPrices, askQtys, askCount);
+        long bidHash = BookDepthDiff.depthHash(bidPrices, bidQtys, bidCount);
+        long askHash = BookDepthDiff.depthHash(askPrices, askQtys, askCount);
 
         if (onlyIfChanged
                 && bidCount == previousBidDepth
@@ -1808,12 +1818,16 @@ public final class InstrumentProcessor implements Runnable {
             return false;
         }
 
+        // A negative previous depth means none published yet: compared as an empty side.
+        int prevBidDepth = Math.max(0, previousBidDepth);
+        int prevAskDepth = Math.max(0, previousAskDepth);
+
         // First pass: count levels changed to decide fallback vs delta.
-        int changed = countChangedLevels(
-                previousBidPrices, previousBidQtys, previousBidDepth < 0 ? 0 : previousBidDepth,
+        int changed = BookDepthDiff.countChangedLevels(
+                previousBidPrices, previousBidQtys, prevBidDepth,
                 bidPrices, bidQtys, bidCount, /*side=*/0)
-              + countChangedLevels(
-                previousAskPrices, previousAskQtys, previousAskDepth < 0 ? 0 : previousAskDepth,
+              + BookDepthDiff.countChangedLevels(
+                previousAskPrices, previousAskQtys, prevAskDepth,
                 askPrices, askQtys, askCount, /*side=*/1);
 
         if (changed == 0) {
@@ -1835,11 +1849,11 @@ public final class InstrumentProcessor implements Runnable {
         delta.setSequenceNumber(++bookSeqNo);
         LatencyTaps.recordBookChanged(instrumentId, bookSeqNo);
 
-        appendDeltaEntries(delta, /*side=*/0,
-                previousBidPrices, previousBidQtys, previousBidDepth < 0 ? 0 : previousBidDepth,
+        BookDepthDiff.appendDeltaEntries(delta, /*side=*/0,
+                previousBidPrices, previousBidQtys, prevBidDepth,
                 bidPrices, bidQtys, bidCount);
-        appendDeltaEntries(delta, /*side=*/1,
-                previousAskPrices, previousAskQtys, previousAskDepth < 0 ? 0 : previousAskDepth,
+        BookDepthDiff.appendDeltaEntries(delta, /*side=*/1,
+                previousAskPrices, previousAskQtys, prevAskDepth,
                 askPrices, askQtys, askCount);
 
         Transport<MutableBookDelta, BookDelta> dTransport =
@@ -1853,85 +1867,6 @@ public final class InstrumentProcessor implements Runnable {
         // the MD event channel on successful send; fan-out happens on the
         // MD event pump thread.
         return true;
-    }
-
-    /// Counts per-level changes between two sorted depth arrays. `side` 0 = bid
-    /// (descending price), 1 = ask (ascending price).
-    private static int countChangedLevels(final long[] prevPrices, final long[] prevQtys, final int prevCount,
-                                          final long[] currPrices, final long[] currQtys, final int currCount,
-                                          final int side) {
-        int i = 0;
-        int j = 0;
-        int changes = 0;
-        while (i < prevCount && j < currCount) {
-            long pp = prevPrices[i];
-            long cp = currPrices[j];
-            if (pp == cp) {
-                if (prevQtys[i] != currQtys[j]) {
-                    changes++;
-                }
-                i++;
-                j++;
-            } else if (priceIsBefore(pp, cp, side)) {
-                // prev level not present in curr → DELETE
-                changes++;
-                i++;
-            } else {
-                // curr level not present in prev → ADD
-                changes++;
-                j++;
-            }
-        }
-        changes += (prevCount - i) + (currCount - j);
-        return changes;
-    }
-
-    /// Appends per-level delta entries for one side to `delta`.
-    private static void appendDeltaEntries(final MutableBookDelta delta, final int side,
-                                           final long[] prevPrices, final long[] prevQtys, final int prevCount,
-                                           final long[] currPrices, final long[] currQtys, final int currCount) {
-        int i = 0;
-        int j = 0;
-        while (i < prevCount && j < currCount) {
-            long pp = prevPrices[i];
-            long cp = currPrices[j];
-            if (pp == cp) {
-                if (prevQtys[i] != currQtys[j]) {
-                    delta.appendEntry(side, UpdateAction.MODIFY, cp, currQtys[j], 0);
-                }
-                i++;
-                j++;
-            } else if (priceIsBefore(pp, cp, side)) {
-                delta.appendEntry(side, UpdateAction.DELETE, pp, 0L, 0);
-                i++;
-            } else {
-                delta.appendEntry(side, UpdateAction.ADD, cp, currQtys[j], 0);
-                j++;
-            }
-        }
-        while (i < prevCount) {
-            delta.appendEntry(side, UpdateAction.DELETE, prevPrices[i], 0L, 0);
-            i++;
-        }
-        while (j < currCount) {
-            delta.appendEntry(side, UpdateAction.ADD, currPrices[j], currQtys[j], 0);
-            j++;
-        }
-    }
-
-    /// Returns true when `a` sorts earlier than `b` given a side's ordering
-    /// (bid descending, ask ascending).
-    private static boolean priceIsBefore(final long a, final long b, final int side) {
-        return side == 0 ? a > b : a < b;
-    }
-
-    private static long depthHash(final long[] prices, final long[] qtys, final int count) {
-        long h = 1L;
-        for (int i = 0; i < count; i++) {
-            h = h * 31 + prices[i];
-            h = h * 31 + qtys[i];
-        }
-        return h;
     }
 
     void routeEvent(final MatchingEvent event) {

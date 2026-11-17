@@ -56,36 +56,78 @@ class MatchingClusterFaultTest {
                 HEARTBEAT_TIMEOUT_MS)) {
             processes.startCluster();
             int leader = processes.awaitLeader(TIMEOUT, () -> { });
-            Long2LongHashMap applied = new Long2LongHashMap(-1L);
-            long[] sentAt = new long[1 << 16];
-            long[] ackLatency = new long[1 << 16];
+            FaultRun run = new FaultRun(processes);
+            int victim = fault == Fault.SLOW_FOLLOWER ? (leader + 1) % 3 : leader;
+            run.drive(fault, victim);
+            long requests = run.client.requestNumber();
+            SpikeCluster.await(() -> run.client.unacknowledged() == 0, TIMEOUT, run.work,
+                    "every request acknowledged");
+            int newLeader = processes.awaitLeader(TIMEOUT, run.work);
+            SpikeCluster.await(() -> run.reader.lastEventNumber() == processes.number(newLeader, "eventNumber"),
+                    TIMEOUT, run.work, "every event delivered");
+            long commands = processes.number(newLeader, "commandNumber");
+            List<Integer> members = processes.running();
+            SpikeCluster.await(() -> members.stream().allMatch(i -> processes.number(i, "commandNumber") == commands),
+                    TIMEOUT, run.work, "every member caught up");
+            assertThat(run.client.requestDigest()).isTrue();
+            SpikeCluster.await(() -> members.stream()
+                    .allMatch(i -> processes.number(i, "digestCommandNumber") == commands), TIMEOUT, run.work,
+                    "digests");
+            run.report(fault, leader, newLeader, requests, members);
+            run.verify(requests, commands, newLeader, members);
+            if (fault == Fault.SLOW_FOLLOWER) {
+                assertThat(newLeader).as("the leader keeps its role").isEqualTo(leader);
+            } else {
+                assertThat(newLeader).as("a new leader").isNotEqualTo(leader);
+            }
+            run.client.close();
+            run.reader.close();
+        }
+    }
+
+    /// One fault run's client, output reader and measurements.
+    private static final class FaultRun {
+        private final SpikeProcesses processes;
+        private final Long2LongHashMap applied = new Long2LongHashMap(-1L);
+        private final long[] sentAt = new long[1 << 16];
+        private final long[] ackLatency = new long[1 << 16];
+        private final long[] delivered = {0};
+        private final ClusterCommandClient client;
+        private final OutputStreamReader reader;
+        private final Runnable work;
+        private long firstAckAfter;
+        private long faultAt;
+
+        FaultRun(final SpikeProcesses processesArg) {
+            this.processes = processesArg;
             Arrays.fill(ackLatency, -1L);
-            long[] firstAckAfter = {0};
-            long[] faultAt = {0};
-            ClusterCommandClient client = processes.client(1, 1, (request, outcome, command) -> {
-                if (outcome == ClusterProtocol.APPLIED) {
-                    assertThat(applied.put(request, command)).as("request %d applied twice", request).isEqualTo(-1L);
-                    ackLatency[(int) request] = System.nanoTime() - sentAt[(int) request];
-                } else if (outcome == ClusterProtocol.DUPLICATE) {
-                    // Applied by the old leader, whose ack was lost: the resend is refused, not applied again.
-                    applied.putIfAbsent(request, request);
-                }
-                if (faultAt[0] != 0 && firstAckAfter[0] == 0 && sentAt[(int) request] > faultAt[0]) {
-                    firstAckAfter[0] = System.nanoTime();
-                }
-            });
-            long[] delivered = {0};
-            OutputStreamReader reader = new OutputStreamReader(processes.clientAeron(), processes.outputChannel(),
+            this.client = processesArg.client(1, 1, this::onAck);
+            this.reader = new OutputStreamReader(processesArg.clientAeron(), processesArg.outputChannel(),
                     SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> delivered[0]++,
                     client::requestReplay);
             client.onNewLeader(reader::onNewLeader);
-            Runnable work = () -> {
+            this.work = () -> {
                 client.poll();
                 reader.poll(256);
             };
-            SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(11, 4);
-            int victim = fault == Fault.SLOW_FOLLOWER ? (leader + 1) % 3 : leader;
+        }
 
+        private void onAck(final long request, final int outcome, final long command) {
+            if (outcome == ClusterProtocol.APPLIED) {
+                assertThat(applied.put(request, command)).as("request %d applied twice", request).isEqualTo(-1L);
+                ackLatency[(int) request] = System.nanoTime() - sentAt[(int) request];
+            } else if (outcome == ClusterProtocol.DUPLICATE) {
+                // Applied by the old leader, whose ack was lost: the resend is refused, not applied again.
+                applied.putIfAbsent(request, request);
+            }
+            if (faultAt != 0 && firstAckAfter == 0 && sentAt[(int) request] > faultAt) {
+                firstAckAfter = System.nanoTime();
+            }
+        }
+
+        /// Sends 200 orders a second for 3 s, makes the fault, heals it, and sends for 5 s more.
+        private void drive(final Fault fault, final int victim) {
+            SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(11, 4);
             long next = System.nanoTime();
             long faultTime = next + Duration.ofSeconds(3).toNanos();
             long healTime = faultTime + Duration.ofSeconds(fault == Fault.PARTITIONED_LEADER ? 6 : 5).toNanos();
@@ -93,14 +135,8 @@ class MatchingClusterFaultTest {
             boolean healed = fault == Fault.CRASH;
             while (System.nanoTime() < stopTime) {
                 long now = System.nanoTime();
-                if (faultAt[0] == 0 && now >= faultTime) {
-                    if (fault == Fault.CRASH) {
-                        processes.kill(victim);
-                    } else {
-                        processes.signal(victim, true);
-                    }
-                    faultAt[0] = System.nanoTime();
-                    LOG.info("{}: member {} at request {}", fault, victim, client.requestNumber());
+                if (faultAt == 0 && now >= faultTime) {
+                    inject(fault, victim);
                 }
                 if (!healed && now >= healTime) {
                     processes.signal(victim, false);
@@ -115,23 +151,24 @@ class MatchingClusterFaultTest {
                 }
                 work.run();
             }
-            long requests = client.requestNumber();
-            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "every request acknowledged");
-            int newLeader = processes.awaitLeader(TIMEOUT, work);
-            SpikeCluster.await(() -> reader.lastEventNumber() == processes.number(newLeader, "eventNumber"), TIMEOUT,
-                    work, "every event delivered");
-            long commands = processes.number(newLeader, "commandNumber");
-            List<Integer> members = processes.running();
-            SpikeCluster.await(() -> members.stream().allMatch(i -> processes.number(i, "commandNumber") == commands),
-                    TIMEOUT, work, "every member caught up");
-            assertThat(client.requestDigest()).isTrue();
-            SpikeCluster.await(() -> members.stream()
-                    .allMatch(i -> processes.number(i, "digestCommandNumber") == commands), TIMEOUT, work, "digests");
+        }
 
-            long[] during = latenciesBetween(sentAt, ackLatency, requests, faultAt[0],
-                    faultAt[0] + Duration.ofSeconds(5).toNanos());
-            long[] before = latenciesBetween(sentAt, ackLatency, requests, 0, faultAt[0]);
-            long recovery = firstAckAfter[0] - faultAt[0];
+        private void inject(final Fault fault, final int victim) {
+            if (fault == Fault.CRASH) {
+                processes.kill(victim);
+            } else {
+                processes.signal(victim, true);
+            }
+            faultAt = System.nanoTime();
+            LOG.info("{}: member {} at request {}", fault, victim, client.requestNumber());
+        }
+
+        private void report(final Fault fault, final int leader, final int newLeader, final long requests,
+                final List<Integer> members) {
+            long[] during = latenciesBetween(sentAt, ackLatency, requests, faultAt,
+                    faultAt + Duration.ofSeconds(5).toNanos());
+            long[] before = latenciesBetween(sentAt, ackLatency, requests, 0, faultAt);
+            long recovery = firstAckAfter - faultAt;
             LOG.info("{}: leader {} -> {}; {} requests, {} resent; fault to next ack {} ms (heartbeat timeout {} ms);"
                     + " ack p50/p99 before {} / {} µs, in the 5 s after the fault {} / {} µs; {} events, {} gaps "
                     + "recovered; roles {}", fault, leader, newLeader, requests, client.resends(),
@@ -139,7 +176,10 @@ class MatchingClusterFaultTest {
                     percentile(before, 0.99) / 1_000, percentile(during, 0.5) / 1_000,
                     percentile(during, 0.99) / 1_000, delivered[0], reader.gaps(),
                     members.stream().map(processes::role).toList());
+        }
 
+        private void verify(final long requests, final long commands, final int newLeader,
+                final List<Integer> members) {
             assertThat(applied.size()).as("every request acknowledged, applied or as a duplicate")
                     .isEqualTo((int) requests);
             assertThat(commands).as("one command per request: none applied twice").isEqualTo(requests);
@@ -151,13 +191,6 @@ class MatchingClusterFaultTest {
             assertThat(members.stream().map(i -> processes.number(i, "stateDigest")).distinct())
                     .as("every member agrees").hasSize(1);
             assertThat(members.stream().filter(i -> "LEADER".equals(processes.role(i)))).as("one leader").hasSize(1);
-            if (fault == Fault.SLOW_FOLLOWER) {
-                assertThat(newLeader).as("the leader keeps its role").isEqualTo(leader);
-            } else {
-                assertThat(newLeader).as("a new leader").isNotEqualTo(leader);
-            }
-            client.close();
-            reader.close();
         }
     }
 

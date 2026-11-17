@@ -268,22 +268,7 @@ public final class OutputStreamReader implements AutoCloseable {
             highestSeen = number;
         }
         if (number != lastEventNumber + 1) {
-            if (replayRequestedFrom != lastEventNumber + 1) {
-                gaps++;
-            }
-            if (number - lastEventNumber < HOLD) {
-                int slot = (int) (number & (HOLD - 1));
-                if (heldNumbers[slot] == number) {
-                    duplicates++;
-                } else {
-                    held.putBytes(slot * SLOT, buffer, offset, length);
-                    heldNumbers[slot] = number;
-                    heldLengths[slot] = length;
-                }
-                requestReplay(holeEnd(), false);
-            } else {
-                requestReplay(Long.MAX_VALUE, false);
-            }
+            onOutOfOrder(number, buffer, offset, length);
             return;
         }
         deliver(number, buffer, offset, length);
@@ -300,6 +285,26 @@ public final class OutputStreamReader implements AutoCloseable {
         if (highestSeen > lastEventNumber && replayRequestedFrom != lastEventNumber + 1) {
             // Still a hole further on: ask for it.
             requestReplay(holeEnd(), false);
+        }
+    }
+
+    /// A record beyond the next one: held, if near enough, and the hole before it asked for.
+    private void onOutOfOrder(final long number, final DirectBuffer buffer, final int offset, final int length) {
+        if (replayRequestedFrom != lastEventNumber + 1) {
+            gaps++;
+        }
+        if (number - lastEventNumber < HOLD) {
+            int slot = (int) (number & (HOLD - 1));
+            if (heldNumbers[slot] == number) {
+                duplicates++;
+            } else {
+                held.putBytes(slot * SLOT, buffer, offset, length);
+                heldNumbers[slot] = number;
+                heldLengths[slot] = length;
+            }
+            requestReplay(holeEnd(), false);
+        } else {
+            requestReplay(Long.MAX_VALUE, false);
         }
     }
 

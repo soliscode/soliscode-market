@@ -34,11 +34,6 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
             return result;
         }
 
-        // Best bid (bids use inverted keys: key = Long.MAX_VALUE - price)
-        long bestBidKey = bids.firstKey();
-        long bestBid = Long.MAX_VALUE - bestBidKey;
-        long bestAsk = asks.firstKey(); // asks use price directly as key
-
         // F-035 / Rule OT-3 — MOO buy and MOO/MOC sell have effective
         // prices of `Long.MAX_VALUE` / `Long.MIN_VALUE` regardless of
         // their resting `price=0` book level. The naive
@@ -48,14 +43,11 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         // price. Promote the resting bestBid / bestAsk to their
         // effective values when MOO/MOC entries sit at the top of the
         // book before applying the cross gate.
-        long effectiveBestBid = bestBid;
-        long effectiveBestAsk = bestAsk;
-        if (hasAuctionMarketOrder(bids, Side.BUY.wireValue())) {
-            effectiveBestBid = Long.MAX_VALUE;
-        }
-        if (hasAuctionMarketOrder(asks, Side.SELL.wireValue())) {
-            effectiveBestAsk = Long.MIN_VALUE;
-        }
+        // Best bid (bids use inverted keys: key = Long.MAX_VALUE - price); asks use price directly as key
+        long effectiveBestBid = hasAuctionMarketOrder(bids, Side.BUY.wireValue())
+                ? Long.MAX_VALUE : Long.MAX_VALUE - bids.firstKey();
+        long effectiveBestAsk = hasAuctionMarketOrder(asks, Side.SELL.wireValue())
+                ? Long.MIN_VALUE : asks.firstKey();
 
         if (effectiveBestBid < effectiveBestAsk) {
             return result; // No crossing
@@ -66,37 +58,12 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         // For each price P: executableVolume(P) = min(cumBidQty(P), cumAskQty(P))
         // where cumBidQty(P) = sum of qty for all bid prices >= P
         //       cumAskQty(P) = sum of qty for all ask prices <= P
+        long[] candidatePrices = new long[bids.size() + asks.size()];
+        int candidateCount = collectCandidatePrices(bids, asks, effectiveBestBid, effectiveBestAsk,
+                candidatePrices);
 
         long bestVolume = 0;
         long execPrice = 0;
-
-        // Candidate execution prices are every crossing bid and ask level.
-        // The earlier per-level cumulative-quantity walk has been removed —
-        // `cumulativeBidQty` / `cumulativeAskQty` (called per candidate below)
-        // each perform their own walk including F-035 Rule OT-3
-        // effective-price substitution for MOO/MOC entries with `price=0`.
-        //
-        // F-035 / Rule OT-3 — the candidate predicates use
-        // `effectiveBestAsk` / `effectiveBestBid` so MOO/MOC entries
-        // (which sit at `price=0` in the book but have effective
-        // prices of `±Long.MAX_VALUE`) do not artificially restrict
-        // the candidate-price set.
-        long[] candidatePrices = new long[bids.size() + asks.size()];
-        int candidateCount = 0;
-
-        for (int i = 0; i < bids.size(); i++) {
-            long p = Long.MAX_VALUE - bids.keyAt(i);
-            if (p >= effectiveBestAsk) {
-                candidatePrices[candidateCount++] = p;
-            }
-        }
-        for (int i = 0; i < asks.size(); i++) {
-            long p = asks.keyAt(i);
-            if (p <= effectiveBestBid) {
-                candidatePrices[candidateCount++] = p;
-            }
-        }
-
         for (int c = 0; c < candidateCount; c++) {
             long p = candidatePrices[c];
             long bidQty = cumulativeBidQty(bids, p);
@@ -123,6 +90,40 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /// Collects the candidate execution prices: every crossing bid and ask level.
+    ///
+    /// The earlier per-level cumulative-quantity walk has been removed —
+    /// `cumulativeBidQty` / `cumulativeAskQty` (called per candidate)
+    /// each perform their own walk including F-035 Rule OT-3
+    /// effective-price substitution for MOO/MOC entries with `price=0`.
+    ///
+    /// F-035 / Rule OT-3 — the candidate predicates use
+    /// `effectiveBestAsk` / `effectiveBestBid` so MOO/MOC entries
+    /// (which sit at `price=0` in the book but have effective
+    /// prices of `±Long.MAX_VALUE`) do not artificially restrict
+    /// the candidate-price set.
+    ///
+    /// @return the number of candidates written to `candidatePrices`
+    private static int collectCandidatePrices(final SortedLongKeyMap<ArrayDeque<?>> bids,
+                                              final SortedLongKeyMap<ArrayDeque<?>> asks,
+                                              final long effectiveBestBid, final long effectiveBestAsk,
+                                              final long[] candidatePrices) {
+        int candidateCount = 0;
+        for (int i = 0; i < bids.size(); i++) {
+            long p = Long.MAX_VALUE - bids.keyAt(i);
+            if (p >= effectiveBestAsk) {
+                candidatePrices[candidateCount++] = p;
+            }
+        }
+        for (int i = 0; i < asks.size(); i++) {
+            long p = asks.keyAt(i);
+            if (p <= effectiveBestBid) {
+                candidatePrices[candidateCount++] = p;
+            }
+        }
+        return candidateCount;
+    }
 
     /// Returns `true` if any resting entry on the given book is an
     /// auction-only market order (MOO buy or MOC sell) — these have
@@ -203,45 +204,22 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
         return candidate > current; // higher price wins on tie
     }
 
-    @SuppressWarnings("unchecked")
     private void buildFills(final MutableAuctionResult result,
                             final SortedLongKeyMap<ArrayDeque<?>> bids,
                             final SortedLongKeyMap<ArrayDeque<?>> asks,
                             final long execPrice, final long totalQty) {
-        long remaining = totalQty;
-
-        // Collect participating bid orders (effective price >= execPrice).
-        // F-035 / Rule OT-3 — MOO buy contributes at any execPrice via
-        // AuctionPriceUtil substitution.
-        int buyWire = Side.BUY.wireValue();
-        List<OrderEntry> bidOrders = new ArrayList<>();
-        for (int i = 0; i < bids.size() && remaining > 0; i++) {
-            ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) bids.valueAt(i);
-            for (final OrderEntry oe : deque) {
-                long effPx = AuctionPriceUtil.effectivePriceFor(oe, buyWire);
-                if (effPx >= execPrice) {
-                    bidOrders.add(oe);
-                }
-            }
-        }
-
-        int sellWire = Side.SELL.wireValue();
-        List<OrderEntry> askOrders = new ArrayList<>();
-        for (int i = 0; i < asks.size() && remaining > 0; i++) {
-            ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) asks.valueAt(i);
-            for (final Object obj : deque) {
-                OrderEntry oe = (OrderEntry) obj;
-                long effPx = AuctionPriceUtil.effectivePriceFor(oe, sellWire);
-                if (effPx <= execPrice) {
-                    askOrders.add(oe);
-                }
-            }
-        }
+        // Collect participating orders: bids with effective price >= execPrice, asks with
+        // effective price <= execPrice. F-035 / Rule OT-3 — MOO buy contributes at any execPrice
+        // via AuctionPriceUtil substitution.
+        List<OrderEntry> bidOrders = participants(bids, Side.BUY.wireValue(), execPrice);
+        List<OrderEntry> askOrders = participants(asks, Side.SELL.wireValue(), execPrice);
 
         // Match FIFO across bid/ask order lists
-        int bi = 0, ai = 0;
-        long bidRem = bi < bidOrders.size() ? bidOrders.get(0).quantity() : 0;
-        long askRem = ai < askOrders.size() ? askOrders.get(0).quantity() : 0;
+        long remaining = totalQty;
+        int bi = 0;
+        int ai = 0;
+        long bidRem = bidOrders.isEmpty() ? 0 : bidOrders.get(0).quantity();
+        long askRem = askOrders.isEmpty() ? 0 : askOrders.get(0).quantity();
 
         while (bi < bidOrders.size() && ai < askOrders.size()
             && remaining > 0) {
@@ -252,16 +230,36 @@ public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
             askRem -= fillQty;
             if (bidRem == 0) {
                 bi++;
-                if (bi < bidOrders.size()) {
-                    bidRem = bidOrders.get(bi).quantity();
-                }
+                bidRem = quantityAt(bidOrders, bi);
             }
             if (askRem == 0) {
                 ai++;
-                if (ai < askOrders.size()) {
-                    askRem = askOrders.get(ai).quantity();
+                askRem = quantityAt(askOrders, ai);
+            }
+        }
+    }
+
+    /// The quantity of the order at `index`, or 0 past the end of the list.
+    private static long quantityAt(final List<OrderEntry> orders, final int index) {
+        return index < orders.size() ? orders.get(index).quantity() : 0;
+    }
+
+    /// The orders on one side of the book that take part at `execPrice`, in book order: a buy
+    /// whose effective price is at or above it, a sell whose effective price is at or below it.
+    @SuppressWarnings("unchecked")
+    private static List<OrderEntry> participants(final SortedLongKeyMap<ArrayDeque<?>> book,
+                                                 final int sideWire, final long execPrice) {
+        boolean buy = sideWire == Side.BUY.wireValue();
+        List<OrderEntry> orders = new ArrayList<>();
+        for (int i = 0; i < book.size(); i++) {
+            ArrayDeque<OrderEntry> deque = (ArrayDeque<OrderEntry>) book.valueAt(i);
+            for (final OrderEntry oe : deque) {
+                long effPx = AuctionPriceUtil.effectivePriceFor(oe, sideWire);
+                if (buy ? effPx >= execPrice : effPx <= execPrice) {
+                    orders.add(oe);
                 }
             }
         }
+        return orders;
     }
 }

@@ -75,9 +75,9 @@ public final class EtcdDeployStateStore implements DeployStateStore {
             return Optional.of(new StepWithRevision(record, kv.getModRevision()));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading deploy step", e);
+            throw new EtcdStoreException("interrupted reading deploy step", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading deploy step", e);
+            throw new EtcdStoreException("failed reading deploy step", e);
         }
     }
 
@@ -97,9 +97,9 @@ public final class EtcdDeployStateStore implements DeployStateStore {
             return out;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading deploy steps", e);
+            throw new EtcdStoreException("interrupted reading deploy steps", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading deploy steps", e);
+            throw new EtcdStoreException("failed reading deploy steps", e);
         }
     }
 
@@ -124,9 +124,9 @@ public final class EtcdDeployStateStore implements DeployStateStore {
             return Optional.of(newRev);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted writing deploy step", e);
+            throw new EtcdStoreException("interrupted writing deploy step", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed writing deploy step", e);
+            throw new EtcdStoreException("failed writing deploy step", e);
         }
     }
 
@@ -154,9 +154,9 @@ public final class EtcdDeployStateStore implements DeployStateStore {
             return new ArrayList<>(ids);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted listing deploy ids", e);
+            throw new EtcdStoreException("interrupted listing deploy ids", e);
         } catch (final ExecutionException | TimeoutException e) {
-            throw new RuntimeException("failed listing deploy ids", e);
+            throw new EtcdStoreException("failed listing deploy ids", e);
         }
     }
 

@@ -6,6 +6,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
@@ -133,9 +134,14 @@ final class PegSupport {
 
         // Determine effective new peg params: use command values if a new pegType was
         // sent; otherwise preserve the existing values from state.
-        byte newPegType   = (command.pegType() != 0) ? (byte) command.pegType() : oldPegType;
-        int  newPegOffset = (command.pegType() != 0) ? command.pegOffset()      : state.pegOffset();
-        long newPegLimit  = (command.pegType() != 0) ? command.pegLimitPrice()  : state.pegLimitPrice();
+        byte newPegType   = oldPegType;
+        int  newPegOffset = state.pegOffset();
+        long newPegLimit  = state.pegLimitPrice();
+        if (command.pegType() != 0) {
+            newPegType   = (byte) command.pegType();
+            newPegOffset = command.pegOffset();
+            newPegLimit  = command.pegLimitPrice();
+        }
 
         boolean pegTypeChanged = (newPegType != oldPegType);
 
@@ -167,22 +173,28 @@ final class PegSupport {
                 pegIndexAppend(proc, newSubIdx, orderId, state);
             }
             // Reprice in the book if the new effective price differs from the current resting price.
-            long currentPrice = state.price();
-            if (effectivePrice != currentPrice) {
-                OrderBook book = (state.side() == Side.BUY.wireValue())
-                        ? proc.matchingEngine.bids() : proc.matchingEngine.asks();
-                if (!book.canMoveLevel(currentPrice, effectivePrice)) {
-                    // T-0222: see onNewPegOrder.
-                    moveBookToDormant(proc, orderId, state, DormantEntry.PRICE_LEVEL_LIMIT);
-                    return;
-                }
-                OrderEntry entry = book.remove(orderId, currentPrice);
-                if (entry != null) {
-                    entry.price(effectivePrice).entryNanos(proc.matchingEngine.clock().nanos());
-                    book.insert(entry);
-                    state.price(effectivePrice);
-                }
+            if (effectivePrice != state.price()) {
+                repriceReplacedPeg(proc, orderId, state, effectivePrice);
             }
+        }
+    }
+
+    /// Moves a replaced peg order to its new effective price in the book, or to the dormant list
+    /// when the book has no room for a level at that price (T-0222: see onNewPegOrder).
+    private static void repriceReplacedPeg(final InstrumentProcessor proc, final long orderId,
+                                           final OrderState state, final long effectivePrice) {
+        long currentPrice = state.price();
+        OrderBook book = (state.side() == Side.BUY.wireValue())
+                ? proc.matchingEngine.bids() : proc.matchingEngine.asks();
+        if (!book.canMoveLevel(currentPrice, effectivePrice)) {
+            moveBookToDormant(proc, orderId, state, DormantEntry.PRICE_LEVEL_LIMIT);
+            return;
+        }
+        OrderEntry entry = book.remove(orderId, currentPrice);
+        if (entry != null) {
+            entry.price(effectivePrice).entryNanos(proc.matchingEngine.clock().nanos());
+            book.insert(entry);
+            state.price(effectivePrice);
         }
     }
 
@@ -418,19 +430,17 @@ final class PegSupport {
     private static long getReferencePrice(final InstrumentProcessor proc,
                                            final byte pegType, final byte side,
                                            final long bestBid, final long bestAsk) {
+        // An absent side's best price is Long.MIN_VALUE, so `> 0` is "present and positive".
         PegType pt = PegType.fromWire(pegType);
         return switch (pt) {
-            case BID_PEG    -> (bestBid > 0 && bestBid != Long.MIN_VALUE)
-                                ? bestBid : PRICE_ABSENT;
-            case ASK_PEG    -> (bestAsk > 0 && bestAsk != Long.MIN_VALUE)
-                                ? bestAsk : PRICE_ABSENT;
+            case BID_PEG    -> bestBid > 0 ? bestBid : PRICE_ABSENT;
+            case ASK_PEG    -> bestAsk > 0 ? bestAsk : PRICE_ABSENT;
             case MID_PEG    -> computeMidpoint(proc, bestBid, bestAsk, side);
             case MARKET_PEG -> computeMarketPegRef(side, bestBid, bestAsk);
             case LAST_PEG   -> {
                 // T-0065: reference price is the engine's last trade price.
                 long lastPx = proc.matchingEngine.lastTradePx();
-                yield (lastPx > 0 && lastPx != Long.MIN_VALUE)
-                        ? lastPx : PRICE_ABSENT;
+                yield lastPx > 0 ? lastPx : PRICE_ABSENT;
             }
             default         -> PRICE_ABSENT;
         };
@@ -438,8 +448,7 @@ final class PegSupport {
 
     private static long computeMidpoint(final InstrumentProcessor proc,
                                          final long bestBid, final long bestAsk, final byte side) {
-        if (bestBid <= 0 || bestBid == Long.MIN_VALUE
-                || bestAsk <= 0 || bestAsk == Long.MIN_VALUE) {
+        if (bestBid <= 0 || bestAsk <= 0) {
             return PRICE_ABSENT;
         }
         long sum = bestBid + bestAsk;
@@ -455,9 +464,9 @@ final class PegSupport {
 
     private static long computeMarketPegRef(final byte side, final long bestBid, final long bestAsk) {
         if (side == (byte) Side.BUY.wireValue()) {
-            return (bestAsk > 0 && bestAsk != Long.MIN_VALUE) ? bestAsk : PRICE_ABSENT;
+            return bestAsk > 0 ? bestAsk : PRICE_ABSENT;
         } else {
-            return (bestBid > 0 && bestBid != Long.MIN_VALUE) ? bestBid : PRICE_ABSENT;
+            return bestBid > 0 ? bestBid : PRICE_ABSENT;
         }
     }
 
@@ -687,6 +696,124 @@ final class PegSupport {
                 long bestAsk = proc.matchingEngine.asks().bestPrice();
                 runDormantActivation(proc, bestBid, bestAsk);
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Around the order manager (called by InstrumentProcessor.applyOrderCommand, pegs enabled)
+    // -------------------------------------------------------------------------
+
+    /// 4b/4c. Captures the peg state of the order a CANCEL or CANCEL_REPLACE names, before the
+    /// order manager removes or replaces it, into the processor's `preCancel*` and `preCr*` fields
+    /// (reset first; fields, not an object, so the hot path does not allocate). A dormant peg is
+    /// taken off the dormant list first: a cancel is then not looked for in the book, and a
+    /// replace is re-submitted to the book through `engine.submit()`.
+    ///
+    /// @param proc the processor
+    /// @param commandType the command's type
+    /// @param command the command
+    static void captureBeforeOrderManager(final InstrumentProcessor proc, final int commandType,
+                                          final MatchingCommand command) {
+        proc.preCancelSubIdx = -1;
+        proc.preCancelDormant = false;
+        proc.preCancelOrderId = 0;
+        proc.preCrSubIdx = -1;
+        proc.preCrPegType = 0;
+        proc.preCrDormant = false;
+        boolean cancel = commandType == CommandType.CANCEL.wireValue();
+        if (!proc.pegConfig.enabled()
+                || (!cancel && commandType != CommandType.CANCEL_REPLACE.wireValue())) {
+            return;
+        }
+        OrderState state = proc.orderManager.getState(command.orderId());
+        if (state == null || state.pegType() == 0) {
+            return;
+        }
+        int subIdx = resolveSubArrayIndex(state.pegType(), (byte) state.side());
+        boolean dormant = state.isDormant();
+        if (cancel) {
+            proc.preCancelOrderId = command.orderId();
+            proc.preCancelDormant = dormant;
+            proc.preCancelSubIdx = subIdx;
+        } else {
+            proc.preCrPegType = state.pegType();
+            proc.preCrSubIdx = subIdx;
+            proc.preCrDormant = dormant;
+        }
+        if (dormant) {
+            releaseDormant(proc, command.orderId());
+            state.isDormant(false);
+        }
+    }
+
+    /// Takes a dormant peg off the dormant list and releases its stored OrderEntry.
+    private static void releaseDormant(final InstrumentProcessor proc, final long orderId) {
+        DormantEntry dormantEntry = proc.dormantPegList.remove(orderId);
+        if (dormantEntry != null) {
+            proc.dormantPegList.releaseEntry(dormantEntry);
+        }
+        OrderEntry dormantOe = proc.dormantEntries.remove(orderId);
+        if (dormantOe != null) {
+            proc.matchingEngine.orderEntryPool().release(dormantOe);
+        }
+    }
+
+    /// 5b-5d. The peg hooks after the order manager has applied the command.
+    ///
+    /// @param proc the processor
+    /// @param commandType the command's type
+    /// @param command the command
+    /// @param events the events the order manager produced
+    /// @param preBestBid the best bid before the command
+    /// @param preBestAsk the best ask before the command
+    static void afterOrderManager(final InstrumentProcessor proc, final int commandType,
+                                  final MatchingCommand command, final List<MatchingEvent> events,
+                                  final long preBestBid, final long preBestAsk) {
+        // 5b. Peg post-cancel cleanup: remove from pegIndex after cancel
+        if (proc.preCancelOrderId != 0 && proc.preCancelSubIdx >= 0 && !proc.preCancelDormant) {
+            // The order was resting in the book — remove from pegIndex.
+            // OrderState is already freed by OrderManager, so we drive the swap-remove
+            // via the slot stored in pegIndex. We do a linear search here because
+            // the order was just cancelled (rare, non-hot path).
+            pegIndexRemoveById(proc, proc.preCancelSubIdx, proc.preCancelOrderId);
+        }
+
+        // 5b-cr. Peg CANCEL_REPLACE hook: propagate new peg params and reprice
+        if (proc.preCrSubIdx >= 0) {
+            onCancelReplacePegOrder(proc, command, proc.preCrPegType, proc.preCrSubIdx, proc.preCrDormant);
+        }
+
+        // 5c. Peg new-order hook: register new peg orders in index or dormant list
+        if (commandType == CommandType.NEW_ORDER.wireValue() && command.pegType() != 0) {
+            onNewPegOrder(proc, command, preBestBid, preBestAsk);
+        }
+
+        // 5d. Passive peg fill cleanup: remove fully-filled passive peg orders from pegIndex
+        removeFilledPegOrders(proc, events, command.orderId());
+    }
+
+    /// 7b. The peg reprice passes after the command changed the book.
+    ///
+    /// @param proc the processor
+    /// @param preBestBid the best bid before the command
+    /// @param preBestAsk the best ask before the command
+    /// @param preLastTradePx the last trade price before the command
+    static void repriceAfterCommand(final InstrumentProcessor proc, final long preBestBid,
+                                    final long preBestAsk, final long preLastTradePx) {
+        long postBestBid = proc.matchingEngine.bids().bestPrice();
+        long postBestAsk = proc.matchingEngine.asks().bestPrice();
+        if (preBestBid != postBestBid || preBestAsk != postBestAsk) {
+            runRepricePasses(proc, preBestBid, preBestAsk, postBestBid, postBestAsk, 0);
+        }
+        // T-0065: LAST-peg reprice fires on print events (lastTradePx
+        // change), independently of BBO movement. A fill that doesn't
+        // shift the top of book (e.g., consuming the full level)
+        // still moves the LAST reference; without this branch LAST
+        // pegs would stay stale until the next BBO change.
+        long postLastTradePx = proc.matchingEngine.lastTradePx();
+        if (preLastTradePx != postLastTradePx
+                && proc.pegIndexSizes[InstrumentProcessor.PEG_IDX_LAST] > 0) {
+            runLastPegPass(proc, postBestBid, postBestAsk);
         }
     }
 }

@@ -75,9 +75,9 @@ public final class EtcdMigrationStore implements MigrationStore {
             return Optional.of(new MigrationWithRevision(record, kv.getModRevision()));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading migration", e);
+            throw new EtcdStoreException("interrupted reading migration", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading migration", e);
+            throw new EtcdStoreException("failed reading migration", e);
         }
     }
 
@@ -95,9 +95,9 @@ public final class EtcdMigrationStore implements MigrationStore {
             return out;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading migrations", e);
+            throw new EtcdStoreException("interrupted reading migrations", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading migrations", e);
+            throw new EtcdStoreException("failed reading migrations", e);
         }
     }
 
@@ -120,9 +120,9 @@ public final class EtcdMigrationStore implements MigrationStore {
             return Optional.of(newRev);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted writing migration", e);
+            throw new EtcdStoreException("interrupted writing migration", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed writing migration", e);
+            throw new EtcdStoreException("failed writing migration", e);
         }
     }
 

@@ -19,6 +19,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingCommandLogger;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.PostCloseMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
@@ -134,6 +135,29 @@ class MatchingInstrumentsTest {
 
         assertThat(session.execTypes(101)).contains(ExecType.CANCELLED.wireValue());
         assertThat(session.execTypes(102)).contains(ExecType.CANCELLED.wireValue());
+    }
+
+    @Test
+    @DisplayName("a market data refresh writes the trading state of each instrument that trades here only")
+    void aMarketDataRefreshWritesTheTradingStateOfEachInstrumentThatTradesHereOnly() {
+        MatchingInstruments instruments = new MatchingInstruments(this::processor);
+        List<Integer> refreshed = new ArrayList<>();
+        instruments.setInitializer(processor -> processor.setMatchingEventListener(new MatchingEventListener() {
+            @Override
+            public void onSecurityState(final int instrumentId, final TradingState state, final int reasonCode,
+                    final long eventTimeNanos) {
+                refreshed.add(instrumentId);
+            }
+        }));
+        instruments.getOrCreate(3);
+        instruments.getOrCreate(1);
+        instruments.getOrCreate(2);
+        instruments.getOrCreate(4);
+        instruments.restoreMigrationState(new int[] {4}, new int[] {2}); // 4 has left, 2 is arriving
+
+        instruments.refreshMarketData();
+
+        assertThat(refreshed).as("in instrument order").containsExactly(1, 3);
     }
 
     @Test

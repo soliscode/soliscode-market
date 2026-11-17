@@ -65,9 +65,9 @@ public final class EtcdSessionBindingStore implements SessionBindingStore {
             return Optional.of(new BindingWithRevision(b, kv.getModRevision()));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading session binding", e);
+            throw new EtcdStoreException("interrupted reading session binding", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading session binding", e);
+            throw new EtcdStoreException("failed reading session binding", e);
         }
     }
 
@@ -90,9 +90,9 @@ public final class EtcdSessionBindingStore implements SessionBindingStore {
             return Optional.of(newRev);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted writing session binding", e);
+            throw new EtcdStoreException("interrupted writing session binding", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed writing session binding", e);
+            throw new EtcdStoreException("failed writing session binding", e);
         }
     }
 

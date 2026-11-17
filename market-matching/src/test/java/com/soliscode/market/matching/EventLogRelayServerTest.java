@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.ExcerptAppender;
+import net.openhft.chronicle.wire.DocumentContext;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -133,6 +135,60 @@ class EventLogRelayServerTest {
                      connectAndHandshake(0, 0)) {
             ByteBuffer frame = readFrame(client2);
             assertThat(frame).isNotNull();
+        }
+    }
+
+    @Test
+    @DisplayName("should stream from the start when the requested position is not in the log")
+    void shouldStreamFromTheStartWhenTheRequestedPositionIsNotInTheLog() throws Exception {
+        writer.append(buildEvent(1, 100L, 0, 1001L));
+        long last = writer.append(buildEvent(1, 101L, 0, 1002L));
+        startServer(0);
+        ByteBuffer first;
+        try (SocketChannel fromStart = connectAndHandshake(0, 0)) {
+            first = readFrame(fromStart);
+        }
+
+        try (SocketChannel client = connectAndHandshake(0, last + 1_000_000L)) {
+            assertThat(readFrame(client)).as("the first entry again").isEqualTo(first);
+            assertThat(readFrame(client)).isNotNull();
+        }
+    }
+
+    @Test
+    @DisplayName("should drop a client that hangs up during its handshake and serve the next")
+    void shouldDropAClientThatHangsUpDuringItsHandshakeAndServeTheNext() throws Exception {
+        writer.append(buildEvent(1, 100L, 0, 1001L));
+        startServer(0);
+
+        try (SocketChannel halfway = SocketChannel.open(new InetSocketAddress("localhost", boundPort))) {
+            halfway.write(ByteBuffer.allocate(4)); // 4 of the 12 handshake bytes
+        }
+
+        try (SocketChannel client = connectAndHandshake(0, 0)) {
+            assertThat(readFrame(client)).isNotNull();
+        }
+    }
+
+    @Test
+    @DisplayName("should skip an entry too large to relay")
+    void shouldSkipAnEntryTooLargeToRelay() throws Exception {
+        ByteBuffer expected;
+        writer.append(buildEvent(1, 100L, 0, 1001L));
+        startServer(0);
+        try (SocketChannel probe = connectAndHandshake(0, 0)) {
+            expected = readFrame(probe); // the size of an ordinary entry
+        }
+        ExcerptAppender appender = queue.createAppender();
+        try (DocumentContext dc = appender.writingDocument()) {
+            dc.wire().bytes().write(new byte[300 * 1024]);
+        }
+        writer.append(buildEvent(1, 101L, 0, 1002L));
+
+        try (SocketChannel client = connectAndHandshake(0, 0)) {
+            assertThat(readFrame(client).remaining()).isEqualTo(expected.remaining());
+            assertThat(readFrame(client).remaining()).as("the large entry is passed over")
+                    .isEqualTo(expected.remaining());
         }
     }
 

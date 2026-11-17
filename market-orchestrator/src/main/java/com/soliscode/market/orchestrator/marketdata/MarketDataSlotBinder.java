@@ -101,64 +101,100 @@ public final class MarketDataSlotBinder {
         DeploymentManifest m = current.get();
         MarketDataSpec layer = Objects.requireNonNull(m.marketData());
         List<MarketDataSpec.LayerProcess> processes = MarketDataSpec.processes(m);
-        Map<Integer, ProcessState> states = new HashMap<>();
-        for (final MarketDataSpec.LayerProcess process : processes) {
-            view.state(process.host().id(), process.role()).ifPresent(state -> states.put(process.number(), state));
-        }
+        int processCount = processes.size();
+        Map<Integer, ProcessState> states = readStates(processes);
         Map<Integer, MarketDataSlotStore.BindingWithRevision> bindings = store.readAll(m.region());
-        for (final int slot : List.copyOf(bindings.keySet())) {
-            if (slot >= layer.actives()) {
-                store.delete(m.region(), slot);
-                bindings.remove(slot);
-                LOG.info("Market-data slot {} removed: the layer has {} slots", slot, layer.actives());
-            }
-        }
+        removeDroppedSlots(m.region(), bindings, layer.actives());
         Set<Integer> holders = new HashSet<>();
         for (final MarketDataSlotStore.BindingWithRevision binding : bindings.values()) {
-            if (holds(binding.binding(), processes.size(), states)) {
+            if (holds(binding.binding(), processCount, states)) {
                 holders.add(binding.binding().process());
             }
         }
         // A lost holder does not take its slot straight back (a restart): another process does.
         Set<Integer> lost = new HashSet<>();
+        List<Integer> open = openSlots(layer.actives(), bindings, processCount, states, lost);
+        Map<Integer, Integer> chosenFor = ownProcesses(open, processCount, states, holders, lost);
+        int bound = 0;
+        for (final int slot : open) {
+            if (bindOpenSlot(m.region(), slot, bindings.get(slot), chosenFor.get(slot), processCount, states,
+                    holders, lost)) {
+                bound++;
+            }
+        }
+        return bound;
+    }
+
+    private Map<Integer, ProcessState> readStates(final List<MarketDataSpec.LayerProcess> processes) {
+        Map<Integer, ProcessState> states = new HashMap<>();
+        for (final MarketDataSpec.LayerProcess process : processes) {
+            view.state(process.host().id(), process.role()).ifPresent(state -> states.put(process.number(), state));
+        }
+        return states;
+    }
+
+    /// Removes the bindings of slots the layer no longer has (a scale-down).
+    private void removeDroppedSlots(final String region,
+            final Map<Integer, MarketDataSlotStore.BindingWithRevision> bindings, final int actives) {
+        for (final int slot : List.copyOf(bindings.keySet())) {
+            if (slot >= actives) {
+                store.delete(region, slot);
+                bindings.remove(slot);
+                LOG.info("Market-data slot {} removed: the layer has {} slots", slot, actives);
+            }
+        }
+    }
+
+    /// The slots with no live holder, in order; each lost holder is added to `lost`.
+    private static List<Integer> openSlots(final int actives,
+            final Map<Integer, MarketDataSlotStore.BindingWithRevision> bindings, final int processCount,
+            final Map<Integer, ProcessState> states, final Set<Integer> lost) {
         List<Integer> open = new ArrayList<>();
-        for (int slot = 0; slot < layer.actives(); slot++) {
+        for (int slot = 0; slot < actives; slot++) {
             MarketDataSlotStore.BindingWithRevision existing = bindings.get(slot);
-            if (existing == null || !holds(existing.binding(), processes.size(), states)) {
+            if (existing == null || !holds(existing.binding(), processCount, states)) {
                 open.add(slot);
                 if (existing != null) {
                     lost.add(existing.binding().process());
                 }
             }
         }
-        // Each open slot to its own process first, then to the lowest free one.
+        return open;
+    }
+
+    /// Each open slot to its own process first, where that process is free; each one chosen is
+    /// added to `holders`.
+    private static Map<Integer, Integer> ownProcesses(final List<Integer> open, final int processCount,
+            final Map<Integer, ProcessState> states, final Set<Integer> holders, final Set<Integer> lost) {
         Map<Integer, Integer> chosenFor = new HashMap<>();
         for (final int slot : open) {
-            if (slot < processes.size() && !lost.contains(slot) && free(slot, states, holders)) {
+            if (slot < processCount && !lost.contains(slot) && free(slot, states, holders)) {
                 chosenFor.put(slot, slot);
                 holders.add(slot);
             }
         }
-        int bound = 0;
-        for (final int slot : open) {
-            MarketDataSlotStore.BindingWithRevision existing = bindings.get(slot);
-            Integer own = chosenFor.get(slot);
-            int chosen = own != null ? own : choose(processes.size(), states, holders, lost);
-            if (chosen < 0) {
-                if (unservedLogged.add(slot)) {
-                    LOG.warn("Market-data slot {} has no live holder and no ready spare to take it", slot);
-                }
-                continue;
+        return chosenFor;
+    }
+
+    /// Binds an open slot to its own process, or else to the lowest free one.
+    ///
+    /// @return whether a binding was written
+    private boolean bindOpenSlot(final String region, final int slot,
+            final MarketDataSlotStore.@Nullable BindingWithRevision existing, final @Nullable Integer own,
+            final int processCount, final Map<Integer, ProcessState> states, final Set<Integer> holders,
+            final Set<Integer> lost) {
+        int chosen = own != null ? own : choose(processCount, states, holders, lost);
+        if (chosen < 0) {
+            if (unservedLogged.add(slot)) {
+                LOG.warn("Market-data slot {} has no live holder and no ready spare to take it", slot);
             }
-            unservedLogged.remove(slot);
-            String reason = existing == null ? "unbound" : "process " + existing.binding().process() + " lost";
-            holders.add(chosen);
-            long pid = Objects.requireNonNull(states.get(chosen)).pid();
-            if (write(m.region(), slot, chosen, pid, POLICY, existing, reason)) {
-                bound++;
-            }
+            return false;
         }
-        return bound;
+        unservedLogged.remove(slot);
+        String reason = existing == null ? "unbound" : "process " + existing.binding().process() + " lost";
+        holders.add(chosen);
+        long pid = Objects.requireNonNull(states.get(chosen)).pid();
+        return write(region, slot, chosen, pid, POLICY, existing, reason);
     }
 
     /// Binds a slot to a process by hand.

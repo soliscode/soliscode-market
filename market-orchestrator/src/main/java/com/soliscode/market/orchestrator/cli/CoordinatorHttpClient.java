@@ -1,5 +1,7 @@
 package com.soliscode.market.orchestrator.cli;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -72,12 +74,12 @@ public final class CoordinatorHttpClient {
         }
         try {
             return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (final java.io.IOException e) {
-            throw new RuntimeException(
+        } catch (final IOException e) {
+            throw new UncheckedIOException(
                 "coordinator request " + method + " " + url + " failed: " + e.getMessage(), e);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted calling coordinator", e);
+            throw new IllegalStateException("interrupted calling coordinator", e);
         }
     }
 }

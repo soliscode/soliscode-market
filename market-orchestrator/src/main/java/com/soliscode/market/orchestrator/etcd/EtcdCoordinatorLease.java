@@ -91,9 +91,9 @@ public final class EtcdCoordinatorLease {
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted acquiring coordinator lease", e);
+            throw new EtcdStoreException("interrupted acquiring coordinator lease", e);
         } catch (final ExecutionException | TimeoutException e) {
-            throw new RuntimeException("failed acquiring coordinator lease", e);
+            throw new EtcdStoreException("failed acquiring coordinator lease", e);
         }
     }
 
@@ -145,9 +145,9 @@ public final class EtcdCoordinatorLease {
             return Optional.of(resp.getKvs().get(0).getValue().toString(StandardCharsets.UTF_8));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading lease holder", e);
+            throw new EtcdStoreException("interrupted reading lease holder", e);
         } catch (final ExecutionException | TimeoutException e) {
-            throw new RuntimeException("failed reading lease holder", e);
+            throw new EtcdStoreException("failed reading lease holder", e);
         }
     }
 

@@ -170,22 +170,31 @@ public final class AdminCommandProcessor {
         }
 
         if (instrumentId == -1) {
-            // Apply to all instruments
-            MatchingInstruments registry = instruments;
-            if (registry != null) {
-                for (final InstrumentProcessor processor : registry.all()) {
-                    processor.handleStateTransition(targetState, AuctionSubPhase.NONE);
-                }
-                return;
-            }
-            for (int i = 0; i < stateStores.length; i++) {
-                InstrumentStateStore store = stateStores[i];
-                if (store != null) {
-                    store.transition(i, targetState);
-                }
+            transitionAll(targetState);
+            return;
+        }
+        transitionOne(instrumentId, targetState);
+    }
+
+    /// Applies an admin state transition to every instrument.
+    private void transitionAll(final TradingState targetState) {
+        MatchingInstruments registry = instruments;
+        if (registry != null) {
+            for (final InstrumentProcessor processor : registry.all()) {
+                processor.handleStateTransition(targetState, AuctionSubPhase.NONE);
             }
             return;
         }
+        for (int i = 0; i < stateStores.length; i++) {
+            InstrumentStateStore store = stateStores[i];
+            if (store != null) {
+                store.transition(i, targetState);
+            }
+        }
+    }
+
+    /// Applies an admin state transition to one instrument.
+    private void transitionOne(final int instrumentId, final TradingState targetState) {
         // T-0213: with a processor to hand, the transition goes through it, so the matching gate
         // follows the state and a crossed book is uncrossed before matching is switched on.
         MatchingInstruments registry = instruments;
@@ -303,13 +312,14 @@ public final class AdminCommandProcessor {
     public void recordFill(final long fillId, final long buyOrderId, final long sellOrderId,
                            final long fillPrice, final long fillQty, final int instrumentId,
                            final int buyAccountId, final int sellAccountId) {
-        if (fillEntryPool == null || !recording) {
+        FillEntryPool pool = fillEntryPool;
+        if (pool == null || !recording) {
             // bust/correction not enabled
             return;
         }
-        FillEntry entry = fillEntryPool.claim();
-        if (entry == null && evictOldest()) {
-            entry = fillEntryPool.claim();
+        FillEntry entry = pool.claim();
+        if (entry == null && evictOldest(pool)) {
+            entry = pool.claim();
         }
         if (entry == null) {
             return; // a pool of no capacity: nothing is bustable
@@ -322,7 +332,7 @@ public final class AdminCommandProcessor {
         entry.busted(false);
         entry.attribution(instrumentId, buyAccountId, sellAccountId);
         fillIndex.put(fillId, entry);
-        remember(fillId);
+        remember(fillId, pool);
     }
 
     /// T-0271: fills that left the bust window for newer ones.
@@ -332,9 +342,9 @@ public final class AdminCommandProcessor {
         return evicted;
     }
 
-    private void remember(final long fillId) {
+    private void remember(final long fillId, final FillEntryPool pool) {
         if (fillOrderSize == fillOrder.length) {
-            evictOldest(); // the ring holds stale ids too: make room
+            evictOldest(pool); // the ring holds stale ids too: make room
             if (fillOrderSize == fillOrder.length) {
                 fillOrderHead = (fillOrderHead + 1) % fillOrder.length;
                 fillOrderSize--;
@@ -345,7 +355,7 @@ public final class AdminCommandProcessor {
     }
 
     /// Takes the oldest fill out of the index, its entry back to the pool.
-    private boolean evictOldest() {
+    private boolean evictOldest(final FillEntryPool pool) {
         while (fillOrderSize > 0) {
             long fillId = fillOrder[fillOrderHead];
             fillOrderHead = (fillOrderHead + 1) % fillOrder.length;
@@ -354,14 +364,12 @@ public final class AdminCommandProcessor {
             if (entry == null) {
                 continue; // busted or corrected since
             }
-            if (fillEntryPool != null) {
-                fillEntryPool.release(entry);
-            }
+            pool.release(entry);
             evicted++;
             if (evicted == 1L) {
                 LOG.warn("Bust window full: from now on each new fill makes the oldest one unbustable (the window "
                         + "holds the last {} fills of this shard: market.matching.order-state-pool-size)",
-                        fillEntryPool != null ? fillEntryPool.capacity() : 0);
+                        pool.capacity());
             } else if (evicted % 1_000_000L == 0L) {
                 LOG.info("Bust window: {} fills have left it since start", evicted);
             }
@@ -519,14 +527,15 @@ public final class AdminCommandProcessor {
 
         // Record corrected fill with a derived fillId
         long correctedFillId = correctedFillId(fillId);
-        if (fillEntryPool != null) {
+        FillEntryPool pool = fillEntryPool;
+        if (pool != null) {
             // Reuse the entry for the corrected fill
             entry.fillId(correctedFillId);
             entry.fillPrice(correctedPrice);
             entry.fillQty(correctedQty);
             entry.busted(false);
             fillIndex.put(correctedFillId, entry);
-            remember(correctedFillId);
+            remember(correctedFillId, pool);
         }
 
         // Emit BustCorrect event for buy-side order

@@ -1,7 +1,10 @@
 package com.soliscode.market.matching;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -31,30 +34,27 @@ class IllegalTransitionTest {
     private static final long TOKEN = 77L;
 
     /// The transition table, as F-016 Rule PH-1 gives it (and `InstrumentStateStore` holds it).
+    private static final Map<TradingState, Set<TradingState>> TABLE = Map.of(
+            TradingState.CLOSED, EnumSet.of(TradingState.PRE_OPEN, TradingState.POST_CLOSE),
+            TradingState.PRE_OPEN, EnumSet.of(TradingState.OPENING_AUCTION, TradingState.CONTINUOUS,
+                    TradingState.HALTED, TradingState.SUSPENDED),
+            TradingState.OPENING_AUCTION, EnumSet.of(TradingState.CONTINUOUS, TradingState.HALTED,
+                    TradingState.SUSPENDED),
+            TradingState.CONTINUOUS, EnumSet.of(TradingState.INTRADAY_AUCTION, TradingState.PRE_CLOSE,
+                    TradingState.CLOSING_AUCTION, TradingState.HALTED, TradingState.SUSPENDED, TradingState.CLOSED),
+            TradingState.INTRADAY_AUCTION, EnumSet.of(TradingState.CONTINUOUS, TradingState.HALTED,
+                    TradingState.SUSPENDED),
+            TradingState.PRE_CLOSE, EnumSet.of(TradingState.CLOSING_AUCTION, TradingState.HALTED,
+                    TradingState.SUSPENDED),
+            TradingState.CLOSING_AUCTION, EnumSet.of(TradingState.POST_CLOSE, TradingState.CLOSED,
+                    TradingState.HALTED, TradingState.SUSPENDED),
+            TradingState.POST_CLOSE, EnumSet.of(TradingState.CLOSED),
+            TradingState.HALTED, EnumSet.of(TradingState.CONTINUOUS, TradingState.OPENING_AUCTION,
+                    TradingState.INTRADAY_AUCTION, TradingState.SUSPENDED),
+            TradingState.SUSPENDED, EnumSet.of(TradingState.CONTINUOUS, TradingState.HALTED));
+
     private static boolean allowed(final TradingState from, final TradingState to) {
-        if (from == to) {
-            return true;
-        }
-        return switch (from) {
-            case CLOSED -> to == TradingState.PRE_OPEN || to == TradingState.POST_CLOSE;
-            case PRE_OPEN -> to == TradingState.OPENING_AUCTION || to == TradingState.CONTINUOUS
-                    || to == TradingState.HALTED || to == TradingState.SUSPENDED;
-            case OPENING_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
-                    || to == TradingState.SUSPENDED;
-            case CONTINUOUS -> to == TradingState.INTRADAY_AUCTION || to == TradingState.PRE_CLOSE
-                    || to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
-                    || to == TradingState.SUSPENDED || to == TradingState.CLOSED;
-            case INTRADAY_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
-                    || to == TradingState.SUSPENDED;
-            case PRE_CLOSE -> to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
-                    || to == TradingState.SUSPENDED;
-            case CLOSING_AUCTION -> to == TradingState.POST_CLOSE || to == TradingState.CLOSED
-                    || to == TradingState.HALTED || to == TradingState.SUSPENDED;
-            case POST_CLOSE -> to == TradingState.CLOSED;
-            case HALTED -> to == TradingState.CONTINUOUS || to == TradingState.OPENING_AUCTION
-                    || to == TradingState.INTRADAY_AUCTION || to == TradingState.SUSPENDED;
-            case SUSPENDED -> to == TradingState.CONTINUOUS || to == TradingState.HALTED;
-        };
+        return from == to || TABLE.get(from).contains(to);
     }
 
     /// Every pair of states: the scheduler and the admin commands can ask for any target from

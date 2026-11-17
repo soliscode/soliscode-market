@@ -71,9 +71,9 @@ public final class EtcdManifestStore {
             return Optional.of(new ManifestWithRevision(m, kv.getModRevision()));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading manifest", e);
+            throw new EtcdStoreException("interrupted reading manifest", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading manifest", e);
+            throw new EtcdStoreException("failed reading manifest", e);
         }
     }
 
@@ -103,9 +103,9 @@ public final class EtcdManifestStore {
             return Optional.of(newRev);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted writing manifest", e);
+            throw new EtcdStoreException("interrupted writing manifest", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed writing manifest", e);
+            throw new EtcdStoreException("failed writing manifest", e);
         }
     }
 

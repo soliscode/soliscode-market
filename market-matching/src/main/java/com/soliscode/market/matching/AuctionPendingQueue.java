@@ -98,16 +98,8 @@ final class AuctionPendingQueue {
         if (!isOpening && !isClosing) {
             return RoutingDecision.BOOK;
         }
+        boolean inWindow = inEntryWindow(isOpening, state, subPhase);
         if (policy == EntryPolicy.STRICT) {
-            if (isOpening) {
-                boolean inWindow = state == TradingState.PRE_OPEN
-                    || (state == TradingState.OPENING_AUCTION
-                            && subPhase == AuctionSubPhase.COLLECTING);
-                return inWindow ? RoutingDecision.BOOK : RoutingDecision.REJECT;
-            }
-            boolean inWindow = state == TradingState.PRE_CLOSE
-                || (state == TradingState.CLOSING_AUCTION
-                        && subPhase == AuctionSubPhase.COLLECTING);
             return inWindow ? RoutingDecision.BOOK : RoutingDecision.REJECT;
         }
         // STAGED policy
@@ -118,17 +110,17 @@ final class AuctionPendingQueue {
         if (subPhase == AuctionSubPhase.UNCROSSING) {
             return RoutingDecision.REJECT;
         }
-        if (isOpening && (state == TradingState.PRE_OPEN
-                || (state == TradingState.OPENING_AUCTION
-                        && subPhase == AuctionSubPhase.COLLECTING))) {
-            return RoutingDecision.BOOK;
-        }
-        if (isClosing && (state == TradingState.PRE_CLOSE
-                || (state == TradingState.CLOSING_AUCTION
-                        && subPhase == AuctionSubPhase.COLLECTING))) {
-            return RoutingDecision.BOOK;
-        }
-        return RoutingDecision.QUEUE;
+        return inWindow ? RoutingDecision.BOOK : RoutingDecision.QUEUE;
+    }
+
+    /// Whether an auction-only order may enter the book now: an opening-bound order (MOO/LOO) in
+    /// PRE_OPEN or the opening auction's COLLECTING sub-phase, a closing-bound one (MOC/LOC) in
+    /// PRE_CLOSE or the closing auction's COLLECTING sub-phase.
+    private static boolean inEntryWindow(final boolean isOpening, final TradingState state,
+                                         final AuctionSubPhase subPhase) {
+        TradingState preAuction = isOpening ? TradingState.PRE_OPEN : TradingState.PRE_CLOSE;
+        TradingState auction = isOpening ? TradingState.OPENING_AUCTION : TradingState.CLOSING_AUCTION;
+        return state == preAuction || (state == auction && subPhase == AuctionSubPhase.COLLECTING);
     }
 
 

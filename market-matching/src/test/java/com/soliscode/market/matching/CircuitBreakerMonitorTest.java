@@ -123,4 +123,49 @@ class CircuitBreakerMonitorTest {
         monitor.resetDailyCount();
         assertThat(monitor.checkFill(10600L, refPx, 4L)).isTrue();
     }
+
+    @Test
+    @DisplayName("should trigger when fill price is below the band")
+    void shouldTriggerWhenFillPriceIsBelowTheBand() {
+        CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
+                1, 500, CircuitBreakerReference.LAST_TRADE, 60, 5);
+
+        assertThat(monitor.checkFill(9400L, 10000L, 1L)).isTrue();
+        assertThat(monitor.isTriggered()).isTrue();
+    }
+
+    // T-0290 (ADR 046 §2): the band of a very large reference is bounded instead of overflowing.
+    @Test
+    @DisplayName("should not trigger at a very large reference price")
+    void shouldNotTriggerAtAVeryLargeReferencePrice() {
+        CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
+                1, 500, CircuitBreakerReference.LAST_TRADE, 60, 5);
+        long refPx = Long.MAX_VALUE / 4;
+
+        assertThat(monitor.checkFill(refPx, refPx, 1L)).isFalse();
+        assertThat(monitor.checkFill(refPx + refPx / 10, refPx, 2L)).isFalse();
+    }
+
+    @Test
+    @DisplayName("should trigger on any move from the reference with a zero band")
+    void shouldTriggerOnAnyMoveFromTheReferenceWithAZeroBand() {
+        CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
+                1, 0, CircuitBreakerReference.LAST_TRADE, 60, 5);
+
+        assertThat(monitor.checkFill(10000L, 10000L, 1L)).isFalse();
+        assertThat(monitor.checkFill(10001L, 10000L, 2L)).isTrue();
+    }
+
+    @Test
+    @DisplayName("should stay triggered without a cooldown and have no daily cap of zero")
+    void shouldStayTriggeredWithoutACooldownAndHaveNoDailyCapOfZero() {
+        CircuitBreakerMonitor monitor = new CircuitBreakerMonitor(
+                1, 500, CircuitBreakerReference.LAST_TRADE, 0, 0);
+
+        for (int i = 0; i < 10; i++) {
+            assertThat(monitor.checkFill(10600L, 10000L, i)).as("breach %d", i).isTrue();
+        }
+        assertThat(monitor.checkFill(10000L, 10000L, 60_000_000_000L)).isFalse();
+        assertThat(monitor.isTriggered()).as("no cooldown clears it").isTrue();
+    }
 }

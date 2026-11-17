@@ -45,24 +45,16 @@ public record DeploymentManifest(
         if (version <= 0) {
             throw new IllegalArgumentException("Manifest version must be positive");
         }
-        if (topology == null) {
-            throw new IllegalArgumentException("Manifest.topology is required");
-        }
+        requirePresent(topology, "Manifest.topology is required");
         if (region == null || region.isBlank()) {
             throw new IllegalArgumentException("Manifest.region is required");
         }
-        if (artifact == null) {
-            throw new IllegalArgumentException("Manifest.artifact is required");
-        }
+        requirePresent(artifact, "Manifest.artifact is required");
         if (hosts == null || hosts.isEmpty()) {
             throw new IllegalArgumentException("Manifest.hosts is required and non-empty");
         }
-        if (secrets == null) {
-            throw new IllegalArgumentException("Manifest.secrets is required");
-        }
-        if (observability == null) {
-            throw new IllegalArgumentException("Manifest.observability is required");
-        }
+        requirePresent(secrets, "Manifest.secrets is required");
+        requirePresent(observability, "Manifest.observability is required");
         hosts = List.copyOf(hosts);
         // Absent from a manifest written before ADR 041's shards (JSON null): one shard.
         if (matchingShards == null || matchingShards <= 0) {
@@ -129,5 +121,11 @@ public record DeploymentManifest(
     public DeploymentManifest withMarketData(final @Nullable MarketDataSpec marketDataArg) {
         return new DeploymentManifest(version, topology, region, artifact, hosts, secrets, observability, eventFeed,
             matchingShards, marketDataArg);
+    }
+
+    private static void requirePresent(final Object value, final String message) {
+        if (value == null) {
+            throw new IllegalArgumentException(message);
+        }
     }
 }

@@ -91,6 +91,52 @@ class InstrumentProcessorResidualExpiryTest {
     }
 
     @Test
+    @DisplayName("should expire the opening auction's own order types only")
+    void shouldExpireTheOpeningAuctionsOwnOrderTypesOnly() {
+        Fixture f = new Fixture();
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.CLOSED, AuctionSubPhase.NONE, 0L));
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.PRE_OPEN, AuctionSubPhase.NONE, 0L));
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.OPENING_AUCTION, AuctionSubPhase.COLLECTING, 0L));
+        injectIntoBook(f, 101L, 0L, 50L, OrderType.MOO.wireValue(), true);
+        injectIntoBook(f, 102L, 90L, 50L, OrderType.LOO.wireValue(), true);
+        injectIntoBook(f, 103L, 80L, 50L, OrderType.LIMIT.wireValue(), true);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.OPENING_AUCTION, AuctionSubPhase.UNCROSSING, 0L));
+
+        assertThat(f.sessionTransport.events)
+                .filteredOn(e -> e.eventType() == 1 && e.execType() == ExecType.EXPIRED.wireValue())
+                .extracting(MatchingEvent::orderId).containsExactlyInAnyOrder(101L, 102L);
+        assertThat(f.engine.bids().orderCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("should expire the closing auction's own order types only")
+    void shouldExpireTheClosingAuctionsOwnOrderTypesOnly() {
+        Fixture f = new Fixture();
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L));
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING, 0L));
+        injectIntoBook(f, 201L, 0L, 50L, OrderType.MOC.wireValue(), false);
+        injectIntoBook(f, 202L, 300L, 50L, OrderType.LOC.wireValue(), false);
+        injectIntoBook(f, 203L, 400L, 50L, OrderType.LIMIT.wireValue(), false);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++,
+                stateTransition(TradingState.CLOSING_AUCTION, AuctionSubPhase.UNCROSSING, 0L));
+
+        assertThat(f.sessionTransport.events)
+                .filteredOn(e -> e.eventType() == 1 && e.execType() == ExecType.EXPIRED.wireValue())
+                .extracting(MatchingEvent::orderId).containsExactlyInAnyOrder(201L, 202L);
+        assertThat(f.engine.asks().orderCount()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("should emit exec type expired with text auction order expired no fill at uncross")
     void shouldEmitExecTypeExpiredWithTextAuctionOrderExpiredNoFillAtUncross() {
         Fixture f = new Fixture();

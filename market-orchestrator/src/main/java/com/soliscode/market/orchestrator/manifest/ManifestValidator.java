@@ -104,18 +104,32 @@ public final class ManifestValidator {
         if (m.topology() == TopologyKind.A) {
             return; // Topology A doesn't run the orchestrator
         }
+        // T-0266: a scaled-out market-data layer takes the primary's and standby's places.
+        boolean layer = m.marketData() != null;
+        validateCoreRoles(m, errors, layer);
+        // Per-topology standby/spare requirements (ADR-027 §Topology X tables)
+        switch (m.topology()) {
+            case B -> validateTopologyBStandbys(m, errors, layer);
+            case C -> validateTopologyCStandbys(m, errors, layer);
+            case D -> validateTopologyDStandbys(m, errors, layer);
+            default -> {
+                // A handled above. E is multi-region; per-region rules apply once we add a region
+                // dimension. For now, accept any configuration meeting the host-count floor.
+            }
+        }
+        validateEtcdQuorum(m, errors);
+    }
 
+    /// The roles every orchestrated topology has: one active session, the matching layer (a
+    /// cluster, or B's sequencer and matching primary), a market-data primary unless a layer
+    /// replaces it, and one active coordinator.
+    private static void validateCoreRoles(final DeploymentManifest m, final List<String> errors,
+            final boolean layer) {
         int sessionActive = countRole(m, RoleSpec.SESSION_ACTIVE);
-        int sessionColdSpare = countRole(m, RoleSpec.SESSION_COLD_SPARE);
         int sequencerActive = countRole(m, RoleSpec.SEQUENCER_ACTIVE);
-        int sequencerStandby = countRole(m, RoleSpec.SEQUENCER_STANDBY);
         int matchingPrimary = countRole(m, RoleSpec.MATCHING_PRIMARY);
-        int matchingStandby = countRole(m, RoleSpec.MATCHING_STANDBY);
         int marketDataPrimary = countRole(m, RoleSpec.MARKET_DATA_PRIMARY);
-        int marketDataStandby = countRole(m, RoleSpec.MARKET_DATA_STANDBY);
         int coordinatorActive = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE);
-        int coordinatorStandby = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY);
-        int etcd = countRole(m, RoleSpec.ETCD);
 
         // ADR-025 — exactly one active session per region
         if (sessionActive != 1) {
@@ -124,7 +138,9 @@ public final class ManifestValidator {
         }
         boolean cluster = m.topology() != TopologyKind.B;
         if (cluster) {
-            validateMatchingCluster(m, errors, sequencerActive + sequencerStandby, matchingPrimary + matchingStandby);
+            validateMatchingCluster(m, errors,
+                sequencerActive + countRole(m, RoleSpec.SEQUENCER_STANDBY),
+                matchingPrimary + countRole(m, RoleSpec.MATCHING_STANDBY));
         } else {
             if (sequencerActive != 1) {
                 errors.add(m.topology() + " requires exactly 1 sequencer-active (got "
@@ -139,8 +155,6 @@ public final class ManifestValidator {
             errors.add(m.matchingShards() + " matching shards need a matching cluster (ADR 041): "
                 + "matching-member roles");
         }
-        // T-0266: a scaled-out market-data layer takes the primary's and standby's places.
-        boolean layer = m.marketData() != null;
         if (marketDataPrimary < 1 && !layer) {
             errors.add(m.topology() + " requires at least 1 market-data-primary (got "
                 + marketDataPrimary + ")");
@@ -149,79 +163,72 @@ public final class ManifestValidator {
             errors.add(m.topology() + " requires exactly 1 orchestrator-coordinator-active (got "
                 + coordinatorActive + ")");
         }
+    }
 
-        // Per-topology standby/spare requirements (ADR-027 §Topology X tables)
-        switch (m.topology()) {
-            case B -> {
-                // B has same-host standbys; require at least one of each
-                if (sequencerStandby < 1) {
-                    errors.add("Topology B requires 1 sequencer-standby");
-                }
-                if (matchingStandby < 1) {
-                    errors.add("Topology B requires 1 matching-standby");
-                }
-                if (marketDataStandby < 1 && !layer) {
-                    errors.add("Topology B requires 1 market-data-standby");
-                }
-                if (coordinatorStandby != 0) {
-                    errors.add("Topology B has no orchestrator-coordinator-standby "
-                        + "(use Topology D for hot-standby coordinator)");
-                }
-                if (sessionColdSpare != 0) {
-                    errors.add("Topology B has no session-cold-spare "
-                        + "(use Topology D for cold-spare session)");
-                }
-            }
-            case C -> {
-                if (marketDataStandby < 1 && !layer) {
-                    errors.add("Topology C requires 1 market-data-standby");
-                }
-                if (coordinatorStandby != 0) {
-                    errors.add("Topology C has no orchestrator-coordinator-standby");
-                }
-                if (sessionColdSpare != 0) {
-                    errors.add("Topology C has no session-cold-spare");
-                }
-            }
-            case D -> {
-                if (marketDataStandby < 1 && !layer) {
-                    errors.add("Topology D requires 1 market-data-standby");
-                }
-                if (coordinatorStandby != 1) {
-                    errors.add("Topology D requires exactly 1 orchestrator-coordinator-standby "
-                        + "(got " + coordinatorStandby + ")");
-                }
-                if (sessionColdSpare != 1) {
-                    errors.add("Topology D requires exactly 1 session-cold-spare "
-                        + "(got " + sessionColdSpare + ")");
-                }
-            }
-            case E -> {
-                // E is multi-region; per-region rules apply once we add a region dimension.
-                // For now, accept any configuration meeting the host-count floor.
-            }
-            default -> {
-                // A handled above
-            }
+    /// Topology B has same-host standbys; it requires at least one of each, and has no
+    /// coordinator standby or session cold spare.
+    private static void validateTopologyBStandbys(final DeploymentManifest m, final List<String> errors,
+            final boolean layer) {
+        if (countRole(m, RoleSpec.SEQUENCER_STANDBY) < 1) {
+            errors.add("Topology B requires 1 sequencer-standby");
         }
+        if (countRole(m, RoleSpec.MATCHING_STANDBY) < 1) {
+            errors.add("Topology B requires 1 matching-standby");
+        }
+        if (countRole(m, RoleSpec.MARKET_DATA_STANDBY) < 1 && !layer) {
+            errors.add("Topology B requires 1 market-data-standby");
+        }
+        if (countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY) != 0) {
+            errors.add("Topology B has no orchestrator-coordinator-standby "
+                + "(use Topology D for hot-standby coordinator)");
+        }
+        if (countRole(m, RoleSpec.SESSION_COLD_SPARE) != 0) {
+            errors.add("Topology B has no session-cold-spare "
+                + "(use Topology D for cold-spare session)");
+        }
+    }
 
-        // Etcd minimum
-        switch (m.topology()) {
-            case B -> {
-                if (etcd != 1) {
-                    errors.add("Topology B requires exactly 1 etcd node (got " + etcd + ")");
-                }
+    private static void validateTopologyCStandbys(final DeploymentManifest m, final List<String> errors,
+            final boolean layer) {
+        if (countRole(m, RoleSpec.MARKET_DATA_STANDBY) < 1 && !layer) {
+            errors.add("Topology C requires 1 market-data-standby");
+        }
+        if (countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY) != 0) {
+            errors.add("Topology C has no orchestrator-coordinator-standby");
+        }
+        if (countRole(m, RoleSpec.SESSION_COLD_SPARE) != 0) {
+            errors.add("Topology C has no session-cold-spare");
+        }
+    }
+
+    private static void validateTopologyDStandbys(final DeploymentManifest m, final List<String> errors,
+            final boolean layer) {
+        if (countRole(m, RoleSpec.MARKET_DATA_STANDBY) < 1 && !layer) {
+            errors.add("Topology D requires 1 market-data-standby");
+        }
+        int coordinatorStandby = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY);
+        if (coordinatorStandby != 1) {
+            errors.add("Topology D requires exactly 1 orchestrator-coordinator-standby "
+                + "(got " + coordinatorStandby + ")");
+        }
+        int sessionColdSpare = countRole(m, RoleSpec.SESSION_COLD_SPARE);
+        if (sessionColdSpare != 1) {
+            errors.add("Topology D requires exactly 1 session-cold-spare "
+                + "(got " + sessionColdSpare + ")");
+        }
+    }
+
+    /// Etcd minimum: one node in B, a three-node quorum in C, D and E.
+    private static void validateEtcdQuorum(final DeploymentManifest m, final List<String> errors) {
+        int etcd = countRole(m, RoleSpec.ETCD);
+        if (m.topology() == TopologyKind.B) {
+            if (etcd != 1) {
+                errors.add("Topology B requires exactly 1 etcd node (got " + etcd + ")");
             }
-            case C, D, E -> {
-                // ADR 041: C's third host takes the etcd arbiter's place.
-                if (etcd < 3) {
-                    errors.add(m.topology() + " requires 3-node etcd quorum (got "
-                        + etcd + ")");
-                }
-            }
-            default -> {
-                // A handled above
-            }
+        } else if (etcd < 3) {
+            // ADR 041: C's third host takes the etcd arbiter's place.
+            errors.add(m.topology() + " requires 3-node etcd quorum (got "
+                + etcd + ")");
         }
     }
 

@@ -78,9 +78,9 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
                 .get(5, TimeUnit.SECONDS);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted publishing host report", e);
+            throw new EtcdStoreException("interrupted publishing host report", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed publishing host report", e);
+            throw new EtcdStoreException("failed publishing host report", e);
         }
     }
 
@@ -99,9 +99,9 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
                 resp.getKvs().get(0).getValue().getBytes(), HostStateReport.class));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading host report", e);
+            throw new EtcdStoreException("interrupted reading host report", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading host report", e);
+            throw new EtcdStoreException("failed reading host report", e);
         }
     }
 
@@ -121,9 +121,9 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
             return out;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted reading host reports", e);
+            throw new EtcdStoreException("interrupted reading host reports", e);
         } catch (final ExecutionException | TimeoutException | JacksonException e) {
-            throw new RuntimeException("failed reading host reports", e);
+            throw new EtcdStoreException("failed reading host reports", e);
         }
     }
 

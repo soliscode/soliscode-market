@@ -132,6 +132,62 @@ class MarketDataSlotBinderTest {
         assertThatThrownBy(() -> binder.bind(1, 9, "ops")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    @DisplayName("the status lists each slot's holder, its host and whether it runs")
+    void theStatusListsEachSlotsHolder() {
+        assertThat(binder.slots()).as("nothing bound yet").containsExactly(
+            new MarketDataSlotBinder.SlotStatus(0, -1, null, false),
+            new MarketDataSlotBinder.SlotStatus(1, -1, null, false),
+            new MarketDataSlotBinder.SlotStatus(2, -1, null, false));
+        ready(0, 1, 2, 3);
+        binder.tick();
+        states.put(1, new MarketDataSlotBinder.ProcessState(false, false, -1));
+        states.remove(2);
+        assertThat(binder.slots()).containsExactly(
+            new MarketDataSlotBinder.SlotStatus(0, 0, "host-1", true),
+            new MarketDataSlotBinder.SlotStatus(1, 1, "host-2", false),
+            new MarketDataSlotBinder.SlotStatus(2, 2, "host-1", false));
+    }
+
+    @Test
+    @DisplayName("a slot held by a process the layer no longer has shows no holder")
+    void aSlotHeldByARemovedProcessShowsNoHolder() {
+        ready(0, 1, 2, 3);
+        binder.tick();
+        binder.bind(0, 3, "ops");
+        manifest = manifest(3, 0);
+        assertThat(binder.slots().get(0)).isEqualTo(new MarketDataSlotBinder.SlotStatus(0, -1, null, false));
+    }
+
+    @Test
+    @DisplayName("without a manifest or a market-data layer there is nothing to bind or show")
+    void withoutALayerThereIsNothingToBindOrShow() {
+        ready(0, 1, 2, 3);
+        manifest = manifest(3, 1).withMarketData(null);
+        assertThat(binder.tick()).isZero();
+        assertThat(binder.slots()).isEmpty();
+        assertThat(store.readAll(REGION)).isEmpty();
+
+        MarketDataSlotBinder noManifest = new MarketDataSlotBinder(store, binderAudit(), Optional::empty,
+            (host, role) -> Optional.empty());
+        assertThat(noManifest.tick()).isZero();
+        assertThat(noManifest.slots()).isEmpty();
+    }
+
+    private AuditMirror binderAudit() {
+        return new AuditMirror() {
+            @Override
+            public void append(final AuditRecord record) {
+                audit.add(record);
+            }
+
+            @Override
+            public List<AuditRecord> readAll() {
+                return audit;
+            }
+        };
+    }
+
     private void ready(final int... processes) {
         for (final int n : processes) {
             states.put(n, new MarketDataSlotBinder.ProcessState(true, true, 100 + n));

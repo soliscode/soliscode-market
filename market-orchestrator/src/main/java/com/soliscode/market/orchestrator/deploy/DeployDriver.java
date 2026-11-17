@@ -12,7 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.orchestrator.coordinator.AgentClient;
+import com.soliscode.market.orchestrator.agentclient.AgentClient;
 import com.soliscode.market.orchestrator.deploy.DeployStateStore.StepWithRevision;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.HostSpec;

@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.zip.CRC32;
@@ -39,6 +40,7 @@ import io.aeron.cluster.codecs.CloseReason;
 import io.aeron.cluster.service.ClientSession;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.cluster.service.ClusteredService;
+import io.aeron.logbuffer.FragmentHandler;
 import io.aeron.logbuffer.Header;
 
 /// ADR 041 — the matching engine of one shard as an Aeron Cluster service, run identically on
@@ -74,8 +76,10 @@ public final class MatchingClusteredService implements ClusteredService {
     /// test, or an operator, can check the members agree. Changes no state.
     public static final int DIGEST = 4;
 
+    /// The first int of a snapshot, and of its header: `MCSV`.
+    static final int SNAPSHOT_MAGIC = 0x4D43_5356;
+
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
-    private static final int SNAPSHOT_MAGIC = 0x4D43_5356; // MCSV
     private static final int SNAPSHOT_VERSION = 3;
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
     private static final long OFFER_TIMEOUT_NANOS = 1_000_000_000L;
@@ -151,21 +155,13 @@ public final class MatchingClusteredService implements ClusteredService {
     public void onStart(final Cluster clusterArg, final @Nullable Image snapshotImage) {
         this.cluster = clusterArg;
         this.serviceThreadId = Thread.currentThread().threadId();
-        MatchingVenue built = venueFactory.create(output, output);
-        built.instruments().setClock(clock);
-        this.venue = built;
-        this.bookSnapshots = new InstrumentBookSnapshots(built.instruments());
+        MatchingVenue built = createVenue();
         if (snapshotImage != null) {
             loadSnapshot(snapshotImage, built);
         }
         ExclusivePublication publication = clusterArg.aeron().addExclusivePublication(outputChannel, outputStreamId);
-        for (final String destination : outputDestinations) {
+        for (final String destination : startDestinations()) {
             publication.addDestination(destination);
-        }
-        for (final String destination : addedDestinations) {
-            if (!outputDestinations.contains(destination)) {
-                publication.addDestination(destination);
-            }
         }
         this.outputPublication = publication;
         output.publication(publication);
@@ -178,6 +174,31 @@ public final class MatchingClusteredService implements ClusteredService {
         output.muted(false);
         LOG.info("Matching service started: member {}, role {}, command {}, event {}", clusterArg.memberId(),
                 clusterArg.role(), commandNumber, output.eventNumber());
+    }
+
+    /// Builds the member's venue, on the service's clock; its instruments are not started yet.
+    ///
+    /// @return the venue
+    MatchingVenue createVenue() {
+        MatchingVenue built = venueFactory.create(output, output);
+        built.instruments().setClock(clock);
+        this.venue = built;
+        this.bookSnapshots = new InstrumentBookSnapshots(built.instruments());
+        return built;
+    }
+
+    /// The destinations the output publication starts with: those configured, then those consumers
+    /// added through the log ([ClusterProtocol#ADD_OUTPUT_DESTINATION]) that are not configured.
+    ///
+    /// @return the destinations, in order
+    List<String> startDestinations() {
+        List<String> destinations = new ArrayList<>(outputDestinations);
+        for (final String destination : addedDestinations) {
+            if (!outputDestinations.contains(destination)) {
+                destinations.add(destination);
+            }
+        }
+        return destinations;
     }
 
     @Override
@@ -196,50 +217,63 @@ public final class MatchingClusteredService implements ClusteredService {
         clockNanos = timestamp;
         logPosition = header.position();
         int kind = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
-        int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
-        int epoch = buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET);
-        long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
         int body = offset + ClusterProtocol.HEADER_LENGTH;
         switch (kind) {
             case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.MIGRATE_BEGIN,
                     ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE,
-                    ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL -> {
-                ProducerMarks.Verdict verdict = marks.admit(producer, epoch, request);
-                if (verdict != ProducerMarks.Verdict.NEW) {
-                    int outcome = switch (verdict) {
-                        case DUPLICATE -> ClusterProtocol.DUPLICATE;
-                        case STALE_EPOCH -> ClusterProtocol.STALE_EPOCH;
-                        default -> ClusterProtocol.GAP;
-                    };
-                    warnRefused(producer, epoch, request, verdict);
-                    ack(session, producer, epoch, request, outcome, 0L);
-                    return;
-                }
-                long number = commandNumber + 1; // one writer, the service thread
-                commandNumber = number;
-                output.commandNumber(number);
-                int bodyLength = length - ClusterProtocol.HEADER_LENGTH;
-                switch (kind) {
-                    case ClusterProtocol.COMMAND -> applyCommand(buffer, body, bodyLength);
-                    case ClusterProtocol.COLLAR -> {
-                        collarSet = true;
-                        collarProtection = buffer.getInt(body);
-                        collarWidthBps = buffer.getInt(body + 4);
-                        collarReference = buffer.getInt(body + 8);
-                        applyCollar(venue().instruments());
-                    }
-                    case ClusterProtocol.FENCE -> {
-                        // T-0269: the producer's epoch is open; nothing to apply.
-                    }
-                    default -> migrate(kind, buffer, body, bodyLength);
-                }
-                ack(session, producer, epoch, request, ClusterProtocol.APPLIED, commandNumber);
-            }
+                    ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL ->
+                    onLoggedRequest(session, kind, buffer, offset, length);
             case ClusterProtocol.REPLAY -> output.replay(buffer.getLong(body), buffer.getLong(body + 8));
             case ClusterProtocol.BOOK_REFRESH -> refreshMarketData(buffer.getLong(body));
             case ClusterProtocol.ADD_OUTPUT_DESTINATION -> addDestination(buffer.getStringAscii(body));
             case DIGEST -> digest();
-            default -> LOG.warn("Unknown ingress kind {} from producer {}; ignored", kind, producer);
+            default -> LOG.warn("Unknown ingress kind {} from producer {}; ignored", kind,
+                    buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET));
+        }
+    }
+
+    /// A request kept in its producer's outbox: applied, and acknowledged, if it is the producer's
+    /// next; acknowledged with the reason it was refused if not.
+    private void onLoggedRequest(final ClientSession session, final int kind, final DirectBuffer buffer,
+            final int offset, final int length) {
+        int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
+        int epoch = buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET);
+        long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
+        ProducerMarks.Verdict verdict = marks.admit(producer, epoch, request);
+        if (verdict != ProducerMarks.Verdict.NEW) {
+            warnRefused(producer, epoch, request, verdict);
+            ack(session, producer, epoch, request, refusalOutcome(verdict), 0L);
+            return;
+        }
+        long number = commandNumber + 1; // one writer, the service thread
+        commandNumber = number;
+        output.commandNumber(number);
+        applyRequest(kind, buffer, offset + ClusterProtocol.HEADER_LENGTH, length - ClusterProtocol.HEADER_LENGTH);
+        ack(session, producer, epoch, request, ClusterProtocol.APPLIED, commandNumber);
+    }
+
+    private static int refusalOutcome(final ProducerMarks.Verdict verdict) {
+        return switch (verdict) {
+            case DUPLICATE -> ClusterProtocol.DUPLICATE;
+            case STALE_EPOCH -> ClusterProtocol.STALE_EPOCH;
+            default -> ClusterProtocol.GAP;
+        };
+    }
+
+    private void applyRequest(final int kind, final DirectBuffer buffer, final int body, final int bodyLength) {
+        switch (kind) {
+            case ClusterProtocol.COMMAND -> applyCommand(buffer, body, bodyLength);
+            case ClusterProtocol.COLLAR -> {
+                collarSet = true;
+                collarProtection = buffer.getInt(body);
+                collarWidthBps = buffer.getInt(body + 4);
+                collarReference = buffer.getInt(body + 8);
+                applyCollar(venue().instruments());
+            }
+            case ClusterProtocol.FENCE -> {
+                // T-0269: the producer's epoch is open; nothing to apply.
+            }
+            default -> migrate(kind, buffer, body, bodyLength);
         }
     }
 
@@ -504,9 +538,7 @@ public final class MatchingClusteredService implements ClusteredService {
     }
 
     private void digest() {
-        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
-        writeState(out);
-        byte[] bytes = out.toByteArray();
+        byte[] bytes = snapshotState();
         CRC32 crc = new CRC32();
         crc.update(bytes);
         SnapshotBuffer canonical = SnapshotBuffer.forWriting().reset(true);
@@ -533,19 +565,35 @@ public final class MatchingClusteredService implements ClusteredService {
     @Override
     public void onTakeSnapshot(final ExclusivePublication snapshotPublication) {
         long started = System.nanoTime();
+        byte[] bytes = snapshotState();
+        writeSnapshot(snapshotPublication::offer, bytes);
+        LOG.info("Snapshot at command {}: {} bytes in {} µs", commandNumber, bytes.length,
+                (System.nanoTime() - started) / 1_000);
+    }
+
+    /// The member's state, as its snapshot holds it.
+    ///
+    /// @return the state's bytes
+    byte[] snapshotState() {
         SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
         writeState(out);
-        byte[] bytes = out.toByteArray();
+        return out.toByteArray();
+    }
+
+    /// Writes a snapshot: a header with [#SNAPSHOT_MAGIC] and the state's length, then the state in
+    /// chunks of [#SNAPSHOT_CHUNK] bytes.
+    ///
+    /// @param publication where the snapshot goes
+    /// @param bytes the state ([#snapshotState])
+    static void writeSnapshot(final SnapshotPublication publication, final byte[] bytes) {
         UnsafeBuffer header = new UnsafeBuffer(new byte[8]);
         header.putInt(0, SNAPSHOT_MAGIC);
         header.putInt(4, bytes.length);
-        offerFully(snapshotPublication, header, 0, 8);
+        offerFully(publication, header, 0, 8);
         UnsafeBuffer data = new UnsafeBuffer(bytes);
         for (int position = 0; position < bytes.length; position += SNAPSHOT_CHUNK) {
-            offerFully(snapshotPublication, data, position, Math.min(SNAPSHOT_CHUNK, bytes.length - position));
+            offerFully(publication, data, position, Math.min(SNAPSHOT_CHUNK, bytes.length - position));
         }
-        LOG.info("Snapshot at command {}: {} bytes in {} µs", commandNumber, bytes.length,
-                (System.nanoTime() - started) / 1_000);
     }
 
     private void writeState(final SnapshotBuffer out) {
@@ -590,31 +638,27 @@ public final class MatchingClusteredService implements ClusteredService {
     }
 
     private void loadSnapshot(final Image image, final MatchingVenue built) {
-        ExpandableArrayBuffer received = new ExpandableArrayBuffer(SNAPSHOT_CHUNK);
-        int[] expected = {-1};
-        int[] filled = {0};
-        while (expected[0] < 0 || filled[0] < expected[0]) {
-            int fragments = image.poll((buffer, offset, length, header) -> {
-                if (expected[0] < 0) {
-                    if (buffer.getInt(offset) != SNAPSHOT_MAGIC) {
-                        throw new IllegalStateException("Not a matching service snapshot");
-                    }
-                    expected[0] = buffer.getInt(offset + 4);
-                } else {
-                    received.putBytes(filled[0], buffer, offset, length);
-                    filled[0] += length;
-                }
-            }, 16);
-            if (fragments == 0) {
+        SnapshotAssembler assembler = new SnapshotAssembler();
+        while (!assembler.complete()) {
+            if (image.poll(assembler, 16) == 0) {
                 if (image.isEndOfStream() || image.isClosed()) {
-                    throw new IllegalStateException("Snapshot ended after " + filled[0] + " of " + expected[0]
-                            + " bytes");
+                    throw new IllegalStateException("Snapshot ended after " + assembler.filled + " of "
+                            + assembler.expected + " bytes");
                 }
                 Thread.onSpinWait();
             }
         }
-        byte[] bytes = new byte[filled[0]];
-        received.getBytes(0, bytes);
+        restoreState(assembler.bytes(), built);
+    }
+
+    /// Restores the member's state from a snapshot's bytes ([#snapshotState]), into a venue just
+    /// built.
+    ///
+    /// @param bytes the state
+    /// @param built the venue
+    /// @throws IllegalStateException if the bytes are not a snapshot of a supported version, or its
+    ///         venue is at another command than the service
+    void restoreState(final byte[] bytes, final MatchingVenue built) {
         SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
         int magic = in.getInt();
         int version = in.getInt();
@@ -624,19 +668,39 @@ public final class MatchingClusteredService implements ClusteredService {
         }
         commandNumber = in.getLong();
         output.restoreEventNumber(in.getLong());
-        output.restoreMarketDataNumber(version >= 3 ? in.getLong() : 0L);
-        addedDestinations.clear();
-        int added = version >= 3 ? in.getInt() : 0;
-        for (int i = 0; i < added; i++) {
-            byte[] destination = new byte[in.getInt()];
-            in.getBytes(destination);
-            addedDestinations.add(new String(destination, StandardCharsets.US_ASCII));
-        }
+        boolean withMarketData = version >= 3;
+        output.restoreMarketDataNumber(withMarketData ? in.getLong() : 0L);
+        readDestinations(in, withMarketData ? in.getInt() : 0);
         collarSet = in.getBoolean();
         collarProtection = in.getInt();
         collarWidthBps = in.getInt();
         collarReference = in.getInt();
         marks.read(in);
+        readMigrations(in);
+        int[] retired = readIds(in);
+        int[] shadows = readIds(in);
+        int venueOffset = in.position();
+        byte[] venueBytes = new byte[bytes.length - venueOffset];
+        System.arraycopy(bytes, venueOffset, venueBytes, 0, venueBytes.length);
+        long restored = VenueSnapshots.restore(venueBytes, built.instruments(), built.admin());
+        if (restored != commandNumber) {
+            throw new IllegalStateException("Snapshot venue at command " + restored + ", service at " + commandNumber);
+        }
+        built.instruments().restoreMigrationState(retired, shadows);
+        applyCollar(built.instruments());
+        LOG.info("Restored snapshot at command {} ({} bytes)", commandNumber, bytes.length);
+    }
+
+    private void readDestinations(final SnapshotBuffer in, final int added) {
+        addedDestinations.clear();
+        for (int i = 0; i < added; i++) {
+            byte[] destination = new byte[in.getInt()];
+            in.getBytes(destination);
+            addedDestinations.add(new String(destination, StandardCharsets.US_ASCII));
+        }
+    }
+
+    private void readMigrations(final SnapshotBuffer in) {
         tapped.clear();
         int sources = in.getInt();
         for (int i = 0; i < sources; i++) {
@@ -655,27 +719,73 @@ public final class MatchingClusteredService implements ClusteredService {
             in.getBytes(arrival.copy);
             arrivals.put(id, arrival);
         }
-        int[] retired = new int[in.getInt()];
-        for (int i = 0; i < retired.length; i++) {
-            retired[i] = in.getInt();
-        }
-        int[] shadows = new int[in.getInt()];
-        for (int i = 0; i < shadows.length; i++) {
-            shadows[i] = in.getInt();
-        }
-        int venueOffset = in.position();
-        byte[] venueBytes = new byte[bytes.length - venueOffset];
-        System.arraycopy(bytes, venueOffset, venueBytes, 0, venueBytes.length);
-        long restored = VenueSnapshots.restore(venueBytes, built.instruments(), built.admin());
-        if (restored != commandNumber) {
-            throw new IllegalStateException("Snapshot venue at command " + restored + ", service at " + commandNumber);
-        }
-        built.instruments().restoreMigrationState(retired, shadows);
-        applyCollar(built.instruments());
-        LOG.info("Restored snapshot at command {} ({} bytes)", commandNumber, bytes.length);
     }
 
-    private static void offerFully(final ExclusivePublication publication, final DirectBuffer buffer,
+    private static int[] readIds(final SnapshotBuffer in) {
+        int[] ids = new int[in.getInt()];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = in.getInt();
+        }
+        return ids;
+    }
+
+    /// Where a snapshot is written: the snapshot publication's offer.
+    @FunctionalInterface
+    interface SnapshotPublication {
+
+        /// Offers part of the snapshot.
+        ///
+        /// @param buffer the bytes
+        /// @param offset where they start
+        /// @param length how many
+        /// @return the new position, or a negative [Publication] code
+        long offer(DirectBuffer buffer, int offset, int length);
+    }
+
+    /// Collects a snapshot's fragments ([#writeSnapshot]): its header, then the state.
+    static final class SnapshotAssembler implements FragmentHandler {
+        private final ExpandableArrayBuffer received = new ExpandableArrayBuffer(SNAPSHOT_CHUNK);
+        private int expected = -1;
+        private int filled;
+
+        @Override
+        public void onFragment(final DirectBuffer buffer, final int offset, final int length, final Header header) {
+            if (expected < 0) {
+                if (buffer.getInt(offset) != SNAPSHOT_MAGIC) {
+                    throw new IllegalStateException("Not a matching service snapshot");
+                }
+                expected = buffer.getInt(offset + 4);
+            } else {
+                received.putBytes(filled, buffer, offset, length);
+                filled += length;
+            }
+        }
+
+        /// Whether the header and every byte of the state have arrived.
+        ///
+        /// @return whether complete
+        boolean complete() {
+            return expected >= 0 && filled >= expected;
+        }
+
+        /// The state received.
+        ///
+        /// @return its bytes
+        byte[] bytes() {
+            byte[] bytes = new byte[filled];
+            received.getBytes(0, bytes);
+            return bytes;
+        }
+    }
+
+    /// Offers a part of a snapshot until the publication takes it.
+    ///
+    /// @param publication the snapshot publication
+    /// @param buffer the bytes
+    /// @param offset where they start
+    /// @param length how many
+    /// @throws IllegalStateException if the publication is closed, full, or refuses it for a second
+    static void offerFully(final SnapshotPublication publication, final DirectBuffer buffer,
             final int offset, final int length) {
         long deadline = System.nanoTime() + OFFER_TIMEOUT_NANOS;
         while (true) {

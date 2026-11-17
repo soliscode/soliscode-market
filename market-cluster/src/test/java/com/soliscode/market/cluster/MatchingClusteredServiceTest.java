@@ -1,0 +1,698 @@
+package com.soliscode.market.cluster;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.agrona.BufferUtil;
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.matching.InstrumentBookSnapshots;
+import com.soliscode.market.matching.SnapshotBuffer;
+import com.soliscode.market.matching.VenueSnapshots;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+
+import io.aeron.DirectBufferVector;
+import io.aeron.Publication;
+import io.aeron.cluster.service.ClientSession;
+import io.aeron.cluster.service.Cluster;
+import io.aeron.logbuffer.BufferClaim;
+import io.aeron.logbuffer.Header;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/// ADR 041 — the matching service's handling of its log, outside a cluster: each request is given
+/// to [MatchingClusteredService#onSessionMessage] as the cluster would, on one member that is not
+/// started (no publication), and the venue's events, the output stream's numbering, the
+/// acknowledgements and the snapshot show what it did.
+@Tag("unit")
+class MatchingClusteredServiceTest {
+
+    private static final int PRODUCER = 7;
+    private static final int MOVING = 1;
+    private static final int STAYING = 2;
+    private static final int TARGET_OWN = 3;
+    private static final String MANUAL = "aeron:udp?control-mode=manual";
+
+    private final UnsafeBuffer ingress = new UnsafeBuffer(BufferUtil.allocateDirectAligned(
+            ClusterProtocol.MAX_MESSAGE_LENGTH, 64));
+    private final ByteBuffer encodeBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_MESSAGE_LENGTH, 64);
+    private final UnsafeBuffer encodeView = new UnsafeBuffer(encodeBuffer);
+    private final SbeCodec codec = new SbeCodec();
+    private final Header header = new Header(0, 16).buffer(new UnsafeBuffer(new byte[64])).offset(0);
+    private final RecordingSession session = new RecordingSession();
+    private long nextOrderId = 100;
+
+    @Test
+    @DisplayName("a producer's next request is applied and acknowledged, and its resend refused as a duplicate")
+    void aProducersNextRequestIsAppliedAndItsResendRefusedAsADuplicate() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 1, 1, order(MOVING, 0, 100));
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(session.command).isEqualTo(1L);
+        assertThat(session.request).isEqualTo(1L);
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(member.newAcks()).as("the order's acknowledgement").hasSize(1);
+        assertThat(session.event).as("the ack names the last event").isEqualTo(member.service.eventNumber());
+
+        command(member, 1, 1, order(MOVING, 0, 100));
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.DUPLICATE);
+        assertThat(session.command).isZero();
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(member.newAcks()).as("not applied again").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("a request of an older epoch, and one beyond the next, are refused and not applied")
+    void aStaleEpochAndAGapAreRefused() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 2, 1, order(MOVING, 0, 100));
+        command(member, 1, 1, order(MOVING, 0, 100));
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.STALE_EPOCH);
+        command(member, 1, 2, order(MOVING, 0, 100));
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.STALE_EPOCH);
+        command(member, 2, 5, order(MOVING, 0, 100));
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.GAP);
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(member.newAcks()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("a fence and a collar change are numbered as commands and change no book")
+    void aFenceAndACollarAreNumberedAsCommands() {
+        Member member = new Member(new int[] {MOVING});
+        long events = member.service.eventNumber();
+        member.send(ClusterProtocol.FENCE, 1, 1, 0);
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(session.command).isEqualTo(1L);
+        ingress.putInt(ClusterProtocol.HEADER_LENGTH, 1);
+        ingress.putInt(ClusterProtocol.HEADER_LENGTH + 4, 250);
+        ingress.putInt(ClusterProtocol.HEADER_LENGTH + 8, 0);
+        member.send(ClusterProtocol.COLLAR, 1, 2, 12);
+        assertThat(session.command).isEqualTo(2L);
+        assertThat(member.service.eventNumber()).isEqualTo(events);
+
+        Member restored = new Member(new int[] {MOVING});
+        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        assertThat(digest(restored)).as("the collar is part of the state").isEqualTo(digest(member));
+        Member withoutCollar = new Member(new int[] {MOVING});
+        withoutCollar.send(ClusterProtocol.FENCE, 1, 1, 0);
+        withoutCollar.send(ClusterProtocol.FENCE, 1, 2, 0);
+        assertThat(digest(withoutCollar)).isNotEqualTo(digest(member));
+    }
+
+    @Test
+    @DisplayName("an acknowledgement the session does not take is offered three times, then left to the resend")
+    void anAcknowledgementIsOfferedThreeTimes() {
+        Member member = new Member(new int[] {MOVING});
+        session.result = Publication.BACK_PRESSURED;
+        member.send(ClusterProtocol.FENCE, 1, 1, 0);
+        assertThat(session.offers).isEqualTo(3);
+        session.result = 64L;
+        member.send(ClusterProtocol.FENCE, 1, 2, 0);
+        assertThat(session.offers).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("requests outside the outbox change no command number and get no acknowledgement")
+    void requestsOutsideTheOutboxAreNotNumbered() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 1, 1, order(MOVING, 0, 100));
+        int offers = session.offers;
+        long events = member.service.eventNumber();
+
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH, 77L);
+        member.send(ClusterProtocol.BOOK_REFRESH, 0, 0, 8);
+        assertThat(member.service.eventNumber()).as("at least the end of the refresh").isGreaterThan(events);
+        events = member.service.eventNumber();
+
+        member.send(99, 0, 0, 0);
+        assertThat(member.service.eventNumber()).as("an unknown kind is ignored").isEqualTo(events);
+
+        assertThat(member.service.stateDigest()).isZero();
+        member.send(MatchingClusteredService.DIGEST, 0, 0, 0);
+        assertThat(member.service.stateDigest()).isNotZero();
+        assertThat(member.service.canonicalDigest()).isNotZero();
+        assertThat(member.service.digestCommandNumber()).isEqualTo(1L);
+
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(session.offers).as("none acknowledged").isEqualTo(offers);
+    }
+
+    @Test
+    @DisplayName("a replay request is served outside the log: no command number, no acknowledgement")
+    void aReplayRequestIsServedOutsideTheLog() {
+        Member member = new Member(new int[] {MOVING});
+        member.service.onRoleChange(Cluster.Role.LEADER);
+        assertThat(member.service.role()).isEqualTo(Cluster.Role.LEADER);
+        command(member, 1, 1, order(MOVING, 0, 100));
+        int offers = session.offers;
+        long events = member.service.eventNumber();
+
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH, 1L);
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH + 8, Long.MAX_VALUE);
+        member.send(ClusterProtocol.REPLAY, 0, 0, 16);
+        assertThat(member.service.doBackgroundWork(0L)).as("no publication to replay to").isZero();
+        assertThat(member.service.outputOfferFailures()).as("nothing to offer to is no failure").isZero();
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(member.service.eventNumber()).isEqualTo(events);
+        assertThat(session.offers).isEqualTo(offers);
+
+        member.service.onRoleChange(Cluster.Role.FOLLOWER);
+        assertThat(member.service.role()).isEqualTo(Cluster.Role.FOLLOWER);
+        assertThat(member.service.doBackgroundWork(0L)).as("a follower drops the replay").isZero();
+    }
+
+    @Test
+    @DisplayName("a consumer added through the log joins the destinations the output starts with, once")
+    void aConsumerAddedThroughTheLogJoinsTheStartingDestinations() {
+        Member member = new Member(new int[] {MOVING}, MANUAL, List.of("aeron:udp?endpoint=a:1"));
+        addDestination(member, "aeron:udp?endpoint=a:1");
+        addDestination(member, "aeron:udp?endpoint=b:2");
+        addDestination(member, "aeron:udp?endpoint=b:2");
+        assertThat(member.service.startDestinations()).containsExactly("aeron:udp?endpoint=a:1",
+                "aeron:udp?endpoint=b:2");
+
+        Member restored = new Member(new int[] {MOVING}, MANUAL, List.of("aeron:udp?endpoint=b:2"));
+        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        assertThat(restored.service.startDestinations()).as("from the snapshot, once")
+                .containsExactly("aeron:udp?endpoint=b:2");
+
+        Member single = new Member(new int[] {MOVING}, "aeron:udp?endpoint=c:3", List.of());
+        addDestination(single, "aeron:udp?endpoint=b:2");
+        assertThat(single.service.startDestinations()).as("a channel naming its one consumer").isEmpty();
+    }
+
+    @Test
+    @DisplayName("a snapshot restores the commands, events, marks, collar, destinations, moves and books")
+    void aSnapshotRestoresTheState() {
+        Member member = new Member(new int[] {MOVING, STAYING}, MANUAL, List.of());
+        command(member, 1, 1, order(MOVING, 0, 100));
+        command(member, 1, 2, order(STAYING, 1, 105));
+        addDestination(member, "aeron:udp?endpoint=b:2");
+        member.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, 3, MOVING, 0);
+        loadChunk(member, 1, 4, STAYING + 10, 5L, 900, 0, new byte[400]);
+
+        List<UnsafeBuffer> fragments = new ArrayList<>();
+        MatchingClusteredService.writeSnapshot((buffer, offset, length) -> {
+            UnsafeBuffer copy = new UnsafeBuffer(new byte[length]);
+            copy.putBytes(0, buffer, offset, length);
+            fragments.add(copy);
+            return 64L;
+        }, member.service.snapshotState());
+        MatchingClusteredService.SnapshotAssembler assembler = new MatchingClusteredService.SnapshotAssembler();
+        for (final UnsafeBuffer fragment : fragments) {
+            assertThat(assembler.complete()).isFalse();
+            assembler.onFragment(fragment, 0, fragment.capacity(), header);
+        }
+        assertThat(assembler.complete()).isTrue();
+
+        Member restored = new Member(new int[] {MOVING, STAYING}, MANUAL, List.of());
+        restored.service.restoreState(assembler.bytes(), restored.venue);
+        assertThat(restored.service.commandNumber()).isEqualTo(4L);
+        assertThat(restored.service.eventNumber()).isEqualTo(member.service.eventNumber());
+        assertThat(restored.service.startDestinations()).containsExactly("aeron:udp?endpoint=b:2");
+        assertThat(digest(restored)).isEqualTo(digest(member));
+        assertThat(restored.service.canonicalDigest()).isEqualTo(member.service.canonicalDigest());
+
+        command(restored, 1, 4, order(MOVING, 0, 100));
+        assertThat(session.outcome).as("the marks came back").isEqualTo(ClusterProtocol.DUPLICATE);
+        long events = restored.service.eventNumber();
+        loadChunk(restored, 1, 5, STAYING + 10, 5L, 900, 400, new byte[400]);
+        assertThat(restored.service.eventNumber()).as("the arrival came back: its next chunk is taken")
+                .isEqualTo(events);
+        long before = restored.service.eventNumber();
+        int acks = restored.newAcks().size();
+        command(restored, 1, 6, order(MOVING, 0, 101));
+        assertThat(restored.newAcks()).hasSize(acks + 1);
+        assertThat(restored.service.eventNumber() - before).as("the tap came back: one tap record more")
+                .isEqualTo(eventsOf(restored, acks) + 1);
+    }
+
+    @Test
+    @DisplayName("a snapshot of version 2, without market data or destinations, is still read")
+    void aVersionTwoSnapshotIsRead() {
+        Member source = new Member(new int[] {MOVING});
+        command(source, 1, 1, order(MOVING, 0, 100));
+        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
+        out.putInt(MatchingClusteredService.SNAPSHOT_MAGIC).putInt(2).putLong(1L).putLong(41L);
+        out.putBoolean(false).putInt(0).putInt(0).putInt(0);
+        new ProducerMarks().write(out);
+        out.putInt(0).putInt(0).putInt(0).putInt(0);
+        VenueSnapshots.write(out, 1L, source.venue.instruments(), source.venue.admin());
+
+        Member restored = new Member(new int[] {MOVING});
+        restored.service.restoreState(out.toByteArray(), restored.venue);
+        assertThat(restored.service.commandNumber()).isEqualTo(1L);
+        assertThat(restored.service.eventNumber()).isEqualTo(41L);
+        assertThat(restored.service.startDestinations()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a snapshot of another kind, version or command is refused")
+    void anUnsupportedSnapshotIsRefused() {
+        Member source = new Member(new int[] {MOVING});
+        byte[] good = source.service.snapshotState();
+        byte[] wrongMagic = good.clone();
+        wrongMagic[0] ^= 1;
+        byte[] newer = good.clone();
+        new UnsafeBuffer(newer).putInt(4, 4);
+        byte[] older = good.clone();
+        new UnsafeBuffer(older).putInt(4, 1);
+        byte[] laterCommand = good.clone();
+        new UnsafeBuffer(laterCommand).putLong(8, 5L);
+        for (final byte[] bytes : List.of(wrongMagic, newer, older)) {
+            Member member = new Member(new int[] {MOVING});
+            assertThatThrownBy(() -> member.service.restoreState(bytes, member.venue))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("Unsupported");
+        }
+        Member member = new Member(new int[] {MOVING});
+        assertThatThrownBy(() -> member.service.restoreState(laterCommand, member.venue))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("venue at command 0");
+
+        UnsafeBuffer notASnapshot = new UnsafeBuffer(new byte[8]);
+        assertThatThrownBy(() -> new MatchingClusteredService.SnapshotAssembler().onFragment(notASnapshot, 0, 8,
+                header)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("a snapshot part is offered until the publication takes it, and refused if it is closed or full")
+    void aSnapshotPartIsOfferedUntilTaken() {
+        UnsafeBuffer part = new UnsafeBuffer(new byte[8]);
+        long[] results = {Publication.BACK_PRESSURED, Publication.ADMIN_ACTION, 64L};
+        int[] offers = {0};
+        MatchingClusteredService.offerFully((buffer, offset, length) -> results[offers[0]++], part, 0, 8);
+        assertThat(offers[0]).isEqualTo(3);
+        assertThatThrownBy(() -> MatchingClusteredService.offerFully((buffer, offset, length) -> Publication.CLOSED,
+                part, 0, 8)).isInstanceOf(IllegalStateException.class).hasMessageContaining("refused");
+        assertThatThrownBy(() -> MatchingClusteredService.offerFully(
+                (buffer, offset, length) -> Publication.MAX_POSITION_EXCEEDED, part, 0, 8))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("the source copies an instrument, taps its commands only, fences it once and refuses the rest")
+    void theSourceCopiesTapsAndFences() {
+        Member source = new Member(new int[] {MOVING, STAYING});
+        command(source, 1, 1, order(MOVING, 0, 100));
+
+        long events = source.service.eventNumber();
+        source.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, 2, 9, 0);
+        assertThat(source.service.eventNumber() - events).as("an instrument not on the shard: refused").isOne();
+
+        events = source.service.eventNumber();
+        source.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, 3, MOVING, 0);
+        assertThat(source.service.eventNumber() - events).as("the copy, in chunks").isPositive();
+        events = source.service.eventNumber();
+        source.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, 4, MOVING, 0);
+        assertThat(source.service.eventNumber() - events).as("already moving: refused").isOne();
+
+        int acks = source.newAcks().size();
+        events = source.service.eventNumber();
+        command(source, 1, 5, order(STAYING, 0, 100));
+        assertThat(source.service.eventNumber() - events).as("another instrument: not tapped")
+                .isEqualTo(eventsOf(source, acks));
+        acks = source.newAcks().size();
+        events = source.service.eventNumber();
+        command(source, 1, 6, order(MOVING, 0, 100));
+        assertThat(source.service.eventNumber() - events).as("the moving instrument: tapped")
+                .isEqualTo(eventsOf(source, acks) + 1);
+
+        events = source.service.eventNumber();
+        source.migrate(ClusterProtocol.MIGRATE_FENCE, 1, 7, MOVING, 0);
+        assertThat(source.service.eventNumber() - events).as("the fence record").isOne();
+        assertThat(source.venue.instruments().isRetired(MOVING)).isTrue();
+        events = source.service.eventNumber();
+        source.migrate(ClusterProtocol.MIGRATE_FENCE, 1, 8, MOVING, 0);
+        assertThat(source.service.eventNumber() - events).as("not being copied: refused").isOne();
+    }
+
+    @Test
+    @DisplayName("a cancelled move stops the source's tap")
+    void aCancelledMoveStopsTheTap() {
+        Member source = new Member(new int[] {MOVING});
+        source.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, 1, MOVING, 0);
+        long events = source.service.eventNumber();
+        source.migrate(ClusterProtocol.MIGRATE_CANCEL, 1, 2, MOVING, 0);
+        assertThat(source.service.eventNumber()).as("no record").isEqualTo(events);
+        int acks = source.newAcks().size();
+        command(source, 1, 3, order(MOVING, 0, 100));
+        assertThat(source.service.eventNumber() - events).as("not tapped").isEqualTo(eventsOf(source, acks));
+        assertThat(source.venue.instruments().isRetired(MOVING)).isFalse();
+    }
+
+    @Test
+    @DisplayName("the target restores the copy as a shadow, applies the source's commands muted, and takes it over")
+    void theTargetRestoresAppliesAndActivates() {
+        Member origin = new Member(new int[] {MOVING});
+        command(origin, 1, 1, order(MOVING, 0, 100));
+        byte[] copy = new InstrumentBookSnapshots(origin.venue.instruments()).snapshot(MOVING).body();
+        long copiedAt = 1L;
+        Member target = new Member(new int[] {TARGET_OWN});
+        long request = 0;
+
+        long events = target.service.eventNumber();
+        loadChunk(target, 1, ++request, MOVING, copiedAt, copy.length, ClusterProtocol.MIG_CHUNK, new byte[10]);
+        assertThat(target.service.eventNumber() - events).as("a chunk before the first: refused").isOne();
+        applyTap(target, ++request, MOVING, 2L, order(MOVING, 0, 99));
+        assertThat(target.service.eventNumber() - events).as("a command before the copy: refused").isEqualTo(2);
+
+        events = target.service.eventNumber();
+        loadCopy(target, request, MOVING, copiedAt, copy);
+        request += chunks(copy);
+        assertThat(target.service.eventNumber() - events).as("the loaded record").isOne();
+        assertThat(target.venue.instruments().isShadow(MOVING)).isTrue();
+
+        events = target.service.eventNumber();
+        loadChunk(target, 1, ++request, MOVING, copiedAt, copy.length, 0, slice(copy, 0));
+        loadChunk(target, 1, ++request, MOVING, copiedAt, copy.length, ClusterProtocol.MIG_CHUNK, new byte[10]);
+        assertThat(target.service.eventNumber() - events).as("already arrived: both refused").isEqualTo(2);
+
+        events = target.service.eventNumber();
+        MutableMatchingCommand resting = order(MOVING, 0, 101);
+        applyTap(target, ++request, MOVING, copiedAt, order(MOVING, 0, 98));
+        applyTap(target, ++request, MOVING, 2L, resting);
+        applyTap(target, ++request, MOVING, 2L, order(MOVING, 0, 97));
+        assertThat(target.service.eventNumber()).as("muted, and a resend ignored").isEqualTo(events);
+        assertThat(target.newAcks()).as("only the source's new command applied")
+                .containsExactly(resting.orderId());
+
+        request(target, ClusterProtocol.MIGRATE_ACTIVATE, ++request, MOVING, 1L);
+        assertThat(target.service.eventNumber() - events).as("behind the source: refused").isOne();
+        assertThat(target.venue.instruments().isShadow(MOVING)).isTrue();
+        events = target.service.eventNumber();
+        request(target, ClusterProtocol.MIGRATE_ACTIVATE, ++request, MOVING, 2L);
+        assertThat(target.service.eventNumber() - events).as("the activated record").isOne();
+        assertThat(target.venue.instruments().isShadow(MOVING)).isFalse();
+
+        MutableMatchingCommand sell = order(MOVING, 1, 101);
+        command(target, 1, ++request, sell);
+        assertThat(target.fills()).as("the sell fills against the bid applied while catching up")
+                .contains(sell.orderId(), resting.orderId());
+
+        events = target.service.eventNumber();
+        target.migrate(ClusterProtocol.MIGRATE_ACTIVATE, 1, ++request, MOVING, 0);
+        assertThat(target.service.eventNumber() - events).as("nothing arriving: refused").isOne();
+    }
+
+    @Test
+    @DisplayName("a chunk of another copy, past the next, or beyond the copy's length is refused; a new copy restarts")
+    void aChunkOutOfOrderIsRefused() {
+        Member target = new Member(new int[] {TARGET_OWN});
+        loadChunk(target, 1, 1, MOVING, 5L, 600, 0, new byte[400]);
+        long events = target.service.eventNumber();
+        loadChunk(target, 1, 2, MOVING, 6L, 600, 400, new byte[100]);
+        assertThat(target.service.eventNumber() - events).as("another copy's chunk").isOne();
+        loadChunk(target, 1, 3, MOVING, 5L, 600, 500, new byte[50]);
+        assertThat(target.service.eventNumber() - events).as("a chunk past the next").isEqualTo(2);
+        loadChunk(target, 1, 4, MOVING, 5L, 600, 400, new byte[300]);
+        assertThat(target.service.eventNumber() - events).as("beyond the copy's length").isEqualTo(3);
+        loadChunk(target, 1, 5, MOVING, 5L, 600, 400, new byte[100]);
+        assertThat(target.service.eventNumber() - events).as("the next chunk is still taken").isEqualTo(3);
+
+        Member origin = new Member(new int[] {MOVING});
+        byte[] copy = new InstrumentBookSnapshots(origin.venue.instruments()).snapshot(MOVING).body();
+        loadCopy(target, 5, MOVING, 7L, copy);
+        assertThat(target.service.eventNumber() - events).as("a new copy restarts the arrival, and arrives")
+                .isEqualTo(4);
+        assertThat(target.venue.instruments().isShadow(MOVING)).isTrue();
+    }
+
+    @Test
+    @DisplayName("a copy of an instrument the target holds, or a shadow asked to move on, is refused")
+    void aCopyOfAnInstrumentTheTargetHoldsIsRefused() {
+        Member origin = new Member(new int[] {TARGET_OWN, MOVING});
+        byte[] own = new InstrumentBookSnapshots(origin.venue.instruments()).snapshot(TARGET_OWN).body();
+        byte[] moving = new InstrumentBookSnapshots(origin.venue.instruments()).snapshot(MOVING).body();
+        Member target = new Member(new int[] {TARGET_OWN});
+        long events = target.service.eventNumber();
+        loadCopy(target, 0, TARGET_OWN, 1L, own);
+        long request = chunks(own);
+        assertThat(target.service.eventNumber() - events).as("already on the shard: refused").isOne();
+        events = target.service.eventNumber();
+        loadCopy(target, request, TARGET_OWN, 1L, own);
+        request += chunks(own);
+        assertThat(target.service.eventNumber() - events).as("and again: the failed arrival was dropped")
+                .isOne();
+
+        loadCopy(target, request, MOVING, 1L, moving);
+        request += chunks(moving);
+        events = target.service.eventNumber();
+        target.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, ++request, MOVING, 0);
+        assertThat(target.service.eventNumber() - events).as("a shadow cannot move on").isOne();
+
+        events = target.service.eventNumber();
+        target.migrate(ClusterProtocol.MIGRATE_CANCEL, 1, ++request, MOVING, 0);
+        assertThat(target.service.eventNumber()).isEqualTo(events);
+        assertThat(target.venue.instruments().shadowInstruments()).as("the copy dropped").doesNotContain(MOVING);
+        applyTap(target, ++request, MOVING, 2L, order(MOVING, 0, 99));
+        assertThat(target.service.eventNumber() - events).as("nothing arriving any more: refused").isOne();
+    }
+
+    // ---- helpers ----
+
+    private void addDestination(final Member member, final String endpoint) {
+        int length = ingress.putStringAscii(ClusterProtocol.HEADER_LENGTH, endpoint);
+        member.send(ClusterProtocol.ADD_OUTPUT_DESTINATION, 0, 0, length);
+    }
+
+    private void command(final Member member, final int epoch, final long requestNumber,
+            final MutableMatchingCommand command) {
+        int length = codec.encode(command, encodeBuffer, 0);
+        ingress.putBytes(ClusterProtocol.HEADER_LENGTH, encodeView, 0, length);
+        member.send(ClusterProtocol.COMMAND, epoch, requestNumber, length);
+    }
+
+    /// A migration request whose body is the instrument and a long.
+    private void request(final Member member, final int kind, final long requestNumber, final int instrumentId,
+            final long value) {
+        ingress.putInt(ClusterProtocol.HEADER_LENGTH, instrumentId);
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH + 4, value);
+        member.send(kind, 1, requestNumber, 12);
+    }
+
+    private void applyTap(final Member member, final long requestNumber, final int instrumentId,
+            final long sourceCommand, final MutableMatchingCommand command) {
+        int length = codec.encode(command, encodeBuffer, 0);
+        int at = ClusterProtocol.HEADER_LENGTH;
+        ingress.putInt(at, instrumentId);
+        ingress.putLong(at + 4, sourceCommand);
+        ingress.putLong(at + 12, 1_000L);
+        ingress.putBytes(at + 20, encodeView, 0, length);
+        member.send(ClusterProtocol.MIGRATE_APPLY, 1, requestNumber, 20 + length);
+    }
+
+    private void loadChunk(final Member member, final int epoch, final long requestNumber, final int instrumentId,
+            final long copiedAt, final int total, final int offset, final byte[] chunk) {
+        int at = ClusterProtocol.HEADER_LENGTH;
+        ingress.putInt(at, instrumentId);
+        ingress.putLong(at + 4, copiedAt);
+        ingress.putInt(at + 12, total);
+        ingress.putInt(at + 16, offset);
+        ingress.putBytes(at + 20, chunk);
+        member.send(ClusterProtocol.MIGRATE_LOAD, epoch, requestNumber, 20 + chunk.length);
+    }
+
+    /// Loads a whole copy, as requests `after + 1` onwards.
+    private void loadCopy(final Member member, final long after, final int instrumentId, final long copiedAt,
+            final byte[] copy) {
+        long requestNumber = after;
+        for (int offset = 0; offset < copy.length; offset += ClusterProtocol.MIG_CHUNK) {
+            loadChunk(member, 1, ++requestNumber, instrumentId, copiedAt, copy.length, offset, slice(copy, offset));
+        }
+    }
+
+    private static int chunks(final byte[] copy) {
+        return (copy.length + ClusterProtocol.MIG_CHUNK - 1) / ClusterProtocol.MIG_CHUNK;
+    }
+
+    private static byte[] slice(final byte[] copy, final int offset) {
+        return Arrays.copyOfRange(copy, offset, Math.min(copy.length, offset + ClusterProtocol.MIG_CHUNK));
+    }
+
+    private long digest(final Member member) {
+        member.send(MatchingClusteredService.DIGEST, 0, 0, 0);
+        return member.service.stateDigest();
+    }
+
+    /// The events the member sent since its `acks`-th order acknowledgement, the one that started
+    /// the last command: they are all that command's.
+    private static int eventsOf(final Member member, final int acks) {
+        int start = member.ackIndexes.get(acks);
+        return member.events.size() - start;
+    }
+
+    private MutableMatchingCommand order(final int instrumentId, final int side, final long price) {
+        return new MutableMatchingCommand().commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1)
+                .instrumentId(instrumentId).orderId(nextOrderId++).side(side).orderType(OrderType.LIMIT.wireValue())
+                .price(price).quantity(10).accountId(1 + side).firmId(1).clOrdId("");
+    }
+
+    /// One member, not started: its service, its venue and the events the venue sent.
+    private final class Member {
+        private final MatchingClusteredService service;
+        private final MatchingVenue venue;
+        /// Every event the processors sent, muted or not: {order, exec type, or -1 for a venue event}.
+        private final List<long[]> events = new ArrayList<>();
+        /// Where each order acknowledgement is in [#events].
+        private final List<Integer> ackIndexes = new ArrayList<>();
+
+        Member(final int[] instruments) {
+            this(instruments, "aeron:udp?endpoint=localhost:0", List.of());
+        }
+
+        Member(final int[] instruments, final String channel, final List<String> destinations) {
+            SpikeVenue factory = new SpikeVenue(instruments, 1 << 8, 0);
+            this.service = new MatchingClusteredService(new MatchingVenue.Factory() {
+                @Override
+                public MatchingVenue create(final Transport<Object, Object> output) {
+                    return factory.create(new Recording(output, this::record));
+                }
+
+                @Override
+                public MatchingVenue create(final Transport<Object, Object> output,
+                        final MarketDataOutput marketData) {
+                    return factory.create(new Recording(output, this::record), marketData);
+                }
+
+                private void record(final MatchingEvent event) {
+                    boolean report = EventType.isExecutionReport(event.eventType());
+                    if (report && event.execType() == ExecType.NEW.wireValue()) {
+                        ackIndexes.add(events.size());
+                    }
+                    events.add(new long[] {event.orderId(), report ? event.execType() : -1});
+                }
+            }, channel, destinations, ClusterProtocol.OUTPUT_STREAM_ID, 1 << 10);
+            this.venue = service.createVenue();
+            venue.instruments().start();
+            events.clear();
+            ackIndexes.clear();
+        }
+
+        void send(final int kind, final int epoch, final long requestNumber, final int bodyLength) {
+            ingress.putInt(ClusterProtocol.KIND_OFFSET, kind);
+            ingress.putInt(ClusterProtocol.PRODUCER_OFFSET, PRODUCER);
+            ingress.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
+            ingress.putLong(ClusterProtocol.REQUEST_OFFSET, requestNumber);
+            service.onSessionMessage(session, 1_000_000L * requestNumber, ingress, 0,
+                    ClusterProtocol.HEADER_LENGTH + bodyLength, header);
+        }
+
+        void migrate(final int kind, final int epoch, final long requestNumber, final int instrumentId,
+                final long value) {
+            ingress.putInt(ClusterProtocol.HEADER_LENGTH, instrumentId);
+            ingress.putLong(ClusterProtocol.HEADER_LENGTH + 4, value);
+            send(kind, epoch, requestNumber, 12);
+        }
+
+        List<Long> newAcks() {
+            return ackIndexes.stream().map(i -> events.get(i)[0]).toList();
+        }
+
+        List<Long> fills() {
+            return events.stream().filter(e -> e[1] == ExecType.FILL.wireValue()
+                    || e[1] == ExecType.PARTIAL_FILL.wireValue()).map(e -> e[0]).toList();
+        }
+    }
+
+    /// Passes every message on to the output stream, and each event to a recorder.
+    private record Recording(Transport<Object, Object> output, Consumer<MatchingEvent> recorder)
+            implements Transport<Object, Object> {
+
+        @Override
+        public boolean send(final Object message) {
+            if (message instanceof MatchingEvent event) {
+                recorder.accept(event);
+            }
+            return output.send(message);
+        }
+
+        @Override
+        public @Nullable Object poll() {
+            return null;
+        }
+
+        @Override
+        public int drain(final Consumer<Object> handler, final int limit) {
+            return 0;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    /// The client's session: records the last acknowledgement offered, and answers with `result`.
+    private static final class RecordingSession implements ClientSession {
+        private long result = 64L;
+        private int offers;
+        private long request;
+        private int outcome = -1;
+        private long command;
+        private long event;
+
+        @Override
+        public long offer(final DirectBuffer buffer, final int offset, final int length) {
+            offers++;
+            request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
+            outcome = buffer.getInt(offset + ClusterProtocol.ACK_OUTCOME_OFFSET);
+            command = buffer.getLong(offset + ClusterProtocol.ACK_COMMAND_OFFSET);
+            event = buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET);
+            return result;
+        }
+
+        @Override
+        public long id() {
+            return 1L;
+        }
+
+        @Override
+        public int responseStreamId() {
+            return 0;
+        }
+
+        @Override
+        public String responseChannel() {
+            return "";
+        }
+
+        @Override
+        public byte[] encodedPrincipal() {
+            return new byte[0];
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public boolean isClosing() {
+            return false;
+        }
+
+        @Override
+        public long offer(final DirectBufferVector[] vectors) {
+            return result;
+        }
+
+        @Override
+        public long tryClaim(final int length, final BufferClaim bufferClaim) {
+            return result;
+        }
+    }
+}

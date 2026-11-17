@@ -718,18 +718,10 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
                 // SMP check
                 if (isSmpBlocked(command, resting)) {
-                    if (smpMode == SelfMatchPrevention.CANCEL_RESTING
-                            || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
-                        iter.remove();
-                        emitCancelledEvent(resting.orderId());
-                        orderEntryPool.release(resting);
-                    }
-                    if (smpMode == SelfMatchPrevention.CANCEL_AGGRESSIVE
-                            || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
+                    if (applySmp(iter, resting)) {
                         // Aggressor is also cancelled — terminate the sweep so the residual
                         // is not rested. processLimitOrder/Market/Fok will emit the
                         // aggressor's Cancelled event after sweep returns.
-                        aggressorCancelledBySmp = true;
                         remaining = 0;
                         breakOuter = true;
                         break;
@@ -741,88 +733,21 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 long restingQty = resting.quantity();
                 long fillQty = Math.min(remaining, restingQty);
 
-                // Aggressive-side MinQty check (MQ-4): skip to next resting order
-                if (command.minQuantity() > 0 && fillQty < command.minQuantity()) {
-                    continue;
-                }
-
-                // Resting-side MinQty check (MQ-3): skip to next resting order
-                if (resting.minQty() > 0 && fillQty < resting.minQty()) {
+                // MinQty checks (MQ-4 aggressive side, MQ-3 resting side): skip to next resting order
+                if (minQtyBlocks(command, resting, fillQty)) {
                     continue;
                 }
 
                 // Execute the fill
-                long fillPx = resting.price();
-
-                // Update sweep price tracking
-                if (fillPx > sweepHighPx) {
-                    sweepHighPx = fillPx;
-                }
-                if (fillPx < sweepLowPx) {
-                    sweepLowPx = fillPx;
-                }
-                lastTradePx = fillPx;
-
                 remaining -= fillQty;
                 long newRestingQty = restingQty - fillQty;
-
-                // Emit fill events
-                currentFillId = fillIds.next();
-                final boolean commandIsBuy = command.side() == Side.BUY.wireValue();
-                if (fillPairListener != null) {
-                    long buyOrderId  = commandIsBuy ? command.orderId() : resting.orderId();
-                    long sellOrderId = commandIsBuy ? resting.orderId() : command.orderId();
-                    fillPairListener.onFillPair(currentFillId, buyOrderId, sellOrderId, fillPx, fillQty);
-                }
-                // T-0102: F-037 trade-print fan-out. The active command side
-                // is the aggressor by definition of CLOB matching — the
-                // resting order was already in the book when the command
-                // arrived. Per Rule PLG-5 the listener MUST be allocation-
-                // free; in practice it is `InstrumentProcessor` forwarding
-                // to `marketDataEventListener.onTrade(...)` with primitives.
-                if (tradePrintListener != null) {
-                    tradePrintListener.onTradePrint(currentFillId, fillPx, fillQty, commandIsBuy);
-                }
-                // T-0387: a replace's own fills are marked. They come before its Replace event, so
-                // this is how the session tells them from fills made before the replace, which it
-                // reports under the order's ClOrdID before the replace. Only the aggressor's: the
-                // resting order's fills answer none of its requests.
-                emitFillEvent(command.orderId(), fillQty, remaining,
-                        command.quantity() - remaining, fillPx, true, command.side(), command.accountId(),
-                        command.commandType() == CommandType.CANCEL_REPLACE.wireValue());
-                // The resting order is on the other side (its entry's side is not always set).
-                emitFillEvent(resting.orderId(), fillQty, newRestingQty,
-                        0, fillPx, false, commandIsBuy ? Side.SELL.wireValue() : Side.BUY.wireValue(),
-                        resting.accountId(), false);
+                executeFill(command, resting, fillQty, remaining, newRestingQty);
 
                 // Update resting order
                 if (newRestingQty == 0) {
                     // Fully filled — remove from deque via iterator
                     iter.remove();
-
-                    // Iceberg refill check
-                    if (orderManager != null) {
-                        OrderState restingState = orderManager.getState(resting.orderId());
-                        if (restingState != null && restingState.isIceberg()
-                                && restingState.hiddenQty() > 0) {
-                            if (icebergPriorityMode == IcebergPriorityMode.SAME_PRIORITY) {
-                                long clipSize = Math.min(restingState.displayQty(),
-                                                         restingState.hiddenQty());
-                                restingState.hiddenQty(restingState.hiddenQty() - clipSize);
-                                resting.quantity(clipSize);
-                                resting.entryNanos(clock.nanos());
-                                passiveSide.insert(resting);
-                            } else {
-                                // DISPLAY_FIRST: defer refill
-                                restingState.pendingRefill(true);
-                                restingState.pendingRefillEntry(resting);
-                            }
-                        } else {
-                            orderEntryPool.release(resting);
-                        }
-                    } else {
-                        orderEntryPool.release(resting);
-                    }
+                    retireFilledResting(passiveSide, resting);
                 } else {
                     resting.quantity(newRestingQty);
                 }
@@ -847,6 +772,106 @@ public final class ClobMatchingEngine implements MatchingEngine {
         }
 
         return remaining;
+    }
+
+    /// Applies self-match prevention to a resting order the aggressor may not trade with: the
+    /// resting order is cancelled (CANCEL_RESTING, CANCEL_BOTH) and the aggressor is marked
+    /// cancelled (CANCEL_AGGRESSIVE, CANCEL_BOTH).
+    ///
+    /// @return whether the aggressor is cancelled (the sweep then ends)
+    private boolean applySmp(final Iterator<OrderEntry> iter, final OrderEntry resting) {
+        if (smpMode == SelfMatchPrevention.CANCEL_RESTING
+                || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
+            iter.remove();
+            emitCancelledEvent(resting.orderId());
+            orderEntryPool.release(resting);
+        }
+        if (smpMode == SelfMatchPrevention.CANCEL_AGGRESSIVE
+                || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
+            aggressorCancelledBySmp = true;
+            return true;
+        }
+        return false;
+    }
+
+    /// Whether a fill of `fillQty` is below the aggressor's MinQty (MQ-4) or the resting order's
+    /// (MQ-3), so the resting order is skipped.
+    private static boolean minQtyBlocks(final MatchingCommand command, final OrderEntry resting,
+                                        final long fillQty) {
+        return (command.minQuantity() > 0 && fillQty < command.minQuantity())
+                || (resting.minQty() > 0 && fillQty < resting.minQty());
+    }
+
+    /// Executes one fill of the sweep at the resting order's price: tracks the sweep's price range
+    /// and the last trade price, allocates the fill id, tells the fill-pair and trade-print
+    /// listeners, and emits the aggressor's and the resting order's fill events.
+    ///
+    /// @param remaining the aggressor's quantity left after this fill
+    /// @param newRestingQty the resting order's quantity left after this fill
+    private void executeFill(final MatchingCommand command, final OrderEntry resting, final long fillQty,
+                             final long remaining, final long newRestingQty) {
+        long fillPx = resting.price();
+
+        // Update sweep price tracking
+        if (fillPx > sweepHighPx) {
+            sweepHighPx = fillPx;
+        }
+        if (fillPx < sweepLowPx) {
+            sweepLowPx = fillPx;
+        }
+        lastTradePx = fillPx;
+
+        // Emit fill events
+        currentFillId = fillIds.next();
+        final boolean commandIsBuy = command.side() == Side.BUY.wireValue();
+        if (fillPairListener != null) {
+            long buyOrderId  = commandIsBuy ? command.orderId() : resting.orderId();
+            long sellOrderId = commandIsBuy ? resting.orderId() : command.orderId();
+            fillPairListener.onFillPair(currentFillId, buyOrderId, sellOrderId, fillPx, fillQty);
+        }
+        // T-0102: F-037 trade-print fan-out. The active command side
+        // is the aggressor by definition of CLOB matching — the
+        // resting order was already in the book when the command
+        // arrived. Per Rule PLG-5 the listener MUST be allocation-
+        // free; in practice it is `InstrumentProcessor` forwarding
+        // to `marketDataEventListener.onTrade(...)` with primitives.
+        if (tradePrintListener != null) {
+            tradePrintListener.onTradePrint(currentFillId, fillPx, fillQty, commandIsBuy);
+        }
+        // T-0387: a replace's own fills are marked. They come before its Replace event, so
+        // this is how the session tells them from fills made before the replace, which it
+        // reports under the order's ClOrdID before the replace. Only the aggressor's: the
+        // resting order's fills answer none of its requests.
+        emitFillEvent(command.orderId(), fillQty, remaining,
+                command.quantity() - remaining, fillPx, true, command.side(), command.accountId(),
+                command.commandType() == CommandType.CANCEL_REPLACE.wireValue());
+        // The resting order is on the other side (its entry's side is not always set).
+        emitFillEvent(resting.orderId(), fillQty, newRestingQty,
+                0, fillPx, false, commandIsBuy ? Side.SELL.wireValue() : Side.BUY.wireValue(),
+                resting.accountId(), false);
+    }
+
+    /// A fully filled resting order, already taken off its level: an iceberg with hidden quantity
+    /// left is refilled (SAME_PRIORITY: a new clip re-inserted at the tail now; DISPLAY_FIRST: the
+    /// refill deferred), any other order's entry is returned to the pool.
+    private void retireFilledResting(final OrderBook passiveSide, final OrderEntry resting) {
+        OrderState restingState = orderManager != null ? orderManager.getState(resting.orderId()) : null;
+        if (restingState == null || !restingState.isIceberg() || restingState.hiddenQty() <= 0) {
+            orderEntryPool.release(resting);
+            return;
+        }
+        if (icebergPriorityMode == IcebergPriorityMode.SAME_PRIORITY) {
+            long clipSize = Math.min(restingState.displayQty(),
+                                     restingState.hiddenQty());
+            restingState.hiddenQty(restingState.hiddenQty() - clipSize);
+            resting.quantity(clipSize);
+            resting.entryNanos(clock.nanos());
+            passiveSide.insert(resting);
+        } else {
+            // DISPLAY_FIRST: defer refill
+            restingState.pendingRefill(true);
+            restingState.pendingRefillEntry(resting);
+        }
     }
 
     /// DISPLAY_FIRST mode: refills all pending iceberg clips and re-inserts them at tail

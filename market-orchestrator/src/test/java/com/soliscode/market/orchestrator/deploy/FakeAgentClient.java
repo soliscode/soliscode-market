@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.soliscode.market.orchestrator.coordinator.AgentClient;
+import com.soliscode.market.orchestrator.agentclient.AgentClient;
 import com.soliscode.market.orchestrator.host.HostStateReport;
 
 /// Test substitute for [AgentClient] that records calls in memory and
@@ -21,6 +21,8 @@ final class FakeAgentClient implements AgentClient {
     boolean breakerOpens;
     /// T-0092: a running process is reported not ready until this many status probes have seen it run.
     int probesBeforeReady;
+    /// A started process is unknown to the agent (no record) for this many status probes.
+    int unknownProbes;
     int startCalls;
     int stopCalls;
     private int probes;
@@ -52,6 +54,10 @@ final class FakeAgentClient implements AgentClient {
     @Override
     public Optional<ProcessStatusResult> processStatus(final String hostId, final String role) {
         ProcessStatusResult status = statusByKey.get(key(hostId, role));
+        if (status != null && unknownProbes > 0) {
+            unknownProbes--;
+            return Optional.empty();
+        }
         if (status != null && breakerOpens) {
             return Optional.of(new ProcessStatusResult(role, false, 0L, 0L, 1, true));
         }

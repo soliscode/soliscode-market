@@ -89,10 +89,22 @@ public final class LatencyTaps {
     /// @param stage one of `T1_FROM_APP`..`T5_SEND_TO_TARGET`
     /// @param clOrdId the order's client identifier
     public static void record(final int stage, final String clOrdId) {
-        if (!ENABLED || clOrdId == null || clOrdId.isEmpty()) {
+        if (!ENABLED) {
             return;
         }
-        STAGES[stage].putIfAbsent(clOrdId, System.nanoTime());
+        recordFirst(STAGES[stage], clOrdId);
+    }
+
+    /// Records `System.nanoTime()` for `clOrdId` in one stage's samples unless it already has
+    /// one; an order without a ClOrdID is not sampled.
+    ///
+    /// @param samples the stage's samples
+    /// @param clOrdId the order's client identifier
+    static void recordFirst(final ConcurrentHashMap<String, Long> samples, final @Nullable String clOrdId) {
+        if (clOrdId == null || clOrdId.isEmpty()) {
+            return;
+        }
+        samples.putIfAbsent(clOrdId, System.nanoTime());
     }
 
     /// Returns the nanosecond timestamp recorded for `(stage, clOrdId)`,

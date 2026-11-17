@@ -72,8 +72,9 @@ com.soliscode.market.orchestrator
 │   ├── FailoverPolicy
 │   ├── AuditWriter
 │   ├── ManifestValidator
-│   ├── CoordinatorRestApi
-│   └── AgentClient
+│   └── CoordinatorRestApi
+├── agentclient/                     (AgentClient, the coordinator's client of the per-host agents;
+│   └── AgentClient                   its own package so deploy/ and marketdata/ use it without a cycle)
 ├── migration/                       (NEW — implements ADR-028)
 │   ├── InstrumentMigrator
 │   ├── MigrationPhase

@@ -102,6 +102,31 @@ class VenueEventEmissionTest {
     }
 
     @Test
+    @DisplayName("a session and an account kill switch are acknowledged with their scope and target")
+    void aSessionAndAnAccountKillSwitchAreAcknowledgedWithTheirScopeAndTarget() {
+        dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_SESSION.wireValue()).instrumentId(-1).sessionId(4));
+        dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_ACCOUNT.wireValue()).instrumentId(-1).accountId(5));
+
+        List<MatchingEvent> acks = logged(EventType.KILL_SWITCH_ACK);
+        assertThat(acks).extracting(MatchingEvent::execType).containsExactly(
+                KillSwitchScope.SESSION.wireValue(), KillSwitchScope.ACCOUNT.wireValue());
+        assertThat(acks).extracting(MatchingEvent::orderId).containsExactly(4L, 5L);
+        assertThat(acks).extracting(MatchingEvent::fillPrice).as("blocked").containsExactly(1L, 1L);
+    }
+
+    @Test
+    @DisplayName("a release without a valid scope is not acknowledged")
+    void aReleaseWithoutAValidScopeIsNotAcknowledged() {
+        dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_RELEASE.wireValue()).instrumentId(-1)
+                .quantity(99).accountId(9));
+
+        assertThat(logged(EventType.KILL_SWITCH_ACK)).isEmpty();
+    }
+
+    @Test
     @DisplayName("phase change carries the last trade price as reference for its instrument only")
     void phaseChangeCarriesTheLastTradePriceAsReferenceForItsInstrumentOnly() {
         dispatch(buy(101, MSFT, PRICE));

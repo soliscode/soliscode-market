@@ -1,6 +1,7 @@
 package com.soliscode.market.orchestrator.agent;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -148,7 +149,7 @@ public final class ProcessSupervisor {
             process = pb.start();
         } catch (final IOException e) {
             auditSink.accept(role, AgentEvent.START_FAILED);
-            throw new RuntimeException("Failed to start process for role " + role, e);
+            throw new UncheckedIOException("Failed to start process for role " + role, e);
         }
         long startedAtNs = System.nanoTime();
         ProcessHandle handle = process.toHandle();
@@ -196,15 +197,25 @@ public final class ProcessSupervisor {
         }
 
         // Unexpected exit → consult breaker
-        CircuitBreaker breaker = breakers.get(role);
-        boolean opened = breaker != null && breaker.recordFailure();
-        if (opened) {
+        if (recordCrash(role)) {
             LOG.warn("Circuit OPEN for role {} — auto-restart disabled until operator reset",
                 role);
             auditSink.accept(role, AgentEvent.CIRCUIT_OPEN);
             return;
         }
         auditSink.accept(role, AgentEvent.RESTARTING_AFTER_CRASH);
+        restartAfterCrash(role, prior);
+    }
+
+    /// Records an unexpected exit in the role's circuit breaker.
+    ///
+    /// @return whether the breaker opened
+    private boolean recordCrash(final String role) {
+        CircuitBreaker breaker = breakers.get(role);
+        return breaker != null && breaker.recordFailure();
+    }
+
+    private void restartAfterCrash(final String role, final @Nullable SupervisedProcess prior) {
         if (prior != null) {
             try {
                 start(role, prior.command());

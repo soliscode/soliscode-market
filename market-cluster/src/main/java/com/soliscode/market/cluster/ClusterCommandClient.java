@@ -438,6 +438,12 @@ public final class ClusterCommandClient implements AutoCloseable {
         int outcome = buffer.getInt(offset + ClusterProtocol.ACK_OUTCOME_OFFSET);
         long command = buffer.getLong(offset + ClusterProtocol.ACK_COMMAND_OFFSET);
         recordsListener.accept(buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET));
+        onAck(request, outcome, command);
+    }
+
+    /// One acknowledgement: a gap rewinds the outbox; any other outcome but a stale epoch moves the
+    /// acknowledged mark up to its request.
+    private void onAck(final long request, final int outcome, final long command) {
         if (outcome == ClusterProtocol.GAP) {
             // An earlier request was lost: go back to the oldest unacknowledged one.
             rewindPending = true;
