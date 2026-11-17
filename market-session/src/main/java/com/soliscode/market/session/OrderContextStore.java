@@ -141,6 +141,23 @@ public final class OrderContextStore {
         }
     }
 
+    /// T-0402: registers for the retention, as [#closed] does, each order held that is closed
+    /// (cancelled, expired, rejected or filled). Called once after a restart, when the replay and
+    /// the start-up rebuild have left the orders as they were: the live route registers an order
+    /// only as it closes, and what it registered before the stop was held in memory only.
+    ///
+    /// @param nowMillis the time
+    /// @return the orders registered
+    public int closedOnRestart(final long nowMillis) {
+        int before = closedContexts();
+        for (final MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.closedStatus() != 0 || ctx.leavesQty() == 0) {
+                closed(ctx, nowMillis);
+            }
+        }
+        return closedContexts() - before;
+    }
+
     /// T-0271: releases what the retention no longer keeps: the contexts of orders closed
     /// longer ago than the context retention (or beyond its count), whose `ClOrdID`s are kept on;
     /// then the `ClOrdID`s of orders closed longer ago than its retention (or beyond its count).

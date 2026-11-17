@@ -70,6 +70,33 @@ final class OrderContextStoreRetentionTest {
         assertThat(store.isClOrdIdUsed("C-1")).isTrue();
     }
 
+    /// T-0402: after a restart each closed order held is registered once, an open one never.
+    @Test
+    @DisplayName("closed on restart registers the closed orders once and leaves the open ones")
+    void closedOnRestartRegistersTheClosedOrdersOnceAndLeavesTheOpenOnes() {
+        OrderContextStore store = new OrderContextStore();
+        store.retention(1_000L, 100, 5_000L, 100);
+        MutableOrderContext open = context(1L, "C-1");
+        MutableOrderContext rejected = context(2L, "C-2");
+        rejected.setClosedStatus(MutableOrderContext.CLOSED_REJECTED);
+        MutableOrderContext filled = context(3L, "C-3");
+        filled.addFill(100L, 100_0000L);
+        MutableOrderContext live = context(4L, "C-4");
+        live.setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
+        store.put(open);
+        store.put(rejected);
+        store.put(filled);
+        store.put(live);
+        store.closed(live, 9_000L); // the live route registered it first
+
+        assertThat(store.closedOnRestart(10_000L)).isEqualTo(2);
+        assertThat(store.closedOnRestart(10_500L)).as("once only").isZero();
+        assertThat(store.expire(10_999L)).as("the live one's retention").isEqualTo(1);
+        assertThat(store.expire(11_000L)).isEqualTo(2);
+        assertThat(store.get(1L)).as("the open order kept").isNotNull();
+        assertThat(store.size()).isEqualTo(1);
+    }
+
     @Test
     @DisplayName("a cl ord id reused after its release is not forgotten with the old order")
     void aClOrdIdReusedAfterItsReleaseIsNotForgottenWithTheOldOrder() {

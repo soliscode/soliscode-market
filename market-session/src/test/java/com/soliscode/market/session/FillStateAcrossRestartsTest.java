@@ -15,6 +15,7 @@ import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the rebuild records each changed order's fill state in the context log first. Each run here
 /// is a new store replayed from the same context log, a new report builder and the same positions
 /// file; matching's journal is a list read from a position, the events at positions 1, 2, ….
+///
+/// T-0402: a closed order that comes back from a restart is released after the retention.
 @Tag("unit")
 class FillStateAcrossRestartsTest {
 
@@ -178,6 +181,61 @@ class FillStateAcrossRestartsTest {
             assertThat(one.quantity()).as("the replace's terms").isEqualTo(200L);
             assertThat(one.cumQty()).as("both runs' fills").isEqualTo(50L);
             assertThat(one.leavesQty()).as("the replace's leaves").isEqualTo(150L);
+        }
+    }
+
+    /// T-0402: orders closed in the previous run, which its live route registered in memory only,
+    /// are rebuilt closed and released after the retention, as a live-closed order is; an open
+    /// order is kept.
+    @Test
+    @DisplayName("orders closed just before the stop are rebuilt closed and released after the retention")
+    void ordersClosedJustBeforeTheStopAreReleasedAfterTheRetention() {
+        try (Run first = new Run()) {
+            first.store.put(order(1L, 100L));
+            first.store.put(order(2L, 50L));
+            first.store.put(order(3L, 40L));
+            first.store.put(order(4L, 30L));
+            first.routes(event(1L, ExecType.PARTIAL_FILL, 30L, 70L));
+            first.routes(event(2L, ExecType.FILL, 50L, 0L));
+            first.routes(event(3L, ExecType.CANCELLED, 0L, 0L));
+            first.routes(event(4L, ExecType.EXPIRED, 0L, 0L));
+        }
+        try (Run second = new Run()) {
+            assertThat(second.store.closedContexts()).as("the filled, cancelled and expired orders").isEqualTo(3);
+            assertThat(second.store.expire(RealTime.millis() + OrderContextStore.DEFAULT_CONTEXT_RETENTION_MILLIS))
+                    .as("released after the retention").isEqualTo(3);
+            assertThat(second.store.get(2L)).isNull();
+            assertThat(second.store.get(3L)).isNull();
+            assertThat(second.store.get(4L)).isNull();
+            assertThat(second.order(1L).leavesQty()).as("the open order kept").isEqualTo(70L);
+        }
+        try (Run third = new Run()) {
+            assertThat(third.store.get(2L)).as("the release is in the context log").isNull();
+            assertThat(third.store.size()).isEqualTo(1);
+            assertThat(third.store.closedContexts()).isZero();
+        }
+    }
+
+    /// T-0402: an order closed before an earlier restart, whose closed state comes back from the
+    /// context log's fill-state record and not from the rebuild, is released after the retention.
+    @Test
+    @DisplayName("an order replayed closed from its recorded fill state is released after the retention")
+    void anOrderReplayedClosedFromItsRecordedFillStateIsReleasedAfterTheRetention() {
+        try (Run first = new Run()) {
+            first.store.put(order(1L, 50L));
+            first.store.put(order(2L, 40L));
+            first.routes(event(1L, ExecType.FILL, 50L, 0L));
+            first.routes(event(2L, ExecType.CANCELLED, 0L, 0L));
+        }
+        try (Run second = new Run()) {
+            assertThat(second.store.closedContexts()).isEqualTo(2); // stopped within the retention
+        }
+        try (Run third = new Run()) {
+            assertThat(third.order(1L).fillStateAsOf()).as("nothing for it to rebuild").isPositive();
+            assertThat(third.store.closedContexts()).isEqualTo(2);
+            assertThat(third.store.expire(RealTime.millis() + OrderContextStore.DEFAULT_CONTEXT_RETENTION_MILLIS))
+                    .isEqualTo(2);
+            assertThat(third.store.size()).isZero();
         }
     }
 

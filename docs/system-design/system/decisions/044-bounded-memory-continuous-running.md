@@ -46,7 +46,9 @@ instruments) and by configured retention windows, never by the total run time.
    FIX scopes `ClOrdID` uniqueness to a trading day. A venue that trades continuously has none, so
    these windows are its scope. The expiry runs on the outbound event poller every 100 ms. A
    released context is written to the order-context log as removed, so a restart does not bring
-   it back. Retained `ClOrdID`s are not logged: after a restart only open orders' `ClOrdID`s are
+   it back. A closed order not yet released when the session layer stops comes back from the
+   restart closed, and its retention starts again from the restart (T-0402). Retained `ClOrdID`s
+   are not logged: after a restart only the `ClOrdID`s of the orders whose contexts are held are
    known. The T-0269 spare closes and releases orders from the events it follows, as its active
    does.
 

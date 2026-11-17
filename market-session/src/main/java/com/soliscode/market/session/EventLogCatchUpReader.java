@@ -11,6 +11,7 @@ import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RealTime;
 
 /// The start-up rebuild of the order contexts' fill state from matching's event journal
 /// (ADR 045): the first part of the one reading of the journal that live delivery continues.
@@ -19,9 +20,10 @@ import com.soliscode.market.api.MatchingEvent;
 /// ([SessionJournalPosition]), and applies each execution to its order's context through the
 /// report builder, sending nothing. Then it records each changed order's fill state in the context
 /// log, as of reported, and rebuild-from moves up to reported (T-0389: the context log holds no
-/// other fill state, so the next start's rebuild begins from those records). The outbound-event
-/// poller then reads the events after reported and reports them as usual: those the previous run
-/// made but did not report (while the session layer was down, for example) are reported then.
+/// other fill state, so the next start's rebuild begins from those records), and each closed order
+/// is registered for the retention (T-0402). The outbound-event poller then reads the events after
+/// reported and reports them as usual: those the previous run made but did not report (while the
+/// session layer was down, for example) are reported then.
 ///
 /// Thread safety: called from the recovery thread before the poller starts.
 public final class EventLogCatchUpReader {
@@ -118,8 +120,11 @@ public final class EventLogCatchUpReader {
                 orderContextStore.fillStateRebuilt(ctx, upTo);
             }
             positions.rebuildFrom(upTo);
-            LOG.info("Order contexts rebuilt: {} events read, {} orders' fill state recorded; rebuild-from is now {}",
-                    eventCount, rebuiltOrders.size(), upTo);
+            // T-0402: the closed orders, rebuilt here or replayed closed, are released after the
+            // retention as the live route's are.
+            int closed = orderContextStore.closedOnRestart(RealTime.millis());
+            LOG.info("Order contexts rebuilt: {} events read, {} orders' fill state recorded, {} closed orders kept "
+                    + "for the retention; rebuild-from is now {}", eventCount, rebuiltOrders.size(), closed, upTo);
         } catch (final RuntimeException e) {
             LOG.error("Event-journal rebuild failed", e);
             throw new IllegalStateException("Event-journal rebuild failed", e);
