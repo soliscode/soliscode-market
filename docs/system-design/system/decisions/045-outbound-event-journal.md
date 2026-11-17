@@ -80,7 +80,15 @@ that has stopped.
 `routeEvent` appends the event to the journal and no longer hands it to the session layer. Every
 event the session layer reads is in the journal: executions, refusals, busts and corrections,
 phase changes, `EOD_CUT`. The rules on what is written are unchanged: nothing while the lease is
-not held (a standby) or during recovery replay. Events the session does not route (price
+not held (a standby) or during recovery replay, except (T-0404) the events of a command logged
+before a stop that it did not get to write. Each record says which command wrote it and its
+index within the command; recovery reads the log back to the last command with events and how many
+it wrote, replays the commands before it silently, and then writes the rest of that command's
+events and every later command's, before the recovery fence, which names the last command applied
+(Feature 009 Rules P-03, P-04, P-19). The session layer reports them as it does live events: they
+are after its `reported` position (§4). Replay makes the same events again only for decisions that
+don't read the clock, so recovery checks the last event of a partly written command against the
+log and writes nothing more of it if they differ. Events the session does not route (price
 references, kill-switch acknowledgements, the recovery fence) stay in the journal, and the
 session's reader passes over them.
 

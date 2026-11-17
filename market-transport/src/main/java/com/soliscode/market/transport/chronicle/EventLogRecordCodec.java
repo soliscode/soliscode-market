@@ -28,6 +28,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | refusedCommandType, refusalReason | 2 bytes — T-0219; absent in entries written before it (read as 0) |
 /// | instrumentId, accountId, side | int, int, byte — T-0271: the order's, on executions; absent before (0) |
 /// | replaceFill | byte — T-0387: 1 for a fill made by the cancel/replace being applied; absent before (0) |
+/// | commandSeqNo, commandIndex | long, int — T-0404: the writing command, the entry's index in it (0, -1: none) |
 ///
 /// The venue-state events (T-0190) reuse the envelope:
 ///
@@ -44,7 +45,9 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 ///   `eventSeqNo` and `leavesQuantity` = the `EOD_CUT` command's sequence number. Emitted by
 ///   `MatchingInstruments`.
 ///
-/// The matching recovery fence has `eventType` −1. Readers of order events skip all of these
+/// T-0404's two fields are read by matching's recovery only (`EventLogWriter.scanTail`), not here.
+/// The matching recovery fence has `eventType` −1 (T-0404: in the full layout, its ClOrdID the marker
+/// `RECOVERY_FENCE`, its command the last one recovery applied). Readers of order events skip all of these
 /// (`EventType.isExecutionReport`). See `InstrumentProcessor` for the emission points.
 ///
 /// Thread safety: stateless; safe from any thread.

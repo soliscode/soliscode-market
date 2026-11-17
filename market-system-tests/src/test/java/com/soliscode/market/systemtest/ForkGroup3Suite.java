@@ -82,6 +82,7 @@ import org.junit.platform.suite.api.Suite;
         PerInstrumentRfqWindowSystemTest.class,
         OfflineExecutionReportSystemTest.class,
         BurstOfAggressiveOrdersSystemTest.class,
+        MissingEventsRestartSystemTest.class,
         OutboundEventJournalSystemTest.class,
         PendingRequestRestartSystemTest.class,
         PercentOfParNotionalSystemTest.class,

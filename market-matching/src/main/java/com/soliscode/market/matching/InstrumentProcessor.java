@@ -829,6 +829,7 @@ public final class InstrumentProcessor implements Runnable {
         }
         sentBestBid = bid;
         sentBestAsk = ask;
+        CommandEventStamp.pauseIfAny(eventLogWriter); // T-0404: a replay of the command need not make it again
         bestPricesEvent.reset();
         bestPricesEvent.eventType(EventType.BEST_PRICES.wireValue())
                 .orderId(instrumentId & 0xFFFF_FFFFL)
@@ -837,6 +838,7 @@ public final class InstrumentProcessor implements Runnable {
                 .executionTimestampNs(matchingEngine.clock().nanos())
                 .clOrdId("");
         routeEvent(bestPricesEvent);
+        CommandEventStamp.resumeIfAny(eventLogWriter);
     }
 
     private void applyCommand(final long seqNo, final MatchingCommand command) {
@@ -1217,6 +1219,7 @@ public final class InstrumentProcessor implements Runnable {
     /// commands so they enter the book. Runs on the matching thread
     /// only — no synchronization needed.
     private void onLeaseAcquired() {
+        CommandEventStamp.pauseIfAny(eventLogWriter); // T-0404: no replay of a command makes these
         LOG.info("Lease acquired — promoting to primary for "
                 + "shard {}", instrumentId);
 
@@ -1271,6 +1274,7 @@ public final class InstrumentProcessor implements Runnable {
         // T-0206: a promoted standby has announced nothing yet (it discards events while it
         // does not hold the lease).
         announceState();
+        CommandEventStamp.resumeIfAny(eventLogWriter);
     }
 
     /// T-0206: publishes this instrument's current state — `PHASE_CHANGE(state, sub-phase, uncross
@@ -1285,6 +1289,7 @@ public final class InstrumentProcessor implements Runnable {
         if (stateAnnounced || recoveryMode || (leaseManager != null && !leaseManager.isHeld())) {
             return;
         }
+        CommandEventStamp.pauseIfAny(eventLogWriter); // T-0404: made in a command creating the instrument; not replayed
         stateAnnounced = true;
         emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(),
                 stateStore.getAuctionUncrossDeadlineNanos(), 0L);
@@ -1293,6 +1298,7 @@ public final class InstrumentProcessor implements Runnable {
         sentBestBid = -1L;
         sentBestAsk = -1L;
         publishBestPricesIfChanged();
+        CommandEventStamp.resumeIfAny(eventLogWriter);
     }
 
     void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {

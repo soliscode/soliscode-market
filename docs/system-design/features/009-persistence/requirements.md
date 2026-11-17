@@ -16,26 +16,25 @@ The **sequencer** assigns a monotonic sequence number to every `MatchingCommand`
 
 The matching layer tracks the last-applied sequence number; on replay it skips any command whose sequence number is <= last-applied, making replay idempotent regardless of how many times a command appears in the log.
 
-**Edge case — crash during recovery:** if a crash occurs during recovery replay itself, the idempotency guard (P-02) ensures commands already applied in the current recovery pass are not re-applied on re-start. The sequence watermark written at each command ensures the replay position is preserved across nested crash-recovery cycles.
+**Edge case — crash during recovery:** recovery applies the commands to fresh in-memory state, so a crash during recovery leaves nothing applied twice: the next start rebuilds again from the snapshot and the log. The events recovery itself writes (P-04) carry their commands (P-03), so the next recovery takes them as written.
 
-### Rule P-03 — Watermark File
+### Rule P-03 — Each Event Says Which Command Wrote It
 
-The matching layer maintains a watermark file recording **two values** after each command completes:
+*(T-0404. Until T-0210 this rule was a watermark file of `lastAppliedCommandSeqNo` and `eventLogSafePosition`; T-0210 removed it, and recovery now starts from the venue snapshot, P-05.)*
 
-- `lastAppliedCommandSeqNo` — the sequencer log sequence number of the last command fully processed (all its events appended to the event log, all in-memory state updated)
-- `eventLogSafePosition` — the Chronicle Queue index immediately after the last event appended for `lastAppliedCommandSeqNo`
+Every event-log record carries the sequence number of the command that wrote it and the record's index within that command (from 0). Only the events the command itself determines are counted: those its application makes on every instrument it reaches, in order, a fan-out command's acknowledgement included. Events a replay of the command would not make again carry no command: an instrument's state announcement (made inside a command when the command creates the instrument), its best prices, a standby's promotion output, and an event written by another thread (an administrative bust or correction). The recovery fence (P-19) carries the last command recovery applied.
 
-Both values are written atomically to a fixed-size record via `FileChannel.write()` + `FileChannel.force(true)`. **Write order invariant:** all Chronicle Queue event appends for the command complete before the watermark is updated, so `eventLogSafePosition` always points to a clean boundary in the event log with no partial entries before it. On restart, command log replay begins at `max(snapshot position, lastAppliedCommandSeqNo) + 1`. The `eventLogSafePosition` is used to identify and bound orphan event log entries from a partial execution immediately before the crash (see Rule P-19).
-
-**Second write site — standby promotion:** A second write to `WatermarkStore` occurs at standby promotion (see Feature 012 Rule 1 / Rule 3): before the newly promoted primary opens its transport endpoint, it writes `{ lastApplied = inMemoryLastApplied, safePos = currentEventLogTail }` via `FileChannel.force(true)`. This promotion-time write is a prerequisite for correct `RECOVERY_FENCE` calculation in the event of an immediate post-promotion crash. The standby never writes `WatermarkStore` during standby operation (it writes events to its local event log but does not update the watermark per-command — only the primary does). The `safePos` value written at promotion is the standby's own `currentEventLogTail`, which includes all events applied during standby operation. Without this fsync, a crash immediately after promotion would leave the disk watermark reflecting the old primary's last write rather than the standby's actual event log tail, causing `RECOVERY_FENCE` to misclassify valid events for commands applied during the standby window as orphans.
-
-**Watermark write failure policy:** If `FileChannel.force()` throws an `IOException`, the matching layer logs WARN and continues processing subsequent commands. Rule P-02 idempotency provides the backstop: on restart, the matching layer replays from `max(snapshot position, lastAppliedCommandSeqNo) + 1` regardless of how stale the watermark is; a stale watermark causes additional replay but produces no incorrect state. FATAL is not required because P-02 guarantees correct recovery from any watermark position — the only consequence of a stale watermark is extra replay latency at startup. Operators monitoring `matching.watermark.write.failures` (incremented on each failed `force()`) should investigate persistent failures as a sign of underlying disk health issues.
-
-**See also — promotion-time FATAL:** if the standby cannot read the primary's last committed watermark at promotion time, it exits with FATAL rather than risk re-executing commands. P-03's per-command write failure policy (WARN + continue) and the promotion-time FATAL are complementary guards: P-03 tolerates transient write failures during normal operation while the promotion-time FATAL prevents unsafe state reconstruction when the watermark baseline is unreadable.
+A record written before T-0404 has neither field; readers that do not use them are unaffected (they come last in the record).
 
 ### Rule P-04 — Durable Event Log
 
-The matching layer appends every produced `MatchingEvent` to a durable event log; this log is the authoritative source for the `market-audit` module and confirms which commands were fully applied. Events are appended for all executed commands — including commands re-executed during recovery replay — to preserve a complete audit trail. After a crash mid-sweep, the event log may contain **orphan entries** (from the partially-executed command before the crash) immediately before the recovery-generated entries for the same command. These orphans are bounded and identified by the `RECOVERY_FENCE` sentinel (see Rule P-19); the `AuditEventConsumer` skips the orphan range rather than processing duplicates.
+The matching layer appends every produced `MatchingEvent` to a durable event log; this log is the authoritative source for the `market-audit` module and for the session layer's reports (ADR 045). A command is written to the command log (P-01) before it is applied, and its events are appended as it is applied, so a process that stops in between leaves a command in the command log whose events are not all in the event log. Recovery writes them (T-0404):
+
+1. It reads the event log back from its tail to the last record that says how far its commands' events go (P-03): the last counted record gives the last command `L` with events and how many of them, `k`, were written; a fence (P-19) says every command up to the one it names has its events.
+2. It replays the commands before `L` without writing events (state only), then command `L` with its events written except the first `k`, which the log holds, then every later command with its events written, all before the fence.
+3. Before writing the rest of `L`, it checks that the last event it makes again is the one the log holds (its type, order, exec type, fill id, quantities). If not, or if `L` makes fewer than `k` events, nothing more of `L` is written (WARN): a decision that reads the clock (an auction deadline, a circuit breaker's window) may come out otherwise on replay, and replay is exact only for decisions that don't.
+
+So every command in the command log has its events in the event log exactly once, the ones written before the stop not again. Where the event log is not the journal the session layer reads (ADR 045: `ROLE_DRIVEN` with persistence), or the process does not hold the matching lease, recovery replays without writing, and says (WARN) which commands' events are lost. A log whose tail was written before T-0404 is replayed without writing once (WARN).
 
 ### Rule P-05 — Periodic Snapshots
 
@@ -71,7 +70,7 @@ If the audit consumer has been offline long enough that the un-deletable segment
 No command log segment is deleted before **both** of the following conditions are satisfied:
 
 (a) The segment's age exceeds `market.persistence.command-log-min-retention-days`.
-(b) The standby's `lastAppliedCommandSeqNo` (read from the standby's P-03 watermark file at `market.persistence.standby-watermark-path`) has advanced past the segment's end sequence number.
+(b) The standby's `lastAppliedCommandSeqNo` has advanced past the segment's end sequence number. *(Not built: the standby watermark file this read went with P-03's watermark, T-0210, and no segment is deleted today: the command log is kept in full.)*
 
 If condition (a) is met but condition (b) is not (i.e. the standby is offline or lagging), the log-trimming job must **not** delete the segment. Instead it emits a `WARN` identifying the segment, the standby's last-known `lastAppliedCommandSeqNo`, and the gap.
 
@@ -184,38 +183,19 @@ The session layer maintains a per-shard `lastProcessedEventSeqNo` in memory. On 
 
 In Topology A (no event log), `eventSeqNo` is set to 0 and the guard is disabled (P-17c). On session layer restart, `lastProcessedEventSeqNo` is initialised to the `eventSeqNo` of the last event processed during event-log catch-up before the FIX acceptor opens (P-17d).
 
-### Rule P-19 — RECOVERY_FENCE: Event Log Orphan Boundary Sentinel
+### Rule P-19 — RECOVERY_FENCE: The End of Recovery
 
-If the matching process crashes mid-command (after appending partial events to the event log but before updating the watermark), the event log contains **orphan entries** — events from the incomplete execution — at positions between `eventLogSafePosition` (from the P-03 watermark) and the current event log tail. On restart, before replaying the partial command, `InstrumentProcessor` must append a `RECOVERY_FENCE` event to the event log. The `RECOVERY_FENCE` carries `eventLogSafePosition`. This creates the following structure in the event log:
+*(T-0404. Until T-0210 the fence bounded an "orphan" range of a partly executed command's events, read from P-03's watermark, for readers to skip, and recovery wrote that command's events again after it. Nothing ever skipped the range, and T-0210 removed the watermark.)*
 
-```
-[events for commands 1..N-1]  [orphan entries from partial command N]  [RECOVERY_FENCE(safePos)]  [events from recovery replay of command N onwards]
-```
+At the end of every recovery (Topology B/C), after the events it wrote (P-04), the matching layer appends a `RECOVERY_FENCE` record: event type -1, every field 0, the marker text `RECOVERY_FENCE` as its ClOrdID, and as its command (P-03) the last command recovery applied. The events before it are the previous run's and those recovery wrote for it; the events after it are this run's.
 
-**P-19a — RECOVERY_FENCE content:** a `MatchingEvent` with `eventType = RECOVERY_FENCE` and a `safePosition` field carrying the `eventLogSafePosition` read from the P-03 watermark. No `orderId`, `price`, or quantity fields are set.
+**P-19a — No orphan range.** The events a command wrote before a stop are kept and are not written again; recovery writes only the rest (P-04). Readers skip nothing: the session layer and audit read the recovered events as they read live ones.
 
-**P-19b — When to emit:** `RECOVERY_FENCE` is emitted if and only if the event log tail > `eventLogSafePosition` at the start of recovery. If the event log tail == `eventLogSafePosition` (clean shutdown — no orphans), no `RECOVERY_FENCE` is written and recovery proceeds directly to command log replay.
+**P-19b — Kill-switch blocks.** Kill-switch blocks are not persisted across a restart, so a reader projecting them (the event feed's kill-switch projection) clears them at a fence.
 
-**P-19c — Audit consumer behaviour:** `AuditEventConsumer` must handle `RECOVERY_FENCE` events. On encountering a `RECOVERY_FENCE`:
-1. Skip (do not commit to the trade record store) all event log entries with Chronicle Queue index in the half-open range `[safePosition, RECOVERY_FENCE_index)` — the orphan range.
-2. Resume normal processing from `RECOVERY_FENCE_index + 1`.
-3. If the audit consumer's own watermark (`AuditEventLogWatermark`) is already past `safePosition` (i.e. the consumer processed some orphans before the crash), those orphan-derived records are already in the trade record store; the audit consumer must perform an idempotent write (e.g. `INSERT OR IGNORE` on `(orderId, execId)` unique key) for the recovery-replay events to avoid double-counting.
+**P-19c — The next recovery.** A recovery reading the log back (P-04) that meets a fence before any counted record knows every command up to the one the fence names has its events: it writes the events of every later command.
 
-**P-19d — RECOVERY_FENCE is topology-scoped:** `RECOVERY_FENCE` is only emitted in Topology B/C where the event log is durable. In Topology A there is no event log and no `RECOVERY_FENCE`.
-
-**P-19e — IOC/FOK mid-sweep replay contract:** When `RECOVERY_FENCE` is emitted and the orphan entries in the range `[eventLogSafePosition, RECOVERY_FENCE_index)` correspond to a partially-executed IOC or FOK command (command seqNo N), the following invariants govern recovery:
-
-1. **Full re-execution from scratch.** The entire IOC or FOK sweep is re-executed from the beginning of `processCommand(N, command)`. There is no concept of "resuming" from where the pre-crash execution stopped; resumption is incorrect and must not be implemented. The command log entry for command N is complete and unambiguous; recovery replays it in full.
-
-2. **Book state guarantee.** The order book state at the start of replay of command N is guaranteed to be the clean state after fully applying commands 1 through N-1. This holds because: (a) the crash discards all in-memory state — the partial sweep's book mutations were never persisted to a snapshot; (b) recovery rebuilds the book from the most recent valid snapshot and replays all commands through N-1; (c) `lastAppliedCommandSeqNo = N-1` at crash time (the watermark tracks fully-completed commands only), so command N falls within the replay range and is executed against the reconstructed N-1 state.
-
-3. **FOK dry-run re-executed.** For a FOK command, the dry-run traversal is re-executed in full as part of the normal `processCommand()` flow. The result is deterministically identical to the original because: the recovered book state is identical to the pre-submission book state (same commands, same deterministic single-threaded execution), and the same `MatchingCommand` bytes are replayed from the durable command log. No caching or short-circuiting of the dry-run is permitted during recovery.
-
-4. **Orphan events discarded by matching layer.** The pre-crash orphan fill events in range `[eventLogSafePosition, RECOVERY_FENCE_index)` are not used during recovery replay. The recovery replay of command N produces a fresh, complete set of events appended to the event log at positions after `RECOVERY_FENCE_index`. The `AuditEventConsumer` skips the orphan range per P-19c; no duplicate trade records result.
-
-5. **Session layer dependency.** The session layer's `EventLogCatchUpReader` must also skip event log entries in the orphan range `[eventLogSafePosition, RECOVERY_FENCE_index)` so that no orphan partial-fill `ExecutionReport` messages are stored in the QFJ message store and delivered to reconnecting clients. This is specified in Feature 014 (Rule SL-03). See also compound risk CR-3 in the design review synthesis.
-
-**P-19e — Topology A:** Does not apply. Topology A has no event log, no `RECOVERY_FENCE`, and no crash recovery. IOC/FOK commands in Topology A are fully in-memory; if the process exits, all state is lost.
+**P-19d — Topology A:** no event log, no fence.
 
 ### Rule P-20 — GTD Order Expiry During Recovery
 
@@ -246,8 +226,10 @@ For each such order, `GtdExpiryMonitor` submits a synthetic `Cancel` command dir
 |----|-----------|-------------|
 | AC-P-01 | Sequencer assigns monotonic sequence numbers; command log survives process restart | Integration |
 | AC-P-02 | Replay skips commands with seqNo <= last-applied | Unit |
-| AC-P-03 | Watermark file tracks last-processed position; replay starts at max(snapshot, watermark) + 1 | Integration |
+| AC-P-03 | Each event-log record carries the command that wrote it and its index within the command; events a replay would not make again, and other threads' events, carry no command (`EventLogWriterStampTest`) | Unit |
 | AC-P-04 | Event log contains every MatchingEvent produced; audit consumer can tail independently | Integration |
+| AC-P-04b | A command logged before a stop with none, or some, of its events written has the rest written by recovery, each once, in order: a sweep, a fan-out command, a command creating an instrument, a second stop during recovery, a snapshot newer than the last command with events, the first command after a clean restart (`MissingEventsRecoveryTest`); its reports reach the participant after the restart (`MissingEventsRestartSystemTest`) | Integration, System |
+| AC-P-19 | Recovery ends with a `RECOVERY_FENCE` naming the last command applied; a later recovery that meets it first writes the events of every command after it | Integration |
 | AC-P-05 | Snapshots written at configured interval; record sequencer-log position | Integration |
 | AC-P-06 | Recovery loads latest valid snapshot and replays from recorded position | Integration |
 | AC-P-07 | Log segments before confirmed snapshot position are eligible for deletion; retention floor of two days maintained | Integration |
@@ -281,12 +263,6 @@ For each such order, `GtdExpiryMonitor` submits a synthetic `Cancel` command dir
 | AC-P-18b | Topology C: consumer reconnect after relay interruption re-sends its watermark position and resumes without duplicating or skipping events | Integration |
 | AC-P-18c | Topology C: relay unavailability at consumer startup keeps RecoveryHealthIndicator PENDING; no catch-up proceeds without relay; Logon gate remains closed | Integration |
 | AC-P-18d | Topology B: local Chronicle Queue tailer is used directly; EventLogRelayServer is not started | Unit |
-| AC-P-19a | Watermark file records both `lastAppliedCommandSeqNo` and `eventLogSafePosition`; both values are written in a single `FileChannel.force(true)` call after each command completes | Unit |
-| AC-P-19b | On restart with orphan entries in the event log (tail > `eventLogSafePosition`), a `RECOVERY_FENCE` event is appended before command log replay begins, carrying `eventLogSafePosition` | Integration |
-| AC-P-19c | On restart with no orphan entries (tail == `eventLogSafePosition`), no `RECOVERY_FENCE` is appended | Integration |
-| AC-P-19d | `AuditEventConsumer` skips entries in `[safePosition, RECOVERY_FENCE_index)` on encountering a `RECOVERY_FENCE`; no orphan-derived trade records are committed to the trade record store | Integration |
-| AC-P-19e | After a crash mid-IOC/FOK sweep and restart, the trade record store contains exactly the fills produced by the complete recovery-replay execution, with no duplicates from the pre-crash partial execution | Integration |
-| AC-P-19f | Session layer `EventLogCatchUpReader`: on encountering a `RECOVERY_FENCE` event during catch-up, entries in the orphan range `[safePosition, RECOVERY_FENCE_index)` are skipped and no orphan-derived `ExecutionReport` messages are stored in the QFJ `MessageStore` or delivered to reconnecting FIX clients; processing resumes from `RECOVERY_FENCE_index + 1` (see Feature 014 Rule SL-03) | Integration |
 | AC-P-20a | After recovery completes and before the Logon gate opens, all GTD orders whose `expireAt` has elapsed receive `ExecType=Expired` events appended to the event log | Integration |
 | AC-P-20b | GTD expiry events generated during recovery are kept in the order-entry engine's archive and delivered to reconnecting clients via `ResendRequest` (T-0237; see Rule P-20, as implemented) | Integration |
 | AC-P-20c | No expired GTD order appears as a resting order in the recovered order book when the Logon gate opens | Integration |
@@ -299,8 +275,8 @@ For each such order, `GtdExpiryMonitor` submits a synthetic `Cancel` command dir
 | `market.topology` | `single-process`, `multi-process-single-machine`, `multi-machine` | `single-process` | Determines whether persistence is active |
 | `market.persistence.enabled` | boolean | `false` (Topology A), `true` (Topology B/C) | Explicit persistence toggle |
 | `market.persistence.command-log-dir` | directory path | required (Topology B/C) | Sequencer command log directory |
-| `market.persistence.command-watermark-path` | file path | `{command-log-dir}/command_watermark.dat` | Path to the matching-layer `WatermarkStore` file; fixed 16-byte record: `lastAppliedCommandSeqNo` (8-byte big-endian `long`) followed by `eventLogSafePosition` (8-byte big-endian `long`); written via `FileChannel.force(true)` after each command completes; both fields must be updated atomically in a single write (see Rule P-03). **Topology C note:** the default value assumes local filesystem access. In Topology C (multi-process, separate machines), this path must be on a shared filesystem (NFS or equivalent) accessible by both the primary and standby processes. `MarketConfigValidator` emits WARN at startup when `market.topology=multi-machine` and this path does not contain a recognised network prefix (`/nfs/`, `/mnt/`, `//`) unless `market.persistence.watermark-shared-filesystem-acknowledged=true` is set: `'command-watermark-path appears to be a local path in Topology C; standby cannot read this file at promotion time — set to a shared filesystem path or set market.persistence.watermark-shared-filesystem-acknowledged=true to suppress'`. |
-| `market.persistence.watermark-shared-filesystem-acknowledged` | boolean | `false` | Set to `true` to suppress the Topology C shared-filesystem WARN on `market.persistence.command-watermark-path`. Use when the path is on a shared filesystem that does not carry a recognised network prefix (e.g. a bind-mounted volume). Has no effect in Topology A/B. |
+| `market.persistence.command-watermark-path` | — | — | **Retired** (T-0210 removed the watermark, T-0404 rewrote P-03): not read. Recovery starts from the venue snapshot, and the event log's records say which command wrote them. |
+| `market.persistence.watermark-shared-filesystem-acknowledged` | — | — | **Retired** with `command-watermark-path`: not read. |
 | `market.persistence.sequence-number-store-path` | file path | `{command-log-dir}/seqno.dat` | Path to the `SequenceNumberStore` file; single 8-byte big-endian `long`; written on graceful shutdown only (not per-command); consistency sentinel only — authoritative restart value is the Chronicle Queue log tail |
 | `market.persistence.event-log-dir` | directory path | required (Topology B/C) | Matching event log directory |
 | `market.persistence.session-log-dir` | directory path | required (Topology B/C) | Session OrderContext log directory |
@@ -351,7 +327,7 @@ For each such order, `GtdExpiryMonitor` submits a synthetic `Cancel` command dir
 1. Identify the oldest valid snapshot from backup storage by running checksum verification (`ChronicleQueueIntegrityChecker --verify-snapshot`) against each candidate snapshot file.
 2. Verify command log integrity from the backup snapshot's `lastAppliedSeqNo` forward: `ChronicleQueueIntegrityChecker --from-seqno <lastAppliedSeqNo> --log-dir <command-log-dir>`. All segments from that position to the current log tail must be intact.
 3. Restore the snapshot file to `snapshot-dir`.
-4. Manually reset `SequenceNumberStore` to the snapshot's `lastAppliedSeqNo` and `WatermarkStore` to the snapshot's `eventLogSafePosition`.
+4. Manually reset `SequenceNumberStore` to the snapshot's `lastAppliedSeqNo`. *(There is no `WatermarkStore` to reset since T-0210; the event log's records say which command wrote them, P-03.)*
 5. Restart the process — recovery proceeds from the restored snapshot position.
 
 **Operator runbook — clean-state reset (last resort, when no valid recovery path exists):**
@@ -360,15 +336,14 @@ If no backup snapshot is available and there is no valid command log path, the o
 
 1. Stop the matching process.
 2. Reset `SequenceNumberStore` to 0 (overwrite the file with a single 8-byte big-endian `0L`).
-3. Reset `WatermarkStore` to 0 (overwrite the file with two 8-byte big-endian `0L` values: `lastAppliedCommandSeqNo = 0`, `eventLogSafePosition = 0`).
-4. Discard all corrupt snapshot files from `snapshot-dir`.
-5. Restart the process — the system will begin from a clean state with no resting orders.
+3. Discard all corrupt snapshot files from `snapshot-dir`. *(The former step, resetting `WatermarkStore`, went with it in T-0210.)*
+4. Restart the process — the system will begin from a clean state with no resting orders.
 
 **Consequences of the clean-state reset procedure:** all in-flight orders are lost. The session layer will receive cancellation notifications for any orders it held context for via Cancel-on-Disconnect (CoD) processing on client reconnect (Feature 008). Operators must notify all connected sessions that in-flight orders should be treated as cancelled and resubmitted. Regulatory reporting must record the gap; audit staff must be notified.
 
 ## Phase 10 Test Coverage
 
-Phase 10.1 system testing (Implementation Gap Plan Phase G) is **complete** as of 2026-04-28. All persistence production classes (`SequencerLogReplayer`, `EventLogWriter`, `SnapshotWriter`, `SnapshotLoader`, `WatermarkStore`, `BookChangedLogWriter`, `SequenceNumberStore`) are implemented. The [`TopologyBSystemTest`](../../../../market-test-support/src/main/java/com/soliscode/market/test/TopologyBSystemTest.java) harness is fully wired. [`PersistenceRecoverySystemTest`](../../../../market-system-tests/src/test/java/com/soliscode/market/systemtest/PersistenceRecoverySystemTest.java) runs two scenarios (`shouldRecoverRestingOrdersAfterRestart`, `shouldRecoverAndMatchAfterRestart`) that verify persistence wiring in-process. Full context-restart recovery (stop → restart with same Chronicle dirs → reconnect FIX clients → verify recovered orders) is deferred to a future integration test requiring a two-context harness. `SequencerLogWriterReplayTest` remains unwritten; it is unblocked now that `SequencerLogReplayer` exists.
+Phase 10.1 system testing (Implementation Gap Plan Phase G) is **complete** as of 2026-04-28. All persistence production classes (`SequencerLogReplayer`, `EventLogWriter`, `SnapshotWriter`, `SnapshotLoader`, `WatermarkStore`, `BookChangedLogWriter`, `SequenceNumberStore`) are implemented. *(As of 2026-04-28. T-0210 replaced `SnapshotWriter`, `SnapshotLoader` and `WatermarkStore` with venue snapshots; T-0404 added the event log's command stamp, P-03.)* The [`TopologyBSystemTest`](../../../../market-test-support/src/main/java/com/soliscode/market/test/TopologyBSystemTest.java) harness is fully wired. [`PersistenceRecoverySystemTest`](../../../../market-system-tests/src/test/java/com/soliscode/market/systemtest/PersistenceRecoverySystemTest.java) runs two scenarios (`shouldRecoverRestingOrdersAfterRestart`, `shouldRecoverAndMatchAfterRestart`) that verify persistence wiring in-process. Full context-restart recovery (stop → restart with same Chronicle dirs → reconnect FIX clients → verify recovered orders) is deferred to a future integration test requiring a two-context harness. `SequencerLogWriterReplayTest` remains unwritten; it is unblocked now that `SequencerLogReplayer` exists.
 
 ## Dependencies
 

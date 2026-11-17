@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.Objects;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,6 +13,7 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.CommandLogReplayer;
+import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingCommandLogger;
 import com.soliscode.market.api.MatchingEvent;
@@ -130,17 +132,20 @@ public class PersistenceConfiguration {
     /// @param commandLogReplayer command log replayer
     /// @param eventLogWriter event log writer
     /// @param instrumentRouter instrument router for snapshot restore and replay dispatch
+    /// @param leaseManager the matching lease: T-0404, recovery writes the events a command logged
+    ///     before the stop did not get to write only while it is held
     /// @return recovery coordinator (already recovered)
     @Bean
     public MatchingRecoveryCoordinator matchingRecoveryCoordinator(
             final VenueSnapshotStore venueSnapshotStore,
             final CommandLogReplayer commandLogReplayer,
             final EventLogWriter eventLogWriter,
-            final InstrumentRouter instrumentRouter) {
+            final InstrumentRouter instrumentRouter,
+            final @Qualifier("matchingLeaseManager") LeaseManager leaseManager) {
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
                         venueSnapshotStore, commandLogReplayer,
-                        eventLogWriter, instrumentRouter);
+                        eventLogWriter, instrumentRouter, leaseManager::isHeld);
         coordinator.recover();
         return coordinator;
     }

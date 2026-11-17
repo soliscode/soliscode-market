@@ -288,6 +288,11 @@ public final class MatchingInstrumentsRecipe {
         };
 
         MatchingInstruments instruments = new MatchingInstruments(factory);
+        if (eventLogWriter != null && eventJournal == eventLogWriter) {
+            // T-0404: the event log is the journal: each record says which command wrote it, so that
+            // recovery can write what a command logged before a stop did not.
+            instruments.setCommandEventStamp(eventLogWriter);
+        }
         if (!clusterMember) {
             // T-0161 (Feature 039): runtime collar reconfiguration reaches every instrument's engine,
             // including ones created later. ADR 041: not in a cluster member, where a collar change is

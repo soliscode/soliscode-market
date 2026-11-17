@@ -51,6 +51,15 @@ public final class InstrumentRouter {
         return VenueSnapshots.restore(snapshot, instruments, adminCommandProcessor);
     }
 
+    /// T-0404: whether the records commands write to the event log are marked with their command
+    /// ([MatchingInstruments#setCommandEventStamp]), which recovery needs to write the ones a command
+    /// logged before a stop did not get to write.
+    ///
+    /// @return `true` where the event log is the journal and stamped
+    boolean stampsEventLog() {
+        return instruments.commandEventStamp() != null;
+    }
+
     /// Enables or disables recovery mode on all processors.
     /// Called by `MatchingRecoveryCoordinator` around log replay so that
     /// event-log writes (which must run on the matching thread) are skipped

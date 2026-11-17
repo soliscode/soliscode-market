@@ -1140,6 +1140,16 @@ public final class EventLogWriter {
 }
 ```
 
+T-0404: `EventLogWriter` is also the `CommandEventStamp`: each record ends with the command that
+wrote it and its index within the command (0 and -1 for a record no command counts), so that
+recovery can write what a command logged before a stop did not (`scanTail`, `recoverCommand`,
+`appendFence`; see the cross-cutting persistence design §4). A test hook, `failAfterAppends`, stops
+the log after a number of appends with an `Error` (`SimulatedStop`).
+
+```java
+// (no further members)
+```
+
 #### WatermarkStore
 
 ```java
@@ -1555,10 +1565,12 @@ Triggered stop-market orders are exempt from the price-protection collar. The st
    d. Create `InstrumentProcessor` with injected transports, lease holder, and auction/phase components.
 3. Create `AdminCommandProcessor` (singleton, wired by `market-app`).
 4. Create `MdSbeInstrumentRouter` with `processors` array and `adminCommandProcessor`.
-5. If persistence enabled (Topology B/C):
-   a. `SnapshotLoader.load()` rebuilds OrderBook and StopList per instrument.
-   b. `WatermarkStore.read()` determines replay start position.
-   c. `SequencerLogReplayer.replay()` applies commands from snapshot position.
+5. If persistence enabled (Topology B/C), `MatchingRecoveryCoordinator.recover()` (T-0210, T-0404):
+   a. the newest valid venue snapshot is restored (`VenueSnapshotStore`, `VenueSnapshots`);
+   b. `EventLogWriter.scanTail()` finds the last command with records in the event log and how many;
+   c. `SequencerLogReplayer.replay()` applies the commands after the snapshot: silently up to that
+      command, then writing the events it and every later command did not write before the stop;
+   d. the RECOVERY_FENCE is written, naming the last command applied.
 6. `LeaseHolder` attempts to acquire lease (blocking in Topology B/C until acquired or standby mode entered).
 7. `MatchingThreadPool.start()` launches all matching threads.
 8. `RecoveryHealthIndicator` reports UP; session layer gates Logon until this is true.

@@ -32,6 +32,14 @@ All classes that implement this feature already exist in the module designs (mar
 >   replay, at every cut point of a scenario covering books, icebergs, stops, AON, pegs (active and
 >   dormant), auctions and busts (`VenueSnapshotEquivalenceTest`); restart system test
 >   `RecoveryRestoresBooksSystemTest`.
+> - **A command logged and not (fully) applied at a stop** (T-0404): each event-log record carries
+>   the command that wrote it and its index (`CommandEventStamp`, implemented by `EventLogWriter`;
+>   `MatchingInstruments.dispatch` brackets each command). Recovery reads the tail back
+>   (`EventLogWriter.scanTail`), replays silently up to the last command with records, then writes
+>   the rest of that command's events (`recoverCommand`, the first `k` dropped and the `k`-th checked)
+>   and every later command's, then the fence, in the full layout, naming the last command applied.
+>   There is no orphan range: the "Orphan Events" and "RECOVERY_FENCE sentinel" text below is
+>   superseded. See the cross-cutting persistence design §4.
 
 ## Affected Modules
 
@@ -315,7 +323,7 @@ If `EventLogCatchUpReader` fails mid-replay (I/O error, corrupt log), or the `Or
 
 ### Orphan Events in Event Log
 
-If the event log tail at startup exceeds `eventLogSafePosition` (the snapshot's log position), orphan events from a partial execution before the crash are present. The matching layer writes a `RECOVERY_FENCE` sentinel to the event log at the current tail before replay begins. The `AuditEventConsumer` skips entries between `eventLogSafePosition` and the `RECOVERY_FENCE` index, then resumes from the fence. This prevents double-counting or misattributing fills in audit records.
+*(Superseded by T-0404: there are no orphan events. A command's events written before a stop are kept, and recovery writes only the rest; see "As Implemented" above.)*
 
 ---
 

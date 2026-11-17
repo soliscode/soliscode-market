@@ -64,6 +64,7 @@ public final class MatchingInstruments {
 
     private @Nullable Consumer<InstrumentProcessor> initializer;
     private boolean recoveryMode;
+    private @Nullable CommandEventStamp commandEventStamp;
     private boolean started;
     /// T-0209: one fill-id allocator for every instrument (all on the matching thread).
     private final FillIdAllocator fillIds = new FillIdAllocator();
@@ -251,6 +252,22 @@ public final class MatchingInstruments {
         return lastSequence;
     }
 
+    /// T-0404: marks the event-log records each command writes with the command
+    /// ([CommandEventStamp]). Set where the event log is the journal the session layer reads
+    /// (Topologies B and C); `null` elsewhere.
+    ///
+    /// @param stamp the event log's stamp, or `null`
+    public void setCommandEventStamp(final @Nullable CommandEventStamp stamp) {
+        this.commandEventStamp = stamp;
+    }
+
+    /// T-0404: the stamp set by [#setCommandEventStamp], or `null`.
+    ///
+    /// @return the stamp
+    @Nullable CommandEventStamp commandEventStamp() {
+        return commandEventStamp;
+    }
+
     /// Enables or disables recovery mode on every processor, including ones created later.
     ///
     /// @param enabled `true` around recovery replay
@@ -270,6 +287,20 @@ public final class MatchingInstruments {
             lastSequence = seqNo;
         }
         fillIds.beginCommand(seqNo); // T-0209: this command's fills are numbered under its seqNo
+        CommandEventStamp stamp = commandEventStamp;
+        if (stamp == null) {
+            dispatchCommand(seqNo, command);
+            return;
+        }
+        stamp.begin(seqNo); // T-0404: the records this command writes are counted under its seqNo
+        try {
+            dispatchCommand(seqNo, command);
+        } finally {
+            stamp.end();
+        }
+    }
+
+    private void dispatchCommand(final long seqNo, final MatchingCommand command) {
         int commandType = command.commandType();
         int instrumentId = command.instrumentId();
         if (commandType == CommandType.EOD_CUT.wireValue()) {

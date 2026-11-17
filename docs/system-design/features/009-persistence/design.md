@@ -268,7 +268,7 @@ After an unplanned matching-layer failover, the new primary (former standby) was
 
 **Hot path cost:** one integer comparison and one conditional branch per event. No allocation, no I/O, no lock. `lastProcessedEventSeqNo` is a session-thread-local value — only the session thread that owns SPSC queues for a given shard reads or writes it.
 
-**Restart behaviour:** `lastProcessedEventSeqNo` is in-memory only and is lost on session layer crash. On restart, `SessionEventLogWatermark` determines the event log catch-up start position (SL-03 in Feature 014). After catch-up, `lastProcessedEventSeqNo[shard]` is initialised to the `eventSeqNo` of the last event processed during catch-up. This ensures the hot-path guard is correct from the first live event after restart. Note: during catch-up the session layer must handle `RECOVERY_FENCE` events (Rule P-19) by skipping the orphan range; the `RECOVERY_FENCE` event itself does not update `lastProcessedEventSeqNo`.
+**Restart behaviour:** `lastProcessedEventSeqNo` is in-memory only and is lost on session layer crash. On restart, `SessionEventLogWatermark` determines the event log catch-up start position (SL-03 in Feature 014). After catch-up, `lastProcessedEventSeqNo[shard]` is initialised to the `eventSeqNo` of the last event processed during catch-up. This ensures the hot-path guard is correct from the first live event after restart. Note: the `RECOVERY_FENCE` event itself does not update `lastProcessedEventSeqNo`; there is no orphan range to skip (Rule P-19a, T-0404).
 
 **Scope:** the guard applies to all event types on the SPSC path (`ExecReport`, `PriceReference`). `BookChanged` events are on the off-path queue to the market data consumer, which has its own `DepthCache` rebuild logic; they do not pass through the session thread SPSC and are not subject to this guard.
 
@@ -321,11 +321,11 @@ When the control message reaches the head of the MPSC queue:
 
 Recovery proceeds in the following sequence on matching process startup (Topology B/C):
 
-1. `SnapshotLoader` scans `snapshot-dir`, loads the latest valid snapshot per instrument into `OrderManager` and `ClobMatchingEngine`/`StopList`. Concurrently, `WatermarkStore` reads the two-value watermark: `(lastAppliedCommandSeqNo, eventLogSafePosition)`. The effective replay-start position is `max(snapshotSeqNo, lastAppliedCommandSeqNo) + 1`.
+1. The newest valid venue snapshot (every instrument at one sequence number `S`) is restored, if there is one (T-0210; the per-instrument snapshots and the watermark this step once read are gone).
 
-2. **RECOVERY_FENCE check (Rule P-19):** if the event log tail > `eventLogSafePosition`, the event log contains orphan entries from a partial execution immediately before the crash. `InstrumentProcessor` appends a `RECOVERY_FENCE` event to the event log, carrying `eventLogSafePosition`. This marks the orphan range `[eventLogSafePosition, RECOVERY_FENCE_index)` for the `AuditEventConsumer` to skip. If the event log tail == `eventLogSafePosition` (clean watermark advance — no orphans), no `RECOVERY_FENCE` is written.
+2. **How far the event log goes (Rule P-03, T-0404):** the event log is read back from its tail to the last record that says it: the last counted record gives the last command `L` with events and how many, `k`; a fence gives the last command recovery applied, all of whose events are written.
 
-3. `SequencerLogReplayer` opens a Chronicle Queue tailer at the effective replay-start position and replays commands via `InstrumentProcessor`. Commands with `seqNo <= lastAppliedCommandSeqNo` are skipped as an idempotency guard (P-02). Commands with `seqNo > lastAppliedCommandSeqNo` are re-executed and their events **are** appended to the event log (continuing from after the `RECOVERY_FENCE`), preserving a complete and contiguous audit trail. The watermark is advanced after each command completes during replay.
+3. The command log is replayed from `S + 1`. Commands before `L` are applied without writing events (state only). Command `L` is applied with its events written except the first `k`, after a check that the `k`-th it makes again is the one the log holds (Rule P-04: replay is exact only for decisions that don't read the clock). Every later command is applied with its events written. Then `RECOVERY_FENCE` is appended, naming the last command applied (Rule P-19). Where the event log is not the session layer's journal, or the process does not hold the matching lease, the whole replay writes nothing (WARN).
 
 4. On replay completion, `InstrumentProcessor` sets `RecoveryHealthIndicator` to `RECOVERED`.
 
@@ -335,7 +335,7 @@ Recovery proceeds in the following sequence on matching process startup (Topolog
 
 For the session layer, recovery proceeds similarly:
 1. `OrderContextStore` replays its Chronicle Queue log from the beginning
-2. `ExecutionReportBuilder` tails the matching-layer event log from the stored `SessionEventLogWatermark` position and processes missed fill events into the QFJ message store. **Ordering constraint:** event log catch-up (this step) must not begin until the matching layer's `RecoveryHealthIndicator` reports `RECOVERED`. Starting catch-up before this signal risks stopping at an event log tail that does not yet include fills from the matching layer's in-progress recovery replay, permanently missing those fills. See Feature 014 AC-SL-17.
+2. The session layer rebuilds its order contexts from the event log up to its `reported` position and reports every event after it as it comes (ADR 045 §4), the events recovery writes (step 3 above) among them: they are after `reported`, so no ordering between the two recoveries is needed. The exception is a **new** positions file (the first start after ADR 045, or a fresh deployment), which starts `reported` at the journal's tail: if it is created after matching's recovery wrote, those events are not reported. A fresh deployment's log is empty; the first start after ADR 045 is past for every deployment. *(Before ADR 045 the catch-up stopped at the tail and had to wait for matching's recovery.)*
 3. `RecoveryHealthIndicator` (session-scoped) sets `RECOVERED` when both steps complete
 4. The QFJ acceptor is opened for Logon requests only after session recovery is complete
 
@@ -343,24 +343,22 @@ For the session layer, recovery proceeds similarly:
 
 ```mermaid
 sequenceDiagram
-    participant SL as SnapshotLoader
-    participant SLR as SequencerLogReplayer
-    participant IP as InstrumentProcessor
-    participant WM as WatermarkStore
-    participant RHI as RecoveryHealthIndicator
+    participant RC as Recovery
+    participant SS as Venue snapshots
+    participant EL as Event log
+    participant CL as Command log
+    participant IP as Instruments
 
-    SL->>IP: load latest valid snapshot per instrument
-    SL->>SLR: snapshot seqNo
-    SLR->>WM: read two-value watermark (lastAppliedCommandSeqNo, eventLogSafePosition)
-    SLR->>SLR: open tailer at max(snapshot, lastApplied) + 1
-    Note over IP: if event log tail > eventLogSafePosition<br/>append RECOVERY_FENCE(safePos) to event log
-    loop Replay commands
-        SLR->>IP: apply command (skip if seqNo <= last-applied)
-        IP->>IP: append events to event log (P-04)
-        IP->>WM: update two-value watermark
+    RC->>SS: newest valid snapshot, seqNo S
+    SS->>IP: restore every instrument at S
+    RC->>EL: read back from the tail (P-03)
+    EL-->>RC: last command L with events and k written, or a fence naming F
+    loop Replay commands after S
+        CL->>IP: apply command
+        Note over IP,EL: before L - no events written<br/>L - events after the first k written<br/>after L - all events written
     end
-    SLR->>RHI: set RECOVERED
-    Note over IP,RHI: GTD Expiry Scan -- cancel any GTD order<br/>whose ExpireTime is earlier than current wall clock<br/>(CancelledEvent emitted before transport opens)
+    RC->>EL: append RECOVERY_FENCE naming the last command applied (P-19)
+    Note over IP: GTD Expiry Scan -- cancel any GTD order<br/>whose ExpireTime is earlier than current wall clock<br/>(CancelledEvent emitted before transport opens)
 ```
 
 ## Error Handling
@@ -371,7 +369,7 @@ sequenceDiagram
 | Event log append failure | Log FATAL, terminate matching process | Event log is the audit record and recovery source; a gap is unacceptable |
 | OrderContext log append failure | Log FATAL, terminate session process | P-08 requires full reconstruction; a gap makes this impossible |
 | `SessionEventLogWatermark` fsync failure | Log FATAL, terminate session process | A stale watermark causes catch-up to re-process already-delivered fills on restart, creating duplicate `ExecutionReport` entries in the QFJ `FileStore` delivered to clients via `ResendRequest` |
-| Crash mid-IOC/FOK sweep (events appended but watermark not yet advanced) | On restart: append `RECOVERY_FENCE` to event log (Rule P-19); replay the command fully; `AuditEventConsumer` skips entries in the orphan range `[eventLogSafePosition, RECOVERY_FENCE_index)` | Without the `RECOVERY_FENCE`, the orphan partial entries and the recovery-complete entries for the same command both exist in the event log; the audit consumer would process the same fills twice, producing duplicate trade records |
+| Stop after a command's log append and before (all of) its events (T-0404), a mid-sweep stop included | On restart the command is replayed with the events it did not write written, the ones the log holds dropped (Rule P-04); then `RECOVERY_FENCE` (Rule P-19) | Each event is in the log once: readers skip nothing, and no report is lost |
 | BookChanged log append failure | Log WARN, drop event, increment counter, continue | Derived data; market data consumer re-derives on restart |
 | Corrupt snapshot file | Skip; attempt next-oldest; if none valid, replay from start of command log | CRC32 verification ensures only valid snapshots are loaded |
 | Snapshot Phase 2 write failure (disk full, I/O error) | Log WARN with snapshot path and error; release `snapshotReady` buffer back to the pool; do not notify the log-trimmer (no `live → rename` rename occurred, so the log-trimming job's criteria are unchanged); retry at next scheduled snapshot interval. If consecutive failures exceed `market.persistence.snapshot-max-consecutive-skips`, emit a second WARN summarising the consecutive failure count. | Snapshot failures are non-fatal: the command log remains the authoritative recovery source. Releasing the buffer allows the matching thread to produce new snapshots; not notifying the log-trimmer ensures log segments are not trimmed against a snapshot that was never successfully written. |

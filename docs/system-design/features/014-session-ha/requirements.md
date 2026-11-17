@@ -90,7 +90,7 @@ If orders fill or stop orders trigger while the session layer is unavailable, th
 | AC-SL-14 | Clients reconnect after crash and complete FIX sequence number resynchronisation; fills available via ResendRequest | Integration |
 | AC-SL-15 | Fills during session layer outage are captured in event log and delivered via catch-up on restart | Integration |
 | AC-SL-16 | After matching-layer unplanned failover, duplicate MatchingEvents on SPSC are discarded by eventSeqNo guard; no duplicate ExecutionReports delivered to FIX clients | Integration |
-| AC-SL-18 | During event log catch-up, on encountering a `RECOVERY_FENCE` event, `EventLogCatchUpReader` skips all events in the orphan range `[safePosition, RECOVERY_FENCE_index)` and resumes from `RECOVERY_FENCE_index + 1`; no orphan-derived `ExecutionReport` messages are stored in the QFJ message store or delivered to reconnecting clients. See Feature 009 Rule P-19e item 5 and AC-P-19f for the authoritative specification. | Integration |
+| AC-SL-18 | *(Superseded by T-0404: there is no orphan range to skip, Feature 009 Rule P-19a; the session layer reads the events after a fence as it reads every other.)* During event log catch-up, on encountering a `RECOVERY_FENCE` event, `EventLogCatchUpReader` skips all events in the orphan range `[safePosition, RECOVERY_FENCE_index)` and resumes from `RECOVERY_FENCE_index + 1`; no orphan-derived `ExecutionReport` messages are stored in the QFJ message store or delivered to reconnecting clients. See Feature 009 Rule P-19e item 5 and AC-P-19f for the authoritative specification. | Integration |
 
 ## Configuration
 
