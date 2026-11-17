@@ -76,6 +76,34 @@ class SessionRateLimitContextFactoryTest {
     }
 
     @Test
+    @DisplayName("each capacity below the largest message weight is warned of, the venue's and each session's")
+    void eachCapacityBelowTheLargestWeightIsWarnedOf() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(3);
+        MessageWeightTable heavy = MessageWeightTable.of(5.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+        SessionRateLimitOverrides overrides = new SessionRateLimitOverrides(List.of(
+                SessionRateLimitOverrides.Entry.of("MARKET", "LOW", capacity(2)),
+                SessionRateLimitOverrides.Entry.of("MARKET", "HIGH", capacity(10)),
+                SessionRateLimitOverrides.Entry.of("MARKET", "NONE", new SessionRateLimitOverride.Values(
+                        true, null, null, null, null, null, null, null, null, null, null, null))));
+        SessionRateLimitContextFactory f = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(heavy, venue), overrides, 60, false,
+                SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);
+
+        assertThat(f.warnIfCapacityBelowWeights()).as("the venue's 3 and LOW's 2").isEqualTo(2);
+
+        venue.setSessionCapacity(5);
+        assertThat(f.warnIfCapacityBelowWeights()).as("LOW's alone").isEqualTo(1);
+        assertThat(factory(RateLimitSettings.withDefaults(true), false, SessionRateLimitOverrides.none())
+                .warnIfCapacityBelowWeights()).isZero();
+    }
+
+    private static SessionRateLimitOverride.Values capacity(final int capacity) {
+        return new SessionRateLimitOverride.Values(null, capacity, null, null, null, null, null, null, null, null,
+                null, null);
+    }
+
+    @Test
     @DisplayName("Rule RL-11: OTR monitoring depends on its own setting, not on the switch")
     void otrIndependentOfSwitch() {
         SessionRateLimitContext ctx = factory(RateLimitSettings.withDefaults(false), true,

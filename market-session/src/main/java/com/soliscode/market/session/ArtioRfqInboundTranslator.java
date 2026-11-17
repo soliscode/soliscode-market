@@ -38,6 +38,10 @@ final class ArtioRfqInboundTranslator {
             new OtfParser(quoteRequestRejectAcceptor, FixGroupFields.of("QuoteRequestReject"));
     private final OtfParser quoteStatusRequestParser =
             new OtfParser(quoteStatusRequestAcceptor, new LongDictionary());
+    // What the last QuoteStatusRequest's QuoteID named ([#resolveNamed]); single-threaded.
+    private long namedQuoteId;
+    private long namedRfqId;
+    private RfqIds.@Nullable RfqList namedList;
 
     /// Creates the translator part for `translatorArg`.
     ///
@@ -125,56 +129,29 @@ final class ArtioRfqInboundTranslator {
             QuoteStatusRequestAcceptor a = quoteStatusRequestAcceptor;
             String statusReqId = a.statusReqId();
             String named = a.quoteId();
-            String subscription = a.subscriptionRequestType();
-            if (!subscription.isEmpty() && !"0".equals(subscription) && !"1".equals(subscription)) {
-                rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(named), RfqStatusRefusals.REJECTED,
-                        "2".equals(subscription) ? NO_SUBSCRIPTION : BAD_SUBSCRIPTION);
+            if (subscriptionRefused(a, rejectCallback)) {
                 return null;
             }
-            int instrumentId = 0;
-            String symbol = a.symbol();
-            String securityId = a.securityId();
-            boolean bySymbol = !symbol.isEmpty() && !RfqIds.NO_SYMBOL.equals(symbol);
-            if (bySymbol || !securityId.isEmpty()) {
-                instrumentId = translator.resolveInstrument(bySymbol, symbol, securityId, a.securityIdSource());
-                if (instrumentId < 0) {
-                    rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(named),
-                            translator.lastInstrumentRefusal());
-                    return null;
-                }
+            int instrumentId = statusInstrument(a, rejectCallback);
+            if (instrumentId < 0) {
+                return null;
+            }
+            String participant = translator.participant(sessionId);
+            if (!resolveNamed(named, participant, statusReqId, rejectCallback)) {
+                return null;
             }
             RfqIds ids = translator.rfqIds();
-            String participant = translator.participant(sessionId);
-            long quoteId = 0L;
-            long rfqId = 0L;
-            RfqIds.@Nullable RfqList list = null;
-            if (!named.isEmpty()) {
-                RfqIds.Quote own = ids.dealerQuote(participant, named);
-                RfqIds.Quote quote = own != null ? own : ids.venueQuote(named);
-                RfqIds.Rfq rfq = quote == null ? ids.dealerRfq(named) : null;
-                // T-0355: a list's id narrows the answer to its lines (the engine matches them).
-                list = quote == null && rfq == null ? ids.dealerList(named) : null;
-                if (quote != null) {
-                    quoteId = quote.quoteId();
-                } else if (rfq != null) {
-                    rfqId = rfq.rfqId();
-                } else if (list != null) {
-                    rfqId = list.listId();
-                } else {
-                    rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
-                    return null;
-                }
-            }
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(10)
                     .sessionId(sessionId)
                     .dealerId(translator.rfqRole(sessionId).mayQuote() ? dealerId : 0)
                     .participantId(ids.participantId(participant))
                     .instrumentId(instrumentId)
-                    .rfqId(rfqId)
-                    .quoteId(quoteId)
+                    .rfqId(namedRfqId)
+                    .quoteId(namedQuoteId)
                     .requestRef(ids.registerStatusRequest(statusReqId, named));
-            if (rfqId != 0L && list != null) {
+            RfqIds.RfqList list = namedList;
+            if (namedRfqId != 0L && list != null) {
                 // The engine matches the lines by their ids: what a disconnect ended is kept by line.
                 for (int i = 0; i < list.lineCount(); i++) {
                     cmd.addLine(list.lineRfqId(i));
@@ -186,6 +163,76 @@ final class ArtioRfqInboundTranslator {
             rejectCallback.rejectQuoteStatusRequest(quoteStatusRequestAcceptor.statusReqId(), null, "Internal error");
             return null;
         }
+    }
+
+    /// T-0363: SubscriptionRequestType (263) absent, 0 or 1 is answered as a snapshot; 2 and any other
+    /// value are refused (QuoteStatus 5).
+    ///
+    /// @return `true` when the request was refused
+    private static boolean subscriptionRefused(final QuoteStatusRequestAcceptor a,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        String subscription = a.subscriptionRequestType();
+        if (subscription.isEmpty() || "0".equals(subscription) || "1".equals(subscription)) {
+            return false;
+        }
+        rejectCallback.rejectQuoteStatusRequest(a.statusReqId(), nonEmpty(a.quoteId()), RfqStatusRefusals.REJECTED,
+                "2".equals(subscription) ? NO_SUBSCRIPTION : BAD_SUBSCRIPTION);
+        return true;
+    }
+
+    /// The instrument a QuoteStatusRequest narrows the answer to; 0 for every instrument (none named, or
+    /// Symbol `[N/A]`).
+    ///
+    /// @return the instrument id, 0, or -1 when the request was refused
+    private int statusInstrument(final QuoteStatusRequestAcceptor a,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        String symbol = a.symbol();
+        String securityId = a.securityId();
+        boolean bySymbol = !symbol.isEmpty() && !RfqIds.NO_SYMBOL.equals(symbol);
+        if (!bySymbol && securityId.isEmpty()) {
+            return 0;
+        }
+        int instrumentId = translator.resolveInstrument(bySymbol, symbol, securityId, a.securityIdSource());
+        if (instrumentId < 0) {
+            rejectCallback.rejectQuoteStatusRequest(a.statusReqId(), nonEmpty(a.quoteId()),
+                    translator.lastInstrumentRefusal());
+        }
+        return instrumentId;
+    }
+
+    /// What a QuoteStatusRequest's QuoteID names, into [#namedQuoteId], [#namedRfqId] and [#namedList]: the
+    /// dealer's own quote, a quote the requester was shown, an RFQ's id, or (T-0355) a list's id.
+    ///
+    /// @return `false` when the request was refused
+    private boolean resolveNamed(final String named, final String participant, final String statusReqId,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        namedQuoteId = 0L;
+        namedRfqId = 0L;
+        namedList = null;
+        if (named.isEmpty()) {
+            return true;
+        }
+        RfqIds ids = translator.rfqIds();
+        RfqIds.Quote own = ids.dealerQuote(participant, named);
+        RfqIds.Quote quote = own != null ? own : ids.venueQuote(named);
+        if (quote != null) {
+            namedQuoteId = quote.quoteId();
+            return true;
+        }
+        RfqIds.Rfq rfq = ids.dealerRfq(named);
+        if (rfq != null) {
+            namedRfqId = rfq.rfqId();
+            return true;
+        }
+        // T-0355: a list's id narrows the answer to its lines (the engine matches them).
+        RfqIds.RfqList list = ids.dealerList(named);
+        if (list != null) {
+            namedRfqId = list.listId();
+            namedList = list;
+            return true;
+        }
+        rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
+        return false;
     }
 
     /// T-0355 (Feature 011 design "Lists"): a dealer's pass naming a list by its id, the lines passed

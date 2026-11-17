@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.TradeCaptureReportDecoder;
 import com.soliscode.market.session.artiogen.decoder.TradeCaptureReportDecoder.SidesGroupDecoder;
@@ -175,6 +176,43 @@ class ArtioTradeCaptureReportBuilderTest {
         assertThat(asString(g1.clOrdID(), g1.clOrdIDLength())).isEqualTo("AGG-1");
         SidesGroupDecoder g2 = g1.next();
         assertThat(asString(g2.clOrdID(), g2.clOrdIDLength())).isEqualTo("PAS-1");
+    }
+
+    @Test
+    @DisplayName("a side carries its Account and its ExecInst when it has them, and neither when it has not")
+    void aSideCarriesItsAccountAndExecInstWhenItHasThem() {
+        MutableOrderContext aggressor = new MutableOrderContext(new OrderContext(
+                1001L, "AGG-1", 1, 1, 0, 0, 0, 10000L, 100L, 0L, 0L, 0, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L,
+                ExecInstFlags.AON), "AAPL", "ACC1");
+        MutableOrderContext resting = new MutableOrderContext(new OrderContext(
+                2002L, "PAS-1", 1, 1, 1, 0, 0, 10000L, 100L, 0L, 0L, 0, 2, 0L, 0L, null, 0L, (byte) 0, 0, 0L,
+                ExecInstFlags.NONE), "AAPL", "");
+        aggressor.addFill(10L, 10_0000L);
+        resting.addFill(10L, 10_0000L);
+
+        String frame = ArtioOutboundTestSupport.encode(builder.build(
+                fillEvent(1001L, 10_0000L, 10L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 0L), resting, 1_700_000_000_000L, 0)).toString();
+
+        int resting37 = frame.indexOf("\u000137=2002\u0001");
+        assertThat(resting37).isPositive();
+        String aggressorSide = frame.substring(0, resting37);
+        String restingSide = frame.substring(resting37);
+        assertThat(aggressorSide).contains("\u00011=ACC1\u0001").contains("\u000118=G\u0001");
+        assertThat(restingSide).doesNotContain("\u00011=").doesNotContain("\u000118=");
+    }
+
+    @Test
+    @DisplayName("a side event with negative leaves is refused")
+    void aSideEventWithNegativeLeavesIsRefused() {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 0, 1);
+        MutableOrderContext resting = ctx(2002L, "PAS-1", 1, 2);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> builder.build(
+                fillEvent(1001L, 10_0000L, 10L, -1L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 0L), resting, 1_700_000_000_000L, 0))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("leavesQuantity cannot be negative");
     }
 
     private static TradeCaptureReportDecoder decodeFrom(final TradeCaptureReportEncoder encoder) {

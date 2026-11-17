@@ -1,0 +1,846 @@
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.ParticipantIdWriter;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.FeatureRejectText;
+import com.soliscode.market.api.features.FeatureSetHolder;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PegTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.api.fixoe.spi.OeExecReportView;
+import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
+import com.soliscode.market.session.artiogen.builder.SecurityDefinitionEncoder;
+import com.soliscode.market.session.artiogen.builder.SecurityListEncoder;
+
+import uk.co.real_logic.artio.Reply;
+import uk.co.real_logic.artio.builder.Encoder;
+import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.SessionAcquiredInfo;
+import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.SessionReplyStatus;
+import uk.co.real_logic.artio.messages.SessionState;
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/// T-0425: [ArtioMarketAcceptor]'s paths the lifecycle tests leave out: a session removed, held
+/// offline or taken over and back; drop-copy disconnects; the RFQ session commands and quote
+/// withdrawal; the catalog gate; each RFQ and other message's dispatch; a dispatch that fails; mass
+/// cancel under both semantics; an order request sent again; and the throttle's rejects.
+@Tag("unit")
+class ArtioMarketAcceptorBranchesTest {
+
+    private static final String SENDER = "MARKET";
+    private static final String TARGET = "CLIENT1";
+    private static final String KEY = "FIX.4.4:MARKET->CLIENT1";
+
+    private final SessionRegistry registry = new SessionRegistry();
+    private final OrderContextStore store = new OrderContextStore();
+    private final SessionDispatcher dispatcher = mock(SessionDispatcher.class);
+    @SuppressWarnings("unchecked")
+    private final Transport<RfqCommand, RfqEvent> rfq = mock(Transport.class);
+    private final DropCopyDispatcher dropCopy = new DropCopyDispatcher(16);
+    private final CancelOnDisconnectHandler cod = mock(CancelOnDisconnectHandler.class);
+    private final ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+    private final ArtioExecutionReportBuilder reports = mock(ArtioExecutionReportBuilder.class);
+    private final OeOutboundSender oe = mock(OeOutboundSender.class);
+    private final Map<String, Integer> dealers = new ConcurrentHashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        registry.register(new SessionRegistry.SessionInfo(SENDER, TARGET, 7,
+                SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true));
+        registry.register(new SessionRegistry.SessionInfo(SENDER, "DC1", 7,
+                SessionRegistry.SessionType.DROP_COPY, Set.of(), false));
+        when(translator.rfqIds()).thenReturn(new RfqIds(16));
+        when(translator.rfqLists()).thenReturn(mock(ArtioRfqListTranslator.class));
+        when(dispatcher.dispatch(any())).thenReturn(true);
+        when(rfq.send(any())).thenReturn(true);
+    }
+
+    // ---------------------------------------------------------------- sessions
+
+    @Test
+    @DisplayName("a removed session is logged out, and its dealer's quotes are withdrawn at its disconnect")
+    void aRemovedSessionIsLoggedOutAndItsQuotesWithdrawn() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        RfqLogonGate gate = new RfqLogonGate();
+        acceptor.setRfqLogonGate(gate);
+        Session s = session(TARGET, 10L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+                .thenReturn(new MutableRfqCommand());
+        deliver(acceptor, s, "35=S|117=Q1|131=R1|", 'S');
+        int dealer = Objects.requireNonNull(dealers.get(TARGET));
+
+        assertThat(acceptor.disconnectSession(SENDER, "NOBODY", "gone")).isFalse();
+        assertThat(acceptor.disconnectSession(SENDER, TARGET, "removed")).isTrue();
+        verify(s).logoutAndDisconnect();
+        acceptor.onDisconnect(1, s, DisconnectReason.LOGOUT);
+
+        assertThat(gate.isPending(dealer)).as("withdrawing its quotes").isTrue();
+        MutableRfqCommand down = lastRfq(7);
+        assertThat(down.side()).as("withdraw").isEqualTo(1);
+        assertThat(down.dealerId()).isEqualTo(dealer);
+        verify(cod, never()).onDisconnect(anyInt(), any(), any()); // marked displaced: it is not coming back
+    }
+
+    @Test
+    @DisplayName("a quote withdrawal the RFQ engine cannot take lets the dealer log on again at once")
+    void aQuoteWithdrawalTheEngineCannotTakeOpensTheGate() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        RfqLogonGate gate = new RfqLogonGate();
+        acceptor.setRfqLogonGate(gate);
+        Session s = session(TARGET, 11L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        acceptor.quoted(Objects.requireNonNull(dealers.get(TARGET)));
+        when(rfq.send(any())).thenReturn(false);
+
+        acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(gate.isPending(Objects.requireNonNull(dealers.get(TARGET)))).isFalse();
+    }
+
+    @Test
+    @DisplayName("a displaced session's disconnect neither cancels its orders nor withdraws its quotes")
+    void aDisplacedSessionsDisconnectKeepsOrdersAndQuotes() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        RfqLogonGate gate = new RfqLogonGate();
+        acceptor.setRfqLogonGate(gate);
+        Session first = session(TARGET, 12L, SessionState.ACTIVE);
+        acceptor.onSessionStart(first);
+        acceptor.quoted(Objects.requireNonNull(dealers.get(TARGET)));
+        acceptor.markDisplacement(KEY);
+
+        acceptor.onDisconnect(1, first, DisconnectReason.LOGOUT);
+
+        verify(cod, never()).onDisconnect(anyInt(), any(), any());
+        assertThat(gate.isPending(Objects.requireNonNull(dealers.get(TARGET)))).isFalse();
+        assertThat(lastRfq(7).side()).as("not withdrawn").isZero();
+    }
+
+    @Test
+    @DisplayName("a logon releases the participant's held session; without a holder it is registered as usual")
+    void aLogonReleasesTheHeldSession() {
+        FixLibrary library = mock(FixLibrary.class);
+        Reply<SessionReplyStatus> executing = executingReply();
+        when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(executing);
+        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER);
+        SequenceResets resets = new SequenceResets();
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        acceptor.setOfflineSessions(offline, resets);
+        offline.hold(20L);
+        Session held = session(TARGET, 20L, SessionState.DISCONNECTED);
+        acceptor.onSessionAcquired(held, mock(SessionAcquiredInfo.class));
+        assertThat(offline.participants()).containsExactly(TARGET);
+
+        Session logon = session(TARGET, 20L, SessionState.ACTIVE);
+        acceptor.onSessionAcquired(logon, mock(SessionAcquiredInfo.class));
+
+        assertThat(acceptor.loggedInSessionIds()).containsExactly(KEY);
+        assertThat(offline.participants()).isEmpty();
+
+        ArtioMarketAcceptor plain = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        plain.onSessionAcquired(session(TARGET, 21L, SessionState.ACTIVE), mock(SessionAcquiredInfo.class));
+        assertThat(plain.loggedInSessionIds()).containsExactly(KEY);
+    }
+
+    @Test
+    @DisplayName("a disconnected participant's session is held, not at shutdown and not when it is back already")
+    void aDisconnectedParticipantsSessionIsHeld() {
+        FixLibrary library = mock(FixLibrary.class);
+        Reply<SessionReplyStatus> executing = executingReply();
+        when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(executing);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        acceptor.setOfflineSessions(new OfflineSessions(library, mock(FixEngine.class), SENDER),
+                new SequenceResets());
+
+        Session a = session(TARGET, 30L, SessionState.ACTIVE);
+        acceptor.onSessionStart(a);
+        acceptor.onDisconnect(1, a, DisconnectReason.ENGINE_SHUTDOWN);
+        Session b = session(TARGET, 31L, SessionState.ACTIVE);
+        acceptor.onSessionStart(b);
+        acceptor.onDisconnect(1, b, DisconnectReason.LIBRARY_DISCONNECT);
+        verify(library, never()).requestSession(anyLong(), anyInt(), anyInt(), anyLong());
+
+        Session c = session(TARGET, 32L, SessionState.ACTIVE);
+        acceptor.onSessionStart(c);
+        Session d = session(TARGET, 33L, SessionState.ACTIVE);
+        acceptor.onSessionStart(d); // logs on again on another connection: c is displaced
+        acceptor.onDisconnect(1, c, DisconnectReason.REMOTE_DISCONNECT);
+        verify(library, never()).requestSession(eq(32L), anyInt(), anyInt(), anyLong());
+
+        acceptor.onDisconnect(1, d, DisconnectReason.REMOTE_DISCONNECT);
+        verify(library).requestSession(eq(33L), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("a session taken over offline is reattached at its participant's logon, and its dealer invited once")
+    void aSessionTakenOverOfflineIsReattachedAtItsLogon() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session away = session(TARGET, 40L, SessionState.DISCONNECTED);
+        acceptor.onSessionAcquired(away, mock(SessionAcquiredInfo.class));
+        verify(rfq, never()).send(any());
+
+        Session back = session(TARGET, 40L, SessionState.ACTIVE);
+        acceptor.onSessionStart(back);
+        acceptor.onSessionStart(back);
+
+        assertThat(acceptor.sessionFor(KEY)).isSameAs(back);
+        assertThat(acceptor.idToSessionMap().get(1)).isSameAs(back);
+        assertThat(acceptor.idToSessionMap().get(dealers.get(TARGET))).isSameAs(back);
+        verify(rfq, times(1)).send(any());
+        assertThat(lastRfq(8).dealerId()).isEqualTo(dealers.get(TARGET));
+    }
+
+    @Test
+    @DisplayName("a requester-only session is no dealer: no invitation at its logon and no quotes at its disconnect")
+    void aRequesterOnlySessionIsNoDealer() {
+        registry.register(new SessionRegistry.SessionInfo(SENDER, "REQ1", 7, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true, com.soliscode.market.api.RfqRole.REQUESTER, false));
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.allOnes(), venue), SessionRateLimitOverrides.none(), 60,
+                false, SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session away = session("REQ1", 45L, SessionState.DISCONNECTED);
+        acceptor.onSessionAcquired(away, mock(SessionAcquiredInfo.class));
+        acceptor.onSessionStart(away); // acquired offline again: still away
+
+        Session back = session("REQ1", 45L, SessionState.ACTIVE);
+        acceptor.onSessionStart(back);
+        assertThat(acceptor.idToSessionMap().get(1)).isSameAs(back);
+        assertThat(dealers).doesNotContainKey("REQ1");
+
+        acceptor.onDisconnect(1, back, DisconnectReason.REMOTE_DISCONNECT);
+        MutableRfqCommand down = lastRfq(7);
+        assertThat(down.dealerId()).as("no dealer").isZero();
+        assertThat(down.side()).isZero();
+    }
+
+    @Test
+    @DisplayName("a dealer whose rfq-cancel-on-disconnect is off keeps its quotes at its disconnect")
+    void aDealerWithRfqCancelOnDisconnectOffKeepsItsQuotes() {
+        registry.register(new SessionRegistry.SessionInfo(SENDER, "DLR1", 7, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true, com.soliscode.market.api.RfqRole.BOTH, false));
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session("DLR1", 46L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        acceptor.quoted(Objects.requireNonNull(dealers.get("DLR1")));
+
+        acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
+
+        assertThat(lastRfq(7).side()).as("not withdrawn").isZero();
+    }
+
+    @Test
+    @DisplayName("a drop-copy subscription is kept on a transient drop and a stale disconnect, and ended at logout")
+    void aDropCopySubscriptionIsKeptOnATransientDrop() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session dc = session("DC1", 50L, SessionState.ACTIVE);
+        acceptor.onSessionStart(dc);
+        DropCopySessionState state = dropCopy.allSessions().get(0);
+
+        acceptor.onDisconnect(1, session("DC1", 51L, SessionState.ACTIVE), DisconnectReason.LOGOUT);
+        assertThat(state.connected()).as("a stale disconnect").isTrue();
+        acceptor.onDisconnect(1, dc, DisconnectReason.REMOTE_DISCONNECT);
+        assertThat(state.connected()).as("retained, disconnected").isFalse();
+        assertThat(dropCopy.allSessions()).hasSize(1);
+
+        acceptor.onSessionStart(dc);
+        acceptor.onDisconnect(1, dc, DisconnectReason.LOGOUT);
+        assertThat(state.connected()).isFalse();
+        deliver(acceptor, dc, "35=D|11=X|", 'D');
+        verify(oe, never()).sendBusinessReject(any(), any());
+    }
+
+    @Test
+    @DisplayName("each slow consumer the engine disconnects is counted")
+    void eachSlowConsumerIsCounted() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 60L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        long before = ArtioMarketAcceptor.slowConsumerDisconnects();
+
+        acceptor.onDisconnect(1, s, DisconnectReason.SLOW_CONSUMER);
+
+        assertThat(ArtioMarketAcceptor.slowConsumerDisconnects()).isEqualTo(before + 1);
+    }
+
+    // ---------------------------------------------------------------- inbound
+
+    @Test
+    @DisplayName("a message before the hand-over registers its session; one from an unknown participant is dropped")
+    void aMessageBeforeTheHandOverRegistersItsSession() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 70L, SessionState.ACTIVE);
+        deliver(acceptor, s, "35=D|11=C1|55=AAPL|54=1|38=1|40=2|44=1|", 'D');
+        assertThat(acceptor.loggedInSessionIds()).containsExactly(KEY);
+        verify(translator).translateNewOrder(any(), anyInt(), anyInt(), eq(1), anyLong(), eq(7), eq(TARGET),
+                eq(0), isNull(), any());
+
+        deliver(acceptor, session("STRANGER", 71L, SessionState.ACTIVE), "35=D|11=C2|", 'D');
+        verify(translator, times(1)).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
+                any(), anyInt(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a message type the venue's catalog does not enable is refused with its feature text")
+    void aMessageTypeTheCatalogDoesNotEnableIsRefused() {
+        ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store,
+                dispatcher, rfq, dropCopy, cod, translator, reports, new PendingCancelAllRegistry(), null,
+                new FeatureSetHolder(MarketFeatureSet.empty()), Map.of(), mock(Transport.class), null, true,
+                dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
+        Session s = session(TARGET, 80L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+
+        deliver(acceptor, s, "35=R|131=QR1|55=AAPL|", 'R');
+
+        OeRejectView reject = lastBusinessReject();
+        assertThat(reject.refMsgType().toString()).isEqualTo("R");
+        assertThat(reject.text().toString()).isEqualTo(FeatureRejectText.forValue(QuoteFeature.RFQ));
+        verify(translator, never()).translateQuoteRequest(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(),
+                any(), any());
+    }
+
+    @Test
+    @DisplayName("each RFQ message goes to the RFQ engine, a requester's with its own dealer id")
+    void eachRfqMessageGoesToTheRfqEngine() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 90L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        MutableRfqCommand request = new MutableRfqCommand();
+        when(translator.translateQuoteRequest(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any(), any()))
+                .thenReturn(request);
+        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+                .thenReturn(null);
+        when(translator.translateQuoteCancel(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+                .thenReturn(new MutableRfqCommand());
+        when(translator.translateQuoteResponse(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(),
+                any())).thenReturn(new MutableRfqCommand());
+        when(translator.translateQuoteRequestReject(any(), anyInt(), anyInt(), anyInt(), anyInt(), any()))
+                .thenReturn(new MutableRfqCommand());
+        when(translator.translateQuoteStatusRequest(any(), anyInt(), anyInt(), anyInt(), anyInt(), any()))
+                .thenReturn(new MutableRfqCommand());
+
+        deliver(acceptor, s, "35=R|131=QR1|", 'R');
+        deliver(acceptor, s, "35=S|117=Q1|", 'S');
+        deliver(acceptor, s, "35=Z|117=Q1|", 'Z');
+        deliver(acceptor, s, "35=AJ|693=QR2|", 'A' | ((long) 'J' << 8));
+        deliver(acceptor, s, "35=AG|131=QR3|", 'A' | ((long) 'G' << 8));
+        deliver(acceptor, s, "35=a|649=QS1|", 'a');
+
+        assertThat(request.dealerId()).isEqualTo(dealers.get(TARGET));
+        verify(rfq, times(6)).send(any()); // the SESSION_UP, and every message but the Quote (null)
+        verify(translator.rfqLists()).afterDispatch(eq(true), any());
+
+        when(rfq.send(any())).thenReturn(false);
+        deliver(acceptor, s, "35=Z|117=Q1|", 'Z');
+        assertThat(lastBusinessReject().text().toString()).isEqualTo(MatchingDispatchFailureHandler.VENUE_BUSY_TEXT);
+    }
+
+    @Test
+    @DisplayName("a SecurityStatusRequest goes to its handler, and is ignored without one")
+    void aSecurityStatusRequestGoesToItsHandler() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 100L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        deliver(acceptor, s, "35=e|324=SS1|55=AAPL|263=0|", 'e');
+        ArtioSecurityStatusRequestHandler handler = mock(ArtioSecurityStatusRequestHandler.class);
+        acceptor.setSecurityStatusRequestHandler(handler);
+
+        deliver(acceptor, s, "35=e|324=SS2|55=AAPL|263=0|", 'e');
+
+        verify(handler).onSecurityStatusRequest(any(), eq(KEY));
+        verify(oe, never()).sendBusinessReject(any(), any());
+    }
+
+    @Test
+    @DisplayName("a mass status request reports each open order of the symbol asked for")
+    void aMassStatusRequestReportsEachOpenOrderOfTheSymbol() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 110L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        seed(2L, "O2", 2, "MSFT");
+        when(oe.sendExecutionReport(any(), any())).thenReturn(-1L);
+
+        deliver(acceptor, s, "35=AF|584=MS1|585=7|55=AAPL|", 'A' | ((long) 'F' << 8));
+
+        ArgumentCaptor<MutableOrderContext> order = ArgumentCaptor.forClass(MutableOrderContext.class);
+        verify(reports).fillOrderStatus(order.capture(), eq("MS1"), any());
+        assertThat(order.getValue().orderId()).isEqualTo(1L);
+        verify(oe, times(1)).sendExecutionReport(any(), any(OeExecReportView.class));
+    }
+
+    @Test
+    @DisplayName("instrument discovery answers in order and stops at a fragment not sent; a failure is not thrown")
+    void instrumentDiscoveryAnswersInOrder() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 120L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        deliver(acceptor, s, "35=x|320=SL0|559=4|", 'x');
+        assertThat(lastBusinessReject().text().toString()).as("no discovery wired")
+                .isEqualTo("Unsupported message type");
+
+        InstrumentDiscovery discovery = mock(InstrumentDiscovery.class);
+        acceptor.setInstrumentDiscovery(discovery);
+        SecurityListEncoder first = new SecurityListEncoder();
+        SecurityListEncoder second = new SecurityListEncoder();
+        when(discovery.securityList(any())).thenReturn(List.of(first, second));
+        when(s.trySend(any(Encoder.class))).thenReturn(-1L);
+        deliver(acceptor, s, "35=x|320=SL1|559=4|", 'x');
+        verify(s, times(1)).trySend(first);
+        verify(s, never()).trySend(second);
+
+        when(discovery.securityDefinition(any())).thenThrow(new IllegalStateException("bad request"));
+        deliver(acceptor, s, "35=c|320=SD1|321=0|55=AAPL|", 'c');
+        SecurityDefinitionEncoder definition = new SecurityDefinitionEncoder();
+        org.mockito.Mockito.doReturn(definition).when(discovery).securityDefinition(any());
+        when(s.trySend(any(Encoder.class))).thenReturn(10L);
+        deliver(acceptor, s, "35=c|320=SD2|321=0|55=AAPL|", 'c');
+        verify(s).trySend(definition);
+    }
+
+    @Test
+    @DisplayName("a command is stamped with its participant id, and one matching cannot take is refused")
+    void aCommandIsStampedAndOneMatchingCannotTakeIsRefused() {
+        ParticipantIdAllocator participants = mock(ParticipantIdAllocator.class);
+        when(participants.allocateOrGet(TARGET)).thenReturn(55);
+        ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store,
+                dispatcher, rfq, dropCopy, cod, translator, reports, new PendingCancelAllRegistry(), null,
+                new FeatureSetHolder(allFeatures()), Map.of(), mock(Transport.class), null, true,
+                dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, participants, oe);
+        Session s = session(TARGET, 130L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        StampedCommand cmd = new StampedCommand(1, 77L);
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenReturn(cmd);
+        when(dispatcher.dispatch(cmd)).thenReturn(false);
+
+        deliver(acceptor, s, "35=D|11=C9|55=AAPL|54=1|38=1|40=2|44=1|", 'D');
+
+        assertThat(cmd.participantId).isEqualTo(55);
+        ArgumentCaptor<OeExecReportView> report = ArgumentCaptor.forClass(OeExecReportView.class);
+        verify(oe).sendExecutionReport(any(), report.capture());
+        assertThat(report.getValue().text().toString()).isEqualTo(MatchingDispatchFailureHandler.VENUE_BUSY_TEXT);
+        assertThat(report.getValue().clOrdId().toString()).isEqualTo("C9");
+    }
+
+    // ------------------------------------------------------------- mass cancel
+
+    @Test
+    @DisplayName("a mass cancel of everything reports the count first, then cancels each order")
+    void aMassCancelOfEverythingReportsTheCountFirst() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 140L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        seed(2L, "O2", 2, "MSFT");
+        massCancel("M1", '7', null, null);
+        when(dispatcher.dispatch(any())).thenReturn(true, false);
+
+        deliver(acceptor, s, "35=q|11=M1|530=7|", 'q');
+
+        OrderMassCancelReportEncoder report = lastMassCancelReport(s);
+        assertThat(report.totalAffectedOrders()).isEqualTo(2);
+        assertThat(report.massCancelResponse()).isEqualTo('7');
+        assertThat(report.hasText()).isFalse();
+        verify(translator, times(2)).buildCancel(eq(1), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("a mass cancel of one security cancels only its orders; an unknown one or another scope nothing")
+    void aMassCancelOfOneSecurityCancelsOnlyItsOrders() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 150L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        seed(2L, "O2", 2, "MSFT");
+
+        massCancel("M2", '1', "AAPL", 1);
+        deliver(acceptor, s, "35=q|11=M2|530=1|55=AAPL|", 'q');
+        assertThat(lastMassCancelReport(s).totalAffectedOrders()).isEqualTo(1);
+        verify(translator).buildCancel(1, 1, 1L);
+
+        massCancel("M3", '1', "ZZZZ", null);
+        deliver(acceptor, s, "35=q|11=M3|530=1|55=ZZZZ|", 'q');
+        massCancel("M4", '3', null, null);
+        deliver(acceptor, s, "35=q|11=M4|530=3|", 'q');
+        when(translator.translateMassCancelRequest(any(), anyInt(), anyInt(), any())).thenReturn(null);
+        deliver(acceptor, s, "35=q|11=M5|", 'q');
+        verify(s, times(1)).trySend(any(Encoder.class));
+        verify(translator, times(1)).buildCancel(anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("under CONFIRMED the count follows the last cancel confirmed, once, and the timeout is cancelled")
+    void underConfirmedTheCountFollowsTheLastConfirmation() {
+        ScheduledExecutorService executor = mock(ScheduledExecutorService.class);
+        ScheduledFuture<?> timeout = mock(ScheduledFuture.class);
+        org.mockito.Mockito.<ScheduledFuture<?>>when(executor.schedule(any(Runnable.class), anyLong(),
+                any(TimeUnit.class))).thenReturn(timeout);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.CONFIRMED, executor, null);
+        Session s = session(TARGET, 160L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        seed(2L, "O2", 2, "MSFT");
+        massCancel("M6", '7', null, null);
+
+        deliver(acceptor, s, "35=q|11=M6|530=7|", 'q');
+        verify(s, never()).trySend(any(Encoder.class));
+        acceptor.recordMassCancelConfirmation(1L);
+        verify(s, never()).trySend(any(Encoder.class));
+        acceptor.recordMassCancelConfirmation(2L);
+        acceptor.recordMassCancelConfirmation(2L);
+
+        assertThat(lastMassCancelReport(s).totalAffectedOrders()).isEqualTo(2);
+        verify(s, times(1)).trySend(any(Encoder.class));
+        verify(timeout).cancel(false);
+    }
+
+    @Test
+    @DisplayName("under CONFIRMED a timeout reports a partial count with a warning; nothing to cancel, at once")
+    void underConfirmedATimeoutReportsAPartialCount() {
+        ScheduledExecutorService executor = mock(ScheduledExecutorService.class);
+        ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.CONFIRMED, executor, null);
+        Session s = session(TARGET, 170L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        seed(2L, "O2", 2, "MSFT");
+        massCancel("M7", '7', null, null);
+        deliver(acceptor, s, "35=q|11=M7|530=7|", 'q');
+        verify(executor).schedule(task.capture(), eq(5L), eq(TimeUnit.SECONDS));
+        acceptor.recordMassCancelConfirmation(1L);
+
+        task.getValue().run();
+        task.getValue().run();
+
+        OrderMassCancelReportEncoder report = lastMassCancelReport(s);
+        assertThat(report.totalAffectedOrders()).isEqualTo(1);
+        assertThat(report.textAsString()).isEqualTo("TotalAffectedOrders may be incomplete (timeout after 5s)");
+        verify(s, times(1)).trySend(any(Encoder.class));
+
+        store.remove(1L);
+        store.remove(2L);
+        massCancel("M8", '7', null, null);
+        deliver(acceptor, s, "35=q|11=M8|530=7|", 'q');
+        assertThat(lastMassCancelReport(s).totalAffectedOrders()).as("nothing to cancel").isZero();
+    }
+
+    @Test
+    @DisplayName("a confirmation after the requester has gone sends nothing, and DISPATCHED ignores confirmations")
+    void aConfirmationAfterTheRequesterHasGoneSendsNothing() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.CONFIRMED, null, null);
+        Session s = session(TARGET, 180L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        massCancel("M9", '7', null, null);
+        deliver(acceptor, s, "35=q|11=M9|530=7|", 'q');
+        acceptor.onDisconnect(1, s, DisconnectReason.LOGOUT);
+
+        acceptor.recordMassCancelConfirmation(1L);
+        verify(s, never()).trySend(any(Encoder.class));
+
+        ArtioMarketAcceptor dispatched = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        dispatched.recordMassCancelConfirmation(1L);
+        assertThat(dispatched.massCancelSemantics()).isEqualTo(MassCancelTotalAffectedSemantics.DISPATCHED);
+    }
+
+    // ------------------------------------------------------------ resent orders
+
+    @Test
+    @DisplayName("an order request sent again is not taken twice, and an orphan order is taken from its resend")
+    void anOrderRequestSentAgainIsNotTakenTwice() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        OrphanOrders orphans = mock(OrphanOrders.class);
+        acceptor.setOrphanOrders(orphans);
+        Session s = session(TARGET, 190L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "C1", 1, "AAPL");
+        when(orphans.wasApplied("C2")).thenReturn(true);
+        when(orphans.find(TARGET, "C3")).thenReturn(42L);
+        when(orphans.find(TARGET, "C4")).thenReturn(-1L);
+
+        deliver(acceptor, s, "35=D|43=Y|11=C1|", 'D');
+        deliver(acceptor, s, "35=D|43=Y|11=C2|", 'D');
+        verify(translator, never()).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
+                any(), anyInt(), any(), any());
+
+        deliver(acceptor, s, "35=D|43=Y|11=C3|", 'D');
+        verify(translator).translateNewOrder(any(), anyInt(), anyInt(), eq(1), eq(42L), eq(7), eq(TARGET), eq(0),
+                isNull(), any());
+        verify(orphans).claim(42L);
+        verify(dispatcher, never()).dispatch(any());
+
+        deliver(acceptor, s, "35=D|43=Y|11=C4|", 'D');
+        deliver(acceptor, s, "35=F|43=Y|11=C5|41=C4|", 'F');
+        deliver(acceptor, s, "35=D|43=Y|", 'D');
+        verify(translator, times(3)).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
+                any(), anyInt(), any(), any());
+        verify(translator).translateCancel(any(), anyInt(), anyInt(), eq(1), any(), any());
+    }
+
+    @Test
+    @DisplayName("a resent order request with no orphan record is taken as new")
+    void aResentOrderRequestWithNoOrphanRecordIsTakenAsNew() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 191L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+
+        deliver(acceptor, s, "35=G|43=Y|11=C6|41=C5|", 'G');
+
+        verify(translator).translateCancelReplace(any(), anyInt(), anyInt(), eq(1), eq(7), eq(TARGET), eq(0), any(),
+                any());
+    }
+
+    // ---------------------------------------------------------------- throttle
+
+    @Test
+    @DisplayName("the venue's logout of a throttled session rejects each queued message, naming it, first")
+    void theVenuesLogoutRejectsEachQueuedMessage() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(1);
+        venue.setSessionRefillPerSecond(0);
+        venue.setAction(RateLimitAction.QUEUE);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.allOnes(), venue), SessionRateLimitOverrides.none(), 60,
+                false, SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session s = session(TARGET, 200L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenAnswer(call -> {
+                    limits.checker().check("D", call.getArgument(8));
+                    return null;
+                });
+
+        deliver(acceptor, s, "35=D|11=C1|55=AAPL|54=1|", 'D');   // the bucket's token
+        deliver(acceptor, s, "35=D|11=C2|55=AAPL|54=1|", 'D');   // queued
+        deliver(acceptor, s, "35=F|11=X1|41=UNKNOWN|55=AAPL|54=1|", 'F');
+        deliver(acceptor, s, "35=G|11=X2|41=O1|55=AAPL|54=1|", 'G');
+        deliver(acceptor, s, "35=q|11=M1|530=7|", 'q');
+        deliver(acceptor, s, "35=q|", 'q');
+        deliver(acceptor, s, "35=R|131=QR1|", 'R');
+        deliver(acceptor, s, "35=S|117=QT1|131=QR9|", 'S');
+        deliver(acceptor, s, "35=Z|117=QT2|", 'Z');
+        deliver(acceptor, s, "35=AJ|693=RESP1|", 'A' | ((long) 'J' << 8));
+
+        assertThat(acceptor.disconnectSession(SENDER, TARGET, "removed")).isTrue();
+        verify(s, never()).logoutAndDisconnect();
+        acceptor.throttleDutyCycle();
+
+        ArgumentCaptor<OeExecReportView> order = ArgumentCaptor.forClass(OeExecReportView.class);
+        verify(oe).sendExecutionReport(any(), order.capture());
+        assertThat(order.getValue().clOrdId().toString()).isEqualTo("C2");
+        ArgumentCaptor<com.soliscode.market.api.fixoe.spi.OeCancelRejectView> cancels =
+                ArgumentCaptor.forClass(com.soliscode.market.api.fixoe.spi.OeCancelRejectView.class);
+        verify(oe, times(2)).sendOrderCancelReject(any(), cancels.capture());
+        assertThat(cancels.getAllValues()).extracting(r -> r.origClOrdId().toString())
+                .containsExactly("UNKNOWN", "O1");
+        assertThat(cancels.getAllValues().get(1).orderId().toString()).as("the order named is known").isEqualTo("1");
+        ArgumentCaptor<Encoder> sent = ArgumentCaptor.forClass(Encoder.class);
+        verify(s, times(2)).trySend(sent.capture());
+        OrderMassCancelReportEncoder massCancel = (OrderMassCancelReportEncoder) sent.getAllValues().get(0);
+        assertThat(massCancel.massCancelResponse()).as("rejected").isEqualTo('0');
+        assertThat(massCancel.clOrdIDAsString()).isEqualTo("M1");
+        OrderMassCancelReportEncoder bare = (OrderMassCancelReportEncoder) sent.getAllValues().get(1);
+        assertThat(bare.clOrdIDAsString()).isEqualTo("NONE");
+        ArgumentCaptor<OeRejectView> others = ArgumentCaptor.forClass(OeRejectView.class);
+        verify(oe, times(4)).sendBusinessReject(any(), others.capture());
+        assertThat(others.getAllValues()).extracting(r -> r.refMsgType() + ":" + r.refId())
+                .containsExactly("R:QR1", "S:QT1", "Z:QT2", "AJ:RESP1");
+        verify(s, atLeastOnce()).logoutAndDisconnect();
+    }
+
+    @Test
+    @DisplayName("a mass cancel the throttle stops is not carried out")
+    void aMassCancelTheThrottleStopsIsNotCarriedOut() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(1);
+        venue.setSessionRefillPerSecond(0);
+        venue.setAction(RateLimitAction.REJECT);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.allOnes(), venue), SessionRateLimitOverrides.none(), 60,
+                false, SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session s = session(TARGET, 210L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        massCancel("M1", '7', null, null);
+
+        deliver(acceptor, s, "35=q|11=M1|530=7|", 'q');   // the bucket's token
+        deliver(acceptor, s, "35=q|11=M2|530=7|", 'q');   // over the limit: rejected
+
+        verify(translator, times(1)).buildCancel(anyInt(), anyInt(), anyLong());
+        OrderMassCancelReportEncoder last = lastMassCancelReport(s);
+        assertThat(last.massCancelResponse()).as("the second is rejected").isEqualTo('0');
+    }
+
+    // ----------------------------------------------------------------- helpers
+
+    private ArtioMarketAcceptor acceptor(final MassCancelTotalAffectedSemantics semantics,
+            final @Nullable ScheduledExecutorService executor, final @Nullable SessionRateLimitContextFactory limits) {
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent> matching = mock(Transport.class);
+        return new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store, dispatcher, rfq, dropCopy,
+                cod, translator, reports, new PendingCancelAllRegistry(), null, new FeatureSetHolder(allFeatures()),
+                Map.of(), matching, limits, true, dealers, semantics, 5, executor, null, oe);
+    }
+
+    private static MarketFeatureSet allFeatures() {
+        return new MarketFeatureSet(EnumSet.allOf(OrderTypeFeature.class), EnumSet.allOf(TifFeature.class),
+                EnumSet.allOf(SideFeature.class), EnumSet.allOf(PegTypeFeature.class),
+                EnumSet.allOf(ExecInstFeature.class), EnumSet.allOf(MassOpFeature.class),
+                EnumSet.allOf(QuoteFeature.class), EnumSet.allOf(CrossMultilegFeature.class),
+                EnumSet.allOf(PostTradeFeature.class), EnumSet.allOf(MarketDataFeature.class),
+                EnumSet.allOf(PreTradeFeature.class), EnumSet.allOf(SessionLayerFeature.class),
+                EnumSet.allOf(AuxChannelFeature.class));
+    }
+
+    private void massCancel(final String clOrdId, final char scope, final @Nullable String symbol,
+            final @Nullable Integer instrumentId) {
+        when(translator.translateMassCancelRequest(any(), anyInt(), anyInt(), any())).thenReturn(
+                new ArtioFixTranslator.MassCancelRequestDescriptor(clOrdId, scope, symbol, instrumentId));
+        when(translator.buildCancel(anyInt(), anyInt(), anyLong()))
+                .thenAnswer(call -> new StampedCommand(call.getArgument(0), call.getArgument(2)));
+    }
+
+    private void seed(final long orderId, final String clOrdId, final int instrumentId, final String symbol) {
+        store.put(new MutableOrderContext(new OrderContext(orderId, clOrdId, instrumentId, 1, 0, 0, 0, 10_000L,
+                100L, 0L, 0L, 0, 7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), symbol, null));
+    }
+
+    private MutableRfqCommand lastRfq(final int commandType) {
+        ArgumentCaptor<RfqCommand> sent = ArgumentCaptor.forClass(RfqCommand.class);
+        verify(rfq, atLeastOnce()).send(sent.capture());
+        RfqCommand last = null;
+        for (final RfqCommand c : sent.getAllValues()) {
+            if (c.commandType() == commandType) {
+                last = c;
+            }
+        }
+        return (MutableRfqCommand) Objects.requireNonNull(last);
+    }
+
+    private OeRejectView lastBusinessReject() {
+        ArgumentCaptor<OeRejectView> reject = ArgumentCaptor.forClass(OeRejectView.class);
+        verify(oe, atLeastOnce()).sendBusinessReject(any(), reject.capture());
+        return reject.getValue();
+    }
+
+    private static OrderMassCancelReportEncoder lastMassCancelReport(final Session s) {
+        ArgumentCaptor<Encoder> sent = ArgumentCaptor.forClass(Encoder.class);
+        verify(s, atLeastOnce()).trySend(sent.capture());
+        return (OrderMassCancelReportEncoder) sent.getValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Reply<SessionReplyStatus> executingReply() {
+        Reply<SessionReplyStatus> reply = mock(Reply.class);
+        when(reply.isExecuting()).thenReturn(true);
+        return reply;
+    }
+
+    private static void deliver(final ArtioMarketAcceptor acceptor, final Session session, final String body,
+            final long messageType) {
+        String fix = ("8=FIX.4.4|9=5|49=" + session.compositeKey().remoteCompId() + "|56=" + SENDER + "|" + body
+                + "10=000|").replace('|', '\u0001');
+        byte[] bytes = fix.getBytes(StandardCharsets.US_ASCII);
+        DirectBuffer buffer = new UnsafeBuffer(bytes);
+        acceptor.onMessage(buffer, 0, bytes.length, 1, session, 0, messageType, 0L, 0L, null);
+    }
+
+    private static Session session(final String target, final long id, final SessionState state) {
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn(SENDER);
+        when(key.remoteCompId()).thenReturn(target);
+        Session session = mock(Session.class);
+        when(session.compositeKey()).thenReturn(key);
+        when(session.id()).thenReturn(id);
+        when(session.state()).thenReturn(state);
+        return session;
+    }
+
+    /// A matching command that takes a participant id.
+    private static final class StampedCommand implements MatchingCommand, ParticipantIdWriter {
+        private final int sid;
+        private final long ordId;
+        private int participantId;
+
+        StampedCommand(final int sidArg, final long ordIdArg) {
+            this.sid = sidArg;
+            this.ordId = ordIdArg;
+        }
+
+        @Override public void setParticipantId(final int id) { participantId = id; }
+        @Override public int commandType()          { return 1; }
+        @Override public int sessionId()            { return sid; }
+        @Override public int instrumentId()         { return 1; }
+        @Override public long orderId()             { return ordId; }
+        @Override public int side()                 { return 0; }
+        @Override public int orderType()            { return 0; }
+        @Override public int accountId()            { return 0; }
+        @Override public int firmId()               { return 0; }
+        @Override public long price()               { return 0; }
+        @Override public long stopPrice()           { return 0; }
+        @Override public long quantity()            { return 0; }
+        @Override public long displayQuantity()     { return 0; }
+        @Override public long minQuantity()         { return 0; }
+        @Override public long receiptTimestampNs()  { return 0; }
+        @Override public String clOrdId()           { return ""; }
+    }
+}

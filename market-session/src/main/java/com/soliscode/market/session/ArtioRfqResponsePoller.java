@@ -282,13 +282,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             firstLeg = null;
         }
         if (type == RfqEvent.BEST_EXECUTION) {
-            RfqBestExecutionView view = event.bestExecution();
-            if (view != null && !bestExecutionListeners.isEmpty()) {
-                RfqBestExecution record = RfqBestExecution.copyOf(view);
-                for (final Consumer<RfqBestExecution> listener : bestExecutionListeners) {
-                    listener.accept(record);
-                }
-            }
+            tellBestExecution(event);
             return;
         }
         if (type != RfqEvent.TRADE_EXECUTED && type != RfqEvent.EOD_CUT) {
@@ -297,9 +291,24 @@ public final class ArtioRfqResponsePoller implements Runnable {
         for (final RfqTradeListener listener : tradeListeners) {
             listener.onJournaled(event, position);
         }
-        if (type != RfqEvent.TRADE_EXECUTED) {
-            return;
+        if (type == RfqEvent.TRADE_EXECUTED) {
+            pairLeg(event);
         }
+    }
+
+    /// T-0309: tells the best-execution listeners of an RFQ's best-execution record.
+    private void tellBestExecution(final RfqEvent event) {
+        RfqBestExecutionView view = event.bestExecution();
+        if (view != null && !bestExecutionListeners.isEmpty()) {
+            RfqBestExecution record = RfqBestExecution.copyOf(view);
+            for (final Consumer<RfqBestExecution> listener : bestExecutionListeners) {
+                listener.accept(record);
+            }
+        }
+    }
+
+    /// T-0307: pairs a trade's leg with the one before it, and tells the trade listeners of the pair.
+    private void pairLeg(final RfqEvent event) {
         RfqEvent first = firstLeg;
         if (first == null) {
             firstLeg = event;
@@ -941,25 +950,67 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.quoteStatusReqID(statusReqId);
         }
         RfqIds.Rfq rfq = event.rfqId() > 0 ? rfqIds.rfq(event.rfqId()) : null;
-        boolean toRequester = rfq != null && (rfq.isRequester(event.targetSessionId(), event.participantId())
-                || (targetCompId != null && !rfq.requesterCompId().isEmpty()
-                        && rfq.requesterCompId().equals(targetCompId)));
+        boolean toRequester = rfq != null && isToRequester(rfq, event, targetCompId);
         if (event.rfqId() > 0) {
             enc.quoteReqID(rfq != null && toRequester ? rfq.quoteReqId() : rfqIds.dealerQuoteReqId(event.rfqId()));
         }
-        String named = rfqIds.statusRequestQuoteId(event.requestRef());
-        String quoteId;
-        if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND && named != null) {
-            quoteId = named;
-        } else if (event.quoteId() > 0) {
-            RfqIds.Quote quote = toRequester ? null : rfqIds.quote(event.quoteId());
-            quoteId = quote != null ? quote.dealerQuoteId() : RfqIds.venueQuoteId(event.quoteId());
-        } else {
-            quoteId = event.rfqId() > 0 ? rfqIds.venueIdOf(event.rfqId()) : RfqIds.NO_RFQ_ID;
-        }
-        enc.quoteID(quoteId);
+        enc.quoteID(statusReportQuoteId(event, toRequester));
         reportInstrument(enc.instrument(), event);
-        // T-0312: the sizes the dealer stated, none where it stated none.
+        statusReportPrices(enc, event);
+        if (event.expireTimeMs() > 0) {
+            enc.expireTime(utc(event.expireTimeMs()));
+        }
+        statusReportCounter(enc, event);
+        enc.quoteStatus(event.status());
+        if (!event.text().isEmpty()) {
+            enc.text(event.text());
+        } else if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND) {
+            enc.text(NOTHING_FOUND);
+        }
+        // T-0313: an answer restating a dealer's quote names the dealer, one restating the request to a
+        // dealer the requester, when the RFQ's model names them while quoting.
+        nameCounterparty(enc.parties(), event,
+                toRequester ? PARTY_ROLE_LIQUIDITY_PROVIDER : PARTY_ROLE_ORDER_ORIGINATION_FIRM);
+        return enc;
+    }
+
+    /// T-0363: whether a status answer goes to the RFQ's requester: its session and participant, or
+    /// its CompID when the target's is known.
+    private static boolean isToRequester(final RfqIds.Rfq rfq, final RfqEvent event,
+                                         final @Nullable String targetCompId) {
+        if (rfq.isRequester(event.targetSessionId(), event.participantId())) {
+            return true;
+        }
+        return targetCompId != null && !rfq.requesterCompId().isEmpty() && rfq.requesterCompId().equals(targetCompId);
+    }
+
+    /// The QuoteID of a status answer: the one the request named, for QuoteStatus 9; the quote's as the
+    /// target knows it; or the RFQ's id ([RfqIds#NO_RFQ_ID] when none is named).
+    private String statusReportQuoteId(final RfqEvent event, final boolean toRequester) {
+        String named = rfqIds.statusRequestQuoteId(event.requestRef());
+        if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND && named != null) {
+            return named;
+        }
+        if (event.quoteId() > 0) {
+            RfqIds.Quote quote = toRequester ? null : rfqIds.quote(event.quoteId());
+            return quote != null ? quote.dealerQuoteId() : RfqIds.venueQuoteId(event.quoteId());
+        }
+        return event.rfqId() > 0 ? rfqIds.venueIdOf(event.rfqId()) : RfqIds.NO_RFQ_ID;
+    }
+
+    /// T-0357: a dealer's answer about its countered quote restates the counter's price; T-0312: and the
+    /// side the counter trades, which the price is against.
+    private static void statusReportCounter(final QuoteStatusReportEncoder enc, final RfqEvent event) {
+        if (event.counterPrice() > 0) {
+            enc.price(PriceScale.mantissa(event.counterPrice()), PriceScale.exponent(event.counterPrice()));
+            if (carriesTradedSide(event)) {
+                enc.side(event.side() == 0 ? '1' : '2');
+            }
+        }
+    }
+
+    /// T-0312: a status answer's prices, and the sizes the dealer stated, none where it stated none.
+    private static void statusReportPrices(final QuoteStatusReportEncoder enc, final RfqEvent event) {
         if (event.price() > 0) {
             enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
             if (event.bidSize() > 0) {
@@ -972,28 +1023,6 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 enc.offerSize(event.offerSize(), 0);
             }
         }
-        if (event.expireTimeMs() > 0) {
-            enc.expireTime(utc(event.expireTimeMs()));
-        }
-        // T-0357: a dealer's answer about its countered quote restates the counter's price.
-        if (event.counterPrice() > 0) {
-            enc.price(PriceScale.mantissa(event.counterPrice()), PriceScale.exponent(event.counterPrice()));
-            // T-0312: and the side the counter trades, which the price is against.
-            if (carriesTradedSide(event)) {
-                enc.side(event.side() == 0 ? '1' : '2');
-            }
-        }
-        enc.quoteStatus(event.status());
-        if (!event.text().isEmpty()) {
-            enc.text(event.text());
-        } else if (event.status() == RfqStatusRefusals.QUOTE_NOT_FOUND) {
-            enc.text(NOTHING_FOUND);
-        }
-        // T-0313: an answer restating a dealer's quote names the dealer, one restating the request to a
-        // dealer the requester, when the RFQ's model names them while quoting.
-        nameCounterparty(enc.parties(), event,
-                toRequester ? PARTY_ROLE_LIQUIDITY_PROVIDER : PARTY_ROLE_ORDER_ORIGINATION_FIRM);
-        return enc;
     }
 
     /// T-0302 (Rule QP-2): a dealer's quote shown to the requester, a Quote (35=S) under the
@@ -1100,24 +1129,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
             enc.secondaryExecID(Long.toString(event.tradeId()));
         }
         if (requester) {
-            String hit = rfqIds.response(event.requestRef());
-            if (hit != null) {
-                enc.clOrdID(hit);
-                enc.quoteRespID(hit);
-            } else if (rfq != null) {
-                // T-0303: under AUTO_BEST the requester sent no QuoteResponse; its fill names its RFQ.
-                enc.clOrdID(rfq.quoteReqId());
-            }
+            requesterFillIds(enc, event, rfq);
         } else {
-            String quoteId = quoteIdFor(event);
-            if (quoteId != null) {
-                enc.clOrdID(quoteId);
-            }
-            // T-0357: the dealer's fill from its accept of a counter carries that accept's QuoteRespID.
-            String accept = event.requestRef() != 0L ? rfqIds.response(event.requestRef()) : null;
-            if (accept != null) {
-                enc.quoteRespID(accept);
-            }
+            dealerFillIds(enc, event);
         }
         enc.execType('F');
         enc.ordStatus('2');
@@ -1135,16 +1149,40 @@ public final class ArtioRfqResponsePoller implements Runnable {
         long time = event.transactTimeMs() != 0L ? event.transactTimeMs() : clock.millis();
         enc.transactTime(utc(time));
         enc.tradeDate(tradeDate(event.instrumentId(), time));
-        if (event.accountId() != 0) {
-            String account = accountNames.apply(event.accountId());
-            if (account != null) {
-                enc.account(account);
-            }
+        String account = event.accountId() != 0 ? accountNames.apply(event.accountId()) : null;
+        if (account != null) {
+            enc.account(account);
         }
         // T-0313: the other side, when the RFQ's model names it on the fill: the dealer to the requester
         // as Liquidity Provider, the requester to the dealer as Contra Firm.
         nameCounterparty(enc.parties(), event, requester ? PARTY_ROLE_LIQUIDITY_PROVIDER : PARTY_ROLE_CONTRA_FIRM);
         return enc;
+    }
+
+    /// The requester's fill names its QuoteRespID as ClOrdID; T-0303: under AUTO_BEST the requester sent
+    /// no QuoteResponse, and its fill names its RFQ.
+    private void requesterFillIds(final ExecutionReportEncoder enc, final RfqEvent event,
+                                  final RfqIds.@Nullable Rfq rfq) {
+        String hit = rfqIds.response(event.requestRef());
+        if (hit != null) {
+            enc.clOrdID(hit);
+            enc.quoteRespID(hit);
+        } else if (rfq != null) {
+            enc.clOrdID(rfq.quoteReqId());
+        }
+    }
+
+    /// The dealer's fill names its QuoteID as ClOrdID; T-0357: one from its accept of a counter carries
+    /// that accept's QuoteRespID.
+    private void dealerFillIds(final ExecutionReportEncoder enc, final RfqEvent event) {
+        String quoteId = quoteIdFor(event);
+        if (quoteId != null) {
+            enc.clOrdID(quoteId);
+        }
+        String accept = event.requestRef() != 0L ? rfqIds.response(event.requestRef()) : null;
+        if (accept != null) {
+            enc.quoteRespID(accept);
+        }
     }
 
     /// T-0302: the outcome or a counter, told to a dealer: a QuoteResponse (35=AJ) with the
@@ -1164,46 +1202,54 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.quoteRespType(event.status());
         instrument(enc.instrument(), event.instrumentId());
         if (event.status() == QUOTE_RESP_COVER || event.status() == QUOTE_RESP_DONE_AWAY) {
-            // T-0314 (RQ-14): under dealer-feedback BEST, the traded price, as Price (44); T-0312: with the side
-            // the requester traded, Side (54).
-            if (event.price() > 0) {
-                enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-                if (carriesTradedSide(event)) {
-                    enc.side(event.side() == 0 ? '1' : '2');
-                }
-            }
+            coverPrice(enc, event);
         } else if (event.status() == QUOTE_RESP_COUNTER) {
-            // T-0357 (design "Counters"): the counter's price as Price (44), the side the requester trades,
-            // the size; on a two-way request its bid and offer as BidPx and OfferPx too.
-            if (event.price() > 0) {
-                enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-            }
-            enc.side(event.side() == 0 ? '1' : '2');
-            // T-0312: no size where the RFQ hides it (the event's quantity is 0 then).
-            if (event.quantity() > 0) {
-                enc.orderQtyData().orderQty(event.quantity(), 0);
-            }
-            // A two-way counter journaled before T-0312, passed on as it was.
-            if (event.side() == 2) {
-                if (event.price() > 0) {
-                    enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-                }
-                if (event.offerPrice() > 0) {
-                    enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
-                }
-            }
+            counterTerms(enc, event);
         } else {
-            if (event.price() > 0) {
-                enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
-            }
-            if (event.offerPrice() > 0) {
-                enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
-            }
+            noticePrices(enc, event);
         }
         if (!event.text().isEmpty()) {
             enc.text(event.text());
         }
         return enc;
+    }
+
+    /// T-0314 (RQ-14): under dealer-feedback BEST, a cover or done-away notice's traded price, as Price
+    /// (44); T-0312: with the side the requester traded, Side (54).
+    private static void coverPrice(final QuoteResponseEncoder enc, final RfqEvent event) {
+        if (event.price() > 0) {
+            enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+            if (carriesTradedSide(event)) {
+                enc.side(event.side() == 0 ? '1' : '2');
+            }
+        }
+    }
+
+    /// T-0357 (design "Counters"): the counter's price as Price (44), the side the requester trades, the
+    /// size; on a two-way request its bid and offer as BidPx and OfferPx too.
+    private static void counterTerms(final QuoteResponseEncoder enc, final RfqEvent event) {
+        if (event.price() > 0) {
+            enc.price(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+        }
+        enc.side(event.side() == 0 ? '1' : '2');
+        // T-0312: no size where the RFQ hides it (the event's quantity is 0 then).
+        if (event.quantity() > 0) {
+            enc.orderQtyData().orderQty(event.quantity(), 0);
+        }
+        // A two-way counter journaled before T-0312, passed on as it was.
+        if (event.side() == 2) {
+            noticePrices(enc, event);
+        }
+    }
+
+    /// A notice's prices as BidPx and OfferPx, each where there is one.
+    private static void noticePrices(final QuoteResponseEncoder enc, final RfqEvent event) {
+        if (event.price() > 0) {
+            enc.bidPx(PriceScale.mantissa(event.price()), PriceScale.exponent(event.price()));
+        }
+        if (event.offerPrice() > 0) {
+            enc.offerPx(PriceScale.mantissa(event.offerPrice()), PriceScale.exponent(event.offerPrice()));
+        }
     }
 
     /// T-0312: whether the event's `side` is a traded side: an event this run made (version 0, never

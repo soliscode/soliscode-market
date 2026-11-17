@@ -91,9 +91,8 @@ final class ArtioRfqListTranslator {
         pending.clear();
         String quoteReqId = a.quoteReqId();
         pendingQuoteReqId = quoteReqId;
-        int declared = a.declaredLines;
         int read = a.linesRead;
-        int count = Math.min(declared, read);
+        int count = Math.min(a.declaredLines, read);
         // Sized by the entries read, which the message's length bounds, never by the NoRelatedSym sent.
         List<String> sent = new ArrayList<>(read);
         for (int i = 0; i < read; i++) {
@@ -101,42 +100,13 @@ final class ArtioRfqListTranslator {
         }
 
         // 1. The request as a whole.
-        if (!translator.rfqRole(sessionId).mayRequest()) {
-            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_NOT_AUTHORIZED,
-                    "Session may not request quotes (its RFQ role is DEALER)");
-            return null;
-        }
-        if (read != declared || a.strayFields > 0) {
-            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "NoRelatedSym (146) is " + declared
-                    + " but " + read + " entries were read; each begins with Symbol (55)");
-            return null;
-        }
-        if (count > maxLines) {
-            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_EXCEEDS_LIMIT,
-                    "List of " + count + " lines: the most is " + maxLines);
+        if (listRefused(a, sessionId, count, sent, rejectCallback)) {
             return null;
         }
         int[] instruments = new int[count];
         String[] instrumentRefusals = new String[count];
-        for (int i = 0; i < count; i++) {
-            RequestLine line = a.line(i);
-            String symbol = line.symbol();
-            instruments[i] = translator.resolveInstrument(!symbol.isEmpty(), symbol, line.securityId(),
-                    line.securityIdSource());
-            if (instruments[i] < 0) {
-                instrumentRefusals[i] = translator.lastInstrumentRefusal();
-            } else {
-                if (symbol.isEmpty()) {
-                    sent.set(i, translator.lastResolvedSymbol());
-                }
-                for (int j = 0; j < i; j++) {
-                    if (instruments[j] == instruments[i]) {
-                        rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "Instrument " + sent.get(i)
-                                + " is on lines " + (j + 1) + " and " + (i + 1));
-                        return null;
-                    }
-                }
-            }
+        if (!linesResolved(a, count, instruments, instrumentRefusals, sent, rejectCallback)) {
+            return null;
         }
         RfqIds ids = translator.rfqIds();
         if (ids.isQuoteReqIdUsed(sessionId, quoteReqId)) {
@@ -152,6 +122,111 @@ final class ArtioRfqListTranslator {
         // 2. Each line's own checks, collected.
         LineRefusal[] refusals = new LineRefusal[count];
         long[] expiries = new long[count];
+        int valid = lineRefusals(a, count, instruments, instrumentRefusals, sent, sessionId, firmId, refusals,
+                expiries, rejectCallback);
+        if (valid <= 0) {
+            return null;
+        }
+
+        // 3. The throttle, the ids, the command.
+        if (translator.throttled("R", rateLimitCtx)) {
+            return null; // throttled (Feature 027): its reply is the session layer's
+        }
+        int[] lineSides = new int[valid];
+        RfqIds.RfqList list = openList(a, sessionId, senderCompId, count, instruments, refusals, lineSides);
+        if (list == null) {
+            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "Duplicate QuoteReqID: " + quoteReqId);
+            return null;
+        }
+        return listCommand(a, sessionId, firmId, list, count, instruments, lineSides, refusals, expiries);
+    }
+
+    /// Opens the list of its valid lines in the RFQ id store, their sides into `lineSides`.
+    ///
+    /// @return the list, or `null` when its QuoteReqID was taken meanwhile
+    private RfqIds.@Nullable RfqList openList(final QuoteRequestAcceptor a, final int sessionId,
+                                              final String senderCompId, final int count, final int[] instruments,
+                                              final LineRefusal[] refusals, final int[] lineSides) {
+        int[] lineInstruments = new int[lineSides.length];
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            if (refusals[i] == null) {
+                lineInstruments[n] = instruments[i];
+                lineSides[n] = domainSide(a.line(i));
+                n++;
+            }
+        }
+        return translator.rfqIds().openList(sessionId, a.quoteReqId(), senderCompId, wholeListInvitation,
+                lineInstruments, lineSides);
+    }
+
+    /// The request as a whole: the session may request, its NoRelatedSym is what was read, and the list
+    /// is no longer than the venue allows.
+    ///
+    /// @return `true` when the list was refused
+    private boolean listRefused(final QuoteRequestAcceptor a, final int sessionId, final int count,
+                                final List<String> sent, final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        String quoteReqId = a.quoteReqId();
+        int declared = a.declaredLines;
+        int read = a.linesRead;
+        if (!translator.rfqRole(sessionId).mayRequest()) {
+            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_NOT_AUTHORIZED,
+                    "Session may not request quotes (its RFQ role is DEALER)");
+            return true;
+        }
+        if (read != declared || a.strayFields > 0) {
+            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "NoRelatedSym (146) is " + declared
+                    + " but " + read + " entries were read; each begins with Symbol (55)");
+            return true;
+        }
+        if (count > maxLines) {
+            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_EXCEEDS_LIMIT,
+                    "List of " + count + " lines: the most is " + maxLines);
+            return true;
+        }
+        return false;
+    }
+
+    /// Each line's instrument, into `instruments` (-1 with the reason in `instrumentRefusals` when not
+    /// found), its symbol in `sent` when named by SecurityID alone; no instrument on two lines.
+    ///
+    /// @return `false` when the list was refused
+    private boolean linesResolved(final QuoteRequestAcceptor a, final int count, final int[] instruments,
+                                  final String[] instrumentRefusals, final List<String> sent,
+                                  final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        for (int i = 0; i < count; i++) {
+            RequestLine line = a.line(i);
+            String symbol = line.symbol();
+            instruments[i] = translator.resolveInstrument(!symbol.isEmpty(), symbol, line.securityId(),
+                    line.securityIdSource());
+            if (instruments[i] < 0) {
+                instrumentRefusals[i] = translator.lastInstrumentRefusal();
+                continue;
+            }
+            if (symbol.isEmpty()) {
+                sent.set(i, translator.lastResolvedSymbol());
+            }
+            for (int j = 0; j < i; j++) {
+                if (instruments[j] == instruments[i]) {
+                    rejectCallback.rejectQuoteList(a.quoteReqId(), sent, QRR_OTHER, "Instrument " + sent.get(i)
+                            + " is on lines " + (j + 1) + " and " + (i + 1));
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// Each line's refusal into `refusals` (`null` for a valid line), its expiry into `expiries`. A
+    /// refused line refuses the list under `reject-mode: WHOLE_LIST`; a list with no valid line is
+    /// answered line by line.
+    ///
+    /// @return the valid lines, or 0 when the list was answered here
+    private int lineRefusals(final QuoteRequestAcceptor a, final int count, final int[] instruments,
+                             final String[] instrumentRefusals, final List<String> sent, final int sessionId,
+                             final int firmId, final LineRefusal[] refusals, final long[] expiries,
+                             final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        String quoteReqId = a.quoteReqId();
         int valid = 0;
         for (int i = 0; i < count; i++) {
             refusals[i] = lineRefusal(a.line(i), instruments[i], instrumentRefusals[i], sent.get(i), sessionId,
@@ -161,7 +236,7 @@ final class ArtioRfqListTranslator {
             } else if (rejectWholeList) {
                 LineRefusal r = refusals[i];
                 rejectCallback.rejectQuoteList(quoteReqId, sent, r.reason(), "Line " + (i + 1) + ": " + r.text());
-                return null;
+                return 0;
             }
         }
         if (valid == 0) {
@@ -170,35 +245,21 @@ final class ArtioRfqListTranslator {
                     rejectCallback.rejectQuoteRequest(quoteReqId, r.symbol(), r.reason(), r.text());
                 }
             }
-            return null;
         }
+        return valid;
+    }
 
-        // 3. The throttle, the ids, the command.
-        if (translator.throttled("R", rateLimitCtx)) {
-            return null; // throttled (Feature 027): its reply is the session layer's
-        }
-        int[] lineInstruments = new int[valid];
-        int[] lineSides = new int[valid];
-        int n = 0;
-        for (int i = 0; i < count; i++) {
-            if (refusals[i] == null) {
-                lineInstruments[n] = instruments[i];
-                lineSides[n] = domainSide(a.line(i));
-                n++;
-            }
-        }
-        RfqIds.RfqList list = ids.openList(sessionId, quoteReqId, senderCompId, wholeListInvitation,
-                lineInstruments, lineSides);
-        if (list == null) {
-            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "Duplicate QuoteReqID: " + quoteReqId);
-            return null;
-        }
+    /// The command for a list that opened, its refused lines held to be sent after it ([#pending]).
+    private RfqCommand listCommand(final QuoteRequestAcceptor a, final int sessionId, final int firmId,
+                                   final RfqIds.RfqList list, final int count, final int[] instruments,
+                                   final int[] lineSides, final LineRefusal[] refusals, final long[] expiries) {
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(1)
-                .sessionId(sessionId).participantId(ids.participantId(translator.participant(sessionId)))
+                .sessionId(sessionId)
+                .participantId(translator.rfqIds().participantId(translator.participant(sessionId)))
                 .rfqId(list.listId())
                 .firmId(firmId);
-        n = 0;
+        int n = 0;
         for (int i = 0; i < count; i++) {
             LineRefusal r = refusals[i];
             if (r != null) {
@@ -262,16 +323,9 @@ final class ArtioRfqListTranslator {
         if (rfqRejection != null) {
             return new LineRefusal(symbol, ArtioFixTranslator.rfqRefusalReason(rfqRejection), rfqRejection);
         }
-        String expireTime = line.expireTime();
-        if (!expireTime.isEmpty()) {
-            long expireTimeMs = GtdExpiryTime.utcMillis(expireTime);
-            if (expireTimeMs < 0) {
-                return new LineRefusal(symbol, QRR_OTHER, "ExpireTime (126) is not a UTCTimestamp: " + expireTime);
-            }
-            if (expireTimeMs <= translator.venueMillis()) {
-                return new LineRefusal(symbol, QRR_TOO_LATE, "ExpireTime (126) has passed");
-            }
-            expiries[index] = expireTimeMs;
+        LineRefusal expiryRefusal = lineExpiryRefusal(line, symbol, expiries, index);
+        if (expiryRefusal != null) {
+            return expiryRefusal;
         }
         if (line.requestQuoteType() < 0) {
             return new LineRefusal(symbol, QRR_OTHER,
@@ -282,6 +336,27 @@ final class ArtioRfqListTranslator {
         if (partiesProblem != null) {
             return new LineRefusal(symbol, QRR_OTHER, partiesProblem);
         }
+        return null;
+    }
+
+    /// T-0303 (Feature 011 Rule W-1): a line's ExpireTime, a UTC timestamp in the future, into
+    /// `expiries[index]`; none when absent.
+    ///
+    /// @return the line's refusal, or `null`
+    private @Nullable LineRefusal lineExpiryRefusal(final RequestLine line, final String symbol,
+                                                    final long[] expiries, final int index) {
+        String expireTime = line.expireTime();
+        if (expireTime.isEmpty()) {
+            return null;
+        }
+        long expireTimeMs = GtdExpiryTime.utcMillis(expireTime);
+        if (expireTimeMs < 0) {
+            return new LineRefusal(symbol, QRR_OTHER, "ExpireTime (126) is not a UTCTimestamp: " + expireTime);
+        }
+        if (expireTimeMs <= translator.venueMillis()) {
+            return new LineRefusal(symbol, QRR_TOO_LATE, "ExpireTime (126) has passed");
+        }
+        expiries[index] = expireTimeMs;
         return null;
     }
 

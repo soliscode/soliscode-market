@@ -18,7 +18,6 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
-import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 import uk.co.real_logic.artio.session.Session;
 

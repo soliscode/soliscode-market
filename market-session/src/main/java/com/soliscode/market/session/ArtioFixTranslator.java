@@ -47,12 +47,9 @@ import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
-import com.soliscode.market.session.ArtioFixDecoders.QuoteAcceptor;
-import com.soliscode.market.session.ArtioFixDecoders.QuoteCancelAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteRequestAcceptor;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
-import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.otf.OtfParser;
 
 /// Decodes inbound FIX 4.4 bytes into domain [MatchingCommand] and [RfqCommand] values.
@@ -83,10 +80,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private static final int QRR_NO_MARKET = 8;
     private static final int[] NO_NAMED_DEALERS = new int[0];
     private static final int QRR_OTHER = 99;
-    private static final int BUSINESS_REJECT_NOT_AUTHORIZED = 6;
-    private static final int QUOTE_STATUS_REJECTED = 5;
-    private static final int QUOTE_STATUS_NOT_FOUND = 9;
-    private static final int QUOTE_CANCEL_ALL = 4;
     private static final int FIX_TIF_DAY = OeCodes.TIF_DAY;
     private static final int FIX_TIF_IOC = OeCodes.TIF_IOC;
     private static final int FIX_TIF_FOK = OeCodes.TIF_FOK;
@@ -114,6 +107,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private RejectCause instrumentRefusalCause = RejectCause.UNKNOWN_SYMBOL;
     /// Feature 041: the symbol of the instrument the last [#resolveInstrument] found.
     private String resolvedSymbol = "";
+    /// The ClOrdID of the cancel/replace the last [#replacementTermsAccepted] accepted, built once
+    /// for its duplicate check and its [#replacementContext].
+    private String replacementClOrdId = "";
     private final InstrumentService instrumentService;
     private final MembershipService membershipService;
     @SuppressWarnings("UnusedVariable") // wired for future per-session FIX validation
@@ -141,18 +137,16 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private final ArtioQuoteResponseTranslator quoteResponses = new ArtioQuoteResponseTranslator(this);
     /// T-0355: a QuoteRequest that is an RFQ list.
     private final ArtioRfqListTranslator rfqLists = new ArtioRfqListTranslator(this);
+    /// T-0425: a dealer's Quote (35=S) and QuoteCancel (35=Z).
+    private final ArtioQuoteTranslator quotes = new ArtioQuoteTranslator(this);
 
     // Reusable per-translate-method snapshots + parser. Each method
     // resets its snapshot, runs the parser once, then reads the tags.
     private final QuoteRequestAcceptor quoteRequestAcceptor = new QuoteRequestAcceptor();
-    private final QuoteAcceptor quoteAcceptor = new QuoteAcceptor();
-    private final QuoteCancelAcceptor quoteCancelAcceptor = new QuoteCancelAcceptor();
 
     /// T-0355: read with the QuoteRequest's groups, so that a list's lines are kept apart.
     private final OtfParser quoteRequestParser =
             new OtfParser(quoteRequestAcceptor, FixGroupFields.of("QuoteRequest"));
-    private final OtfParser quoteParser = new OtfParser(quoteAcceptor, new LongDictionary());
-    private final OtfParser quoteCancelParser = new OtfParser(quoteCancelAcceptor, new LongDictionary());
 
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
@@ -337,179 +331,28 @@ public final class ArtioFixTranslator implements VenueClockAware {
         try {
             OeNewOrderView a = decode(MSG_TYPE_NEW_ORDER_SINGLE, buffer, offset, length).newOrder();
 
-            // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
-            String inexact = a.inexactValue();
-            if (inexact != null) {
-                rejectWithCause(rejectCallback, orderId,
-                        a.inexactValueTooLarge() ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED,
-                        inexact);
-                return null;
-            }
-
-            // Feature 041 RD-4: by Symbol, by SecurityID, or both.
-            int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
+            int instrumentId = newOrderInstrument(a, orderId, rejectCallback);
             if (instrumentId < 0) {
-                rejectWithCause(rejectCallback, orderId, instrumentRefusalCause, instrumentRefusal);
                 return null;
             }
             String symbol = resolvedSymbol;
-
-            if (a.hasHandlInst() && a.handlInst() != 1) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.INVALID_HANDL_INST,
-                        "HandlInst must be 1 (automated private)");
+            if (!newOrderShapeAccepted(a, orderId, rejectCallback)) {
+                return null;
+            }
+            int domainSide = OeOrderMappings.domainSide(a.side());
+            int pegType = newOrderPegType(a, orderId, domainSide, rejectCallback);
+            if (pegType < 0) {
+                return null;
+            }
+            int execInstMask = newOrderExecInst(a, orderId, rejectCallback);
+            if (execInstMask < 0) {
                 return null;
             }
 
-            int fixSide = a.side();
-            int fixOrdType = a.orderType();
-            int fixTif = a.hasTimeInForce() ? a.timeInForce() : FIX_TIF_DAY;
-
-            if (!OeOrderMappings.isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.INCOHERENT_TIF_ORDTYPE,
-                        "Incoherent OrdType/TIF combination");
-                return null;
-            }
-
-            int auctionInternalOrderType = OeOrderMappings.mapAuctionOrdTypeAndTifToInternal(fixOrdType, fixTif);
-
-            OrderTypeFeature otFeature = auctionInternalOrderType >= 0
-                    ? OeOrderMappings.mapInternalOrderTypeToFeature(auctionInternalOrderType)
-                    : OeOrderMappings.mapOrdTypeToFeature(fixOrdType);
-            if (otFeature == null || !featureSet.supports(otFeature)) {
-                String text = otFeature != null
-                        ? FeatureRejectText.forValue(otFeature)
-                        : "Unsupported OrdType value";
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.UNSUPPORTED_ORDER_TYPE, text);
-                return null;
-            }
-
-            if (auctionInternalOrderType >= 0) {
-                boolean priceSet = a.hasPrice();
-                if (auctionInternalOrderType == OrderType.MOO.wireValue() && priceSet) {
-                    rejectWithCause(rejectCallback, orderId,
-                            RejectCause.SPURIOUS_PRICE, "MOO requires no Price");
-                    return null;
-                }
-                if (auctionInternalOrderType == OrderType.MOC.wireValue() && priceSet) {
-                    rejectWithCause(rejectCallback, orderId,
-                            RejectCause.SPURIOUS_PRICE, "MOC requires no Price");
-                    return null;
-                }
-                if (auctionInternalOrderType == OrderType.LOO.wireValue() && !priceSet) {
-                    rejectWithCause(rejectCallback, orderId,
-                            RejectCause.MISSING_REQUIRED_PRICE, "LOO requires Price");
-                    return null;
-                }
-                if (auctionInternalOrderType == OrderType.LOC.wireValue() && !priceSet) {
-                    rejectWithCause(rejectCallback, orderId,
-                            RejectCause.MISSING_REQUIRED_PRICE, "LOC requires Price");
-                    return null;
-                }
-            }
-
-            TifFeature tifFeature = OeOrderMappings.mapTifToFeature(fixTif);
-            if (tifFeature != null && !featureSet.supports(tifFeature)) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.UNSUPPORTED_TIME_IN_FORCE,
-                        FeatureRejectText.forValue(tifFeature));
-                return null;
-            }
-            SideFeature sideFeature = OeOrderMappings.mapSideToFeature(fixSide);
-            if (sideFeature == null || !featureSet.supports(sideFeature)) {
-                String text = sideFeature != null
-                        ? FeatureRejectText.forValue(sideFeature)
-                        : "Unsupported Side value";
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.UNSUPPORTED_SIDE, text);
-                return null;
-            }
-
-            boolean isStop = fixOrdType == FIX_ORDTYPE_STOP || fixOrdType == FIX_ORDTYPE_STOPLIMIT;
-            if (isStop && (fixTif == FIX_TIF_IOC || fixTif == FIX_TIF_FOK)) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.INCOHERENT_STOP_TIF,
-                        "Stop orders may not be IOC or FOK");
-                return null;
-            }
-
-            long price = a.hasPrice() ? a.price() : 0L;
-            long stopPrice = a.hasStopPx() ? a.stopPx() : 0L;
-            long qty = a.orderQty();
-            long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
-            long minQty = a.hasMinQty() ? a.minQty() : 0L;
-
-            String clOrdId = a.clOrdId().toString();
             String account = a.hasAccount() ? a.account().toString() : null;
-            int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
-            int domainSide = OeOrderMappings.domainSide(fixSide);
-
-            long gtdExpireAt = 0L;
-            String expireDate = null;
-            if (fixTif == FIX_TIF_GTD) {
-                // T-0230: the expiry is what the order says (it used to be a day from now whatever
-                // the date). An order that says nothing readable gets a past expiry and is
-                // rejected by the pre-trade check (F-004 Rule T-4).
-                gtdExpireAt = GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
-                        a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId);
-                expireDate = a.hasExpireDate() ? a.expireDate().toString() : null;
-            }
-
-            byte pegType = PegType.NONE.wireValue();
-            int pegOffset = 0;
-            long pegLimitPrice = 0L;
-            if (a.hasPegPriceType()) {
-                int rawPegType = a.pegPriceType();
-                PegTypeFeature pegFeature = OeOrderMappings.mapPegPriceTypeToFeature(rawPegType);
-                if (pegFeature != null && !featureSet.supports(pegFeature)) {
-                    rejectWithCause(rejectCallback, orderId,
-                            RejectCause.UNSUPPORTED_PEG_TYPE,
-                            FeatureRejectText.forValue(pegFeature));
-                    return null;
-                }
-                pegType = OeOrderMappings.mapPegPriceType(rawPegType, domainSide);
-            }
-            if (a.hasPegOffset()) {
-                pegOffset = a.pegOffset();
-            }
-            if (a.hasPegLimitPrice()) {
-                pegLimitPrice = a.pegLimitPrice();
-            }
-
-            int execInstMask = ExecInstFlags.NONE;
-            if (a.hasExecInst()) {
-                String raw = a.execInst().toString();
-                Integer parsed = ExecInstFlags.parse(raw);
-                if (parsed == null) {
-                    rejectWithCause(rejectCallback, orderId,
-                            RejectCause.UNSUPPORTED_EXEC_INST,
-                            "Unsupported ExecInst flag: " + raw);
-                    return null;
-                }
-                execInstMask = parsed;
-                for (final ExecInstFeature flag : ExecInstFeature.values()) {
-                    if (ExecInstFlags.has(execInstMask, flag) && !featureSet.supports(flag)) {
-                        rejectWithCause(rejectCallback, orderId,
-                                RejectCause.UNSUPPORTED_EXEC_INST,
-                                FeatureRejectText.forValue(flag));
-                        return null;
-                    }
-                }
-            }
-
-            int internalOrderType = auctionInternalOrderType >= 0
-                    ? auctionInternalOrderType
-                    : OeOrderMappings.deriveOrderType(fixOrdType, fixTif);
-            OrderContext immutable = new OrderContext(
-                    orderId, clOrdId, instrumentId, sessionId,
-                    domainSide, internalOrderType,
-                    fixTif, price, qty, displayQty, minQty,
-                    accountId, firmId, gtdExpireAt,
-                    receiptNanos(rateLimitCtx), expireDate, stopPrice,
-                    pegType, pegOffset, pegLimitPrice,
-                    execInstMask);
+            OrderContext immutable = newOrderContext(a, orderId, instrumentId, sessionId, firmId, account,
+                    (byte) pegType, execInstMask, rateLimitCtx);
+            String clOrdId = immutable.clOrdId();
             MutableOrderContext ctx = new MutableOrderContext(
                     immutable, symbol, account, senderCompId);
 
@@ -530,26 +373,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 }
                 return null;
             }
-
-            if (rateLimitCtx != null && rateLimitCtx.otrMonitor() != null) {
-                rateLimitCtx.otrMonitor().recordOrder();
-            }
-
-            orderContextStore.put(ctx);
-
-            if ((execInstMask & ExecInstFlags.SUSPEND) != 0) {
-                ctx.markSuspended();
-                rejectCallback.onOrderSuspended(ctx);
-                return null;
-            }
-
-            return commandFactory.newOrder(
-                    sessionId, instrumentId, orderId,
-                    domainSide, internalOrderType,
-                    accountId, firmId, price, stopPrice, qty, displayQty, minQty,
-                    fixTif, immutable.receiptTimestampNs(), clOrdId,
-                    pegType, pegOffset, pegLimitPrice,
-                    execInstMask);
+            return acceptNewOrder(immutable, ctx, rateLimitCtx, rejectCallback);
 
         } catch (final Exception e) {
             LOG.error("Failed to translate NewOrderSingle orderId={}", orderId, e);
@@ -557,6 +381,251 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     RejectCause.INTERNAL_ERROR, "Internal error");
             return null;
         }
+    }
+
+    /// A `NewOrderSingle`'s values held exactly (T-0288) and its instrument (Feature 041 RD-4).
+    ///
+    /// @return the instrument id, or -1 when the order was refused
+    private int newOrderInstrument(final OeNewOrderView a, final long orderId, final RejectionCallback rejectCallback) {
+        // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
+        String inexact = a.inexactValue();
+        if (inexact != null) {
+            rejectWithCause(rejectCallback, orderId,
+                    a.inexactValueTooLarge() ? RejectCause.EXCEEDS_LIMIT : RejectCause.VALIDATION_FAILED,
+                    inexact);
+            return -1;
+        }
+
+        // Feature 041 RD-4: by Symbol, by SecurityID, or both.
+        int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
+        if (instrumentId < 0) {
+            rejectWithCause(rejectCallback, orderId, instrumentRefusalCause, instrumentRefusal);
+        }
+        return instrumentId;
+    }
+
+    /// The `TimeInForce (59)` of a `NewOrderSingle`, Day when absent.
+    private static int newOrderTif(final OeNewOrderView a) {
+        return a.hasTimeInForce() ? a.timeInForce() : FIX_TIF_DAY;
+    }
+
+    /// A `NewOrderSingle`'s HandlInst, OrdType, TimeInForce and Side, each supported and coherent.
+    ///
+    /// @return `false` when the order was refused
+    private boolean newOrderShapeAccepted(final OeNewOrderView a, final long orderId,
+            final RejectionCallback rejectCallback) {
+        if (a.hasHandlInst() && a.handlInst() != 1) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.INVALID_HANDL_INST,
+                    "HandlInst must be 1 (automated private)");
+            return false;
+        }
+        return newOrderTypeAccepted(a, orderId, rejectCallback)
+                && newOrderTifAndSideAccepted(a, orderId, rejectCallback);
+    }
+
+    /// The order type: coherent with the TIF for an auction order, enabled in the venue's catalog,
+    /// and an auction order's price present or absent as its type requires.
+    private boolean newOrderTypeAccepted(final OeNewOrderView a, final long orderId,
+            final RejectionCallback rejectCallback) {
+        int fixOrdType = a.orderType();
+        int fixTif = newOrderTif(a);
+        if (!OeOrderMappings.isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.INCOHERENT_TIF_ORDTYPE,
+                    "Incoherent OrdType/TIF combination");
+            return false;
+        }
+
+        int auctionInternalOrderType = OeOrderMappings.mapAuctionOrdTypeAndTifToInternal(fixOrdType, fixTif);
+        OrderTypeFeature otFeature = auctionInternalOrderType >= 0
+                ? OeOrderMappings.mapInternalOrderTypeToFeature(auctionInternalOrderType)
+                : OeOrderMappings.mapOrdTypeToFeature(fixOrdType);
+        if (otFeature == null || !featureSet.supports(otFeature)) {
+            String text = otFeature != null
+                    ? FeatureRejectText.forValue(otFeature)
+                    : "Unsupported OrdType value";
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.UNSUPPORTED_ORDER_TYPE, text);
+            return false;
+        }
+        return auctionInternalOrderType < 0
+                || auctionPriceAccepted(auctionInternalOrderType, a.hasPrice(), orderId, rejectCallback);
+    }
+
+    /// An auction order's price: none on MOO or MOC, one on LOO or LOC.
+    private boolean auctionPriceAccepted(final int auctionInternalOrderType, final boolean priceSet,
+            final long orderId, final RejectionCallback rejectCallback) {
+        if (auctionInternalOrderType == OrderType.MOO.wireValue() && priceSet) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.SPURIOUS_PRICE, "MOO requires no Price");
+            return false;
+        }
+        if (auctionInternalOrderType == OrderType.MOC.wireValue() && priceSet) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.SPURIOUS_PRICE, "MOC requires no Price");
+            return false;
+        }
+        if (auctionInternalOrderType == OrderType.LOO.wireValue() && !priceSet) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.MISSING_REQUIRED_PRICE, "LOO requires Price");
+            return false;
+        }
+        if (auctionInternalOrderType == OrderType.LOC.wireValue() && !priceSet) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.MISSING_REQUIRED_PRICE, "LOC requires Price");
+            return false;
+        }
+        return true;
+    }
+
+    /// The TIF and the Side enabled in the venue's catalog, and a stop order neither IOC nor FOK.
+    private boolean newOrderTifAndSideAccepted(final OeNewOrderView a, final long orderId,
+            final RejectionCallback rejectCallback) {
+        int fixTif = newOrderTif(a);
+        TifFeature tifFeature = OeOrderMappings.mapTifToFeature(fixTif);
+        if (tifFeature != null && !featureSet.supports(tifFeature)) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.UNSUPPORTED_TIME_IN_FORCE,
+                    FeatureRejectText.forValue(tifFeature));
+            return false;
+        }
+        SideFeature sideFeature = OeOrderMappings.mapSideToFeature(a.side());
+        if (sideFeature == null || !featureSet.supports(sideFeature)) {
+            String text = sideFeature != null
+                    ? FeatureRejectText.forValue(sideFeature)
+                    : "Unsupported Side value";
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.UNSUPPORTED_SIDE, text);
+            return false;
+        }
+
+        int fixOrdType = a.orderType();
+        boolean isStop = fixOrdType == FIX_ORDTYPE_STOP || fixOrdType == FIX_ORDTYPE_STOPLIMIT;
+        if (isStop && (fixTif == FIX_TIF_IOC || fixTif == FIX_TIF_FOK)) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.INCOHERENT_STOP_TIF,
+                    "Stop orders may not be IOC or FOK");
+            return false;
+        }
+        return true;
+    }
+
+    /// A `NewOrderSingle`'s peg type, its `PegPriceType (1094)` enabled in the venue's catalog.
+    ///
+    /// @return the [PegType] wire value ([PegType#NONE] for an order that is not pegged), or -1 when
+    ///         the order was refused
+    private int newOrderPegType(final OeNewOrderView a, final long orderId, final int domainSide,
+            final RejectionCallback rejectCallback) {
+        if (!a.hasPegPriceType()) {
+            return PegType.NONE.wireValue();
+        }
+        int rawPegType = a.pegPriceType();
+        PegTypeFeature pegFeature = OeOrderMappings.mapPegPriceTypeToFeature(rawPegType);
+        if (pegFeature != null && !featureSet.supports(pegFeature)) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.UNSUPPORTED_PEG_TYPE,
+                    FeatureRejectText.forValue(pegFeature));
+            return -1;
+        }
+        return OeOrderMappings.mapPegPriceType(rawPegType, domainSide);
+    }
+
+    /// A `NewOrderSingle`'s `ExecInst (18)`: each flag known and enabled in the venue's catalog.
+    ///
+    /// @return the [ExecInstFlags] mask ([ExecInstFlags#NONE] when absent), or -1 when the order
+    ///         was refused
+    private int newOrderExecInst(final OeNewOrderView a, final long orderId, final RejectionCallback rejectCallback) {
+        if (!a.hasExecInst()) {
+            return ExecInstFlags.NONE;
+        }
+        String raw = a.execInst().toString();
+        Integer parsed = ExecInstFlags.parse(raw);
+        if (parsed == null) {
+            rejectWithCause(rejectCallback, orderId,
+                    RejectCause.UNSUPPORTED_EXEC_INST,
+                    "Unsupported ExecInst flag: " + raw);
+            return -1;
+        }
+        int execInstMask = parsed;
+        for (final ExecInstFeature flag : ExecInstFeature.values()) {
+            if (ExecInstFlags.has(execInstMask, flag) && !featureSet.supports(flag)) {
+                rejectWithCause(rejectCallback, orderId,
+                        RejectCause.UNSUPPORTED_EXEC_INST,
+                        FeatureRejectText.forValue(flag));
+                return -1;
+            }
+        }
+        return execInstMask;
+    }
+
+    /// The order a `NewOrderSingle` that passed its form checks describes.
+    private OrderContext newOrderContext(final OeNewOrderView a, final long orderId, final int instrumentId,
+            final int sessionId, final int firmId, final @Nullable String account, final byte pegType,
+            final int execInstMask, final @Nullable SessionRateLimitContext rateLimitCtx) {
+        int fixOrdType = a.orderType();
+        int fixTif = newOrderTif(a);
+        long price = a.hasPrice() ? a.price() : 0L;
+        long stopPrice = a.hasStopPx() ? a.stopPx() : 0L;
+        long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
+        long minQty = a.hasMinQty() ? a.minQty() : 0L;
+        boolean gtd = fixTif == FIX_TIF_GTD;
+        int auctionInternalOrderType = OeOrderMappings.mapAuctionOrdTypeAndTifToInternal(fixOrdType, fixTif);
+        int internalOrderType = auctionInternalOrderType >= 0
+                ? auctionInternalOrderType
+                : OeOrderMappings.deriveOrderType(fixOrdType, fixTif);
+        return new OrderContext(
+                orderId, a.clOrdId().toString(), instrumentId, sessionId,
+                OeOrderMappings.domainSide(a.side()), internalOrderType,
+                fixTif, price, a.orderQty(), displayQty, minQty,
+                resolvedAccountId(account), firmId, gtd ? newOrderExpireAt(a, instrumentId) : 0L,
+                receiptNanos(rateLimitCtx), gtd ? newOrderExpireDate(a) : null, stopPrice,
+                pegType, a.hasPegOffset() ? a.pegOffset() : 0, a.hasPegLimitPrice() ? a.pegLimitPrice() : 0L,
+                execInstMask);
+    }
+
+    /// T-0230: a good-till-date order's expiry is what it says (it used to be a day from now whatever
+    /// the date). An order that says nothing readable gets a past expiry and is rejected by the
+    /// pre-trade check (F-004 Rule T-4).
+    private long newOrderExpireAt(final OeNewOrderView a, final int instrumentId) {
+        return GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
+                a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId);
+    }
+
+    /// A good-till-date order's `ExpireDate (432)`, or `null` when it has none.
+    private static @Nullable String newOrderExpireDate(final OeNewOrderView a) {
+        return a.hasExpireDate() ? a.expireDate().toString() : null;
+    }
+
+    /// The venue's id for an order's Account (1); 0 when absent.
+    private int resolvedAccountId(final @Nullable String account) {
+        return account != null ? membershipService.resolveAccountId(account) : 0;
+    }
+
+    /// Keeps a `NewOrderSingle` that passed every check: counts it for the order-to-trade ratio,
+    /// stores its context and, unless it enters suspended (T-0028), builds its command.
+    private @Nullable MatchingCommand acceptNewOrder(final OrderContext immutable, final MutableOrderContext ctx,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
+        if (rateLimitCtx != null && rateLimitCtx.otrMonitor() != null) {
+            rateLimitCtx.otrMonitor().recordOrder();
+        }
+
+        orderContextStore.put(ctx);
+
+        if ((immutable.execInst() & ExecInstFlags.SUSPEND) != 0) {
+            ctx.markSuspended();
+            rejectCallback.onOrderSuspended(ctx);
+            return null;
+        }
+
+        return commandFactory.newOrder(
+                immutable.sessionId(), immutable.instrumentId(), immutable.orderId(),
+                immutable.side(), immutable.orderType(),
+                immutable.accountId(), immutable.firmId(), immutable.price(), immutable.stopPx(),
+                immutable.quantity(), immutable.displayQuantity(), immutable.minQuantity(),
+                immutable.timeInForce(), immutable.receiptTimestampNs(), immutable.clOrdId(),
+                immutable.pegType(), immutable.pegOffset(), immutable.pegLimitPrice(),
+                immutable.execInst());
     }
 
     // ==================================================================
@@ -592,53 +661,21 @@ public final class ArtioFixTranslator implements VenueClockAware {
         try {
             OeCancelView a = decode(MSG_TYPE_ORDER_CANCEL_REQUEST, buffer, offset, length).cancel();
 
-            String origClOrdId = a.origClOrdId().toString();
-            long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
-            if (orderId < 0) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_UNKNOWN_ORDER, null,
-                        "Unknown OrigClOrdID: " + origClOrdId);
+            MutableOrderContext ctx = cancellableOrder(a, rejectCallback);
+            if (ctx == null) {
                 return null;
             }
-
-            MutableOrderContext ctx = orderContextStore.get(orderId);
-            if (ctx == null || ctx.leavesQty() == 0) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
-                return null;
-            }
-            if (ctx.closedStatus() != 0) {
-                // T-0219: cancelled, expired or rejected; its context is still resolvable.
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
-                return null;
-            }
-            if (ctx.isPendingReplace()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending replace");
-                return null;
-            }
-            if (ctx.pendingRequest() != null) {
-                // T-0219: an earlier cancel for this order is still outstanding.
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending cancel");
-                return null;
-            }
-
-            // Feature 041 RD-4: the order's instrument, by Symbol or by SecurityID.
-            String symbol = a.symbol().toString();
-            if (a.securityId().length() > 0 || a.securityIdSource().length() > 0) {
-                if (resolveInstrument(!symbol.isEmpty(), a.symbol(), a.securityId(), a.securityIdSource()) < 0) {
-                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, instrumentRefusal);
-                    return null;
-                }
-                symbol = resolvedSymbol;
-            }
-            if (!symbol.equals(ctx.symbol())) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, "Symbol mismatch");
+            String symbol = cancelSymbol(a, ctx, rejectCallback);
+            if (symbol == null) {
                 return null;
             }
 
             if (preTradeValidator.rateLimitStep("F", rateLimitCtx) != null) {
                 return null; // throttled (Feature 027): its reply is the session layer's
             }
+            long orderId = ctx.orderId();
+            String cancelClOrdId = a.clOrdId().toString();
             if (ctx.isSuspended()) {
-                String cancelClOrdId = a.clOrdId().toString();
                 orderContextStore.updateClOrdId(orderId, cancelClOrdId);
                 ctx.setCancelRequested(true);
                 rejectCallback.onSuspendedCancel(ctx);
@@ -647,7 +684,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             int instrumentId = instrumentService.resolveInstrumentId(symbol);
 
-            String cancelClOrdId = a.clOrdId().toString();
             // T-0219: remember what this request changes, in case it is refused.
             ctx.beginRequest(false, cancelClOrdId);
             orderContextStore.requestBegun(ctx); // T-0378: for a restart or the spare
@@ -662,6 +698,49 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
             return null;
         }
+    }
+
+    /// The order a cancel names by its `OrigClOrdID (41)`, when it may be cancelled: known, live and
+    /// with no request outstanding.
+    ///
+    /// @return the order's context, or `null` when the cancel was refused
+    private @Nullable MutableOrderContext cancellableOrder(final OeCancelView a,
+            final RejectionCallback rejectCallback) {
+        String origClOrdId = a.origClOrdId().toString();
+        long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
+        if (orderId < 0) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_UNKNOWN_ORDER, null,
+                    "Unknown OrigClOrdID: " + origClOrdId);
+            return null;
+        }
+
+        MutableOrderContext ctx = orderContextStore.get(orderId);
+        if (ctx == null || ctx.leavesQty() == 0) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
+            return null;
+        }
+        return requestRefusal(ctx, rejectCallback) ? null : ctx;
+    }
+
+    /// Feature 041 RD-4: the instrument a cancel names, by Symbol or by SecurityID, which must be
+    /// the order's.
+    ///
+    /// @return the order's symbol, or `null` when the cancel was refused
+    private @Nullable String cancelSymbol(final OeCancelView a, final MutableOrderContext ctx,
+            final RejectionCallback rejectCallback) {
+        String symbol = a.symbol().toString();
+        if (a.securityId().length() > 0 || a.securityIdSource().length() > 0) {
+            if (resolveInstrument(!symbol.isEmpty(), a.symbol(), a.securityId(), a.securityIdSource()) < 0) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, instrumentRefusal);
+                return null;
+            }
+            symbol = resolvedSymbol;
+        }
+        if (!symbol.equals(ctx.symbol())) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, "Symbol mismatch");
+            return null;
+        }
+        return symbol;
     }
 
     // ==================================================================
@@ -691,184 +770,23 @@ public final class ArtioFixTranslator implements VenueClockAware {
         try {
             OeCancelReplaceView a = decode(MSG_TYPE_ORDER_CANCEL_REPLACE, buffer, offset, length).cancelReplace();
 
-            String origClOrdId = a.origClOrdId().toString();
-            long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
-            if (orderId < 0) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_UNKNOWN_ORDER, null,
-                        "Unknown OrigClOrdID: " + origClOrdId);
+            MutableOrderContext origCtx = replaceableOrder(a, rejectCallback);
+            if (origCtx == null) {
                 return null;
             }
-
-            MutableOrderContext origCtx = orderContextStore.get(orderId);
-            // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
-            String inexact = a.inexactValue();
-            if (inexact != null) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, inexact);
-                return null;
-            }
-            if (origCtx == null || origCtx.leavesQty() == 0) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, origCtx, "Order already terminal");
-                return null;
-            }
-            if (origCtx.isSuspended()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Cannot replace suspended order");
-                return null;
-            }
-            if (origCtx.closedStatus() != 0) {
-                // T-0219: cancelled, expired or rejected; its context is still resolvable.
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, origCtx, "Order already terminal");
-                return null;
-            }
-            if (origCtx.isPendingReplace()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, origCtx,
-                        "Order is pending replace");
-                return null;
-            }
-            if (origCtx.pendingRequest() != null) {
-                // T-0219: a cancel for this order is still outstanding.
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, origCtx,
-                        "Order is pending cancel");
-                return null;
-            }
-
-            // Feature 041 RD-4: the order's instrument, by Symbol or by SecurityID. A Symbol alone is
-            // checked against the order first, as before.
-            boolean bySecurityId = a.securityId().length() > 0 || a.securityIdSource().length() > 0;
-            if (!bySecurityId && !a.symbol().toString().equals(origCtx.symbol())) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
-                return null;
-            }
-            int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
+            int instrumentId = replacementInstrument(a, origCtx, rejectCallback);
             if (instrumentId < 0) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, instrumentRefusal);
                 return null;
             }
-            String symbol = resolvedSymbol;
-            if (!symbol.equals(origCtx.symbol())) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
+            if (!replacementTermsAccepted(a, origCtx, sessionId, rejectCallback)) {
                 return null;
             }
-
-            int fixSide = a.side();
-            int fixOrdType = a.hasOrderType()
-                    ? a.orderType()
-                    : origCtx.orderType() == 1 ? FIX_ORDTYPE_MARKET : FIX_ORDTYPE_LIMIT;
-            int fixTif = a.hasTimeInForce() ? a.timeInForce() : origCtx.timeInForce();
-
-            long price = a.hasPrice() ? a.price() : 0L;
-            long qty = a.orderQty();
-            long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
-            long minQty = a.hasMinQty() ? a.minQty() : 0L;
-            long stopPrice = a.hasStopPx() ? a.stopPx() : 0L;
-
-            String clOrdId = a.clOrdId().toString();
-            String account = a.hasAccount() ? a.account().toString() : origCtx.account();
-            int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
-            int domainSide = OeOrderMappings.domainSide(fixSide);
-
-            // T-0219 (F-002 Rule 7): the replacement must keep the order's type class and leave
-            // quantity above what has already filled.
-            int replacementOrderType = OeOrderMappings.deriveOrderType(fixOrdType, fixTif);
-            if (OrderType.reportedClass(replacementOrderType) != OrderType.reportedClass(origCtx.orderType())) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
-                        "OrdType cannot be changed via cancel/replace");
+            int replacementExecInst = replacementExecInst(a, origCtx, rejectCallback);
+            if (replacementExecInst < 0) {
                 return null;
             }
-            if (qty <= origCtx.cumQty()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
-                        "OrderQty must exceed the quantity already filled");
-                return null;
-            }
-
-            if (domainSide != origCtx.side()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Side cannot be changed on cancel/replace");
-                return null;
-            }
-
-            int origExecInst = origCtx.execInst();
-            if ((origExecInst & ExecInstFlags.DNI) != 0 && qty > origCtx.quantity()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
-                        "DNI: quantity may not increase on cancel/replace");
-                return null;
-            }
-            if ((origExecInst & ExecInstFlags.DNR) != 0 && qty < origCtx.quantity()) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
-                        "DNR: quantity may not reduce on cancel/replace");
-                return null;
-            }
-
-            if (orderContextStore.isClOrdIdUsed(clOrdId) || usedInRfq(sessionId, clOrdId)) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_DUPLICATE_CL_ORD_ID, origCtx,
-                        "Duplicate ClOrdID: " + clOrdId);
-                return null;
-            }
-
-            byte pegType = PegType.NONE.wireValue();
-            int pegOffset = 0;
-            long pegLimitPrice = 0L;
-            if (a.hasPegPriceType()) {
-                pegType = OeOrderMappings.mapPegPriceType(a.pegPriceType(), domainSide);
-            }
-            if (a.hasPegOffset()) {
-                pegOffset = a.pegOffset();
-            }
-            if (a.hasPegLimitPrice()) {
-                pegLimitPrice = a.pegLimitPrice();
-            }
-            // T-0219: applied to the context only once the request has passed every check (below).
-            final boolean pegChanged = a.hasPegPriceType() || a.hasPegOffset() || a.hasPegLimitPrice();
-
-            int replacementExecInst = origExecInst;
-            boolean execInstChanged = false;
-            if (a.hasExecInst()) {
-                String raw = a.execInst().toString();
-                Integer parsed = ExecInstFlags.parse(raw);
-                if (parsed == null) {
-                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Unsupported ExecInst flag: " + raw);
-                    return null;
-                }
-                switch (execInstCancelReplacePolicy) {
-                    case REJECT_ON_CHANGE -> {
-                        if (parsed.intValue() != origExecInst) {
-                            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
-                                    "ExecInst may not be changed on cancel/replace");
-                            return null;
-                        }
-                    }
-                    case ALLOW_CHANGE -> {
-                        for (final ExecInstFeature flag : ExecInstFeature.values()) {
-                            if (ExecInstFlags.has(parsed, flag) && !featureSet.supports(flag)) {
-                                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
-                                        FeatureRejectText.forValue(flag));
-                                return null;
-                            }
-                        }
-                        replacementExecInst = parsed;
-                        execInstChanged = true;
-                    }
-                    case PRESERVE_ORIGINAL -> {
-                        // silently drop inbound
-                    }
-                    default -> { }
-                }
-            }
-
-            String expireDate = a.hasExpireDate() ? a.expireDate().toString() : origCtx.expireDate();
-            // T-0230: a replacement that names a new expiry takes it; otherwise the order keeps
-            // the one it has. A replacement that is no longer good-till-date has none.
-            long replacementExpireAt = fixTif != FIX_TIF_GTD ? 0L
-                    : a.hasExpireDate() || a.hasExpireTime()
-                            ? GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
-                                    a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId)
-                            : origCtx.gtdExpireAt();
-            OrderContext replacementCtx = new OrderContext(
-                    orderId, clOrdId, instrumentId, sessionId,
-                    domainSide, replacementOrderType,
-                    fixTif, price, qty, displayQty, minQty,
-                    accountId, firmId, replacementExpireAt,
-                    receiptNanos(rateLimitCtx), expireDate, stopPrice,
-                    pegType, pegOffset, pegLimitPrice,
-                    replacementExecInst);
+            OrderContext replacementCtx = replacementContext(a, origCtx, instrumentId, sessionId, firmId,
+                    replacementExecInst, rateLimitCtx);
 
             long transactTimeMs = venueClock.millis();
             String rejection = preTradeValidator.validate(
@@ -880,30 +798,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 }
                 return null;
             }
-
-            // T-0219: capture what the request is about to change (and the exposure its pre-trade
-            // check added), then apply it. A refusal puts all of it back.
-            origCtx.beginRequest(true, clOrdId,
-                    preTradeValidator.lastSessionExposureChanged(), preTradeValidator.lastPriorSessionNotional(),
-                    preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional(),
-                    replacementCtx);
-            if (pegChanged) {
-                origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
-            }
-            if (execInstChanged) {
-                origCtx.updateExecInst(replacementExecInst);
-                orderContextStore.execInstChanged(origCtx); // T-0346: the CINB index
-            }
-            orderContextStore.requestBegun(origCtx); // T-0378: as applied, for a restart or the spare
-            origCtx.setPendingReplace(true);
-            orderContextStore.updateClOrdId(orderId, clOrdId);
+            applyReplace(a, origCtx, replacementCtx);
 
             return commandFactory.cancelReplace(
-                    sessionId, instrumentId, orderId,
-                    domainSide, replacementOrderType,
-                    accountId, firmId, price, stopPrice, qty, displayQty, minQty,
-                    fixTif, replacementCtx.receiptTimestampNs(), clOrdId,
-                    pegType, pegOffset, pegLimitPrice,
+                    sessionId, instrumentId, replacementCtx.orderId(),
+                    replacementCtx.side(), replacementCtx.orderType(),
+                    replacementCtx.accountId(), firmId, replacementCtx.price(), replacementCtx.stopPx(),
+                    replacementCtx.quantity(), replacementCtx.displayQuantity(), replacementCtx.minQuantity(),
+                    replacementCtx.timeInForce(), replacementCtx.receiptTimestampNs(), replacementCtx.clOrdId(),
+                    replacementCtx.pegType(), replacementCtx.pegOffset(), replacementCtx.pegLimitPrice(),
                     replacementExecInst);
 
         } catch (final Exception e) {
@@ -911,6 +814,245 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
             return null;
         }
+    }
+
+    /// The order a cancel/replace names by its `OrigClOrdID (41)`, when it may be replaced: known,
+    /// its values held exactly (T-0288), live, not suspended and with no request outstanding.
+    ///
+    /// @return the order's context, or `null` when the request was refused
+    private @Nullable MutableOrderContext replaceableOrder(final OeCancelReplaceView a,
+            final RejectionCallback rejectCallback) {
+        String origClOrdId = a.origClOrdId().toString();
+        long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
+        if (orderId < 0) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_UNKNOWN_ORDER, null,
+                    "Unknown OrigClOrdID: " + origClOrdId);
+            return null;
+        }
+
+        MutableOrderContext origCtx = orderContextStore.get(orderId);
+        // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
+        String inexact = a.inexactValue();
+        if (inexact != null) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, inexact);
+            return null;
+        }
+        if (origCtx == null || origCtx.leavesQty() == 0) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, origCtx, "Order already terminal");
+            return null;
+        }
+        if (origCtx.isSuspended()) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Cannot replace suspended order");
+            return null;
+        }
+        return requestRefusal(origCtx, rejectCallback) ? null : origCtx;
+    }
+
+    /// Refuses a cancel or a cancel/replace for an order already closed or with a request
+    /// outstanding (T-0219).
+    ///
+    /// @return `true` when the request was refused
+    private static boolean requestRefusal(final MutableOrderContext ctx, final RejectionCallback rejectCallback) {
+        if (ctx.closedStatus() != 0) {
+            // T-0219: cancelled, expired or rejected; its context is still resolvable.
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
+            return true;
+        }
+        if (ctx.isPendingReplace()) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending replace");
+            return true;
+        }
+        if (ctx.pendingRequest() != null) {
+            // T-0219: an earlier cancel for this order is still outstanding.
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending cancel");
+            return true;
+        }
+        return false;
+    }
+
+    /// Feature 041 RD-4: the order's instrument, by Symbol or by SecurityID. A Symbol alone is
+    /// checked against the order first, as before.
+    ///
+    /// @return the instrument id, or -1 when the request was refused
+    private int replacementInstrument(final OeCancelReplaceView a, final MutableOrderContext origCtx,
+            final RejectionCallback rejectCallback) {
+        boolean bySecurityId = a.securityId().length() > 0 || a.securityIdSource().length() > 0;
+        if (!bySecurityId && !a.symbol().toString().equals(origCtx.symbol())) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
+            return -1;
+        }
+        int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
+        if (instrumentId < 0) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, instrumentRefusal);
+            return -1;
+        }
+        if (!resolvedSymbol.equals(origCtx.symbol())) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
+            return -1;
+        }
+        return instrumentId;
+    }
+
+    /// A cancel/replace's `OrdType (40)`; absent, the order's own (market or limit).
+    private static int replacementFixOrdType(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
+        if (a.hasOrderType()) {
+            return a.orderType();
+        }
+        return origCtx.orderType() == 1 ? FIX_ORDTYPE_MARKET : FIX_ORDTYPE_LIMIT;
+    }
+
+    /// A cancel/replace's `TimeInForce (59)`; absent, the order's own.
+    private static int replacementFixTif(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
+        return a.hasTimeInForce() ? a.timeInForce() : origCtx.timeInForce();
+    }
+
+    /// T-0219 (F-002 Rule 7): the replacement keeps the order's type class and side, leaves the
+    /// quantity above what has filled, keeps to DNI and DNR, and has a new ClOrdID.
+    ///
+    /// @return `false` when the request was refused
+    private boolean replacementTermsAccepted(final OeCancelReplaceView a, final MutableOrderContext origCtx,
+            final int sessionId, final RejectionCallback rejectCallback) {
+        int replacementOrderType = OeOrderMappings.deriveOrderType(replacementFixOrdType(a, origCtx),
+                replacementFixTif(a, origCtx));
+        long qty = a.orderQty();
+        if (OrderType.reportedClass(replacementOrderType) != OrderType.reportedClass(origCtx.orderType())) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                    "OrdType cannot be changed via cancel/replace");
+            return false;
+        }
+        if (qty <= origCtx.cumQty()) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                    "OrderQty must exceed the quantity already filled");
+            return false;
+        }
+        if (OeOrderMappings.domainSide(a.side()) != origCtx.side()) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Side cannot be changed on cancel/replace");
+            return false;
+        }
+        if (!replacementQtyAllowed(origCtx, qty, rejectCallback)) {
+            return false;
+        }
+        String clOrdId = a.clOrdId().toString();
+        replacementClOrdId = clOrdId;
+        if (orderContextStore.isClOrdIdUsed(clOrdId) || usedInRfq(sessionId, clOrdId)) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_DUPLICATE_CL_ORD_ID, origCtx,
+                    "Duplicate ClOrdID: " + clOrdId);
+            return false;
+        }
+        return true;
+    }
+
+    /// The order's DNI (do not increase) and DNR (do not reduce) flags against the new quantity.
+    private static boolean replacementQtyAllowed(final MutableOrderContext origCtx, final long qty,
+            final RejectionCallback rejectCallback) {
+        int origExecInst = origCtx.execInst();
+        if ((origExecInst & ExecInstFlags.DNI) != 0 && qty > origCtx.quantity()) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                    "DNI: quantity may not increase on cancel/replace");
+            return false;
+        }
+        if ((origExecInst & ExecInstFlags.DNR) != 0 && qty < origCtx.quantity()) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                    "DNR: quantity may not reduce on cancel/replace");
+            return false;
+        }
+        return true;
+    }
+
+    /// The replacement's `ExecInst (18)` under the venue's [ExecInstCancelReplacePolicy]: the order's
+    /// own when absent or preserved.
+    ///
+    /// @return the [ExecInstFlags] mask, or -1 when the request was refused
+    private int replacementExecInst(final OeCancelReplaceView a, final MutableOrderContext origCtx,
+            final RejectionCallback rejectCallback) {
+        int origExecInst = origCtx.execInst();
+        if (!a.hasExecInst()) {
+            return origExecInst;
+        }
+        String raw = a.execInst().toString();
+        Integer parsed = ExecInstFlags.parse(raw);
+        if (parsed == null) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Unsupported ExecInst flag: " + raw);
+            return -1;
+        }
+        if (execInstCancelReplacePolicy == ExecInstCancelReplacePolicy.REJECT_ON_CHANGE) {
+            if (parsed.intValue() != origExecInst) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                        "ExecInst may not be changed on cancel/replace");
+                return -1;
+            }
+            return origExecInst;
+        }
+        if (execInstCancelReplacePolicy == ExecInstCancelReplacePolicy.ALLOW_CHANGE) {
+            for (final ExecInstFeature flag : ExecInstFeature.values()) {
+                if (ExecInstFlags.has(parsed, flag) && !featureSet.supports(flag)) {
+                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                            FeatureRejectText.forValue(flag));
+                    return -1;
+                }
+            }
+            return parsed;
+        }
+        // PRESERVE_ORIGINAL: silently drop inbound
+        return origExecInst;
+    }
+
+    /// The order a cancel/replace that passed its form checks would make of the original.
+    private OrderContext replacementContext(final OeCancelReplaceView a, final MutableOrderContext origCtx,
+            final int instrumentId, final int sessionId, final int firmId, final int replacementExecInst,
+            final @Nullable SessionRateLimitContext rateLimitCtx) {
+        int fixTif = replacementFixTif(a, origCtx);
+        int domainSide = OeOrderMappings.domainSide(a.side());
+        String account = a.hasAccount() ? a.account().toString() : origCtx.account();
+        String expireDate = a.hasExpireDate() ? a.expireDate().toString() : origCtx.expireDate();
+        return new OrderContext(
+                origCtx.orderId(), replacementClOrdId, instrumentId, sessionId,
+                domainSide, OeOrderMappings.deriveOrderType(replacementFixOrdType(a, origCtx), fixTif),
+                fixTif, a.hasPrice() ? a.price() : 0L, a.orderQty(),
+                a.hasDisplayQty() ? a.displayQty() : 0L, a.hasMinQty() ? a.minQty() : 0L,
+                resolvedAccountId(account), firmId, replacementExpireAt(a, origCtx, fixTif, instrumentId),
+                receiptNanos(rateLimitCtx), expireDate, a.hasStopPx() ? a.stopPx() : 0L,
+                a.hasPegPriceType() ? OeOrderMappings.mapPegPriceType(a.pegPriceType(), domainSide)
+                        : PegType.NONE.wireValue(),
+                a.hasPegOffset() ? a.pegOffset() : 0, a.hasPegLimitPrice() ? a.pegLimitPrice() : 0L,
+                replacementExecInst);
+    }
+
+    /// T-0230: a replacement that names a new expiry takes it; otherwise the order keeps the one it
+    /// has. A replacement that is no longer good-till-date has none.
+    private long replacementExpireAt(final OeCancelReplaceView a, final MutableOrderContext origCtx,
+            final int fixTif, final int instrumentId) {
+        if (fixTif != FIX_TIF_GTD) {
+            return 0L;
+        }
+        if (!a.hasExpireDate() && !a.hasExpireTime()) {
+            return origCtx.gtdExpireAt();
+        }
+        return GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
+                a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId);
+    }
+
+    /// T-0219: captures what an accepted cancel/replace is about to change (and the exposure its
+    /// pre-trade check added), then applies it. A refusal puts all of it back.
+    private void applyReplace(final OeCancelReplaceView a, final MutableOrderContext origCtx,
+            final OrderContext replacementCtx) {
+        String clOrdId = replacementCtx.clOrdId();
+        origCtx.beginRequest(true, clOrdId,
+                preTradeValidator.lastSessionExposureChanged(), preTradeValidator.lastPriorSessionNotional(),
+                preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional(),
+                replacementCtx);
+        // T-0219: applied to the context only once the request has passed every check.
+        if (a.hasPegPriceType() || a.hasPegOffset() || a.hasPegLimitPrice()) {
+            origCtx.updatePegParams(replacementCtx.pegType(), replacementCtx.pegOffset(),
+                    replacementCtx.pegLimitPrice());
+        }
+        if (a.hasExecInst() && execInstCancelReplacePolicy == ExecInstCancelReplacePolicy.ALLOW_CHANGE) {
+            origCtx.updateExecInst(replacementCtx.execInst());
+            orderContextStore.execInstChanged(origCtx); // T-0346: the CINB index
+        }
+        orderContextStore.requestBegun(origCtx); // T-0378: as applied, for a restart or the spare
+        origCtx.setPendingReplace(true);
+        orderContextStore.updateClOrdId(replacementCtx.orderId(), clOrdId);
     }
 
     // ==================================================================
@@ -1008,17 +1150,28 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     hasId ? "SecurityID requires SecurityIDSource" : "SecurityIDSource requires SecurityID");
         }
         String bySymbolName = hasSymbol ? symbol.toString() : "";
-        int bySymbol = hasSymbol ? instrumentService.resolveInstrumentId(bySymbolName) : -1;
-        if (!hasId) {
-            if (!hasSymbol) {
-                return refuse(RejectCause.VALIDATION_FAILED, "Symbol required");
-            }
-            if (bySymbol < 0) {
-                return refuse(RejectCause.UNKNOWN_SYMBOL, "Unknown symbol: " + bySymbolName);
-            }
-            resolvedSymbol = bySymbolName;
-            return bySymbol;
+        return hasId ? resolveBySecurityId(hasSymbol, bySymbolName, securityId, securityIdSource)
+                : resolveBySymbol(hasSymbol, bySymbolName);
+    }
+
+    /// [#resolveInstrument] for a message that names its instrument by Symbol alone.
+    private int resolveBySymbol(final boolean hasSymbol, final String bySymbolName) {
+        if (!hasSymbol) {
+            return refuse(RejectCause.VALIDATION_FAILED, "Symbol required");
         }
+        int bySymbol = instrumentService.resolveInstrumentId(bySymbolName);
+        if (bySymbol < 0) {
+            return refuse(RejectCause.UNKNOWN_SYMBOL, "Unknown symbol: " + bySymbolName);
+        }
+        resolvedSymbol = bySymbolName;
+        return bySymbol;
+    }
+
+    /// [#resolveInstrument] for a message that names its instrument by SecurityID, and perhaps by
+    /// Symbol too.
+    private int resolveBySecurityId(final boolean hasSymbol, final String bySymbolName,
+            final CharSequence securityId, final CharSequence securityIdSource) {
+        int bySymbol = hasSymbol ? instrumentService.resolveInstrumentId(bySymbolName) : -1;
         String id = securityId.toString();
         SecurityIdSource source = SecurityIdSource.fromFix(securityIdSource);
         if (source == null) {
@@ -1198,107 +1351,149 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return rfqLists.translate(a, sessionId, firmId, senderCompId, rateLimitCtx, rejectCallback);
             }
 
-            if (!rfqRole(sessionId).mayRequest()) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_NOT_AUTHORIZED,
-                        "Session may not request quotes (its RFQ role is DEALER)");
-                return null;
-            }
-
-            // T-0288: a quantity the venue cannot hold exactly is refused, never truncated.
-            String inexact = a.inexact;
-            if (inexact != null) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_EXCEEDS_LIMIT, inexact);
-                return null;
-            }
-
-            // Feature 041 RD-4: by Symbol, by SecurityID, or both.
-            String requestedSymbol = a.symbol();
-            int instrumentId = resolveInstrument(!requestedSymbol.isEmpty(), requestedSymbol, a.securityId(),
-                    a.securityIdSource());
+            int instrumentId = quoteRequestInstrument(a, quoteReqId, sessionId, firmId, rejectCallback);
             if (instrumentId < 0) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_UNKNOWN_SYMBOL, instrumentRefusal);
                 return null;
             }
-
-            String rfqRejection = preTradeValidator.validateRfqQuoteRequest(
-                    instrumentId, sessionId, firmId, accountIdOf(a.account()));
-            if (rfqRejection != null) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), rfqRefusalReason(rfqRejection),
-                        rfqRejection);
-                return null;
-            }
-
-            int fixSide = a.sideSet ? a.side : 0;
-            int domainSide = fixSide == FIX_SIDE_BUY ? 0 : fixSide == FIX_SIDE_SELL ? 1 : 2;
-            long qty = a.orderQtySet ? a.orderQty : 0L;
-
-            // T-0303 (Feature 011 Rule W-1): the requester's ExpireTime, a UTC timestamp in the future.
-            long expireTimeMs = 0L;
-            String expireTime = a.expireTime();
-            if (!expireTime.isEmpty()) {
-                expireTimeMs = GtdExpiryTime.utcMillis(expireTime);
-                if (expireTimeMs < 0) {
-                    rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
-                            "ExpireTime (126) is not a UTCTimestamp: " + expireTime);
-                    return null;
-                }
-                if (expireTimeMs <= venueClock.millis()) {
-                    rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_TOO_LATE,
-                            "ExpireTime (126) has passed");
-                    return null;
-                }
-            }
-
-            // T-0342 (Feature 011 Rule QT-1): 0 Indicative or 1 Tradeable; absent, the request default.
-            if (a.requestQuoteType() < 0) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
-                        "QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): " + a.quoteType());
-                return null;
-            }
-
-            // T-0311 (RQ-11): the dealer firms named (Parties, PartyRole 35), checked for form here; the
-            // engine decides whether the requester may ask them.
-            a.parties.end();
-            String partiesProblem = a.parties.problem();
-            if (partiesProblem != null) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER, partiesProblem);
-                return null;
-            }
-            int namedFirms = a.parties.distinctNamed();
-            if (namedFirms > maxNamedDealers) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_NO_MARKET,
-                        "More dealers named (" + namedFirms + ") than the venue's maximum (" + maxNamedDealers + ")");
+            long expireTimeMs = quoteRequestExpireTime(a, quoteReqId, rejectCallback);
+            if (expireTimeMs < 0 || !quoteRequestFormAccepted(a, quoteReqId, rejectCallback)) {
                 return null;
             }
 
             if (preTradeValidator.rateLimitStep("R", rateLimitCtx) != null) {
                 return null; // throttled (Feature 027): its reply is the session layer's
             }
+            int domainSide = requestedSide(a);
             long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId, domainSide, senderCompId);
             if (rfqId < 0) {
                 rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
                         "Duplicate QuoteReqID: " + quoteReqId);
                 return null;
             }
-
-            MutableRfqCommand cmd = new MutableRfqCommand();
-            cmd.commandType(1)
-                    .sessionId(sessionId).participantId(rfqIds.participantId(participant(sessionId)))
-                    .rfqId(rfqId)
-                    .instrumentId(instrumentId)
-                    .side(domainSide)
-                    .quantity(qty)
-                    .expireTimeMs(expireTimeMs)
-                    .quoteType(a.requestQuoteType())
-                    .firmId(firmId)
-                    .accountId(accountIdOf(a.account()))
-                    .namedDealers(namedFirms > 0 ? a.parties.named() : NO_NAMED_DEALERS);
-            return cmd;
+            return quoteRequestCommand(a, sessionId, firmId, rfqId, instrumentId, domainSide, expireTimeMs);
         } catch (final Exception e) {
             LOG.error("Failed to translate QuoteRequest", e);
             rejectCallback.rejectQuoteRequest(quoteRequestAcceptor.quoteReqId(), "", QRR_OTHER, "Internal error");
             return null;
         }
+    }
+
+    /// A QuoteRequest's side, as the domain has it: 0 buy, 1 sell, 2 two-way (Side absent or other).
+    private static int requestedSide(final QuoteRequestAcceptor a) {
+        int fixSide = a.sideSet ? a.side : 0;
+        if (fixSide == FIX_SIDE_BUY) {
+            return 0;
+        }
+        return fixSide == FIX_SIDE_SELL ? 1 : 2;
+    }
+
+    /// The command for a QuoteRequest that passed every check and opened its RFQ.
+    private RfqCommand quoteRequestCommand(final QuoteRequestAcceptor a, final int sessionId, final int firmId,
+            final long rfqId, final int instrumentId, final int domainSide, final long expireTimeMs) {
+        int namedFirms = a.parties.distinctNamed();
+        MutableRfqCommand cmd = new MutableRfqCommand();
+        cmd.commandType(1)
+                .sessionId(sessionId).participantId(rfqIds.participantId(participant(sessionId)))
+                .rfqId(rfqId)
+                .instrumentId(instrumentId)
+                .side(domainSide)
+                .quantity(a.orderQtySet ? a.orderQty : 0L)
+                .expireTimeMs(expireTimeMs)
+                .quoteType(a.requestQuoteType())
+                .firmId(firmId)
+                .accountId(accountIdOf(a.account()))
+                .namedDealers(namedFirms > 0 ? a.parties.named() : NO_NAMED_DEALERS);
+        return cmd;
+    }
+
+    /// A QuoteRequest's role, its quantity held exactly (T-0288), its instrument (Feature 041 RD-4)
+    /// and the RFQ pre-trade checks.
+    ///
+    /// @return the instrument id, or -1 when the request was refused
+    private int quoteRequestInstrument(final QuoteRequestAcceptor a, final String quoteReqId, final int sessionId,
+            final int firmId, final RejectionCallback rejectCallback) {
+        if (!rfqRole(sessionId).mayRequest()) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_NOT_AUTHORIZED,
+                    "Session may not request quotes (its RFQ role is DEALER)");
+            return -1;
+        }
+
+        // T-0288: a quantity the venue cannot hold exactly is refused, never truncated.
+        String inexact = a.inexact;
+        if (inexact != null) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_EXCEEDS_LIMIT, inexact);
+            return -1;
+        }
+
+        // Feature 041 RD-4: by Symbol, by SecurityID, or both.
+        String requestedSymbol = a.symbol();
+        int instrumentId = resolveInstrument(!requestedSymbol.isEmpty(), requestedSymbol, a.securityId(),
+                a.securityIdSource());
+        if (instrumentId < 0) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_UNKNOWN_SYMBOL, instrumentRefusal);
+            return -1;
+        }
+
+        String rfqRejection = preTradeValidator.validateRfqQuoteRequest(
+                instrumentId, sessionId, firmId, accountIdOf(a.account()));
+        if (rfqRejection != null) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), rfqRefusalReason(rfqRejection),
+                    rfqRejection);
+            return -1;
+        }
+        return instrumentId;
+    }
+
+    /// T-0303 (Feature 011 Rule W-1): the requester's ExpireTime, a UTC timestamp in the future.
+    ///
+    /// @return the expiry, epoch ms; 0 when absent; -1 when the request was refused
+    private long quoteRequestExpireTime(final QuoteRequestAcceptor a, final String quoteReqId,
+            final RejectionCallback rejectCallback) {
+        String expireTime = a.expireTime();
+        if (expireTime.isEmpty()) {
+            return 0L;
+        }
+        long expireTimeMs = GtdExpiryTime.utcMillis(expireTime);
+        if (expireTimeMs < 0) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
+                    "ExpireTime (126) is not a UTCTimestamp: " + expireTime);
+            return -1L;
+        }
+        if (expireTimeMs <= venueClock.millis()) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_TOO_LATE,
+                    "ExpireTime (126) has passed");
+            return -1L;
+        }
+        return expireTimeMs;
+    }
+
+    /// A QuoteRequest's QuoteType and the dealer firms it names.
+    ///
+    /// @return `false` when the request was refused
+    private boolean quoteRequestFormAccepted(final QuoteRequestAcceptor a, final String quoteReqId,
+            final RejectionCallback rejectCallback) {
+        // T-0342 (Feature 011 Rule QT-1): 0 Indicative or 1 Tradeable; absent, the request default.
+        if (a.requestQuoteType() < 0) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
+                    "QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): " + a.quoteType());
+            return false;
+        }
+
+        // T-0311 (RQ-11): the dealer firms named (Parties, PartyRole 35), checked for form here; the
+        // engine decides whether the requester may ask them.
+        a.parties.end();
+        String partiesProblem = a.parties.problem();
+        if (partiesProblem != null) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER, partiesProblem);
+            return false;
+        }
+        int namedFirms = a.parties.distinctNamed();
+        if (namedFirms > maxNamedDealers) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_NO_MARKET,
+                    "More dealers named (" + namedFirms + ") than the venue's maximum (" + maxNamedDealers + ")");
+            return false;
+        }
+        return true;
     }
 
     /// T-0307 (ADR 049): the venue's id for an Account (1) on a QuoteRequest or a Quote, as an order's
@@ -1326,113 +1521,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     public @Nullable RfqCommand translateQuote(final DirectBuffer buffer, final int offset, final int length,
             final int sessionId, final int dealerId, final int firmId,
             final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
-        try {
-            quoteAcceptor.reset();
-            quoteParser.onMessage(buffer, offset, length);
-            QuoteAcceptor a = quoteAcceptor;
-            String quoteReqId = a.quoteReqId();
-            String dealerQuoteId = a.quoteIdSet ? a.quoteId() : "";
-
-            if (!rfqRole(sessionId).mayQuote()) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_NOT_AUTHORIZED, dealerQuoteId,
-                        "Session may not quote (its RFQ role is REQUESTER)");
-                return null;
-            }
-            RfqIds.Rfq rfq = rfqIds.dealerRfq(quoteReqId);
-            // T-0355: QuoteReqID a list's id, the Instrument naming the line.
-            RfqIds.RfqList list = rfq == null ? rfqIds.dealerList(quoteReqId) : null;
-            if (list != null) {
-                rfq = rfqLists.lineOf(list, a.instrument);
-                if (rfq == null) {
-                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId.isEmpty() ? null : dealerQuoteId,
-                            QUOTE_STATUS_REJECTED, ArtioRfqListTranslator.notOnList(list, a.instrument));
-                    return null;
-                }
-            }
-            if (rfq == null) {
-                rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
-                        "Unknown QuoteReqID: " + quoteReqId);
-                return null;
-            }
-            if (dealerQuoteId.isEmpty()) {
-                // T-0351: the report names no quote of the dealer's, so its QuoteID is the RFQ's id.
-                rejectCallback.rejectQuote(quoteReqId, RfqIds.venueRfqId(rfq.rfqId()), QUOTE_STATUS_REJECTED,
-                        "QuoteID is required");
-                return null;
-            }
-
-            // T-0288: a price or size the venue cannot hold exactly, or a price the order book would
-            // refuse, is refused with a rejecting QuoteStatusReport.
-            String refusal = a.inexact != null ? a.inexact : rfqPriceRefusal(rfq.instrumentId(), a.bidPx, a.offerPx);
-            refusal = refusal != null ? refusal : preTradeValidator.validateRfqParty(sessionId, firmId,
-                    accountIdOf(a.account()));
-            if (refusal != null) {
-                rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED, refusal);
-                return null;
-            }
-            if (orderContextStore.isClOrdIdUsed(dealerQuoteId)) {
-                rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
-                        "QuoteID " + dealerQuoteId + " is already used as a ClOrdID");
-                return null;
-            }
-            // T-0303 (Feature 011 Rule Q-S-6): the quote's own expiry; the engine checks it against
-            // the clock and the RFQ's ExpireTime.
-            long validUntil = 0L;
-            String validUntilTime = a.validUntilTime();
-            if (!validUntilTime.isEmpty()) {
-                validUntil = GtdExpiryTime.utcMillis(validUntilTime);
-                if (validUntil < 0) {
-                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
-                            "ValidUntilTime (62) is not a UTCTimestamp: " + validUntilTime);
-                    return null;
-                }
-            }
-            if (preTradeValidator.rateLimitStep("S", rateLimitCtx) != null) {
-                return null; // throttled (Feature 027): its reply is the session layer's
-            }
-            long quoteId = rfqIds.newQuote(participant(sessionId), sessionId, dealerQuoteId, rfq.rfqId());
-            if (quoteId < 0) {
-                rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
-                        "QuoteID " + dealerQuoteId + " has already been used");
-                return null;
-            }
-            long bidPx = a.bidPxSet ? a.bidPx : 0L;
-            long askPx = a.offerPxSet ? a.offerPx : 0L;
-            // T-0358: a size sent at 0 is passed on as -1, apart from one not sent (0), and the engine refuses
-            // a size below 0 on a side the requester may take.
-            long bidSize = sentSize(a.bidSizeSet, a.bidSize);
-            long askSize = sentSize(a.offerSizeSet, a.offerSize);
-            long qty = sentSize(a.orderQtySet, a.orderQty);
-            int quoteType = a.quoteTypeSet ? a.quoteType : 0xFF;
-
-            MutableRfqCommand cmd = new MutableRfqCommand();
-            cmd.commandType(2)
-                    .sessionId(dealerId).participantId(rfqIds.participantId(participant(sessionId)))
-                    .rfqId(rfq.rfqId())
-                    .quoteId(quoteId)
-                    .bidPrice(bidPx)
-                    .askPrice(askPx)
-                    .bidQuantity(bidSize)
-                    .askQuantity(askSize)
-                    // T-0358: OrderQty alone (0 when absent), so the engine reads each side's size on its own.
-                    .quantity(qty)
-                    .quoteType(quoteType)
-                    .expireTimeMs(validUntil)
-                    .accountId(accountIdOf(a.account()));
-            return cmd;
-        } catch (final Exception e) {
-            LOG.error("Failed to translate Quote", e);
-            rejectCallback.rejectOrder(0, "Internal error");
-            return null;
-        }
-    }
-
-    /// T-0358: a Quote's size as the engine reads it: 0 when not sent, -1 when sent at 0, else as sent.
-    private static long sentSize(final boolean set, final long value) {
-        if (!set) {
-            return 0L;
-        }
-        return value == 0L ? -1L : value;
+        return quotes.translateQuote(buffer, offset, length, sessionId, dealerId, firmId, rateLimitCtx,
+                rejectCallback);
     }
 
     /// Translates a `QuoteCancel` (35=Z): a dealer withdraws its quote (QuoteCancelType 1, the quote
@@ -1453,63 +1543,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final DirectBuffer buffer, final int offset, final int length,
             final int sessionId, final int dealerId, final @Nullable SessionRateLimitContext rateLimitCtx,
             final RejectionCallback rejectCallback) {
-        try {
-            quoteCancelAcceptor.reset();
-            quoteCancelParser.onMessage(buffer, offset, length);
-            QuoteCancelAcceptor a = quoteCancelAcceptor;
-            String quoteReqId = a.quoteReqIdSet ? a.quoteReqId() : "";
-            String dealerQuoteId = a.quoteId();
-
-            if (!quoteReqId.isEmpty() && (rfqIds.requesterRfq(sessionId, quoteReqId) != null
-                    || rfqIds.requesterList(sessionId, quoteReqId) != null)) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_NOT_AUTHORIZED, quoteReqId,
-                        "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)");
-                return null;
-            }
-            if (!rfqRole(sessionId).mayQuote()) {
-                rejectCallback.rejectBusiness(BUSINESS_REJECT_NOT_AUTHORIZED, quoteReqId,
-                        "Session may not withdraw quotes (its RFQ role is REQUESTER)");
-                return null;
-            }
-
-            long rfqId;
-            long quoteId;
-            if (a.quoteCancelType == QUOTE_CANCEL_ALL) {
-                RfqIds.Rfq rfq = quoteReqId.isEmpty() ? null : rfqIds.dealerRfq(quoteReqId);
-                // T-0355: a list's id withdraws the dealer's quotes on every line of the list.
-                RfqIds.RfqList list = quoteReqId.isEmpty() || rfq != null ? null : rfqIds.dealerList(quoteReqId);
-                if (!quoteReqId.isEmpty() && rfq == null && list == null) {
-                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_NOT_FOUND,
-                            "Unknown QuoteReqID: " + quoteReqId);
-                    return null;
-                }
-                rfqId = rfq != null ? rfq.rfqId() : list != null ? list.listId() : 0L;
-                quoteId = 0L;
-            } else {
-                RfqIds.Quote quote = rfqIds.dealerQuote(participant(sessionId), dealerQuoteId);
-                if (quote == null) {
-                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_NOT_FOUND,
-                            "No live quote " + dealerQuoteId + " of this dealer");
-                    return null;
-                }
-                rfqId = quote.rfqId();
-                quoteId = quote.quoteId();
-            }
-
-            if (preTradeValidator.rateLimitStep("Z", rateLimitCtx) != null) {
-                return null; // throttled (Feature 027): its reply is the session layer's
-            }
-            MutableRfqCommand cmd = new MutableRfqCommand();
-            cmd.commandType(3)
-                    .sessionId(dealerId).participantId(rfqIds.participantId(participant(sessionId)))
-                    .rfqId(rfqId)
-                    .quoteId(quoteId);
-            return cmd;
-        } catch (final Exception e) {
-            LOG.error("Failed to translate QuoteCancel", e);
-            rejectCallback.rejectCancel("Internal error");
-            return null;
-        }
+        return quotes.translateQuoteCancel(buffer, offset, length, sessionId, dealerId, rateLimitCtx,
+                rejectCallback);
     }
 
     /// Translates a `QuoteResponse` (35=AJ).

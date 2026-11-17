@@ -10,7 +10,6 @@ import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
-import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 import uk.co.real_logic.artio.session.Session;
 
@@ -106,8 +105,8 @@ final class OeRejectSender {
             final boolean cancelReplace = messageType == MSG_TYPE_ORDER_CANCEL_REPLACE;
             final String clOrdId = ctx.clOrdId;
             final String origClOrdId = ctx.origClOrdId;
-            final String missing = CancelRejects.missingId(clOrdId, origClOrdId);
-            if (missing != null || clOrdId == null || origClOrdId == null) {
+            if (clOrdId == null || clOrdId.isEmpty() || origClOrdId == null || origClOrdId.isEmpty()) {
+                final String missing = CancelRejects.missingId(clOrdId, origClOrdId);
                 if (cancelReplace || messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
                     sendBusinessMessageReject(session, ArtioMarketAcceptor.msgTypeToString(messageType),
                             BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING,

@@ -14,8 +14,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.session.OeOutboundSender;
 import com.soliscode.market.session.fixoe.OeFixPluginRegistry;
-import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 /// Wires the pluggable order-entry FIX dialects (F-040 / ADR-036): discovers the dialect
 /// plugins on the classpath, validates and starts them, and publishes the default dialect and

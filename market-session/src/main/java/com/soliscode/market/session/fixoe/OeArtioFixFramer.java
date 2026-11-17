@@ -196,6 +196,22 @@ public final class OeArtioFixFramer {
             throw new IllegalStateException("HEADER_RESERVE too small for bodyLen=" + bodyLen);
         }
 
+        writeHeader(headerStart, bodyStart, beginStringPrefix, bodyLen);
+
+        final int checksum = computeChecksum(buffer, headerStart, bodyEnd);
+        if (bodyEnd + TRAILER_LENGTH > capacity) {
+            throw new IllegalStateException("frame buffer overflow");
+        }
+        writeTrailer(bodyEnd, checksum);
+
+        frameStart = headerStart;
+        frameLength = headerLen + bodyLen + TRAILER_LENGTH;
+        return frameLength;
+    }
+
+    /// Writes `8=<BeginString><SOH>9=<bodyLen><SOH>` from `headerStart`, ending flush at `bodyStart`.
+    private void writeHeader(final int headerStart, final int bodyStart, final byte[] beginStringPrefix,
+            final int bodyLen) {
         int hp = headerStart;
         buffer.putBytes(hp, beginStringPrefix);
         hp += beginStringPrefix.length;
@@ -205,11 +221,10 @@ public final class OeArtioFixFramer {
         hp += ascii.putIntAscii(hp, bodyLen);
         buffer.putByte(hp++, SOH);
         assert hp == bodyStart;
+    }
 
-        final int checksum = computeChecksum(buffer, headerStart, bodyEnd);
-        if (bodyEnd + TRAILER_LENGTH > capacity) {
-            throw new IllegalStateException("frame buffer overflow");
-        }
+    /// Writes `10=<checksum><SOH>` at `bodyEnd`.
+    private void writeTrailer(final int bodyEnd, final int checksum) {
         buffer.putBytes(bodyEnd, CHECKSUM_PREFIX);
         int cp = bodyEnd + CHECKSUM_PREFIX.length;
         buffer.putByte(cp++, (byte) ('0' + (checksum / 100) % 10));
@@ -217,10 +232,6 @@ public final class OeArtioFixFramer {
         buffer.putByte(cp++, (byte) ('0' + checksum % 10));
         buffer.putByte(cp++, SOH);
         assert cp == bodyEnd + TRAILER_LENGTH;
-
-        frameStart = headerStart;
-        frameLength = headerLen + bodyLen + TRAILER_LENGTH;
-        return frameLength;
     }
 
     /// Backing buffer of the most recently framed message.

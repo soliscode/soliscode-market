@@ -187,4 +187,12 @@ class FirmConfigLoaderTest {
         assertThatThrownBy(() -> loader.loadFromJdbc(connection))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    @DisplayName("a session's allowed instruments are read from their comma-separated list, blanks skipped")
+    void allowedInstrumentsAreReadFromTheirList() {
+        assertThat(FirmConfigLoader.instrumentIds(null)).isEmpty();
+        assertThat(FirmConfigLoader.instrumentIds(" ")).isEmpty();
+        assertThat(FirmConfigLoader.instrumentIds("3, 1,,7 ,")).containsExactlyInAnyOrder(1, 3, 7);
+    }
 }

@@ -59,7 +59,7 @@ final class PublicationLocks {
     }
 
     /// A map key: the referent's identity and its identity hash.
-    private interface Key {
+    interface Key {
         @Nullable Object referent();
     }
 
@@ -78,7 +78,7 @@ final class PublicationLocks {
     }
 
     /// The key of an entry; once its publication is collected it equals only itself.
-    private static final class WeakKey extends WeakReference<Object> implements Key {
+    static final class WeakKey extends WeakReference<Object> implements Key {
         private final int hash;
 
         WeakKey(final Object publication, final ReferenceQueue<Object> queue) {
@@ -103,7 +103,7 @@ final class PublicationLocks {
     }
 
     /// The calling thread's lookup key, holding the publication only for the lookup.
-    private static final class Probe implements Key {
+    static final class Probe implements Key {
         private @Nullable Object target;
         private int hash;
 

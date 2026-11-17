@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -63,6 +64,33 @@ class PublicationLocksTest {
         assertThat(gone.get()).as("the publication is collected").isNull();
         assertThat(locksUnderTest.size()).as("its lock is removed").isEqualTo(1);
         assertThat(locksUnderTest.lockFor(kept)).as("a publication in use keeps its lock").isSameAs(keptLock);
+    }
+
+    @Test
+    @DisplayName("a key equals itself and a key for the same live publication, and nothing else")
+    void aKeyEqualsItselfAndAKeyForTheSamePublication() {
+        Object publication = new Object();
+        PublicationLocks.WeakKey key = new PublicationLocks.WeakKey(publication, new ReferenceQueue<>());
+        PublicationLocks.Probe probe = new PublicationLocks.Probe();
+        probe.set(publication);
+
+        assertThat(equal(key, key)).isTrue();
+        assertThat(equal(key, probe)).isTrue();
+        assertThat(equal(probe, key)).isTrue();
+        assertThat(key.hashCode()).isEqualTo(probe.hashCode());
+        assertThat(equal(key, publication)).as("not a key").isFalse();
+        probe.set(new Object());
+        assertThat(equal(key, probe)).as("another publication").isFalse();
+        probe.set(publication);
+        key.clear();
+        assertThat(equal(key, probe)).as("a collected publication equals only its own key").isFalse();
+        assertThat(equal(key, key)).isTrue();
+        Reference.reachabilityFence(publication);
+    }
+
+    /// `a.equals(b)`, called as the map calls it.
+    private static boolean equal(final Object a, final Object b) {
+        return a.equals(b);
     }
 
     private WeakReference<Object> lockAndDrop() {

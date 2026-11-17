@@ -98,7 +98,26 @@ final class Fix44OeEncoders {
             return -1;
         }
         int p = field(out, offset, ER_MSG_TYPE);
-        p = tagLong(out, p, T_ORDER_ID, v.orderId());
+        p = erIds(out, p, v);
+        p = erStatus(out, p, v);
+        p = erInstrument(out, p, v);
+        final boolean details = v.hasOrderDetails();
+        if (details) {
+            p = erOrderDetails(out, p, v, execInst);
+        }
+        if (v.hasFill()) {
+            p = tagLong(out, p, T_LAST_QTY, v.lastQty());
+            p = tagDecimal(out, p, T_LAST_PX, v.lastPx());
+        }
+        p = tagLong(out, p, T_LEAVES_QTY, v.leavesQty());
+        p = tagLong(out, p, T_CUM_QTY, v.cumQty());
+        p = tagDecimal(out, p, T_AVG_PX, v.avgPx());
+        return erTrailingFields(out, p, v, details) - offset;
+    }
+
+    /// The report's ids: OrderID, ClOrdID, OrigClOrdID, MassStatusReqID, ExecID and ExecRefID.
+    private static int erIds(final byte[] out, final int start, final OeExecReportView v) {
+        int p = tagLong(out, start, T_ORDER_ID, v.orderId());
         if (v.hasClOrdId()) {
             p = tagText(out, p, T_CL_ORD_ID, v.clOrdId());
         }
@@ -112,11 +131,22 @@ final class Fix44OeEncoders {
         if (v.hasExecRefId()) {
             p = tagLong(out, p, T_EXEC_REF_ID, v.execRefId());
         }
-        p = tagChar(out, p, T_EXEC_TYPE, execTypeChar(v.execType()));
+        return p;
+    }
+
+    /// The report's ExecType, OrdStatus and OrdRejReason.
+    private static int erStatus(final byte[] out, final int start, final OeExecReportView v) {
+        int p = tagChar(out, start, T_EXEC_TYPE, execTypeChar(v.execType()));
         p = tagChar(out, p, T_ORD_STATUS, ordStatusChar(v.ordStatus()));
         if (v.hasOrdRejReason()) {
             p = tagLong(out, p, T_ORD_REJ_REASON, v.ordRejReason());
         }
+        return p;
+    }
+
+    /// The report's Account, Symbol (with the instrument's reference fields) and Side.
+    private static int erInstrument(final byte[] out, final int start, final OeExecReportView v) {
+        int p = start;
         if (v.hasAccount()) {
             p = tagText(out, p, T_ACCOUNT, v.account());
         }
@@ -124,31 +154,34 @@ final class Fix44OeEncoders {
             p = tagText(out, p, T_SYMBOL, v.symbol());
             p = instrumentReference(out, p, v.instrumentReference());
         }
-        p = tagLong(out, p, T_SIDE, v.side());
-        final boolean details = v.hasOrderDetails();
-        if (details) {
-            p = tagLong(out, p, T_ORDER_QTY, v.orderQty());
-            p = tagChar(out, p, T_ORD_TYPE, ordTypeChar(v.orderType()));
-            if (v.hasPrice()) {
-                p = tagDecimal(out, p, T_PRICE, v.price());
-            }
-            if (v.hasStopPx()) {
-                p = tagDecimal(out, p, T_STOP_PX, v.stopPx());
-            }
-            if (v.pegType() != PegType.NONE.wireValue() && v.pegOffset() != 0) {
-                p = tagLong(out, p, T_PEG_OFFSET, v.pegOffset());
-            }
-            p = tagChar(out, p, T_TIME_IN_FORCE, (char) ('0' + v.timeInForce()));
-            p = tagText(out, p, T_EXPIRE_DATE, v.expireDate());
-            p = tagText(out, p, T_EXEC_INST, execInst);
+        return tagLong(out, p, T_SIDE, v.side());
+    }
+
+    /// The order's details: OrderQty, OrdType, Price, StopPx, PegOffsetValue, TimeInForce,
+    /// ExpireDate and ExecInst.
+    private static int erOrderDetails(final byte[] out, final int start, final OeExecReportView v,
+            final String execInst) {
+        int p = tagLong(out, start, T_ORDER_QTY, v.orderQty());
+        p = tagChar(out, p, T_ORD_TYPE, ordTypeChar(v.orderType()));
+        if (v.hasPrice()) {
+            p = tagDecimal(out, p, T_PRICE, v.price());
         }
-        if (v.hasFill()) {
-            p = tagLong(out, p, T_LAST_QTY, v.lastQty());
-            p = tagDecimal(out, p, T_LAST_PX, v.lastPx());
+        if (v.hasStopPx()) {
+            p = tagDecimal(out, p, T_STOP_PX, v.stopPx());
         }
-        p = tagLong(out, p, T_LEAVES_QTY, v.leavesQty());
-        p = tagLong(out, p, T_CUM_QTY, v.cumQty());
-        p = tagDecimal(out, p, T_AVG_PX, v.avgPx());
+        if (v.pegType() != PegType.NONE.wireValue() && v.pegOffset() != 0) {
+            p = tagLong(out, p, T_PEG_OFFSET, v.pegOffset());
+        }
+        p = tagChar(out, p, T_TIME_IN_FORCE, (char) ('0' + v.timeInForce()));
+        p = tagText(out, p, T_EXPIRE_DATE, v.expireDate());
+        return tagText(out, p, T_EXEC_INST, execInst);
+    }
+
+    /// The fields after the quantities: TransactTime, TradeReportID, the peg's PegPriceType and
+    /// PegLimitPrice, HandlInst and Text.
+    private static int erTrailingFields(final byte[] out, final int start, final OeExecReportView v,
+            final boolean details) {
+        int p = start;
         if (details) {
             p = tagTimestamp(out, p, T_TRANSACT_TIME, v.transactTimeMillis());
         }
@@ -167,7 +200,7 @@ final class Fix44OeEncoders {
         if (v.hasText()) {
             p = tagText(out, p, T_TEXT, v.text());
         }
-        return p - offset;
+        return p;
     }
 
     /// Encodes an `OrderCancelReject (35=9)` body.

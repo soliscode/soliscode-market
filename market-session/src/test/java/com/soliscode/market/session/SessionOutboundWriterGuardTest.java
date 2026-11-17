@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,46 +39,54 @@ class SessionOutboundWriterGuardTest {
                 Path.of("../market-test-support/src/main/java"));
         List<String> offenders = new ArrayList<>();
         for (final Path root : roots) {
-            if (!Files.isDirectory(root)) {
-                continue;
-            }
-            try (Stream<Path> files = Files.walk(root)) {
-                files.filter(p -> p.toString().endsWith(".java"))
-                        .filter(p -> !p.getFileName().toString().equals("SessionOutboundWriter.java"))
-                        .forEach(p -> {
-                            try {
-                                String src = Files.readString(p);
-                                for (final String line : src.split("\n")) {
-                                    String t = line.trim();
-                                    if (t.startsWith("//") || t.startsWith("///") || t.startsWith("*")) {
-                                        continue;
-                                    }
-                                    if (t.contains(".trySend(") && !t.contains("SessionOutboundWriter")) {
-                                        offenders.add(p + ": " + t);
-                                    }
-                                    if (LIBRARY_POLL.matcher(t).find() && !t.contains("SessionOutboundWriter")) {
-                                        offenders.add(p + ": " + t);
-                                    }
-                                    // T-0255: these write through the same publication.
-                                    if (LIBRARY_INITIATE.matcher(t).find() && !t.contains("SessionOutboundWriter")) {
-                                        offenders.add(p + ": " + t);
-                                    }
-                                    // T-0237: a sequence reset too.
-                                    if ((t.contains(".logoutAndDisconnect(") || t.contains(".requestDisconnect(")
-                                            || t.contains(".tryResetSequenceNumbers("))
-                                            && !t.contains("SessionOutboundWriter")) {
-                                        offenders.add(p + ": " + t);
-                                    }
-                                }
-                            } catch (final IOException e) {
-                                throw new RuntimeException(e);
-                            }
-                        });
+            if (Files.isDirectory(root)) {
+                scan(root, offenders);
             }
         }
         assertThat(offenders)
                 .as("raw Session.trySend / FixLibrary.poll / FixLibrary.initiate / Session disconnect "
                         + "outside SessionOutboundWriter (T-0152/T-0204/T-0255)")
                 .isEmpty();
+    }
+
+    private static void scan(final Path root, final List<String> offenders) throws IOException {
+        try (Stream<Path> files = Files.walk(root)) {
+            files.filter(p -> p.toString().endsWith(".java"))
+                    .filter(p -> !p.getFileName().toString().equals("SessionOutboundWriter.java"))
+                    .forEach(p -> scanFile(p, offenders));
+        }
+    }
+
+    private static void scanFile(final Path file, final List<String> offenders) {
+        String src;
+        try {
+            src = Files.readString(file);
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        for (final String line : src.split("\n")) {
+            String t = line.trim();
+            if (!isComment(t) && isRawSend(t)) {
+                offenders.add(file + ": " + t);
+            }
+        }
+    }
+
+    private static boolean isComment(final String t) {
+        return t.startsWith("//") || t.startsWith("///") || t.startsWith("*");
+    }
+
+    /// A line that sends, polls, initiates or disconnects past the writer.
+    private static boolean isRawSend(final String t) {
+        if (t.contains("SessionOutboundWriter")) {
+            return false;
+        }
+        return t.contains(".trySend(")
+                || LIBRARY_POLL.matcher(t).find()
+                // T-0255: these write through the same publication.
+                || LIBRARY_INITIATE.matcher(t).find()
+                // T-0237: a sequence reset too.
+                || t.contains(".logoutAndDisconnect(") || t.contains(".requestDisconnect(")
+                || t.contains(".tryResetSequenceNumbers(");
     }
 }

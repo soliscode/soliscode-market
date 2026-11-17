@@ -37,7 +37,6 @@ import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
-import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
@@ -45,7 +44,6 @@ import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecode
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
-import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -681,27 +679,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         registerSession(session, true);
     }
 
-    @SuppressWarnings("ReferenceEquality") // Artio Sessions by identity: a re-logon brings a new one for the key
     private void registerSession(final Session session, final boolean gates) {
         String compositeKey = compositeKey(session);
         CompositeKey ck = session.compositeKey();
         String senderCompId = ck.localCompId();
         String targetCompId = ck.remoteCompId();
 
-        // T-0129 slice 4c1 / T-0155 — displacement detection (moved here
-        // from the SessionExistsHandler, which no longer bridges acquisition
-        // under SOLE_LIBRARY mode). A re-logon for a composite key that
-        // already has a DIFFERENT live session means the old connection is
-        // being displaced: mark it so its impending onDisconnect skips
-        // cancel-on-disconnect (parity with QFJ ForceLogoutIoFilter).
-        // T-0342: not when the session it replaces was registered while its participant was away (a
-        // takeover, T-0269): no connection of the participant's is being displaced, and its next
-        // disconnect cancels and withdraws as usual (Feature 011 Rule DC-2).
-        Session existing = sessionFor(compositeKey);
-        if (existing != null && existing != session && !registeredAway.contains(compositeKey)) {
-            markDisplacement(compositeKey);
-            LOG.info("Session displaced by re-logon: {}", compositeKey);
-        }
+        noteDisplacement(session, compositeKey);
         // T-0148 / ADR-020: maintain the restart-stable participant lookup.
         sessionByParticipantCompId.put(targetCompId, session);
 
@@ -719,51 +703,86 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // the dispatcher rebinds the subscription on reconnect (preserving its
         // buffered queue). The logon gates still apply.
         if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
-            if (rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
-                return;
-            }
-            if (dropCopyDispatcher != null) {
-                dropCopyDispatcher.register(compositeKey, session, info.firmId());
-                dropCopySessions.put(compositeKey, session);
-                LOG.info("Drop-copy session registered: {} firmId={}", compositeKey, info.firmId());
-            } else {
-                LOG.warn("Drop-copy session acquired but no DropCopyDispatcher wired: {}", compositeKey);
-            }
+            registerDropCopy(session, info, compositeKey, senderCompId, targetCompId);
             return;
         }
 
         // Order-entry: skip re-registration on the sequence-reset re-fire
         // (onSessionStart fires after onSessionAcquired had already registered).
         if (compositeKeyByArtioId.containsKey(session.id())) {
-            // T-0269: a session taken over offline, now its participant's logon: the same session,
-            // perhaps as a new object.
-            Session registered = sessionByCompositeKey.get(compositeKey);
-            Integer intId = intSessionIdByCompositeKey.get(compositeKey);
-            Integer takenOverDealer = dealerCompIdToId.get(targetCompId);
-            if (registered != null && registered != session && intId != null) {
-                sessionByCompositeKey.put(compositeKey, session);
-                sessionByIntId.put(intId, session);
-                if (takenOverDealer != null) {
-                    sessionByIntId.put(takenOverDealer, session);
-                }
-                if (throttle != null) {
-                    throttle.rebind(intId, session);
-                }
-                LOG.info("Session taken over offline is logged on: {}", compositeKey);
-            }
-            // T-0303: a dealer's session registered while it was away (Artio reattaches the same
-            // object, or hands a new one): at its logon it is invited again, once.
-            boolean awayNowBack = session.state() != SessionState.DISCONNECTED
-                    && registeredAway.remove(compositeKey);
-            if (awayNowBack && takenOverDealer != null && intId != null) {
-                sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, targetCompId);
-            }
+            reattach(session, compositeKey, targetCompId);
             return;
         }
         if (gates && rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
             return;
         }
+        registerOrderEntry(session, info, compositeKey, senderCompId, targetCompId);
+    }
 
+    /// T-0129 slice 4c1 / T-0155 — displacement detection (moved here
+    /// from the SessionExistsHandler, which no longer bridges acquisition
+    /// under SOLE_LIBRARY mode). A re-logon for a composite key that
+    /// already has a DIFFERENT live session means the old connection is
+    /// being displaced: mark it so its impending onDisconnect skips
+    /// cancel-on-disconnect (parity with QFJ ForceLogoutIoFilter).
+    /// T-0342: not when the session it replaces was registered while its participant was away (a
+    /// takeover, T-0269): no connection of the participant's is being displaced, and its next
+    /// disconnect cancels and withdraws as usual (Feature 011 Rule DC-2).
+    @SuppressWarnings("ReferenceEquality") // Artio Sessions by identity: a re-logon brings a new one for the key
+    private void noteDisplacement(final Session session, final String compositeKey) {
+        Session existing = sessionFor(compositeKey);
+        if (existing != null && existing != session && !registeredAway.contains(compositeKey)) {
+            markDisplacement(compositeKey);
+            LOG.info("Session displaced by re-logon: {}", compositeKey);
+        }
+    }
+
+    /// A drop-copy session's logon: through the logon gates, its subscription registered or rebound.
+    private void registerDropCopy(final Session session, final SessionRegistry.SessionInfo info,
+            final String compositeKey, final String senderCompId, final String targetCompId) {
+        if (rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
+            return;
+        }
+        if (dropCopyDispatcher != null) {
+            dropCopyDispatcher.register(compositeKey, session, info.firmId());
+            dropCopySessions.put(compositeKey, session);
+            LOG.info("Drop-copy session registered: {} firmId={}", compositeKey, info.firmId());
+        } else {
+            LOG.warn("Drop-copy session acquired but no DropCopyDispatcher wired: {}", compositeKey);
+        }
+    }
+
+    /// T-0269: a session taken over offline, now its participant's logon: the same session,
+    /// perhaps as a new object.
+    @SuppressWarnings("ReferenceEquality") // Artio Sessions by identity: a re-logon brings a new one for the key
+    private void reattach(final Session session, final String compositeKey, final String targetCompId) {
+        Session registered = sessionByCompositeKey.get(compositeKey);
+        Integer intId = intSessionIdByCompositeKey.get(compositeKey);
+        Integer takenOverDealer = dealerCompIdToId.get(targetCompId);
+        if (registered != null && registered != session && intId != null) {
+            sessionByCompositeKey.put(compositeKey, session);
+            sessionByIntId.put(intId, session);
+            if (takenOverDealer != null) {
+                sessionByIntId.put(takenOverDealer, session);
+            }
+            if (throttle != null) {
+                throttle.rebind(intId, session);
+            }
+            LOG.info("Session taken over offline is logged on: {}", compositeKey);
+        }
+        // T-0303: a dealer's session registered while it was away (Artio reattaches the same
+        // object, or hands a new one): at its logon it is invited again, once.
+        boolean awayNowBack = session.state() != SessionState.DISCONNECTED
+                && registeredAway.remove(compositeKey);
+        if (awayNowBack && takenOverDealer != null && intId != null) {
+            sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, targetCompId);
+        }
+    }
+
+    /// An order-entry session's first registration: its venue-internal id, participant id,
+    /// rate-limit state and, for a session that may quote, its dealer routing.
+    private void registerOrderEntry(final Session session, final SessionRegistry.SessionInfo info,
+            final String compositeKey, final String senderCompId, final String targetCompId) {
         // Allocate venue-internal intSessionId.
         int intSessionId = allocateSessionId();
         sessionRegistry.bindSessionId(intSessionId, info);
@@ -794,9 +813,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             rateLimitCtxByIntSessionId.put(intSessionId, rlCtx);
             throttle.register(intSessionId, session, rlCtx);
         }
+        registerDealer(session, info, compositeKey, targetCompId, intSessionId);
+        LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
+    }
 
-        // Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
-        // list changed at runtime can invite it; a requester-only session is never invited.
+    /// Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
+    /// list changed at runtime can invite it; a requester-only session is never invited.
+    private void registerDealer(final Session session, final SessionRegistry.SessionInfo info,
+            final String compositeKey, final String targetCompId, final int intSessionId) {
         Integer dealerId = info.rfqRole().mayQuote()
                 ? Integer.valueOf(DealerListLoader.dealerIdFor(dealerCompIdToId, targetCompId)) : null;
         // T-0342: any session a spare acquires offline in a takeover (T-0269) is registered away,
@@ -813,8 +837,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0, targetCompId);
             }
         }
-
-        LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
     }
 
     /// Applies the logon-time admission gates (recovery / planned maintenance /
@@ -870,7 +892,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         registerSession(session);
     }
 
-    @SuppressWarnings("ReferenceEquality") // a late disconnect is told from the live Session by identity
     @Override
     public Action onDisconnect(final int libraryId, final Session session, final DisconnectReason reason) {
         CompositeKey ck = session.compositeKey();
@@ -878,33 +899,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
         // Drop-copy sessions are classified by composite key (they live on a
         // separate Artio engine whose session.id() space overlaps order-entry's,
-        // so id-keyed lookup would misclassify on a collision). On a transient
-        // TCP drop the client auto-reconnects with preserved sequence numbers,
-        // so we RETAIN the subscription and its buffered queue — reports for
-        // trades that occur while it is offline accumulate and flush on
-        // reconnect (AC-DC-06). On a clean logout, shutdown or auth failure we
-        // tear it down. T-0129 slice 4c2m.
+        // so id-keyed lookup would misclassify on a collision).
         Session trackedDc = dropCopySessions.get(compositeKey);
         if (trackedDc != null) {
-            // Guard against a stale disconnect: when the same composite key has already reconnected on a
-            // newer Session (auto-reconnect, or a fresh logon in the next test method sharing this
-            // context), a late onDisconnect for the superseded Session must NOT tear down the live
-            // subscription. T-0129 slice 4c2m.
-            if (trackedDc != session) {
-                LOG.info("Ignoring stale drop-copy disconnect ({}) for superseded session: {}",
-                        reason, compositeKey);
-                return Action.CONTINUE;
-            }
-            if (dropCopyDispatcher != null) {
-                if (isTransientDisconnect(reason)) {
-                    dropCopyDispatcher.markDisconnected(compositeKey);
-                    LOG.info("Drop-copy session retained (transient {}): {}", reason, compositeKey);
-                } else {
-                    dropCopyDispatcher.remove(compositeKey);
-                    dropCopySessions.remove(compositeKey);
-                    LOG.info("Drop-copy session unregistered ({}): {}", reason, compositeKey);
-                }
-            }
+            dropCopyDisconnected(trackedDc, session, compositeKey, reason);
             return Action.CONTINUE;
         }
 
@@ -917,43 +915,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         Integer intSessionId = intSessionIdByCompositeKey.remove(compositeKey);
 
         if (intSessionId != null) {
-            sessionByIntId.remove(intSessionId);
-            rateLimitCtxByIntSessionId.remove(intSessionId);
-            if (throttle != null) {
-                throttle.unregister(intSessionId);
-            }
-            participantIdByIntSessionId.remove(intSessionId);
-            sessionRegistry.unbindSessionId(intSessionId);
-
-            // Cancel-on-disconnect (skipped on authenticated displacement).
-            boolean displaced = displacedSessions.remove(compositeKey);
-            if (displaced) {
-                LOG.info("Skipping cancel-on-disconnect for displaced session {}", compositeKey);
-            } else {
-                cancelOnDisconnectHandler.onDisconnect(
-                        intSessionId, ck.localCompId(), ck.remoteCompId());
-            }
-            // T-0303 (Feature 011 Rules DC-1, DC-2): the RFQs the session requested end; as a dealer,
-            // its quotes are withdrawn when its rfq-cancel-on-disconnect is on (not on a displacement:
-            // the participant is back already), and its logon waits until they are (Rule DC-3).
-            Integer dealerOrNull = dealerCompIdToId.get(ck.remoteCompId());
-            int rfqDealer = dealerOrNull != null ? dealerOrNull : 0;
-            SessionRegistry.SessionInfo rfqInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
-            boolean removed = removedSessions.remove(compositeKey);
-            registeredAway.remove(compositeKey);
-            // T-0304: only a dealer that has quoted has quotes to withdraw.
-            boolean withdraw = rfqDealer != 0 && quotingDealers.contains(rfqDealer)
-                    && (removed || (!displaced && (rfqInfo == null || rfqInfo.rfqCancelOnDisconnect())));
-            if (withdraw) {
-                quotingDealers.remove(rfqDealer);
-                rfqLogonGate.withdrawing(rfqDealer);
-            }
-            // T-0363: under the participant, which keeps its CompID across logons, the engine keeps
-            // what the disconnect ended for the participant's QuoteStatusRequests.
-            if (!sendRfqSessionCommand(7, intSessionId, rfqDealer, withdraw ? 1 : 0, ck.remoteCompId())
-                    && withdraw) {
-                rfqLogonGate.withdrawn(rfqDealer);
-            }
+            orderEntryDisconnected(intSessionId, compositeKey, ck);
         }
 
         // Remove dealer mapping if present.
@@ -975,6 +937,82 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         LOG.info("Session disconnected: {} reason={}", compositeKey, reason);
         holdOffline(session, reason);
         return Action.CONTINUE;
+    }
+
+    /// A drop-copy session's disconnect. On a transient TCP drop the client auto-reconnects with
+    /// preserved sequence numbers, so we RETAIN the subscription and its buffered queue — reports
+    /// for trades that occur while it is offline accumulate and flush on reconnect (AC-DC-06). On a
+    /// clean logout, shutdown or auth failure we tear it down. T-0129 slice 4c2m.
+    @SuppressWarnings("ReferenceEquality") // a late disconnect is told from the live Session by identity
+    private void dropCopyDisconnected(final Session trackedDc, final Session session, final String compositeKey,
+            final DisconnectReason reason) {
+        // Guard against a stale disconnect: when the same composite key has already reconnected on a
+        // newer Session (auto-reconnect, or a fresh logon in the next test method sharing this
+        // context), a late onDisconnect for the superseded Session must NOT tear down the live
+        // subscription. T-0129 slice 4c2m.
+        if (trackedDc != session) {
+            LOG.info("Ignoring stale drop-copy disconnect ({}) for superseded session: {}",
+                    reason, compositeKey);
+            return;
+        }
+        if (dropCopyDispatcher == null) {
+            return;
+        }
+        if (isTransientDisconnect(reason)) {
+            dropCopyDispatcher.markDisconnected(compositeKey);
+            LOG.info("Drop-copy session retained (transient {}): {}", reason, compositeKey);
+        } else {
+            dropCopyDispatcher.remove(compositeKey);
+            dropCopySessions.remove(compositeKey);
+            LOG.info("Drop-copy session unregistered ({}): {}", reason, compositeKey);
+        }
+    }
+
+    /// A registered order-entry session's disconnect: its venue-internal state released,
+    /// cancel-on-disconnect (skipped on authenticated displacement), and its RFQs ended.
+    private void orderEntryDisconnected(final int intSessionId, final String compositeKey, final CompositeKey ck) {
+        sessionByIntId.remove(intSessionId);
+        rateLimitCtxByIntSessionId.remove(intSessionId);
+        if (throttle != null) {
+            throttle.unregister(intSessionId);
+        }
+        participantIdByIntSessionId.remove(intSessionId);
+        sessionRegistry.unbindSessionId(intSessionId);
+
+        // Cancel-on-disconnect (skipped on authenticated displacement).
+        boolean displaced = displacedSessions.remove(compositeKey);
+        if (displaced) {
+            LOG.info("Skipping cancel-on-disconnect for displaced session {}", compositeKey);
+        } else {
+            cancelOnDisconnectHandler.onDisconnect(
+                    intSessionId, ck.localCompId(), ck.remoteCompId());
+        }
+        rfqSessionDown(intSessionId, compositeKey, ck, displaced);
+    }
+
+    /// T-0303 (Feature 011 Rules DC-1, DC-2): the RFQs the session requested end; as a dealer,
+    /// its quotes are withdrawn when its rfq-cancel-on-disconnect is on (not on a displacement:
+    /// the participant is back already), and its logon waits until they are (Rule DC-3).
+    private void rfqSessionDown(final int intSessionId, final String compositeKey, final CompositeKey ck,
+            final boolean displaced) {
+        Integer dealerOrNull = dealerCompIdToId.get(ck.remoteCompId());
+        int rfqDealer = dealerOrNull != null ? dealerOrNull : 0;
+        SessionRegistry.SessionInfo rfqInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
+        boolean removed = removedSessions.remove(compositeKey);
+        registeredAway.remove(compositeKey);
+        // T-0304: only a dealer that has quoted has quotes to withdraw.
+        boolean withdraw = rfqDealer != 0 && quotingDealers.contains(rfqDealer)
+                && (removed || (!displaced && (rfqInfo == null || rfqInfo.rfqCancelOnDisconnect())));
+        if (withdraw) {
+            quotingDealers.remove(rfqDealer);
+            rfqLogonGate.withdrawing(rfqDealer);
+        }
+        // T-0363: under the participant, which keeps its CompID across logons, the engine keeps
+        // what the disconnect ended for the participant's QuoteStatusRequests.
+        if (!sendRfqSessionCommand(7, intSessionId, rfqDealer, withdraw ? 1 : 0, ck.remoteCompId())
+                && withdraw) {
+            rfqLogonGate.withdrawn(rfqDealer);
+        }
     }
 
     /// Whether a drop-copy disconnect is transient (peer expected to
@@ -1014,33 +1052,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (isSessionLevel(messageType)) {
             return Action.CONTINUE;
         }
-        // T-0129 slice 4c2g — drop-copy sessions accept admin traffic
-        // only; reject all application messages with 35=j
-        // (BusinessMessageReject). Mirrors the QFJ-side
-        // `DropCopyFIXAcceptor` behaviour (AC-DC-01 / AC-DC-03).
-        CompositeKey dcCk = session.compositeKey();
-        String dcCompositeKey = "FIX.4.4:" + dcCk.localCompId() + "->" + dcCk.remoteCompId();
-        if (dropCopySessions.containsKey(dcCompositeKey)) {
-            rejects.sendBusinessMessageReject(session, messageType,
-                    "Order-entry messages not accepted on drop-copy session");
-            return Action.CONTINUE;
-        }
-        String compositeKey = compositeKeyByArtioId.get(session.id());
+        String compositeKey = orderEntryKey(session, messageType);
         if (compositeKey == null) {
-            // T-0129 slice 4c2e — lazy session registration. Artio's library
-            // can deliver an inbound application message before the
-            // `onSessionAcquired` callback runs (the engine acks the Logon to
-            // the client wire-side immediately, then asynchronously hands the
-            // session to the library; messages sent by the client between the
-            // logon-ack and the library-acquire arrive at `onMessage` with no
-            // prior registration). Lazy-registering here closes that race.
-            // Drop-copy sessions are excluded — they return early in
-            // registerSession without populating compositeKeyByArtioId.
-            registerSession(session);
-            compositeKey = compositeKeyByArtioId.get(session.id());
-            if (compositeKey == null) {
-                return Action.CONTINUE;
-            }
+            return Action.CONTINUE;
         }
         Integer intSessionId = intSessionIdByCompositeKey.get(compositeKey);
         if (intSessionId == null) {
@@ -1053,55 +1067,23 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             throttle.beforeArrival(throttled);
         }
 
-        CompositeKey ck = session.compositeKey();
-        String participantCompId = ck.remoteCompId();
-
         // T-0129 slice 4c2d — pre-scan the inbound for ClOrdID / OrigClOrdID /
         // Symbol / Side so the rejection callback can echo them on a proper
         // ExecutionReport (35=8 ExecType=8) or OrderCancelReject (35=9). The
         // translator's RejectionCallback API only carries (orderId, reason);
         // additional context is fetched from this single-threaded snapshot.
         inboundContext.reset();
-        inboundContext.expectedSender = participantCompId;
+        inboundContext.expectedSender = session.compositeKey().remoteCompId();
         try {
             inboundContextParser.onMessage(buffer, offset, length);
         } catch (final RuntimeException e) {
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
         }
-        if (messageInfo != null && messageInfo.status() == MessageStatus.CATCHUP_REPLAY
-                && (session.state() != SessionState.ACTIVE || inboundContext.senderMismatch)) {
-            // T-0325: a message replayed from the engine's inbound log as the library took the session
-            // (sent between the Logon reply and the hand-over) is taken only on its own logged-on
-            // session. One replayed to a session handed over offline came from a client that has
-            // gone: taken now, cancel-on-disconnect would never cover it; and Artio routes every
-            // offline session's catch-up by one connection id, so it could reach another's session.
-            LOG.warn("Replayed message not taken: session {} is {}{}; 35={} ClOrdID={}", compositeKey,
-                    session.state(), inboundContext.senderMismatch ? ", and the message is another participant's"
-                            : "", msgTypeToString(messageType), inboundContext.clOrdId);
+        if (replayNotTaken(session, messageType, messageInfo, compositeKey)) {
             return Action.CONTINUE;
         }
         try {
-            // Feature-034 catalog gate (parity with QFJ SessionHandler): an
-            // inbound MsgType the venue catalog tracks but does not enable is
-            // rejected with 35=j (UnsupportedMessageType) carrying the
-            // FeatureRejectText vocabulary, before any dispatch. e.g. a
-            // QuoteRequest (35=R) at a venue with QUOTE_MANAGEMENT.RFQ disabled.
-            final String msgTypeStr = msgTypeToString(messageType);
-            final CatalogValue gated = SessionMsgTypeFeatureMap.lookup(msgTypeStr);
-            if (gated != null && !featureSet.supports(gated)) {
-                rejects.sendBusinessMessageReject(session, msgTypeStr, FeatureRejectText.forValue(gated));
-                return Action.CONTINUE;
-            }
-            // T-0375 (Feature 027 Rule RL-15): while the session has messages queued, this one waits too.
-            final ArtioThrottle t = throttle;
-            if (t != null && throttled != null && t.counts(msgTypeStr)) {
-                if (!t.gate(throttled, buffer, offset, length, messageType, msgTypeStr)) {
-                    dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
-                    t.afterMessage(throttled, buffer, offset, length, messageType, msgTypeStr);
-                }
-            } else {
-                dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
-            }
+            gateAndDispatch(buffer, offset, length, session, messageType, intSessionId, compositeKey, throttled);
         } catch (final RuntimeException e) {
             LOG.error("onMessage failure on session {} msgType={}",
                     compositeKey, Long.toHexString(messageType), e);
@@ -1109,23 +1091,122 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return Action.CONTINUE;
     }
 
+    /// The order-entry composite key of the session an application message came on, registering
+    /// the session if the library has not handed it over yet.
+    ///
+    /// @return the key, or `null` when the message is not order entry's to take (a drop-copy
+    ///         session's, refused here, or a session that does not register)
+    private @Nullable String orderEntryKey(final Session session, final long messageType) {
+        // T-0129 slice 4c2g — drop-copy sessions accept admin traffic
+        // only; reject all application messages with 35=j
+        // (BusinessMessageReject). Mirrors the QFJ-side
+        // `DropCopyFIXAcceptor` behaviour (AC-DC-01 / AC-DC-03).
+        CompositeKey dcCk = session.compositeKey();
+        String dcCompositeKey = "FIX.4.4:" + dcCk.localCompId() + "->" + dcCk.remoteCompId();
+        if (dropCopySessions.containsKey(dcCompositeKey)) {
+            rejects.sendBusinessMessageReject(session, messageType,
+                    "Order-entry messages not accepted on drop-copy session");
+            return null;
+        }
+        String compositeKey = compositeKeyByArtioId.get(session.id());
+        if (compositeKey != null) {
+            return compositeKey;
+        }
+        // T-0129 slice 4c2e — lazy session registration. Artio's library
+        // can deliver an inbound application message before the
+        // `onSessionAcquired` callback runs (the engine acks the Logon to
+        // the client wire-side immediately, then asynchronously hands the
+        // session to the library; messages sent by the client between the
+        // logon-ack and the library-acquire arrive at `onMessage` with no
+        // prior registration). Lazy-registering here closes that race.
+        // Drop-copy sessions are excluded — they return early in
+        // registerSession without populating compositeKeyByArtioId.
+        registerSession(session);
+        return compositeKeyByArtioId.get(session.id());
+    }
+
+    /// T-0325: a message replayed from the engine's inbound log as the library took the session
+    /// (sent between the Logon reply and the hand-over) is taken only on its own logged-on
+    /// session. One replayed to a session handed over offline came from a client that has
+    /// gone: taken now, cancel-on-disconnect would never cover it; and Artio routes every
+    /// offline session's catch-up by one connection id, so it could reach another's session.
+    ///
+    /// @return whether the message is not taken
+    private boolean replayNotTaken(final Session session, final long messageType,
+            final @Nullable OnMessageInfo messageInfo, final String compositeKey) {
+        if (messageInfo == null || messageInfo.status() != MessageStatus.CATCHUP_REPLAY
+                || (session.state() == SessionState.ACTIVE && !inboundContext.senderMismatch)) {
+            return false;
+        }
+        LOG.warn("Replayed message not taken: session {} is {}{}; 35={} ClOrdID={}", compositeKey,
+                session.state(), inboundContext.senderMismatch ? ", and the message is another participant's"
+                        : "", msgTypeToString(messageType), inboundContext.clOrdId);
+        return true;
+    }
+
+    /// The venue catalog's gate and the throttle's, then the message's dispatch.
+    private void gateAndDispatch(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final long messageType, final int intSessionId, final String compositeKey,
+            final ArtioThrottle.@Nullable Entry throttled) {
+        // Feature-034 catalog gate (parity with QFJ SessionHandler): an
+        // inbound MsgType the venue catalog tracks but does not enable is
+        // rejected with 35=j (UnsupportedMessageType) carrying the
+        // FeatureRejectText vocabulary, before any dispatch. e.g. a
+        // QuoteRequest (35=R) at a venue with QUOTE_MANAGEMENT.RFQ disabled.
+        final String msgTypeStr = msgTypeToString(messageType);
+        final CatalogValue gated = SessionMsgTypeFeatureMap.lookup(msgTypeStr);
+        if (gated != null && !featureSet.supports(gated)) {
+            rejects.sendBusinessMessageReject(session, msgTypeStr, FeatureRejectText.forValue(gated));
+            return;
+        }
+        // T-0375 (Feature 027 Rule RL-15): while the session has messages queued, this one waits too.
+        final ArtioThrottle t = throttle;
+        if (t != null && throttled != null && t.counts(msgTypeStr)) {
+            if (!t.gate(throttled, buffer, offset, length, messageType, msgTypeStr)) {
+                dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
+                t.afterMessage(throttled, buffer, offset, length, messageType, msgTypeStr);
+            }
+        } else {
+            dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
+        }
+    }
+
     /// The translation and dispatch of an application message that has passed the session's
     /// gates, for one that has just arrived and one released from the throttle's queue (T-0375).
     private void dispatchApplication(final DirectBuffer buffer, final int offset, final int length,
             final Session session, final long messageType, final int intSessionId, final String compositeKey) {
         CompositeKey ck = session.compositeKey();
-        String senderCompId = ck.localCompId();
         String participantCompId = ck.remoteCompId();
-        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, participantCompId);
+        SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), participantCompId);
         int firmId = info != null ? info.firmId() : 0;
         ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
         SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
-        final String msgTypeStr = msgTypeToString(messageType);
         if (inboundContext.possDup && isOrderRequest(messageType)
                 && takenOverResend(messageType, buffer, offset, length, intSessionId, firmId, participantCompId,
                         rejectCallback, compositeKey)) {
             return;
         }
+        if (dispatchOrderRequest(buffer, offset, length, messageType, intSessionId, firmId, participantCompId,
+                rateLimitCtx, rejectCallback)) {
+            return;
+        }
+        if (dispatchRfqMessage(buffer, offset, length, session, messageType, intSessionId, firmId,
+                participantCompId, rateLimitCtx, rejectCallback)) {
+            return;
+        }
+        dispatchOtherMessage(buffer, offset, length, session, messageType, intSessionId, compositeKey,
+                rejectCallback);
+    }
+
+    /// A NewOrderSingle, OrderCancelRequest or OrderCancelReplaceRequest, translated and dispatched
+    /// to matching.
+    ///
+    /// @return whether the message was one of them
+    private boolean dispatchOrderRequest(final DirectBuffer buffer, final int offset, final int length,
+            final long messageType, final int intSessionId, final int firmId, final String participantCompId,
+            final @Nullable SessionRateLimitContext rateLimitCtx,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        MatchingCommand cmd;
         if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
             // T-0129 slice 4c2c — orderId must encode sessionId in the
             // upper 16 bits so the outbound `ArtioOutboundEventPoller`
@@ -1136,22 +1217,34 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             // originating session.
             long counter = orderIdSource.next();
             long orderId = ((long) intSessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
-            MatchingCommand cmd = artioFixTranslator.translateNewOrder(
+            cmd = artioFixTranslator.translateNewOrder(
                     buffer, offset, length, intSessionId, orderId, firmId,
                     participantCompId, /* restingOrderCount */ 0,
                     rateLimitCtx, rejectCallback);
-            dispatchMatching(cmd, rejectCallback);
         } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
-            MatchingCommand cmd = artioFixTranslator.translateCancel(
+            cmd = artioFixTranslator.translateCancel(
                     buffer, offset, length, intSessionId, rateLimitCtx, rejectCallback);
-            dispatchMatching(cmd, rejectCallback);
         } else if (messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
-            MatchingCommand cmd = artioFixTranslator.translateCancelReplace(
+            cmd = artioFixTranslator.translateCancelReplace(
                     buffer, offset, length, intSessionId, firmId,
                     participantCompId, /* restingOrderCount */ 0,
                     rateLimitCtx, rejectCallback);
-            dispatchMatching(cmd, rejectCallback);
-        } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
+        } else {
+            return false;
+        }
+        dispatchMatching(cmd, rejectCallback);
+        return true;
+    }
+
+    /// An RFQ message (QuoteRequest, Quote, QuoteCancel, QuoteResponse, QuoteRequestReject,
+    /// QuoteStatusRequest), translated and dispatched to the RFQ engine.
+    ///
+    /// @return whether the message was one of them
+    private boolean dispatchRfqMessage(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final long messageType, final int intSessionId, final int firmId,
+            final String participantCompId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        if (messageType == MSG_TYPE_QUOTE_REQUEST) {
             RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
                     buffer, offset, length, intSessionId, firmId, participantCompId, rateLimitCtx, rejectCallback);
             // T-0304: the requester's own dealer id, so that it is never invited to its RFQ.
@@ -1180,17 +1273,43 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId), firmId,
                     rateLimitCtx, rejectCallback);
             dispatchRfq(cmd, session, "AJ");
-        } else if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
+        } else {
+            return dispatchRfqDealerMessage(buffer, offset, length, session, messageType, intSessionId,
+                    participantCompId, rejectCallback);
+        }
+        return true;
+    }
+
+    /// A dealer's QuoteRequestReject (its pass), or a QuoteStatusRequest, translated and dispatched
+    /// to the RFQ engine.
+    ///
+    /// @return whether the message was one of them
+    private boolean dispatchRfqDealerMessage(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final long messageType, final int intSessionId, final String participantCompId,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
             RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(
                     buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
                     rejectCallback);
             dispatchRfq(cmd, session, "AG");
-        } else if (messageType == MSG_TYPE_QUOTE_STATUS_REQUEST) {
+            return true;
+        }
+        if (messageType == MSG_TYPE_QUOTE_STATUS_REQUEST) {
             RfqCommand cmd = artioFixTranslator.translateQuoteStatusRequest(
                     buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
                     rejectCallback);
             dispatchRfq(cmd, session, "a");
-        } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
+            return true;
+        }
+        return false;
+    }
+
+    /// SecurityStatusRequest, OrderMassCancelRequest, OrderMassStatusRequest, SecurityListRequest and
+    /// SecurityDefinitionRequest; any other application message is refused.
+    private void dispatchOtherMessage(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final long messageType, final int intSessionId, final String compositeKey,
+            final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
             handleSecurityStatusRequest(buffer, offset, length, compositeKey);
         } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
             handleMassCancel(buffer, offset, length, intSessionId, session, rejectCallback);
@@ -1202,6 +1321,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         } else {
             // T-0261: an application message the venue does not handle is refused, as FIX asks
             // (BusinessMessageReject, BusinessRejectReason 3), not passed over in silence.
+            final String msgTypeStr = msgTypeToString(messageType);
             LOG.warn("Unsupported MsgType={} on session {}: rejected (35=j)", msgTypeStr, compositeKey);
             rejects.sendBusinessMessageReject(session, msgTypeStr, "Unsupported message type");
         }
@@ -1743,95 +1863,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// + `sendOrderCancelReject` shape.
     private ArtioFixTranslator.RejectionCallback rejectingCallback(
             final String compositeKey, final Session session, final long messageType) {
-        return new ArtioFixTranslator.RejectionCallback() {
-            @Override
-            public void rejectOrder(final long orderId, final String reason) {
-                LOG.warn("Order rejected session={} orderId={} reason={}",
-                        compositeKey, orderId, reason);
-                rejects.sendOrderReject(session, orderId, 0, reason, inboundContext);
-            }
-
-            @Override
-            public void rejectOrderWithReason(final long orderId, final int ordRejReason,
-                                               final String reason) {
-                LOG.warn("Order rejected session={} orderId={} ordRejReason={} reason={}",
-                        compositeKey, orderId, ordRejReason, reason);
-                rejects.sendOrderReject(session, orderId, ordRejReason, reason, inboundContext);
-            }
-
-            @Override
-            public void rejectQuote(final String quoteReqId, final @Nullable String quoteId, final int quoteStatus,
-                                    final String reason) {
-                LOG.warn("Quote rejected session={} quoteReqId={} quoteId={} status={} reason={}",
-                        compositeKey, quoteReqId, quoteId, quoteStatus, reason);
-                rejects.sendQuoteReject(session, quoteReqId, quoteId, inboundContext.symbol, quoteStatus, reason);
-            }
-
-            @Override
-            public void rejectQuoteRequest(final String quoteReqId, final String symbol, final int reason,
-                                           final String text) {
-                LOG.warn("QuoteRequest refused session={} quoteReqId={} reason={} text={}",
-                        compositeKey, quoteReqId, reason, text);
-                QuoteRequestRejectEncoder enc = new QuoteRequestRejectEncoder();
-                enc.quoteReqID(quoteReqId);
-                enc.quoteRequestRejectReason(reason);
-                // NoRelatedSym, with the Instrument, is required on a FIX 4.4 QuoteRequestReject.
-                enc.relatedSymGroup(1).instrument().symbol(symbol.isEmpty() ? RfqIds.NO_SYMBOL : symbol);
-                enc.text(text);
-                final long pos = SessionOutboundWriter.send(session, enc);
-                if (pos < 0L) {
-                    LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
-                }
-            }
-
-            @Override
-            public void rejectQuoteList(final String quoteReqId, final java.util.List<String> symbols,
-                                        final int reason, final String text) {
-                LOG.warn("RFQ list refused session={} quoteReqId={} lines={} reason={} text={}",
-                        compositeKey, quoteReqId, symbols.size(), reason, text);
-                final long pos = SessionOutboundWriter.send(session,
-                        ArtioRfqListTranslator.listReject(quoteReqId, symbols, reason, text));
-                if (pos < 0L) {
-                    LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
-                }
-            }
-
-            @Override
-            public void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
-                                                 final int quoteStatus, final String reason) {
-                final long pos = SessionOutboundWriter.send(session, RfqStatusRefusals.statusRefused(
-                        quoteStatusReqId, quoteId, inboundContext.symbol, quoteStatus, reason));
-                if (pos < 0L) {
-                    LOG.warn("Backpressure sending QuoteStatusReport rc={} session={}", pos, session.compositeKey());
-                }
-            }
-
-            @Override
-            public void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
-                LOG.warn("RFQ message refused session={} msgType={} reason={} refId={} text={}",
-                        compositeKey, msgTypeToString(messageType), businessRejectReason, refId, reason);
-                MutableOeRejectView reject = new MutableOeRejectView();
-                reject.set(msgTypeToString(messageType), businessRejectReason, refId, reason);
-                final long pos = oeSender.sendBusinessReject(session, reject);
-                if (pos < 0L) {
-                    LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
-                            pos, session.compositeKey());
-                }
-            }
-
-            @Override
-            public void rejectCancel(final String reason) {
-                rejectCancel(OeCodes.CXL_REJ_OTHER, null, reason);
-            }
-
-            @Override
-            public void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
-                                     final String reason) {
-                LOG.warn("Cancel rejected session={} cxlRejReason={} reason={}",
-                        compositeKey, cxlRejReason, reason);
-                rejects.sendCancelReject(session, messageType, cxlRejReason, order, reason, inboundContext);
-            }
-        };
+        return new SessionRejectionCallback(rejects, oeSender, inboundContext, compositeKey, session, messageType);
     }
 
     /// T-0304: the dealer has quoted.

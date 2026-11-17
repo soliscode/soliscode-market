@@ -115,46 +115,58 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
         long count = 0;
         try (ExcerptTailer tailer = queue.createTailer()) {
             while (true) {
+                int read;
                 try (DocumentContext dc = tailer.readingDocument()) {
-                    if (!dc.isPresent() || dc.wire() == null) {
-                        break;
-                    }
-                    Bytes<?> b = dc.wire().bytes();
-                    if (b.readRemaining() == 0) {
-                        continue;
-                    }
-                    byte type = b.readByte();
-                    switch (type) {
-                        case RECORD_RFQ -> {
-                            long rfqId = b.readLong();
-                            int instrumentId = b.readInt();
-                            int side = b.readInt();
-                            int participantId = b.readInt();
-                            String compId = text(b);
-                            String quoteReqId = text(b);
-                            ids.restoreRfq(new RfqIds.Rfq(rfqId, 0, quoteReqId, instrumentId, side, compId,
-                                    participantId));
-                        }
-                        case RECORD_QUOTE -> {
-                            long quoteId = b.readLong();
-                            long rfqId = b.readLong();
-                            String dealer = text(b);
-                            String dealerQuoteId = text(b);
-                            ids.restoreQuote(new RfqIds.Quote(quoteId, dealer, dealerQuoteId, rfqId));
-                        }
-                        case RECORD_RESPONSE -> {
-                            long ref = b.readLong();
-                            ids.restoreResponse(ref, text(b));
-                        }
-                        case RECORD_LIST -> ids.restoreList(readList(b));
-                        default -> LOG.warn("Unknown RFQ context record type {}, skipped", type);
-                    }
-                    count++;
+                    read = replayRecord(dc, ids);
                 }
+                if (read < 0) {
+                    break;
+                }
+                count += read;
             }
         }
         LOG.info("RFQ context log replayed: {} record(s)", count);
         return count;
+    }
+
+    /// Replays one record into the store.
+    ///
+    /// @return 1 for a record read, 0 for an empty one, -1 at the log's end
+    private static int replayRecord(final DocumentContext dc, final RfqIds ids) {
+        if (!dc.isPresent() || dc.wire() == null) {
+            return -1;
+        }
+        Bytes<?> b = dc.wire().bytes();
+        if (b.readRemaining() == 0) {
+            return 0;
+        }
+        byte type = b.readByte();
+        switch (type) {
+            case RECORD_RFQ -> {
+                long rfqId = b.readLong();
+                int instrumentId = b.readInt();
+                int side = b.readInt();
+                int participantId = b.readInt();
+                String compId = text(b);
+                String quoteReqId = text(b);
+                ids.restoreRfq(new RfqIds.Rfq(rfqId, 0, quoteReqId, instrumentId, side, compId,
+                        participantId));
+            }
+            case RECORD_QUOTE -> {
+                long quoteId = b.readLong();
+                long rfqId = b.readLong();
+                String dealer = text(b);
+                String dealerQuoteId = text(b);
+                ids.restoreQuote(new RfqIds.Quote(quoteId, dealer, dealerQuoteId, rfqId));
+            }
+            case RECORD_RESPONSE -> {
+                long ref = b.readLong();
+                ids.restoreResponse(ref, text(b));
+            }
+            case RECORD_LIST -> ids.restoreList(readList(b));
+            default -> LOG.warn("Unknown RFQ context record type {}, skipped", type);
+        }
+        return 1;
     }
 
     private static RfqIds.RfqList readList(final Bytes<?> b) {

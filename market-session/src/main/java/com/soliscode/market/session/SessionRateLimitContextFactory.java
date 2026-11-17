@@ -88,11 +88,15 @@ public final class SessionRateLimitContextFactory {
     /// Logs a WARN for the venue default, and each configured session, whose effective capacity is
     /// below the largest message weight: such a message can never be accepted (Feature 027,
     /// "Edge Cases"). Called at boot and after each runtime change of a capacity.
-    public void warnIfCapacityBelowWeights() {
+    ///
+    /// @return how many WARNs were logged
+    public int warnIfCapacityBelowWeights() {
         double maxWeight = weights.maxWeight();
+        int warned = 0;
         if (settings.sessionCapacity() < maxWeight) {
             LOG.warn("market.rate-limit.session.capacity {} is below the largest message weight {}: "
                     + "such a message is never accepted", settings.sessionCapacity(), maxWeight);
+            warned++;
         }
         for (final SessionRateLimitOverrides.Entry e : overrides.entries()) {
             @Nullable Integer capacity = e.override().capacity();
@@ -100,8 +104,10 @@ public final class SessionRateLimitContextFactory {
                 LOG.warn("Session {}->{} rate-limit capacity {} is below the largest message weight {}: "
                         + "such a message is never accepted", e.senderCompId(), e.targetCompId(), capacity,
                         maxWeight);
+                warned++;
             }
         }
+        return warned;
     }
 
     /// The venue defaults of the throttle extension's settings (Rule TX-1, TX-2).

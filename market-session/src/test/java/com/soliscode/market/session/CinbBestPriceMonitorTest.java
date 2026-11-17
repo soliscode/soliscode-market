@@ -182,6 +182,33 @@ class CinbBestPriceMonitorTest {
                 .isEqualTo(CinbBestPriceMonitor.CANCEL_REASON_TEXT);
     }
 
+    /// T-0425: a side of the book that empties is no better price, so neither a buy nor a sell is
+    /// cancelled for it; a sell at the best ask stays.
+    @Test
+    @DisplayName("an emptied book side or a sell at the best ask cancels nothing")
+    void anEmptiedBookSideOrASellAtTheBestCancelsNothing() {
+        MutableOrderContext buy = putBuyCinb(1L, 10000L);
+        MutableOrderContext sell = putSellCinb(2L, 10100L);
+
+        cache.update(INSTRUMENT, 0L, 0L);
+        cache.update(INSTRUMENT, 9900L, 10100L);
+
+        assertThat(dispatcher.dispatched).isEmpty();
+        assertThat(buy.cancelText()).isNull();
+        assertThat(sell.cancelText()).isNull();
+    }
+
+    /// T-0425: an order whose side is neither buy nor sell is never at or off the best.
+    @Test
+    @DisplayName("an order of neither side is never cancelled")
+    void anOrderOfNeitherSideIsNeverCancelled() {
+        put(3L, /*side=*/2, 10000L, ExecInstFlags.CINB, 100L);
+
+        cache.update(INSTRUMENT, 10050L, 9000L);
+
+        assertThat(dispatcher.dispatched).isEmpty();
+    }
+
     // ---- helpers ----
 
     private MutableOrderContext putBuyCinb(final long orderId, final long price) {

@@ -235,6 +235,16 @@ final class Fix44OeDecoders {
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                       final int offset, final int length) {
+            if (!textField(tag, buffer, offset, length)) {
+                valueField(tag, buffer, offset, length);
+            }
+            return MessageControl.CONTINUE;
+        }
+
+        /// Keeps a text field's bytes.
+        ///
+        /// @return `false` when the tag is not one of the text fields
+        private boolean textField(final int tag, final AsciiBuffer buffer, final int offset, final int length) {
             switch (tag) {
                 case TAG_SYMBOL -> symbol.set(buffer, offset, length);
                 case TAG_SECURITY_ID -> securityId.set(buffer, offset, length);
@@ -245,6 +255,16 @@ final class Fix44OeDecoders {
                 case TAG_EXPIRE_DATE -> expireDate.set(buffer, offset, length);
                 case TAG_EXPIRE_TIME -> expireTime.set(buffer, offset, length);
                 case TAG_EXEC_INST -> execInst.set(buffer, offset, length);
+                default -> {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// Reads a value field: a code, a price or a quantity.
+        private void valueField(final int tag, final AsciiBuffer buffer, final int offset, final int length) {
+            switch (tag) {
                 case TAG_SIDE -> side = buffer.getInt(offset, offset + length);
                 case TAG_ORD_TYPE -> {
                     ordType = parseOrdType(buffer, offset, length);
@@ -291,7 +311,6 @@ final class Fix44OeDecoders {
                     // not an order field this dialect maps
                 }
             }
-            return MessageControl.CONTINUE;
         }
 
         @Override public CharSequence clOrdId() { return clOrdId; }

@@ -1077,6 +1077,16 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
+    @DisplayName("a dealer's answer needs a QuoteRespID not used before")
+    void aDealersAnswerNeedsANewQuoteRespId() {
+        counteredQuote();
+        assertThat(callAnswer(DEALER, standardResponse("D-2", "DLR-Q-1", 6))).isNotNull();
+        assertThat(callAnswer(DEALER, standardResponse("D-2", "DLR-Q-1", 6))).as("D-2 again").isNull();
+
+        assertThat(rejections).containsExactly("QUOTE:5:QuoteRespID D-2 has already been used");
+    }
+
+    @Test
     @DisplayName("a dealer only session may answer a counter")
     void aDealerOnlySessionMayAnswerACounter() {
         seedRfq(REQUESTER, QUOTE_REQ_ID);

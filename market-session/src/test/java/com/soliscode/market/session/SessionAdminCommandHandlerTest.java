@@ -120,6 +120,32 @@ class SessionAdminCommandHandlerTest {
     }
 
     @Test
+    @DisplayName("session detail shows the bucket's utilisation and the order to trade ratio")
+    void sessionDetailShowsTheBucketsUtilisationAndTheOtrRatio() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(10);
+        venue.setSessionRefillPerSecond(0);
+        OrderToTradeMonitor otr = new OrderToTradeMonitor(60);
+        SessionRateLimitContext ctx = new SessionRateLimitContext("S", SessionThrottleSettings.ofVenue(venue), otr);
+        ctx.tokenBucket().tryConsume(5);
+        rateLimitContexts.put(1, ctx);
+
+        otr.recordOrder();
+        AdminResponse resp = handler.handle(command(AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), 1, 0, 9L));
+        assertThat(resp.payload()).contains("\"rateLimitUtilizationPct\":" + String.format("%.2f", 50.0))
+                .contains("\"otrRatio\":\"Infinity\"");
+
+        otr.recordOrder();
+        otr.recordTrade();
+        resp = handler.handle(command(AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), 1, 0, 10L));
+        assertThat(resp.payload()).contains("\"otrRatio\":" + String.format("%.4f", 2.0));
+
+        rateLimitContexts.put(1, new SessionRateLimitContext("S", SessionThrottleSettings.ofVenue(venue), null));
+        resp = handler.handle(command(AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), 1, 0, 11L));
+        assertThat(resp.payload()).as("no monitor").contains("\"otrRatio\":" + String.format("%.4f", -1.0));
+    }
+
+    @Test
     @DisplayName("handle query participant known session returns ok")
     void handleQueryParticipantKnownSessionReturnsOk() {
         AdminResponse resp = handler.handle(

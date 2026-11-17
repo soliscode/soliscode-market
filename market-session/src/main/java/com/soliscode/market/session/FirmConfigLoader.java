@@ -137,7 +137,10 @@ public final class FirmConfigLoader {
 
     /// The ids in a comma-separated list, as `MembershipJdbcDualWriter` writes them; empty for
     /// none (every instrument).
-    private static Set<Integer> instrumentIds(final @Nullable String csv) {
+    ///
+    /// @param csv the list, or `null`
+    /// @return the ids
+    static Set<Integer> instrumentIds(final @Nullable String csv) {
         if (csv == null || csv.isBlank()) {
             return Set.of();
         }

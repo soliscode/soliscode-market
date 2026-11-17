@@ -286,6 +286,17 @@ class ArtioThrottleTest {
                 .containsEntry("rejected", 1).containsEntry("wait", 1);
     }
 
+    @Test
+    @DisplayName("step 11 for the acceptor's own checks stops a message only once the bucket is empty")
+    void step11StopsAMessageOnlyOnceTheBucketIsEmpty() {
+        assertThat(throttle.step11(null, "D")).as("no throttle for the session").isFalse();
+        ctx.beginMessage(3);
+        assertThat(throttle.step11(entry, "D")).as("the bucket's one token").isFalse();
+        ctx.beginMessage(3);
+        assertThat(throttle.step11(entry, "D")).isTrue();
+        assertThat(RateLimitChecker.throttled(ctx)).isTrue();
+    }
+
     private final class Host implements ArtioThrottle.Host {
         @Override
         public void process(final Session s, final int intSessionId, final DirectBuffer buffer, final int offset,

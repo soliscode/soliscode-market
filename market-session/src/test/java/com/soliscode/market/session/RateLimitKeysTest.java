@@ -85,6 +85,13 @@ class RateLimitKeysTest {
         assertThat(names).noneMatch(n -> n.contains("weights") || n.contains("extension"));
     }
 
+    @Test
+    @DisplayName("a CompID keeps letters digits dots underscores and dashes and escapes every other character")
+    void aCompIdEscapesEveryCharacterOutsideItsSafeSet() {
+        assertThat(RateLimitKeys.escape("Az09.m_-M5")).isEqualTo("Az09.m_-M5");
+        assertThat(RateLimitKeys.escape(" :[~@")).isEqualTo("~20~3A~5B~7E~40");
+    }
+
     private static RateLimitKeys.SessionKey find(final RateLimitKeys k, final String name) {
         return k.sessionKeys().stream().filter(s -> s.key().name().equals(name)).findFirst().orElseThrow();
     }

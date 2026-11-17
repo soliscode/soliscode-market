@@ -103,7 +103,7 @@ strangler behaviour-identical:
   dialect by format id alone, so a second schema version of a loaded format would
   silently replace the first.
 
-**Sending.** `OeOutboundSender` (in `market-session` `...session.fixoe`) asks the plugin for
+**Sending.** `OeOutboundSender` (in `market-session` `...session`) asks the plugin for
 the body, frames it with `OeArtioFixFramer` and sends through
 `SessionOutboundWriter.sendNextInSequence`, which reads the next sequence number, frames
 and sends under the session's send lock. Each sending thread has its own buffers.

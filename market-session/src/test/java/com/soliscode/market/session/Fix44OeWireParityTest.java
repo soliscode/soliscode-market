@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -224,48 +225,59 @@ class Fix44OeWireParityTest {
                 String symbol = request[1];
                 char side = request[2] != null ? request[2].charAt(0) : 0;
                 String reason = request[3];
-
-                // The pre-plugin ArtioMarketAcceptor.sendOrderReject, call for call.
-                ExecutionReportEncoder er = new ExecutionReportEncoder();
-                er.orderID(Long.toString(ORDER_ID));
-                er.execID("0");
-                er.execType('8');
-                er.ordStatus('8');
-                if (clOrdId != null) {
-                    er.clOrdID(clOrdId);
-                }
-                if (symbol != null) {
-                    er.instrument().symbol(symbol);
-                }
-                er.side(side != 0 ? side : '1');
-                er.leavesQty(0L, 0);
-                er.cumQty(0L, 0);
-                er.avgPx(0L, 0);
-                if (!reason.isEmpty()) {
-                    er.text(reason);
-                }
-                er.ordRejReason(ordRejReason);
-
-                MutableOeExecReportView view = new MutableOeExecReportView();
-                view.orderId(ORDER_ID);
-                view.execId("0");
-                view.execType(OeExecType.REJECTED);
-                view.ordStatus(OeOrdStatus.REJECTED);
-                if (clOrdId != null) {
-                    view.clOrdId(clOrdId);
-                }
-                if (symbol != null) {
-                    view.symbol(symbol);
-                }
-                view.side(side != 0 ? side - '0' : OeCodes.SIDE_BUY);
-                if (!reason.isEmpty()) {
-                    view.text(reason);
-                }
-                view.ordRejReason(ordRejReason);
+                ExecutionReportEncoder er = generatedOrderReject(clOrdId, symbol, side, reason, ordRejReason);
+                MutableOeExecReportView view = pluginOrderReject(clOrdId, symbol, side, reason, ordRejReason);
 
                 assertThat(framed(plugin.encodeExecutionReportBody(view, body, 0))).isEqualTo(encode(er));
             }
         }
+    }
+
+    /// The pre-plugin ArtioMarketAcceptor.sendOrderReject, call for call.
+    private static ExecutionReportEncoder generatedOrderReject(final @Nullable String clOrdId,
+            final @Nullable String symbol, final char side, final String reason, final int ordRejReason) {
+        ExecutionReportEncoder er = new ExecutionReportEncoder();
+        er.orderID(Long.toString(ORDER_ID));
+        er.execID("0");
+        er.execType('8');
+        er.ordStatus('8');
+        if (clOrdId != null) {
+            er.clOrdID(clOrdId);
+        }
+        if (symbol != null) {
+            er.instrument().symbol(symbol);
+        }
+        er.side(side != 0 ? side : '1');
+        er.leavesQty(0L, 0);
+        er.cumQty(0L, 0);
+        er.avgPx(0L, 0);
+        if (!reason.isEmpty()) {
+            er.text(reason);
+        }
+        er.ordRejReason(ordRejReason);
+        return er;
+    }
+
+    /// The same reject as the dialect plugin's view.
+    private static MutableOeExecReportView pluginOrderReject(final @Nullable String clOrdId,
+            final @Nullable String symbol, final char side, final String reason, final int ordRejReason) {
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        view.orderId(ORDER_ID);
+        view.execId("0");
+        view.execType(OeExecType.REJECTED);
+        view.ordStatus(OeOrdStatus.REJECTED);
+        if (clOrdId != null) {
+            view.clOrdId(clOrdId);
+        }
+        if (symbol != null) {
+            view.symbol(symbol);
+        }
+        view.side(side != 0 ? side - '0' : OeCodes.SIDE_BUY);
+        if (!reason.isEmpty()) {
+            view.text(reason);
+        }
+        view.ordRejReason(ordRejReason);
+        return view;
     }
 
     @Test

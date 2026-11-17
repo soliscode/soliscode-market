@@ -28,7 +28,6 @@ import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
-import com.soliscode.market.session.fixoe.OeOutboundSender;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.session.CompositeKey;

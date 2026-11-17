@@ -214,24 +214,36 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
             encoder.execRefID(Long.toString(event.fillId()));
         }
         populateInstrumentAndOrderShape(encoder, ctx, leavesQty);
+        encodeFill(encoder, event, ctx, isBustOrCorrect);
+        encodeText(encoder, event, ctx);
+        return encoder;
+    }
 
-        if (event.fillQuantity() > 0) {
-            final long lastPx = event.fillPrice();
-            encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
-            encoder.lastQty(event.fillQuantity(), 0);
-            final long avgPx = computeAvgPxFixed(ctx);
-            encoder.avgPx(PriceScale.mantissa(avgPx), PriceScale.exponent(avgPx));
-            // T-0129 slice 4c2e — fillId echoed on TradeReportID (571,
-            // standard FIX 4.4) so tests / bust/correct lookups can
-            // correlate. The QFJ-side wrote this to tag 1003 (non-standard
-            // alias); tests on the Artio path read tag 571 instead.
-            if (event.fillId() != 0 && !isBustOrCorrect) {
-                encoder.tradeReportID(Long.toString(event.fillId()));
-            }
-        } else {
+    /// [#build]'s fill fields: LastPx, LastQty, AvgPx and TradeReportID, or AvgPx 0 for no fill.
+    private void encodeFill(final ExecutionReportEncoder encoder, final MatchingEvent event,
+            final MutableOrderContext ctx, final boolean isBustOrCorrect) {
+        if (event.fillQuantity() <= 0) {
             encoder.avgPx(0, 0);
+            return;
         }
+        final long lastPx = event.fillPrice();
+        encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
+        encoder.lastQty(event.fillQuantity(), 0);
+        final long avgPx = computeAvgPxFixed(ctx);
+        encoder.avgPx(PriceScale.mantissa(avgPx), PriceScale.exponent(avgPx));
+        // T-0129 slice 4c2e — fillId echoed on TradeReportID (571,
+        // standard FIX 4.4) so tests / bust/correct lookups can
+        // correlate. The QFJ-side wrote this to tag 1003 (non-standard
+        // alias); tests on the Artio path read tag 571 instead.
+        if (event.fillId() != 0 && !isBustOrCorrect) {
+            encoder.tradeReportID(Long.toString(event.fillId()));
+        }
+    }
 
+    /// [#build]'s Text and OrdRejReason: the session's cancel text, then the venue's reason.
+    private static void encodeText(final ExecutionReportEncoder encoder, final MatchingEvent event,
+            final MutableOrderContext ctx) {
+        final int execType = event.execType();
         // T-0046: stamp the session-originated cancel text (e.g.
         // "CINB: no longer at best") on the terminal ER ExecType=4.
         if (execType == EXEC_CANCELLED && ctx.cancelText() != null) {
@@ -245,8 +257,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 encoder.ordRejReason(ORD_REJ_REASON_OTHER);
             }
         }
-
-        return encoder;
     }
 
     /// T-0378 — Applies an event the start-up rebuild reads again (one the previous run reported)
@@ -290,35 +300,52 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         }
 
         final int execType = event.execType();
-        final boolean isBustCancel  = execType == EXEC_BUST_CANCEL;
-        final boolean isBustCorrect = execType == EXEC_BUST_CORRECT;
 
         // Update fill tracking (identical to QFJ-side).
         if (event.fillQuantity() > 0) {
-            if (isBustCancel) {
-                ctx.reverseFill(event.fillQuantity(), event.fillPrice());
-            } else if (!isBustCorrect) {
-                ctx.addFill(event.fillQuantity(), event.fillPrice());
-                Instrument instCfg =
-                        instrumentService.findInstrument(ctx.instrumentId()).orElse(null);
-                if (instCfg != null) {
-                    lastTradePriceCache.updateClob(instCfg.id(), event.fillPrice());
-                }
-                if (sessionRateLimitCtx != null && sessionRateLimitCtx.otrMonitor() != null) {
-                    sessionRateLimitCtx.otrMonitor().recordTrade();
-                }
-            }
+            trackFill(event, ctx, execType);
         }
+        if (resolveRequests && isResolution(execType)) {
+            ctx.setPendingReplace(false);
+        }
+        recordClosedStatus(ctx, execType);
+        resolvePendingRequest(event, ctx, execType, resolveRequests);
+        return true;
+    }
 
-        final boolean isResolution = execType == EXEC_FILL
+    /// [#applyEvent]'s fill tracking: a bust cancel takes the fill back, a fill adds to the order
+    /// and is the instrument's last trade and a trade for the order-to-trade ratio, and a bust
+    /// correct changes neither.
+    private void trackFill(final MatchingEvent event, final MutableOrderContext ctx, final int execType) {
+        if (execType == EXEC_BUST_CANCEL) {
+            ctx.reverseFill(event.fillQuantity(), event.fillPrice());
+            return;
+        }
+        if (execType == EXEC_BUST_CORRECT) {
+            return;
+        }
+        ctx.addFill(event.fillQuantity(), event.fillPrice());
+        Instrument instCfg =
+                instrumentService.findInstrument(ctx.instrumentId()).orElse(null);
+        if (instCfg != null) {
+            lastTradePriceCache.updateClob(instCfg.id(), event.fillPrice());
+        }
+        if (sessionRateLimitCtx != null && sessionRateLimitCtx.otrMonitor() != null) {
+            sessionRateLimitCtx.otrMonitor().recordTrade();
+        }
+    }
+
+    /// Whether an execution type ends a pending replace: a fill, cancel, reject, replace or expiry.
+    private static boolean isResolution(final int execType) {
+        return execType == EXEC_FILL
                 || execType == EXEC_CANCELLED
                 || execType == EXEC_REJECTED
                 || execType == EXEC_REPLACE
                 || execType == EXEC_EXPIRED;
-        if (isResolution && resolveRequests) {
-            ctx.setPendingReplace(false);
-        }
-        // T-0214: remember how the order ended, for the status a later cancel reject reports.
+    }
+
+    /// T-0214: remember how the order ended, for the status a later cancel reject reports.
+    private static void recordClosedStatus(final MutableOrderContext ctx, final int execType) {
         if (execType == EXEC_CANCELLED) {
             ctx.setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
         } else if (execType == EXEC_EXPIRED) {
@@ -328,6 +355,11 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
             // order itself being rejected on entry.
             ctx.setClosedStatus(MutableOrderContext.CLOSED_REJECTED);
         }
+    }
+
+    /// The order's pending request, resolved by the event that applies it.
+    private void resolvePendingRequest(final MatchingEvent event, final MutableOrderContext ctx, final int execType,
+            final boolean resolveRequests) {
         // T-0219: a pending request is resolved by the event that applies it. Anything else
         // (a fill, an unsolicited cancel) leaves it pending: the matching engine will refuse
         // it, and that refusal answers the participant.
@@ -352,7 +384,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
             ctx.clearPendingRequest();
             resolvedRequest = pending.requestClOrdId();
         }
-        return true;
     }
 
     /// Fills `view` with the `ExecutionReport` for a matching event, for the session's dialect
@@ -409,6 +440,14 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 view.tradeReportId(event.fillId());
             }
         }
+        fillText(view, event, ctx);
+        return true;
+    }
+
+    /// [#fill]'s Text and OrdRejReason: the session's cancel text, then the venue's reason.
+    private static void fillText(final MutableOeExecReportView view, final MatchingEvent event,
+            final MutableOrderContext ctx) {
+        final int execType = event.execType();
         if (execType == EXEC_CANCELLED && ctx.cancelText() != null) {
             view.text(ctx.cancelText());
             ctx.setCancelText(null);
@@ -420,7 +459,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                 view.ordRejReason(ORD_REJ_REASON_OTHER);
             }
         }
-        return true;
     }
 
     /// The `LeavesQty (151)` a report carries (T-0227): the event's, except that an order that

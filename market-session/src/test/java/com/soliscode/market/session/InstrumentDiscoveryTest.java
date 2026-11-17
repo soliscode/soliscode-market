@@ -124,6 +124,14 @@ class InstrumentDiscoveryTest {
     }
 
     @Test
+    @DisplayName("a list naming the instrument by both its symbol and its cusip has it, and an unknown source "
+            + "matches nothing")
+    void aListNamingBothHasItAndAnUnknownSourceMatchesNothing() {
+        assertThat(list(0, "UST10Y", "91282CJL6", "1")).contains("|560=0|", "|146=1|", "|55=UST10Y|");
+        assertThat(list(0, "", "91282CJL6", "Z")).contains("|560=2|");
+    }
+
+    @Test
     @DisplayName("a definition describes the instrument or says it cannot match")
     void aDefinitionDescribesTheInstrumentOrSaysItCannotMatch() {
         String d = definition("", "91282CJL6");

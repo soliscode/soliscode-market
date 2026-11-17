@@ -135,6 +135,17 @@ class AdminCommandHandlerTest {
     }
 
     @Test
+    @DisplayName("every participant and query command is the session admin handler's")
+    void everyParticipantAndQueryCommandIsTheSessionAdminHandlers() {
+        for (final AdminCommandType type : new AdminCommandType[] {AdminCommandType.SUSPEND_PARTICIPANT,
+                AdminCommandType.UNSUSPEND_PARTICIPANT, AdminCommandType.QUERY_SESSION_DETAIL,
+                AdminCommandType.QUERY_PARTICIPANT, AdminCommandType.QUERY_SYSTEM_HEALTH}) {
+            AdminResponse resp = handler.handle(command(type.wireValue(), 1, 1, 0, 8L));
+            assertThat(resp.payload()).as(type.name()).doesNotContain("not handled by session layer");
+        }
+    }
+
+    @Test
     @DisplayName("handle unknown command type returns not found")
     void handleUnknownCommandTypeReturnsNotFound() {
         AdminResponse resp = handler.handle(command(999, 0, 0, 0, 7L));

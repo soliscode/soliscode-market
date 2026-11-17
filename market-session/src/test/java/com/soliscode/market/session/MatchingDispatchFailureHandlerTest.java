@@ -180,6 +180,42 @@ class MatchingDispatchFailureHandlerTest {
         assertThat(rejects.cancelRejects).isZero();
     }
 
+    @Test
+    @DisplayName("a derived cancel's failure clears its flags, and with no client nothing is sent")
+    void aDerivedCancelsFailureClearsItsFlags() {
+        MutableOrderContext ctx = context(707L, "DRV-7");
+        store.put(ctx);
+        ctx.setCancelRequested(true);
+        ctx.setPendingReplace(true);
+
+        handler.onDispatchFailure(command(CommandType.CANCEL, 707L), null);
+
+        assertThat(ctx.isCancelRequested()).isFalse();
+        assertThat(ctx.isPendingReplace()).isFalse();
+        assertThat(ctx.clOrdId()).isEqualTo("DRV-7");
+        assertThat(rejects.cancelRejects).isZero();
+    }
+
+    @Test
+    @DisplayName("a cancel of an order no longer held is still refused to its client")
+    void aCancelOfAnOrderNoLongerHeldIsStillRefused() {
+        handler.onDispatchFailure(command(CommandType.CANCEL, 808L), rejects);
+
+        assertThat(rejects.cancelRejects).isEqualTo(1);
+        assertThat(rejects.lastReason).contains("Venue busy");
+    }
+
+    @Test
+    @DisplayName("a new order's failure with no client removes its context and sends nothing")
+    void aNewOrdersFailureWithNoClientSendsNothing() {
+        store.put(context(909L, "NEW-9"));
+
+        handler.onDispatchFailure(command(CommandType.NEW_ORDER, 909L), null);
+
+        assertThat(store.get(909L)).isNull();
+        assertThat(rejects.orderRejects).isEmpty();
+    }
+
     // --- fixtures ---
 
     private static MatchingCommand command(final CommandType type, final long orderId) {

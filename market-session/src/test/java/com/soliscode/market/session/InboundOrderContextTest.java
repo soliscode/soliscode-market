@@ -1,0 +1,81 @@
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import uk.co.real_logic.artio.util.MutableAsciiBuffer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0425: what [InboundOrderContext] keeps of an inbound message, field by field.
+@Tag("unit")
+class InboundOrderContextTest {
+
+    private final InboundOrderContext ctx = new InboundOrderContext();
+
+    private void field(final int tag, final String value) {
+        ctx.onField(tag, new MutableAsciiBuffer(value.getBytes(StandardCharsets.US_ASCII)), 0, value.length());
+    }
+
+    @Test
+    @DisplayName("each id field is kept as sent, a QuoteRespID as the ClOrdID")
+    void eachIdFieldIsKeptAsSent() {
+        field(InboundOrderContext.TAG_ORIG_CL_ORD_ID, "ORIG-1");
+        field(InboundOrderContext.TAG_SYMBOL, "AAPL");
+        field(InboundOrderContext.TAG_QUOTE_REQ_ID, "QR-1");
+        field(InboundOrderContext.TAG_QUOTE_ID, "Q-1");
+        field(ArtioFixDecoders.TAG_QUOTE_RESP_ID, "RESP-1");
+        field(InboundOrderContext.TAG_SIDE, "2");
+        field(InboundOrderContext.TAG_MASS_CANCEL_REQUEST_TYPE, "7");
+        field(9999, "ignored");
+
+        assertThat(ctx.origClOrdId).isEqualTo("ORIG-1");
+        assertThat(ctx.symbol).isEqualTo("AAPL");
+        assertThat(ctx.quoteReqId).isEqualTo("QR-1");
+        assertThat(ctx.quoteId).isEqualTo("Q-1");
+        assertThat(ctx.clOrdId).isEqualTo("RESP-1");
+        assertThat(ctx.side).isEqualTo('2');
+        assertThat(ctx.massCancelRequestType).isEqualTo('7');
+
+        ctx.reset();
+        assertThat(ctx.clOrdId).isNull();
+        assertThat(ctx.massCancelRequestType).isEqualTo((char) 0);
+    }
+
+    @Test
+    @DisplayName("an empty side or mass cancel type keeps none")
+    void anEmptySideOrMassCancelTypeKeepsNone() {
+        field(InboundOrderContext.TAG_SIDE, "");
+        field(InboundOrderContext.TAG_MASS_CANCEL_REQUEST_TYPE, "");
+        assertThat(ctx.side).isZero();
+        assertThat(ctx.massCancelRequestType).isEqualTo((char) 0);
+    }
+
+    @Test
+    @DisplayName("PossDupFlag is Y only when sent as Y")
+    void possDupFlagIsYOnlyWhenSentAsY() {
+        field(InboundOrderContext.TAG_POSS_DUP_FLAG, "Y");
+        assertThat(ctx.possDup).isTrue();
+        field(InboundOrderContext.TAG_POSS_DUP_FLAG, "N");
+        assertThat(ctx.possDup).isFalse();
+        field(InboundOrderContext.TAG_POSS_DUP_FLAG, "");
+        assertThat(ctx.possDup).isFalse();
+    }
+
+    @Test
+    @DisplayName("a SenderCompID other than the expected one, by length or by byte, is a mismatch")
+    void aSenderCompIdOtherThanTheExpectedOneIsAMismatch() {
+        field(InboundOrderContext.TAG_SENDER_COMP_ID, "ANY");
+        assertThat(ctx.senderMismatch).as("none expected").isFalse();
+        ctx.expectedSender = "CLIENT1";
+        field(InboundOrderContext.TAG_SENDER_COMP_ID, "CLIENT1");
+        assertThat(ctx.senderMismatch).isFalse();
+        field(InboundOrderContext.TAG_SENDER_COMP_ID, "CLIENT2");
+        assertThat(ctx.senderMismatch).as("same length, another byte").isTrue();
+        field(InboundOrderContext.TAG_SENDER_COMP_ID, "CLIENT");
+        assertThat(ctx.senderMismatch).as("another length").isTrue();
+    }
+}

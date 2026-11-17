@@ -2,6 +2,7 @@ package com.soliscode.market.session;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -68,6 +69,44 @@ class QuiescenceMonitorTest {
 
         assertThat(achieved).isTrue();
         assertThat(monitor.isQuiescent()).isTrue();
+    }
+
+    @Test
+    @DisplayName("an outbound queue, an active RFQ or a new command each restart the quiet period")
+    void eachActivityRestartsTheQuietPeriod() throws InterruptedException {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicInteger checks = new AtomicInteger();
+        AtomicInteger checksAtQuiescence = new AtomicInteger();
+        QuiescenceMonitor[] holder = new QuiescenceMonitor[1];
+        // Check 1: the outbound queue is busy; check 2: an RFQ is active and a command arrives; check 3:
+        // the command is seen. Quiet from check 4, for a second: quiescent at check 6.
+        holder[0] = new QuiescenceMonitor(
+                1, 0, QuiescenceMonitor.TimeoutAction.ALERT,
+                () -> {
+                    int check = checks.incrementAndGet();
+                    if (check == 2) {
+                        holder[0].recordCommandSubmitted();
+                        return 1L;
+                    }
+                    return 0L;
+                },
+                () -> checks.get() == 1 ? 1L : 0L,
+                () -> {
+                    checksAtQuiescence.set(checks.get());
+                    latch.countDown();
+                });
+
+        Thread t = new Thread(holder[0]);
+        t.setDaemon(true);
+        t.start();
+
+        boolean achieved = latch.await(10, TimeUnit.SECONDS);
+        holder[0].stop();
+        t.join(2_000);
+
+        assertThat(achieved).isTrue();
+        assertThat(checksAtQuiescence.get()).as("not before a full quiet second after check 3")
+                .isGreaterThanOrEqualTo(6);
     }
 
     @Test

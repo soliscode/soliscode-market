@@ -1,4 +1,4 @@
-package com.soliscode.market.session.fixoe;
+package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
 
@@ -12,7 +12,7 @@ import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
-import com.soliscode.market.session.SessionOutboundWriter;
+import com.soliscode.market.session.fixoe.OeArtioFixFramer;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;

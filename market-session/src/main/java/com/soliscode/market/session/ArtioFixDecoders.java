@@ -609,9 +609,13 @@ final class ArtioFixDecoders {
                 problem = "PartyRole (452) is required on each Parties entry";
                 return;
             }
-            if (role != ROLE_LIQUIDITY_PROVIDER) {
-                return;
+            if (role == ROLE_LIQUIDITY_PROVIDER) {
+                endDealerEntry();
             }
+        }
+
+        /// An entry naming a dealer: its PartyIDSource D and its PartyID a firm id, kept once.
+        private void endDealerEntry() {
             if (!sourceSet || !sourceIsD) {
                 problem = "PartyIDSource (447) of a named dealer must be D (the venue's firm id)";
                 return;

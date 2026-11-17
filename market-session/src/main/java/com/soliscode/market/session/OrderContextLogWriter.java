@@ -190,64 +190,79 @@ public final class OrderContextLogWriter implements AutoCloseable {
     public void replayInto(final OrderContextStore store) {
         long eventCount = 0;
         try (ExcerptTailer tailer = queue.createTailer()) {
-            while (true) {
-                try (DocumentContext dc = tailer.readingDocument()) {
-                    if (!dc.isPresent() || dc.wire() == null) {
-                        break;
-                    }
-                    Bytes<?> b = dc.wire().bytes();
-                    if (b.readRemaining() == 0) {
-                        break;
-                    }
-                    byte recordType = b.readByte();
-                    switch (recordType) {
-                        case RECORD_PUT -> {
-                            MutableOrderContext ctx = readPutFields(b);
-                            store.putDirect(ctx);
-                        }
-                        case RECORD_REMOVE -> {
-                            long orderId = b.readLong();
-                            store.removeDirect(orderId);
-                        }
-                        case RECORD_REPLACE -> store.replacedDirect(readPutFields(b));
-                        case RECORD_REQUEST -> {
-                            long orderId = b.readLong();
-                            store.requestDirect(orderId, readRequest(b));
-                        }
-                        case RECORD_REQUEST_END -> {
-                            long orderId = b.readLong();
-                            String requestClOrdId = readNullableUtf8(b);
-                            boolean refused = b.readBoolean();
-                            if (requestClOrdId != null) {
-                                store.requestEndedDirect(orderId, requestClOrdId, refused);
-                            }
-                        }
-                        case RECORD_FILL_STATE -> {
-                            long orderId = b.readLong();
-                            long cum = b.readLong();
-                            long notionalHi = b.readLong();
-                            long notionalLo = b.readLong();
-                            long leaves = b.readLong();
-                            char closed = (char) b.readByte();
-                            long asOf = b.readLong();
-                            store.fillStateDirect(orderId, cum, notionalHi, notionalLo, leaves, closed, asOf);
-                        }
-                        case RECORD_UPDATE_CLORDID -> {
-                            long orderId = b.readLong();
-                            String newClOrdId = readNullableUtf8(b);
-                            if (newClOrdId != null) {
-                                store.updateClOrdIdDirect(orderId, newClOrdId);
-                            }
-                        }
-                        default -> LOG.warn(
-                                "Unknown OrderContext log record type {}, skipping",
-                                recordType);
-                    }
-                    eventCount++;
-                }
+            while (replayNext(tailer, store)) {
+                eventCount++;
             }
         }
         LOG.info("OrderContext log replay complete: {} records", eventCount);
+    }
+
+    /// Replays the tailer's next record into the store.
+    ///
+    /// @return `false` at the end of the log (no record, or an empty one)
+    private static boolean replayNext(final ExcerptTailer tailer, final OrderContextStore store) {
+        try (DocumentContext dc = tailer.readingDocument()) {
+            return replayDocument(dc, store);
+        }
+    }
+
+    /// Replays the record `dc` holds into the store.
+    ///
+    /// @return `false` when it holds none (no record, or an empty one)
+    private static boolean replayDocument(final DocumentContext dc, final OrderContextStore store) {
+        if (!dc.isPresent() || dc.wire() == null) {
+            return false;
+        }
+        Bytes<?> b = dc.wire().bytes();
+        if (b.readRemaining() == 0) {
+            return false;
+        }
+        replayRecord(b.readByte(), b, store);
+        return true;
+    }
+
+    private static void replayRecord(final byte recordType, final Bytes<?> b, final OrderContextStore store) {
+        switch (recordType) {
+            case RECORD_PUT -> store.putDirect(readPutFields(b));
+            case RECORD_REMOVE -> store.removeDirect(b.readLong());
+            case RECORD_REPLACE -> store.replacedDirect(readPutFields(b));
+            case RECORD_REQUEST -> {
+                long orderId = b.readLong();
+                store.requestDirect(orderId, readRequest(b));
+            }
+            case RECORD_REQUEST_END -> replayRequestEnd(b, store);
+            case RECORD_FILL_STATE -> replayFillState(b, store);
+            case RECORD_UPDATE_CLORDID -> {
+                long orderId = b.readLong();
+                String newClOrdId = readNullableUtf8(b);
+                if (newClOrdId != null) {
+                    store.updateClOrdIdDirect(orderId, newClOrdId);
+                }
+            }
+            default -> LOG.warn(
+                    "Unknown OrderContext log record type {}, skipping",
+                    recordType);
+        }
+    }
+
+    private static void replayRequestEnd(final Bytes<?> b, final OrderContextStore store) {
+        long orderId = b.readLong();
+        String requestClOrdId = readNullableUtf8(b);
+        boolean refused = b.readBoolean();
+        if (requestClOrdId != null) {
+            store.requestEndedDirect(orderId, requestClOrdId, refused);
+        }
+    }
+
+    private static void replayFillState(final Bytes<?> b, final OrderContextStore store) {
+        long orderId = b.readLong();
+        long cum = b.readLong();
+        long notionalHi = b.readLong();
+        long notionalLo = b.readLong();
+        long leaves = b.readLong();
+        char closed = (char) b.readByte();
+        long asOf = b.readLong();
+        store.fillStateDirect(orderId, cum, notionalHi, notionalLo, leaves, closed, asOf);
     }
 
     private void writePutFields(final Bytes<?> b, final MutableOrderContext ctx) {
@@ -278,7 +293,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
         b.writeUtf8(ctx.senderCompID() != null ? ctx.senderCompID() : "");
     }
 
-    private MutableOrderContext readPutFields(final Bytes<?> b) {
+    private static MutableOrderContext readPutFields(final Bytes<?> b) {
         long orderId        = b.readLong();
         int instrumentId    = b.readInt();
         int sessionId       = b.readInt();
@@ -309,24 +324,30 @@ public final class OrderContextLogWriter implements AutoCloseable {
 
         OrderContext immutable = new OrderContext(
                 orderId,
-                clOrdId != null ? clOrdId : "",
+                orEmpty(clOrdId),
                 instrumentId, sessionId,
                 side, orderType, timeInForce,
                 price, quantity, displayQty, minQty,
                 accountId, firmId,
                 gtdExpireAt, receiptTsNs,
-                (expireDateStr != null && !expireDateStr.isEmpty()) ? expireDateStr : null,
+                emptyToNull(expireDateStr),
                 stopPx, pegType, pegOffset, pegLimitPrice, 0);
 
-        String resolvedAccount = (accountStr != null && !accountStr.isEmpty())
-                ? accountStr : null;
-        String resolvedSenderCompId = (senderCompIdStr != null && !senderCompIdStr.isEmpty())
-                ? senderCompIdStr : null;
         return new MutableOrderContext(
                 immutable,
-                symbol != null ? symbol : "",
-                resolvedAccount,
-                resolvedSenderCompId);
+                orEmpty(symbol),
+                emptyToNull(accountStr),
+                emptyToNull(senderCompIdStr));
+    }
+
+    /// A string read from the log, `""` for one written as null.
+    private static String orEmpty(final @Nullable String value) {
+        return value != null ? value : "";
+    }
+
+    /// A string read from the log, `null` for one written as null or empty.
+    private static @Nullable String emptyToNull(final @Nullable String value) {
+        return value != null && !value.isEmpty() ? value : null;
     }
 
     private static MutableOrderContext.PendingRequest readRequest(final Bytes<?> b) {

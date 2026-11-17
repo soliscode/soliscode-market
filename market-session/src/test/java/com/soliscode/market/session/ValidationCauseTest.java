@@ -2,10 +2,13 @@ package com.soliscode.market.session;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.soliscode.market.api.RejectCause;
+import com.soliscode.market.api.RfqRiskCheck;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,5 +55,46 @@ class ValidationCauseTest {
     @DisplayName("other refusals are not limit refusals")
     void otherRefusalsAreNotLimitRefusals(final String text) {
         assertThat(ValidationCauses.infer(text)).isEqualTo(RejectCause.VALIDATION_FAILED);
+    }
+
+    /// T-0425: each refusal text the validator sends, with the cause its reject code is told from.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "Kill switch active: order entry blocked|KILL_SWITCH_ACTIVE",
+        "Firm suspended|KILL_SWITCH_ACTIVE",
+        "Instrument does not allow order entry in current trading mode|WRONG_TRADING_PHASE",
+        "Instrument not available for trading: HALTED|WRONG_TRADING_PHASE",
+        "Instrument halted|WRONG_TRADING_PHASE",
+        "Instrument suspended|WRONG_TRADING_PHASE",
+        "Market not open for trading|WRONG_TRADING_PHASE",
+        "Order type not permitted in current market phase: PRE_OPEN|WRONG_TRADING_PHASE",
+        "Auction TIF not valid in current trading phase|WRONG_TRADING_PHASE",
+        "Peg orders not permitted in current market phase|WRONG_TRADING_PHASE",
+        "Auction freeze in effect|AUCTION_FREEZE",
+        "Unsupported TimeInForce|UNSUPPORTED_TIME_IN_FORCE",
+        "GTD expiry exceeds max-gtd-days limit|UNSUPPORTED_TIME_IN_FORCE",
+        "Unknown instrument|UNKNOWN_SYMBOL",
+        "Peg orders not enabled|UNSUPPORTED_PEG_TYPE",
+        "Peg type not supported on this instrument|UNSUPPORTED_PEG_TYPE",
+        "Peg orders do not support IOC or FOK|INCOHERENT_TIF_ORDTYPE",
+        "Peg not supported for this order type|INCOHERENT_TIF_ORDTYPE",
+        "MOO requires no Price|INCOHERENT_TIF_ORDTYPE",
+        "MOC requires no Price|INCOHERENT_TIF_ORDTYPE",
+        "LOO requires Price|INCOHERENT_TIF_ORDTYPE",
+        "LOC requires Price|INCOHERENT_TIF_ORDTYPE",
+        "MinQty not permitted for market orders|INCOHERENT_TIF_ORDTYPE",
+        "MaxFloor not permitted for IOC orders|INCOHERENT_TIF_ORDTYPE",
+        "Price required for this order type|MISSING_REQUIRED_PRICE",
+        "PDI ExecInst incompatible with order type|UNSUPPORTED_EXEC_INST",
+        "GTD expiry is in the past|VALIDATION_FAILED"})
+    @DisplayName("each refusal is told its cause")
+    void eachRefusalIsToldItsCause(final String text, final RejectCause cause) {
+        assertThat(ValidationCauses.infer(text)).isEqualTo(cause);
+    }
+
+    @Test
+    @DisplayName("a dealer limit refusal exceeds limit")
+    void aDealerLimitRefusalExceedsLimit() {
+        assertThat(ValidationCauses.infer(RfqRiskCheck.DEALER_LIMIT_TEXT)).isEqualTo(RejectCause.EXCEEDS_LIMIT);
     }
 }

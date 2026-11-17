@@ -153,13 +153,11 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
         double utilization = -1.0;
         double otrRatio = -1.0;
         if (rateLimitCtx != null) {
-            if (rateLimitCtx.tokenBucket()
-                    != null) {
-                utilization = rateLimitCtx.tokenBucket().utilizationPct();
-            }
-            if (rateLimitCtx.otrMonitor()
-                    != null) {
-                otrRatio = rateLimitCtx.otrMonitor().currentRatio();
+            // The bucket is never null (SessionRateLimitContext makes it); the monitor may be.
+            utilization = rateLimitCtx.tokenBucket().utilizationPct();
+            OrderToTradeMonitor otr = rateLimitCtx.otrMonitor();
+            if (otr != null) {
+                otrRatio = otr.currentRatio();
             }
         }
         String payload = "{\"sessionId\":" + sessionId

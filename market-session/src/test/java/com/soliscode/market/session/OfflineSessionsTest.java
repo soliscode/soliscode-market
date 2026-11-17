@@ -139,6 +139,72 @@ class OfflineSessionsTest {
         assertThat(resets.awaitingFirstLogon("ONLINE")).as("reset in its session").isFalse();
     }
 
+    @Test
+    @DisplayName("at start-up every order-entry session the engine knows is asked for, and only those")
+    void atStartUpEveryOrderEntrySessionTheEngineKnowsIsAskedFor() {
+        SessionInfo first = info(1L, "CLIENT1");
+        SessionInfo refused = info(3L, "CLIENT3");
+        SessionInfo foreign = info(5L, "MD1");
+        when(foreign.sessionKey().localCompId()).thenReturn("MARKETDATA");
+        when(engine.allSessions()).thenReturn(List.of(first, refused, foreign));
+        Reply<SessionReplyStatus> ok = completed(SessionReplyStatus.OK);
+        when(library.requestSession(eq(1L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
+        when(library.requestSession(eq(3L), anyInt(), anyInt(), anyLong())).thenReturn(null);
+
+        offline.holdKnown();
+
+        verify(library).requestSession(eq(1L), anyInt(), anyInt(), anyLong());
+        verify(library).requestSession(eq(3L), anyInt(), anyInt(), anyLong());
+        verify(library, never()).requestSession(eq(5L), anyInt(), anyInt(), anyLong());
+        assertThat(offline.onAcquired(session("CLIENT1", SessionState.DISCONNECTED))).isTrue();
+        assertThat(offline.participants()).containsExactly("CLIENT1");
+    }
+
+    @Test
+    @DisplayName("no session is held for an id the engine gives none for, or a request it refuses or cannot make")
+    void noSessionIsHeldWhenTheEngineGivesNone() {
+        Reply<Long> noId = completed(null);
+        when(engine.lookupSessionId(eq(VENUE), eq("NOID"), any(), any(), any(), any())).thenReturn(noId);
+        assertThat(offline.sessionFor("NOID")).isNull();
+
+        Reply<Long> id = completed(42L);
+        when(engine.lookupSessionId(eq(VENUE), eq("CLIENT2"), any(), any(), any(), any())).thenReturn(id);
+        Reply<SessionReplyStatus> refused = completed(SessionReplyStatus.OTHER_SESSION_OWNER);
+        when(library.requestSession(eq(42L), anyInt(), anyInt(), anyLong())).thenReturn(refused);
+        assertThat(offline.sessionFor("CLIENT2")).as("refused").isNull();
+        assertThat(offline.onAcquired(session("CLIENT2", SessionState.DISCONNECTED)))
+                .as("a refused request holds nothing").isFalse();
+
+        when(library.requestSession(eq(42L), anyInt(), anyInt(), anyLong())).thenReturn(null);
+        assertThat(offline.sessionFor("CLIENT2")).as("no request made").isNull();
+    }
+
+    @Test
+    @DisplayName("the daily reset counts a session reset in its session, and leaves the others' and a live hold")
+    void theDailyResetLeavesForeignSessionsAndLiveHolds() {
+        Session loggedOn = session("ONLINE", SessionState.ACTIVE);
+        when(loggedOn.tryResetSequenceNumbers()).thenReturn(10L);
+        Session held = session("CLIENT1", SessionState.DISCONNECTED);
+        Reply<SessionReplyStatus> ok = completed(SessionReplyStatus.OK);
+        when(library.requestSession(eq(1L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
+        offline.hold(1L);
+        offline.onAcquired(held);
+        when(held.state()).thenReturn(SessionState.ACTIVE); // logging on as the day ends
+        SessionInfo foreign = info(9L, "MD1");
+        when(foreign.sessionKey().localCompId()).thenReturn("MARKETDATA");
+        when(engine.allSessions()).thenReturn(List.of(foreign));
+        SequenceResets resets = new SequenceResets();
+        LocalDate monday = LocalDate.of(2026, 1, 5);
+
+        new DailySequenceReset(engine, VENUE, () -> List.of(loggedOn), offline, resets).onDayEnd(monday);
+
+        verify(loggedOn).tryResetSequenceNumbers();
+        verify(held, never()).tryResetSequenceNumbers();
+        verify(engine, never()).resetSequenceNumber(anyLong());
+        assertThat(resets.awaitingFirstLogon("CLIENT1")).isFalse();
+        assertThat(resets.awaitingFirstLogon("MD1")).isFalse();
+    }
+
     private static Session session(final String remoteCompId, final SessionState state) {
         Session session = mock(Session.class);
         CompositeKey key = mock(CompositeKey.class);
