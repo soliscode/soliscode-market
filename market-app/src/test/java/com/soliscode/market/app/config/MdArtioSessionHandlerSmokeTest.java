@@ -15,7 +15,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntSupplier;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -131,17 +133,7 @@ final class MdArtioSessionHandlerSmokeTest {
             libCfg.aeronContext().aeronDirectoryName(driver.mediaDriver().aeronDirectoryName());
             library = FixLibrary.connect(libCfg);
 
-            final FixLibrary lib = library;
-            pollThread = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted() && !lib.isClosed()) {
-                    int work = lib.poll(10);
-                    if (work == 0) {
-                        LockSupport.parkNanos(1_000_000L);
-                    }
-                }
-            }, "md-handler-library-poller");
-            pollThread.setDaemon(true);
-            pollThread.start();
+            pollThread = startPoller(library);
 
             awaitLibraryConnected(library, Duration.ofSeconds(5));
 
@@ -172,13 +164,7 @@ final class MdArtioSessionHandlerSmokeTest {
                 out.write(buildMarketDataRequestFrame(2, "MDR-001", "AAPL", '1', '1'));
                 out.flush();
 
-                long deadline = System.currentTimeMillis()
-                        + Duration.ofSeconds(10).toMillis();
-                while (receiver.subscribeCount == 0
-                        && System.currentTimeMillis() < deadline) {
-                    drainSocket(socket);
-                    LockSupport.parkNanos(20_000_000L);
-                }
+                awaitDispatch(() -> receiver.subscribeCount, socket);
 
                 assertThat(receiver.subscribeCount).as("subscribe dispatch count").isEqualTo(1);
                 assertThat(receiver.lastSymbol).isEqualTo("AAPL");
@@ -189,13 +175,7 @@ final class MdArtioSessionHandlerSmokeTest {
                 // routes to onReplayRequest, not onSubscribe.
                 out.write(buildMarketDataReplayFrame(3, "MDR-002", "AAPL", 5L, 8L));
                 out.flush();
-                long replayDeadline = System.currentTimeMillis()
-                        + Duration.ofSeconds(10).toMillis();
-                while (receiver.replayCount == 0
-                        && System.currentTimeMillis() < replayDeadline) {
-                    drainSocket(socket);
-                    LockSupport.parkNanos(20_000_000L);
-                }
+                awaitDispatch(() -> receiver.replayCount, socket);
             }
 
             assertThat(receiver.subscribeCount).as("subscribe count unchanged by replay").isEqualTo(1);
@@ -207,19 +187,48 @@ final class MdArtioSessionHandlerSmokeTest {
             assertThat(receiver.lastFromSeq).isEqualTo(5L);
             assertThat(receiver.lastToSeq).isEqualTo(8L);
         } finally {
-            if (pollThread != null) {
-                pollThread.interrupt();
-                pollThread.join(2_000L);
+            stopAll(pollThread, library, engine, driver);
+        }
+    }
+
+    private static Thread startPoller(final FixLibrary lib) {
+        final Thread pollThread = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted() && !lib.isClosed()) {
+                int work = lib.poll(10);
+                if (work == 0) {
+                    LockSupport.parkNanos(1_000_000L);
+                }
             }
-            if (library != null) {
-                library.close();
-            }
-            if (engine != null) {
-                engine.close();
-            }
-            if (driver != null) {
-                driver.close();
-            }
+        }, "md-handler-library-poller");
+        pollThread.setDaemon(true);
+        pollThread.start();
+        return pollThread;
+    }
+
+    /// Drains the socket until the count is above zero, for up to 10 s.
+    private static void awaitDispatch(final IntSupplier count, final Socket socket) throws IOException {
+        long deadline = System.currentTimeMillis() + Duration.ofSeconds(10).toMillis();
+        while (count.getAsInt() == 0 && System.currentTimeMillis() < deadline) {
+            drainSocket(socket);
+            LockSupport.parkNanos(20_000_000L);
+        }
+    }
+
+    private static void stopAll(final @Nullable Thread pollThread, final @Nullable FixLibrary library,
+                                final @Nullable FixEngine engine, final @Nullable ArchivingMediaDriver driver)
+            throws InterruptedException {
+        if (pollThread != null) {
+            pollThread.interrupt();
+            pollThread.join(2_000L);
+        }
+        if (library != null) {
+            library.close();
+        }
+        if (engine != null) {
+            engine.close();
+        }
+        if (driver != null) {
+            driver.close();
         }
     }
 

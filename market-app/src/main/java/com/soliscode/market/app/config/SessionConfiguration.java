@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -702,14 +703,8 @@ public class SessionConfiguration {
         // binding can yield null under mixed config sources, so default
         // defensively to DISPATCHED / 5s.
         SessionStoreProperties.@Nullable MassCancel massCancel = sessionStore.massCancel();
-        MassCancelTotalAffectedSemantics massCancelSemantics =
-                massCancel != null && massCancel.totalAffectedSemantics() != null
-                        ? massCancel.totalAffectedSemantics()
-                        : MassCancelTotalAffectedSemantics.DISPATCHED;
-        int massCancelTimeoutSeconds =
-                massCancel != null && massCancel.confirmationTimeoutSeconds() != null
-                        ? massCancel.confirmationTimeoutSeconds()
-                        : 5;
+        MassCancelTotalAffectedSemantics massCancelSemantics = massCancelSemantics(massCancel);
+        int massCancelTimeoutSeconds = massCancelTimeoutSeconds(massCancel);
         ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(
                 sessionRegistry,
                 instrumentService,
@@ -740,6 +735,25 @@ public class SessionConfiguration {
         // with the process it replaces); the epoch, in seconds, leaves 2^20 ids per second between two.
         matchingCluster.ifAvailable(cluster -> acceptor.raiseOrderIdFloor((long) cluster.settings().epoch() << 20));
         return acceptor;
+    }
+
+    /// T-0041: the mass-cancel `TotalAffectedOrders` semantics, `DISPATCHED` when not set.
+    ///
+    /// @param massCancel the mass-cancel settings, if bound
+    /// @return the semantics
+    static MassCancelTotalAffectedSemantics massCancelSemantics(
+            final SessionStoreProperties.@Nullable MassCancel massCancel) {
+        MassCancelTotalAffectedSemantics semantics = massCancel == null ? null : massCancel.totalAffectedSemantics();
+        return semantics != null ? semantics : MassCancelTotalAffectedSemantics.DISPATCHED;
+    }
+
+    /// T-0041: the mass-cancel confirmation timeout, 5 s when not set.
+    ///
+    /// @param massCancel the mass-cancel settings, if bound
+    /// @return the timeout in seconds
+    static int massCancelTimeoutSeconds(final SessionStoreProperties.@Nullable MassCancel massCancel) {
+        Integer timeout = massCancel == null ? null : massCancel.confirmationTimeoutSeconds();
+        return timeout != null ? timeout : 5;
     }
 
     /// T-0041 — single daemon scheduler that fires the `CONFIRMED`
@@ -1004,7 +1018,7 @@ public class SessionConfiguration {
     /// reported position, once the start-up rebuild is done) where persistence is on, else the
     /// in-memory journal. `ROLE_DRIVEN` processes, and the cluster topology, poll their matching
     /// channel as before.
-    private static void wireEventJournal(final ArtioOutboundEventPoller poller,
+    static void wireEventJournal(final ArtioOutboundEventPoller poller,
             final @Nullable InMemoryEventJournal inMemory, final @Nullable EventLogTailerSupplier supplier,
             final @Nullable SessionJournalPosition positions, final @Nullable EventLogCatchUpReader rebuild,
             final Environment environment) {
@@ -1169,7 +1183,7 @@ public class SessionConfiguration {
         try {
             allocator.open();
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to open orderId allocator at " + path, e);
+            throw new UncheckedIOException("Failed to open orderId allocator at " + path, e);
         }
         return allocator;
     }
@@ -1198,7 +1212,7 @@ public class SessionConfiguration {
         try {
             allocator.open();
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to open participantId allocator at " + path, e);
+            throw new UncheckedIOException("Failed to open participantId allocator at " + path, e);
         }
         return allocator;
     }

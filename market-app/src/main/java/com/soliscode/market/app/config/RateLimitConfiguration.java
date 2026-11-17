@@ -38,7 +38,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 @Profile({"session-active", "rfq-active", "rfq-standby", "admin-active", "admin-standby"})
 public class RateLimitConfiguration {
 
-    private static final String DEFAULT_ACCEPTOR_COMP_ID = "MARKET";
+    /// The venue's CompID on a session when neither the session nor `market.sessions` names one.
+    static final String DEFAULT_ACCEPTOR_COMP_ID = "MARKET";
 
     /// Creates rate limit configuration.
     public RateLimitConfiguration() {}

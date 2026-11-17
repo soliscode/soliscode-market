@@ -41,6 +41,38 @@ class ConfigBroadcastTailerTest {
             Validator.alwaysValid());
 
     @Test
+    @DisplayName("the tailer thread applies the records published while it runs and runs every handler")
+    void theTailerThreadAppliesTheRecordsPublishedWhileItRunsAndRunsEveryHandler(final @TempDir Path dir) {
+        ConfigKeyCatalog catalog = singletonCatalog(KEY);
+        try (AdminBroadcastChannel writer =
+                     new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader =
+                     new AdminBroadcastChannel(dir.toString(), true)) {
+            InMemorySystemConfigService local = new InMemorySystemConfigService(null, catalog);
+            List<Byte> handled = new java.util.concurrent.CopyOnWriteArrayList<>();
+            ConfigBroadcastTailer tailer = new ConfigBroadcastTailer(reader, local, catalog, "test-tailer", 1_000_000L,
+                    List.of(record -> {
+                        throw new IllegalStateException("a failing handler");
+                    }, record -> handled.add(record.commandType())));
+            tailer.start();
+            tailer.start();
+            try {
+                new CommandLogSystemConfigService(new InMemorySystemConfigService(null, catalog), writer)
+                        .set(KEY, 9L, new Principal("p", Set.of("VENUE_OPERATOR"), "t"), "test").join();
+                long deadline = System.nanoTime() + 10_000_000_000L;
+                while (handled.isEmpty() && System.nanoTime() < deadline) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+                }
+                assertThat(handled).as("after the failing one").hasSize(1);
+                assertThat(local.get(KEY)).isEqualTo(9L);
+            } finally {
+                tailer.stop();
+                tailer.stop();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("drain applies record to local overlay")
     void drainAppliesRecordToLocalOverlay(final @TempDir Path dir) {
         ConfigKeyCatalog catalog = singletonCatalog(KEY);

@@ -176,27 +176,53 @@ public class EodConfiguration {
         if (stores == null || beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length == 0) {
             return new RfqSettlementSource(null, null);
         }
-        SettlementRecords records;
-        if (stores.isDurable()) {
-            records = new RfqSettlementJournal(stores.journal());
-            LOG.info("Settlement reads the RFQ event journal");
-        } else {
-            // Given the RFQ legs and cuts by the RFQ response poller ([#rfqSettlementCaptureWiring]).
-            records = new InProcessSettlementCapture(orderContextStore);
-            LOG.info("Settlement keeps the RFQ trades in memory (no persistence)");
-        }
-        EodWatermark watermark = eventLogDirectory(persistence.getIfAvailable()) != null
-                ? new FileEodWatermark(resolveOutputDir(eod), RFQ_SHARD) : new InMemoryEodWatermark();
-        if (!watermark.hasFloor()) {
-            long floor = records.lastPosition();
-            watermark.recordFloor(floor);
-            LOG.info("Settlement of RFQ trades starts after position {} of the RFQ journal", floor);
-        }
+        SettlementRecords records = rfqSettlementRecords(stores, orderContextStore);
+        EodWatermark watermark = rfqWatermark(eod, persistence.getIfAvailable());
+        recordFloorIfNone(watermark, records);
         testReset.ifAvailable(reset -> reset.addSettlementReset(() -> {
             startAfresh(records, watermark);
             watermark.recordFloor(records.lastPosition());
         }));
         return new RfqSettlementSource(records, watermark);
+    }
+
+    /// T-0307: the RFQ trades' settlement records: the RFQ event journal where it is on disk, else the
+    /// legs and cuts the RFQ response poller gives an in-memory capture ([#rfqSettlementCaptureWiring]).
+    ///
+    /// @param stores the RFQ stores
+    /// @param orderContextStore the order contexts (the in-memory capture's)
+    /// @return the records
+    static SettlementRecords rfqSettlementRecords(final RfqStores stores, final OrderContextStore orderContextStore) {
+        if (stores.isDurable()) {
+            LOG.info("Settlement reads the RFQ event journal");
+            return new RfqSettlementJournal(stores.journal());
+        }
+        LOG.info("Settlement keeps the RFQ trades in memory (no persistence)");
+        return new InProcessSettlementCapture(orderContextStore);
+    }
+
+    /// T-0307: the RFQ trades' cuts: shard 15's watermark files where the event log is read, else in
+    /// memory.
+    ///
+    /// @param eod end-of-day properties
+    /// @param persistence persistence properties, where there are any
+    /// @return the cuts
+    static EodWatermark rfqWatermark(final EodProperties eod, final @Nullable PersistenceProperties persistence) {
+        return eventLogDirectory(persistence) != null
+                ? new FileEodWatermark(resolveOutputDir(eod), RFQ_SHARD) : new InMemoryEodWatermark();
+    }
+
+    /// T-0307: on the first start of this release, the RFQ trades' floor: no trade journaled before it
+    /// is settled.
+    ///
+    /// @param watermark the RFQ trades' cuts
+    /// @param records the RFQ trades' records
+    static void recordFloorIfNone(final EodWatermark watermark, final SettlementRecords records) {
+        if (!watermark.hasFloor()) {
+            long floor = records.lastPosition();
+            watermark.recordFloor(floor);
+            LOG.info("Settlement of RFQ trades starts after position {} of the RFQ journal", floor);
+        }
     }
 
     /// T-0307: once every bean is made, the in-memory RFQ settlement capture (no persistence) listens
@@ -307,30 +333,43 @@ public class EodConfiguration {
                 // T-0253: these are settled on the date each fill matures.
                 continuous);
         // T-0271: the in-memory records go once no end-of-day run reads them again.
-        int maxLag = 0;
-        for (final Map.Entry<Integer, Integer> lag : lagDays.entrySet()) {
-            if (continuous.contains(lag.getKey())) {
-                maxLag = Math.max(maxLag, lag.getValue());
-            }
-        }
-        processor.onRelease(position -> {
-            if (settlementRecords instanceof InProcessSettlementCapture capture) {
-                capture.release(position);
-            }
-        }, maxLag);
+        processor.onRelease(position -> release(settlementRecords, position), maxContinuousLag(lagDays, continuous));
         // T-0307 (ADR 049): the RFQ trades, in the same files, to their own cuts.
         SettlementRecords rfqRecords = rfqSettlement.records();
         EodWatermark rfqCuts = rfqSettlement.watermark();
         if (rfqRecords != null && rfqCuts != null) {
             int source = processor.addSource(
                     newEventSource(rfqRecords, rfqCuts, tradingCalendar, tradingSessions, venueClock), rfqCuts);
-            processor.onRelease(source, position -> {
-                if (rfqRecords instanceof InProcessSettlementCapture capture) {
-                    capture.release(position);
-                }
-            });
+            processor.onRelease(source, position -> release(rfqRecords, position));
         }
         return processor;
+    }
+
+    /// T-0271: the longest settlement lag of the instruments settled continuously, after which no
+    /// end-of-day run reads a record again.
+    ///
+    /// @param lagDays each instrument's settlement lag
+    /// @param continuous the instruments settled continuously
+    /// @return the lag in days, 0 when none is
+    static int maxContinuousLag(final Map<Integer, Integer> lagDays, final Set<Integer> continuous) {
+        int maxLag = 0;
+        for (final Map.Entry<Integer, Integer> lag : lagDays.entrySet()) {
+            if (continuous.contains(lag.getKey())) {
+                maxLag = Math.max(maxLag, lag.getValue());
+            }
+        }
+        return maxLag;
+    }
+
+    /// T-0271: the in-memory records up to a position go, once no end-of-day run reads them again;
+    /// the event log keeps its own.
+    ///
+    /// @param records the records
+    /// @param position the position
+    static void release(final SettlementRecords records, final long position) {
+        if (records instanceof InProcessSettlementCapture capture) {
+            capture.release(position);
+        }
     }
 
     /// The settlement of a business date for the end-of-day run (T-0247): up to the date's
@@ -348,9 +387,8 @@ public class EodConfiguration {
             final SettlementRecords settlementRecords,
             final Environment environment,
             final RfqSettlementSource rfqSettlement) {
-        int shards = "CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type", ""))
-                ? environment.getProperty("market.transport.matching-channel.cluster.shards", Integer.class, 1) : 1;
-        EodController controller = new EodController(new SettlementCuts(settlementRecords, shards, CUT_TIMEOUT),
+        EodController controller = new EodController(
+                new SettlementCuts(settlementRecords, matchingShards(environment), CUT_TIMEOUT),
                 eodProcessor);
         // T-0307: the RFQ engine's marker too (one), in its own records.
         SettlementRecords rfqRecords = rfqSettlement.records();
@@ -358,6 +396,16 @@ public class EodConfiguration {
             controller.addSourceCuts(1, new SettlementCuts(rfqRecords, 1, CUT_TIMEOUT));
         }
         return controller;
+    }
+
+    /// T-0247: the matching shards that each emit an `EOD_CUT` marker: the cluster's shards with the
+    /// matching cluster (`market.transport.matching-channel.type=CLUSTER`), else one.
+    ///
+    /// @param environment the settings
+    /// @return the number of shards
+    static int matchingShards(final Environment environment) {
+        return "CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type", ""))
+                ? environment.getProperty("market.transport.matching-channel.cluster.shards", Integer.class, 1) : 1;
     }
 
     /// Wires the post-settlement bust notification path: when `AdminCommandProcessor`
@@ -415,7 +463,7 @@ public class EodConfiguration {
     }
 
     /// The matching event log's directory, where this process can read it.
-    private static @Nullable Path eventLogDirectory(final @Nullable PersistenceProperties persistence) {
+    static @Nullable Path eventLogDirectory(final @Nullable PersistenceProperties persistence) {
         if (persistence == null || !persistence.enabled() || persistence.eventLogPath() == null
                 || persistence.eventLogPath().isBlank()) {
             return null;
@@ -443,7 +491,7 @@ public class EodConfiguration {
         return symbols;
     }
 
-    private Path resolveOutputDir(final EodProperties eod) {
+    static Path resolveOutputDir(final EodProperties eod) {
         if (eod.outputDir() != null) {
             return Path.of(eod.outputDir());
         }

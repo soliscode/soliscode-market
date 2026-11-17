@@ -56,6 +56,35 @@ class RateLimitSettingsValidatorTest {
     }
 
     @Test
+    @DisplayName("AC-RL-44: a firm key in any of Spring's spellings is refused, naming it as set")
+    void firmKeysRefusedInEverySpelling() {
+        keys.put("market.ratelimit.firm.capacity", "20");
+        keys.put("MARKET_RATELIMIT_FIRM_ENABLED", "true");
+        keys.put("market.rate-limit.firm.anything", "x");
+        keys.put("market.rate-limit.session.capacity", "20");
+        run(enabled(true));
+        assertThat(errors).extracting(e -> e.substring(0, e.indexOf(" was retired")))
+                .containsExactlyInAnyOrder("market.ratelimit.firm.capacity", "MARKET_RATELIMIT_FIRM_ENABLED",
+                        "market.rate-limit.firm.anything");
+    }
+
+    @Test
+    @DisplayName("without an environment, or with one that lists no keys, only the bound settings are checked")
+    void noEnvironmentOrAnUnlistedOne() {
+        new RateLimitSettingsValidator(enabled(true),
+                new SessionsProperties(null, null, null, 0, 0, 0, 0, "MARKET", sessions, null), null, null)
+                .validate(errors);
+        assertThat(errors).isEmpty();
+        org.springframework.core.env.Environment plain = org.mockito.Mockito.mock(
+                org.springframework.core.env.Environment.class);
+        org.mockito.Mockito.when(plain.containsProperty("market.rate-limit.firm.enabled")).thenReturn(true);
+        new RateLimitSettingsValidator(enabled(true),
+                new SessionsProperties(null, null, null, 0, 0, 0, 0, "MARKET", sessions, null), null, plain)
+                .validate(errors);
+        assertThat(errors).singleElement().asString().startsWith("market.rate-limit.firm.enabled was retired");
+    }
+
+    @Test
     @DisplayName("the documented defaults start")
     void defaultsStart() {
         run(enabled(false));

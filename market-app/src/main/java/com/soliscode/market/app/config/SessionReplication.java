@@ -170,6 +170,13 @@ public final class SessionReplication implements AutoCloseable {
         return f == null ? 0L : f.records();
     }
 
+    /// The spare's copy of the active's journal, once started; `null` on the active.
+    ///
+    /// @return the follower, or `null`
+    @Nullable SessionJournalFollower follower() {
+        return follower;
+    }
+
     private boolean takenOver() {
         SessionTakeover t = takeover;
         return t != null && t.takenOver();

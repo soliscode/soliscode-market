@@ -191,73 +191,8 @@ final class ArtioConcurrentTrySendIT {
             sendLogonAndAwaitExists(port, existingSessionId, Duration.ofSeconds(10));
             assertThat(existingSessionId.get()).isNotNull();
 
-            Reply<SessionReplyStatus> reply = library.requestSession(
-                    existingSessionId.get(),
-                    FixLibrary.NO_MESSAGE_REPLAY,
-                    FixLibrary.NO_MESSAGE_REPLAY,
-                    Duration.ofSeconds(5).toMillis());
-            long deadline = System.currentTimeMillis() + Duration.ofSeconds(5).toMillis();
-            while (!reply.hasCompleted() && !reply.hasErrored() && !reply.hasTimedOut()
-                    && System.currentTimeMillis() < deadline) {
-                LockSupport.parkNanos(20_000_000L);
-            }
-            assertThat(reply.hasCompleted()).isTrue();
-
-            long acqDeadline = System.currentTimeMillis() + Duration.ofSeconds(3).toMillis();
-            while (acquiredSession.get() == null && System.currentTimeMillis() < acqDeadline) {
-                LockSupport.parkNanos(20_000_000L);
-            }
-            final Session session = acquiredSession.get();
-            assertThat(session).isNotNull();
-
-            // ---- Concurrent trySend stress: this is the T-0135 hot spot ----
-            //
-            // Two threads pound on session.trySend(encoder). Each iteration
-            // builds a fresh ExecutionReportEncoder (mirroring sendOrderReject
-            // + ArtioOutboundEventPoller#route). The `synchronized (session)`
-            // block matches what production code wraps each trySend in; the
-            // assertion is that no IOOB escapes and every call completes (or
-            // returns negative for backpressure).
-            final int iterations = 200;
-            final CountDownLatch startGate = new CountDownLatch(1);
-            final CountDownLatch doneLatch = new CountDownLatch(2);
-            final AtomicReference<Throwable> firstError = new AtomicReference<>();
-            final AtomicInteger sent = new AtomicInteger();
-
-            Runnable worker = () -> {
-                try {
-                    startGate.await();
-                    for (int i = 0; i < iterations; i++) {
-                        ExecutionReportEncoder enc = newReportEncoder();
-                        final long pos;
-                        synchronized (session) {
-                            pos = session.trySend(enc);
-                        }
-                        if (pos >= 0L) {
-                            sent.incrementAndGet();
-                        }
-                    }
-                } catch (final Throwable t) {
-                    firstError.compareAndSet(null, t);
-                } finally {
-                    doneLatch.countDown();
-                }
-            };
-            Thread t1 = new Thread(worker, "t0135-worker-a");
-            Thread t2 = new Thread(worker, "t0135-worker-b");
-            t1.setDaemon(true);
-            t2.setDaemon(true);
-            t1.start();
-            t2.start();
-            startGate.countDown();
-            assertThat(doneLatch.await(30, TimeUnit.SECONDS))
-                    .as("both worker threads should finish within 30s").isTrue();
-
-            assertThat(firstError.get())
-                    .as("synchronised concurrent trySend should not throw").isNull();
-            assertThat(sent.get())
-                    .as("at least some trySend calls should have committed (others may be backpressured)")
-                    .isGreaterThan(0);
+            final Session session = acquire(library, existingSessionId.get(), acquiredSession);
+            concurrentTrySend(session);
         } finally {
             if (pollThread != null) {
                 pollThread.interrupt();
@@ -273,6 +208,82 @@ final class ArtioConcurrentTrySendIT {
                 driver.close();
             }
         }
+    }
+
+    /// Takes the logged-on session into the library.
+    private static Session acquire(final FixLibrary library, final Long existingSessionId,
+            final AtomicReference<Session> acquiredSession) {
+        Reply<SessionReplyStatus> reply = library.requestSession(
+                existingSessionId,
+                FixLibrary.NO_MESSAGE_REPLAY,
+                FixLibrary.NO_MESSAGE_REPLAY,
+                Duration.ofSeconds(5).toMillis());
+        long deadline = System.currentTimeMillis() + Duration.ofSeconds(5).toMillis();
+        while (!reply.hasCompleted() && !reply.hasErrored() && !reply.hasTimedOut()
+                && System.currentTimeMillis() < deadline) {
+            LockSupport.parkNanos(20_000_000L);
+        }
+        assertThat(reply.hasCompleted()).isTrue();
+
+        long acqDeadline = System.currentTimeMillis() + Duration.ofSeconds(3).toMillis();
+        while (acquiredSession.get() == null && System.currentTimeMillis() < acqDeadline) {
+            LockSupport.parkNanos(20_000_000L);
+        }
+        final Session session = acquiredSession.get();
+        assertThat(session).isNotNull();
+        return session;
+    }
+
+    /// Two threads pound on `session.trySend(encoder)`, each send under the session's lock.
+    private static void concurrentTrySend(final Session session) throws InterruptedException {
+        // ---- Concurrent trySend stress: this is the T-0135 hot spot ----
+        //
+        // Two threads pound on session.trySend(encoder). Each iteration
+        // builds a fresh ExecutionReportEncoder (mirroring sendOrderReject
+        // + ArtioOutboundEventPoller#route). The `synchronized (session)`
+        // block matches what production code wraps each trySend in; the
+        // assertion is that no IOOB escapes and every call completes (or
+        // returns negative for backpressure).
+        final int iterations = 200;
+        final CountDownLatch startGate = new CountDownLatch(1);
+        final CountDownLatch doneLatch = new CountDownLatch(2);
+        final AtomicReference<Throwable> firstError = new AtomicReference<>();
+        final AtomicInteger sent = new AtomicInteger();
+
+        Runnable worker = () -> {
+            try {
+                startGate.await();
+                for (int i = 0; i < iterations; i++) {
+                    ExecutionReportEncoder enc = newReportEncoder();
+                    final long pos;
+                    synchronized (session) {
+                        pos = session.trySend(enc);
+                    }
+                    if (pos >= 0L) {
+                        sent.incrementAndGet();
+                    }
+                }
+            } catch (final Throwable t) {
+                firstError.compareAndSet(null, t);
+            } finally {
+                doneLatch.countDown();
+            }
+        };
+        Thread t1 = new Thread(worker, "t0135-worker-a");
+        Thread t2 = new Thread(worker, "t0135-worker-b");
+        t1.setDaemon(true);
+        t2.setDaemon(true);
+        t1.start();
+        t2.start();
+        startGate.countDown();
+        assertThat(doneLatch.await(30, TimeUnit.SECONDS))
+                .as("both worker threads should finish within 30s").isTrue();
+
+        assertThat(firstError.get())
+                .as("synchronised concurrent trySend should not throw").isNull();
+        assertThat(sent.get())
+                .as("at least some trySend calls should have committed (others may be backpressured)")
+                .isGreaterThan(0);
     }
 
     private static ExecutionReportEncoder newReportEncoder() {

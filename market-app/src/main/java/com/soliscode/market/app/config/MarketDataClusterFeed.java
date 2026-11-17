@@ -66,7 +66,7 @@ public final class MarketDataClusterFeed implements AutoCloseable {
             int shardId = i;
             LOG.info("Market-data cluster feed: shard {} ingress={} output={} driver={}", i,
                     shard.ingressEndpoints(), shard.outputChannel(), directory);
-            readers.add(MarketDataStreamReader.connect(clientArg.aeron(), directory, shard.ingressEndpoints(),
+            addReader(MarketDataStreamReader.connect(clientArg.aeron(), directory, shard.ingressEndpoints(),
                     settings.egressChannel(), shard.outputChannel(), settings.outputStreamId(),
                     new OutputStreamReader.MarketDataHandler() {
                         @Override
@@ -76,6 +76,13 @@ public final class MarketDataClusterFeed implements AutoCloseable {
                         }
                     }));
         }
+    }
+
+    /// Adds a shard's reader, polled from the next turn of the feed thread.
+    ///
+    /// @param reader the reader
+    void addReader(final MarketDataStreamReader reader) {
+        readers.add(reader);
     }
 
     /// Starts the feed thread.
@@ -117,22 +124,30 @@ public final class MarketDataClusterFeed implements AutoCloseable {
         IdleStrategy idle = new BackoffIdleStrategy();
         LOG.info("Market-data cluster feed started: {} shards", readers.size());
         while (running) {
-            int work = 0;
-            for (int i = 0; i < readers.size(); i++) {
-                try {
-                    work += readers.get(i).poll(FRAGMENT_LIMIT);
-                } catch (final RuntimeException e) {
-                    if (running) {
-                        LOG.warn("Market-data cluster feed: shard {} poll failed", i, e);
-                    }
-                }
-            }
-            if (!ready && readers.stream().allMatch(MarketDataStreamReader::refreshed)) {
-                becomeReady();
-            }
-            idle.idle(work);
+            idle.idle(pollOnce());
         }
         LOG.info("Market-data cluster feed stopped");
+    }
+
+    /// One turn of the feed thread: polls every shard's reader (a failed poll is logged, unless the
+    /// feed is closing, and the others go on), then checks whether the feed has become ready.
+    ///
+    /// @return the work done
+    int pollOnce() {
+        int work = 0;
+        for (int i = 0; i < readers.size(); i++) {
+            try {
+                work += readers.get(i).poll(FRAGMENT_LIMIT);
+            } catch (final RuntimeException e) {
+                if (running) {
+                    LOG.warn("Market-data cluster feed: shard {} poll failed", i, e);
+                }
+            }
+        }
+        if (!ready && readers.stream().allMatch(MarketDataStreamReader::refreshed)) {
+            becomeReady();
+        }
+        return work;
     }
 
     private void becomeReady() {

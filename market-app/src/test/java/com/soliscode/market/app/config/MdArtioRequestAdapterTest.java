@@ -453,6 +453,144 @@ final class MdArtioRequestAdapterTest {
                 .contains("58=SecurityID requires SecurityIDSource|");
     }
 
+    /// T-0175: a 35=BW for an instrument the session never subscribed is answered "no data" and
+    /// queues no replay.
+    @Test
+    @DisplayName("an application message request for an unknown symbol is acknowledged with no data")
+    void anApplicationMessageRequestForAnUnknownSymbolIsAcknowledgedWithNoData() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        adapter.onApplicationMessageRequest(session, ascii("AAPL"), 4, ascii("APP-1"), 5, 1L, 5L);
+
+        assertThat(captureRejectWire()).contains("35=BX").contains("1128=9").contains("APP-1")
+                .contains("1348=2").contains("1355=AAPL");
+        verify(bridge, never()).onReplayRequestArtio(any(), anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("an application message request with a bad range is acknowledged with no data")
+    void anApplicationMessageRequestWithABadRangeIsAcknowledgedWithNoData() {
+        final MdArtioRequestAdapter adapter = subscribedToAapl();
+
+        adapter.onApplicationMessageRequest(session, ascii("AAPL"), 4, ascii("APP-2"), 5, 0L, 5L);
+        adapter.onApplicationMessageRequest(session, ascii("AAPL"), 4, ascii("APP-3"), 5, 6L, 5L);
+
+        final ArgumentCaptor<DirectBuffer> bufCap = ArgumentCaptor.forClass(DirectBuffer.class);
+        final ArgumentCaptor<Integer> offCap = ArgumentCaptor.forClass(Integer.class);
+        final ArgumentCaptor<Integer> lenCap = ArgumentCaptor.forClass(Integer.class);
+        verify(session, times(2)).trySend(bufCap.capture(), offCap.capture(), lenCap.capture(), anyInt(), anyLong());
+        assertThat(wire(bufCap.getAllValues().get(1), offCap.getAllValues().get(1), lenCap.getAllValues().get(1)))
+                .contains("APP-3").contains("1348=2");
+        verify(bridge, never()).onReplayRequestArtio(any(), anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("an application message request for a subscribed symbol proceeds and queues the replay")
+    void anApplicationMessageRequestForASubscribedSymbolProceedsAndQueuesTheReplay() {
+        final MdArtioRequestAdapter adapter = subscribedToAapl();
+
+        adapter.onApplicationMessageRequest(session, ascii("AAPL"), 4, ascii("APP-4"), 5, 2L, 9L);
+
+        assertThat(captureRejectWire()).contains("35=BX").contains("APP-4").contains("1348=0");
+        verify(bridge).onReplayRequestArtio(session, 0, 2L, 9L);
+    }
+
+    @Test
+    @DisplayName("no acknowledgement is sent on a session that is not active")
+    void noAcknowledgementIsSentOnASessionThatIsNotActive() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        when(session.isActive()).thenReturn(false);
+
+        adapter.onApplicationMessageRequest(session, ascii("AAPL"), 4, ascii("APP-5"), 5, 1L, 5L);
+        adapter.onUnservableRequest(session, ascii("REQ-X"), 5, true, "too many");
+
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("a reject too large to frame is not sent")
+    void aRejectTooLargeToFrameIsNotSent() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        adapter.onUnservableRequest(session, ascii("REQ-Y"), 5, false, "x".repeat(300));
+
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("a failed send of a reply is logged and not retried")
+    void aFailedSendOfAReplyIsLoggedAndNotRetried() {
+        when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenReturn(io.aeron.Publication.NOT_CONNECTED);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        adapter.onUnservableRequest(session, ascii("REQ-Z"), 5, false, "refused");
+        adapter.onApplicationMessageRequest(session, ascii("AAPL"), 4, ascii("APP-6"), 5, 1L, 5L);
+
+        verify(session, times(2)).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("a failed send is noted as back-pressured only for back pressure or an admin action")
+    void aFailedSendIsNotedAsBackPressuredOnlyForBackPressureOrAnAdminAction() {
+        assertThat(MdArtioRequestAdapter.backPressureNote(io.aeron.Publication.BACK_PRESSURED))
+                .isEqualTo(", back-pressured");
+        assertThat(MdArtioRequestAdapter.backPressureNote(io.aeron.Publication.ADMIN_ACTION))
+                .isEqualTo(", back-pressured");
+        assertThat(MdArtioRequestAdapter.backPressureNote(io.aeron.Publication.NOT_CONNECTED)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("the update type reject says which refreshes the venue publishes")
+    void theUpdateTypeRejectSaysWhichRefreshesTheVenuePublishes() {
+        assertThat(MdArtioRequestAdapter.updateTypeNotOffered(true))
+                .isEqualTo("Unsupported MDUpdateType: this venue publishes full refreshes only");
+        assertThat(MdArtioRequestAdapter.updateTypeNotOffered(false))
+                .isEqualTo("Unsupported MDUpdateType: this venue publishes incremental refreshes only");
+    }
+
+    @Test
+    @DisplayName("a request adding nothing new is not refused by a full session or venue")
+    void aRequestAddingNothingNewIsNotRefusedByAFullSessionOrVenue() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 1, null);
+        adapter.setMaxSubscriptions(1);
+
+        assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1)).isTrue();
+        assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-2"), 5, false, 1)).isTrue();
+
+        assertThat(adapter.subscriptionCount()).isEqualTo(1);
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("a session conflated on its own is refused incremental refreshes")
+    void aSessionConflatedOnItsOwnIsRefusedIncrementalRefreshes() {
+        when(bridge.profile()).thenReturn(profile(MarketDataProfile.defaults().deliveryModel()));
+        when(bridge.conflationNanosFor(session)).thenReturn(1_000_000L);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-C"), 5, /*incremental=*/ true, 1, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        assertThat(captureRejectWire()).contains("281=6")
+                .contains("58=Unsupported MDUpdateType: this venue publishes full refreshes only|");
+    }
+
+    private MdArtioRequestAdapter subscribedToAapl() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-0"), 5, false, 1)).isTrue();
+        return adapter;
+    }
+
+    private static String wire(final DirectBuffer buffer, final int offset, final int length) {
+        final byte[] bytes = new byte[length];
+        buffer.getBytes(offset, bytes);
+        return new String(bytes, StandardCharsets.US_ASCII).replace((char) SOH, '|');
+    }
+
     private MdArtioRequestAdapter newAdapter(final boolean incremental,
                                               final Integer maxSubsPerSession,
                                               final Integer maxSymbolsPerRequest) {

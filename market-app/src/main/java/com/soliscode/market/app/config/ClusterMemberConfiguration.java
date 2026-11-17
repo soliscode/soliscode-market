@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -215,28 +216,50 @@ public class ClusterMemberConfiguration {
     /// T-0092: creates the orchestrator's readiness file once every member has joined its cluster
     /// and caught up, so that a rolling deploy restarts the next host's members only then.
     private static void announceReadiness(final Members members, final Path file) {
-        Thread thread = new Thread(() -> {
-            while (!members.all().stream().allMatch(MatchingClusterMember::isJoined)) {
-                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
-                if (Thread.currentThread().isInterrupted()) {
-                    return;
-                }
-            }
-            MatchingClusterMember member = members.all().get(0);
-            try {
-                Path parent = file.toAbsolutePath().getParent();
-                if (parent != null) {
-                    Files.createDirectories(parent);
-                }
-                Files.writeString(file, member.service().role().name());
-                LOG.info("Matching cluster member {} joined the cluster ({}); readiness in {}",
-                        member.spec().memberId(), member.service().role(), file);
-            } catch (final IOException e) {
-                LOG.warn("Matching cluster member: could not write the readiness file {}: {}", file, e.toString());
-            }
-        }, "cluster-member-readiness");
+        Thread thread = new Thread(() -> announceWhenJoined(members, file), "cluster-member-readiness");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static void announceWhenJoined(final Members members, final Path file) {
+        if (!awaitJoined(() -> members.all().stream().allMatch(MatchingClusterMember::isJoined))) {
+            return;
+        }
+        MatchingClusterMember member = members.all().get(0);
+        writeReadiness(file, member.spec().memberId(), member.service().role().name());
+    }
+
+    /// Waits, checking every 50 ms, until every member has joined.
+    ///
+    /// @param joined whether every member has joined
+    /// @return `true` once they have, `false` if the thread is interrupted first
+    static boolean awaitJoined(final BooleanSupplier joined) {
+        while (!joined.getAsBoolean()) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            if (Thread.currentThread().isInterrupted()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Writes the readiness file, holding the first member's cluster role; a failure is logged.
+    ///
+    /// @param file the readiness file
+    /// @param memberId the first member's id
+    /// @param role the first member's cluster role
+    static void writeReadiness(final Path file, final int memberId, final String role) {
+        try {
+            Path parent = file.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Files.writeString(file, role);
+            LOG.info("Matching cluster member {} joined the cluster ({}); readiness in {}",
+                    memberId, role, file);
+        } catch (final IOException e) {
+            LOG.warn("Matching cluster member: could not write the readiness file {}: {}", file, e.toString());
+        }
     }
 
     /// This process's members, one of each shard, by shard id.

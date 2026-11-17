@@ -87,6 +87,68 @@ class InstrumentGroupConfigurationTest {
         assertThat(svc.instrumentsInGroup("G1")).contains(1);
     }
 
+    /// T-0423: an entry that is missing, has no or a blank id, or names a group already present
+    /// (DEFAULT, or one seeded before it) is skipped.
+    @Test
+    @DisplayName("group service skips null, nameless, blank and repeated groups")
+    void groupServiceSkipsNullNamelessBlankAndRepeatedGroups() {
+        List<InstrumentGroupsProperties.GroupConfig> groups = new java.util.ArrayList<>();
+        groups.add(null);
+        groups.add(new InstrumentGroupsProperties.GroupConfig(null, "no id", null, null, null, null, null, null));
+        groups.add(new InstrumentGroupsProperties.GroupConfig(" ", "blank", null, null, null, null, null, null));
+        groups.add(new InstrumentGroupsProperties.GroupConfig("DEFAULT", "renamed default", null, null, null,
+                null, null, null));
+        groups.add(new InstrumentGroupsProperties.GroupConfig("G1", "first", null, null, null, null, null, null));
+        groups.add(new InstrumentGroupsProperties.GroupConfig("G1", "second", null, null, null, null, null,
+                null));
+        InMemoryInstrumentGroupService svc = cfg.inMemoryInstrumentGroupService(new InMemoryInstrumentService(),
+                new InstrumentGroupsProperties(null, null, groups));
+
+        assertThat(svc.allGroups()).extracting(InstrumentGroup::groupId).containsExactlyInAnyOrder("DEFAULT", "G1");
+        assertThat(svc.findGroup("G1")).get().extracting(InstrumentGroup::name).isEqualTo("first");
+        assertThat(svc.findGroup("DEFAULT")).get().extracting(InstrumentGroup::name)
+                .isNotEqualTo("renamed default");
+    }
+
+    /// T-0423: an update moves the instrument in the membership index only when its group changed.
+    @Test
+    @DisplayName("an instrument update moves it to its new group")
+    void instrumentUpdateMovesItToItsNewGroup() {
+        InMemoryInstrumentService instSvc = new InMemoryInstrumentService();
+        InMemoryInstrumentGroupService svc = cfg.inMemoryInstrumentGroupService(instSvc, propsWithGroups(
+                new InstrumentGroupsProperties.GroupConfig("G1", "G1", null, null, null, null, null, null),
+                new InstrumentGroupsProperties.GroupConfig("G2", "G2", null, null, null, null, null, null)));
+        Instrument inG1 = new Instrument(1, "AAPL", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,
+                1L, 0L, false, null, 0, 0L, false, false, "G1", 100L, 100L);
+        Instrument inG2 = new Instrument(1, "AAPL", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,
+                1L, 0L, false, null, 0, 0L, false, false, "G2", 100L, 200L);
+        instSvc.applyInstrumentCreated(inG1, Principal.SYSTEM);
+
+        instSvc.applyInstrumentUpdated(inG1, inG2, Principal.SYSTEM);
+        assertThat(svc.instrumentsInGroup("G1")).doesNotContain(1);
+        assertThat(svc.instrumentsInGroup("G2")).contains(1);
+
+        // The same group again changes nothing.
+        InstrumentGroupConfiguration.reassign(svc, inG2, inG2);
+        assertThat(svc.instrumentsInGroup("G2")).contains(1);
+        assertThat(svc.instrumentsInGroup("G1")).doesNotContain(1);
+    }
+
+    /// T-0423: with no previous state the instrument is added to its group.
+    @Test
+    @DisplayName("an update with no previous state assigns the instrument")
+    void updateWithNoPreviousStateAssignsTheInstrument() {
+        InMemoryInstrumentGroupService svc = cfg.inMemoryInstrumentGroupService(new InMemoryInstrumentService(),
+                propsWithGroups(new InstrumentGroupsProperties.GroupConfig("G1", "G1", null, null, null, null,
+                        null, null)));
+        Instrument inG1 = new Instrument(9, "MSFT", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,
+                1L, 0L, false, null, 0, 0L, false, false, "G1", 100L, 100L);
+
+        InstrumentGroupConfiguration.reassign(svc, null, inG1);
+
+        assertThat(svc.instrumentsInGroup("G1")).contains(9);
+    }
+
     @Test
     @DisplayName("group service seeds membership index for pre existing instruments")
     void groupServiceSeedsMembershipIndexForPreExistingInstruments() {

@@ -17,6 +17,7 @@ import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.LeaseProperties;
 import com.soliscode.market.app.config.MarketDataProperties;
+import com.soliscode.market.app.config.MarketTopology;
 import com.soliscode.market.app.config.MatchingProperties;
 import com.soliscode.market.app.config.PersistenceProperties;
 import com.soliscode.market.app.config.PreTradeProperties;
@@ -145,6 +146,8 @@ class MarketConfigValidatorTest {
         private InstrumentGroupsProperties instrumentGroups =
                 new InstrumentGroupsProperties(null, null, null);
         private org.springframework.core.env.@Nullable Environment environment;
+        private com.soliscode.market.api.SystemConfigService systemConfig =
+                new com.soliscode.market.refdata.InMemorySystemConfigService();
 
         /// Switches the fixture to a valid Topology B shape (socket
         /// transport, etcd lease, persistence enabled, quiescence set).
@@ -164,7 +167,7 @@ class MarketConfigValidatorTest {
                     sessionStore, sessions, persistence, configSource,
                     lease, instruments, tradingSchedule, admin, dropCopy, quiescence,
                     instrumentGroups,
-                    new com.soliscode.market.refdata.InMemorySystemConfigService(),
+                    systemConfig,
                     MarketFeatureSet.empty(), new FeatureSetValidator(),
                     environment);
         }
@@ -1026,5 +1029,246 @@ class MarketConfigValidatorTest {
     @DisplayName("should pass when topology a and quiescence absent")
     void shouldPassWhenTopologyAAndQuiescenceAbsent() {
         assertValidates(new Cfg());
+    }
+
+    // ------------------------------------------------------------------
+    // T-0423: the remaining branches of the checks
+    // ------------------------------------------------------------------
+
+    @Test
+    @SuppressWarnings("NullAway")
+    @DisplayName("persistence needs all three paths, each missing or blank refused")
+    void persistenceNeedsAllThreePaths() {
+        String refusal = "persistence paths (commandLogPath, eventLogPath, snapshotPath) are required";
+        for (final PersistenceProperties p : List.of(
+                new PersistenceProperties(true, 60, null, "/tmp/evt", "/tmp/snap"),
+                new PersistenceProperties(true, 60, " ", "/tmp/evt", "/tmp/snap"),
+                new PersistenceProperties(true, 60, "/tmp/cmd", null, "/tmp/snap"),
+                new PersistenceProperties(true, 60, "/tmp/cmd", "", "/tmp/snap"),
+                new PersistenceProperties(true, 60, "/tmp/cmd", "/tmp/evt", null),
+                new PersistenceProperties(true, 60, "/tmp/cmd", "/tmp/evt", "  "))) {
+            Cfg cfg = new Cfg();
+            cfg.persistence = p;
+            assertFails(cfg, refusal);
+        }
+        assertValidates(new Cfg().topologyB());
+    }
+
+    @SuppressWarnings("NullAway")
+    private static MarketDataProperties incremental(final MarketDataProperties.@Nullable Incremental inc,
+                                                    final List<com.soliscode.market.marketdata.FieldGroup> fields) {
+        return new MarketDataProperties(0, 5, 1, 256, 4096, fields, 256, null, inc, null, null, null);
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    @DisplayName("an enabled incremental feed's delta buffer is 0 (computed) or holds max-delta-entries")
+    void incrementalDeltaBuffer() {
+        Cfg negative = new Cfg();
+        negative.marketData = incremental(new MarketDataProperties.Incremental(true, 32, -1, 64), List.of());
+        assertFails(negative, "market-data.incremental.delta-buffer-size must be >= 0");
+
+        Cfg small = new Cfg();
+        small.marketData = incremental(new MarketDataProperties.Incremental(true, 32, 100, 64), List.of());
+        assertFails(small, "market-data.incremental.delta-buffer-size (100) is below the computed minimum "
+                + "(660 bytes for max-delta-entries=32, order-count=false)");
+
+        Cfg counted = new Cfg();
+        counted.marketData = incremental(new MarketDataProperties.Incremental(true, 32, 700, 64),
+                List.of(com.soliscode.market.marketdata.FieldGroup.ORDER_COUNT));
+        assertFails(counted, "(916 bytes for max-delta-entries=32, order-count=true)");
+
+        Cfg noFields = new Cfg();
+        noFields.marketData = incremental(new MarketDataProperties.Incremental(true, 32, 700, 64), null);
+        assertValidates(noFields);
+
+        Cfg computed = new Cfg();
+        computed.marketData = incremental(new MarketDataProperties.Incremental(true, 32, 0, 64), List.of());
+        assertValidates(computed);
+
+        Cfg disabled = new Cfg();
+        disabled.marketData = incremental(new MarketDataProperties.Incremental(false, 32, -1, 64), List.of());
+        assertValidates(disabled);
+    }
+
+    @SuppressWarnings("NullAway")
+    private static AdminProperties adminRest(final String bindAddress) {
+        return new AdminProperties(false, null,
+                new AdminProperties.AdminRest(8080, bindAddress, null, 5, 60, null, null, null), null, 0, null);
+    }
+
+    @Test
+    @DisplayName("the admin REST bind address is not a wildcard in Topology B/C, and may be in Topology A")
+    void adminRestBindAddress() {
+        for (final String wildcard : List.of("0.0.0.0", "::")) {
+            Cfg cfg = new Cfg().topologyB();
+            cfg.admin = adminRest(wildcard);
+            assertFails(cfg, "Admin REST bind-address must not be a wildcard (0.0.0.0 or ::) in Topology B/C");
+            Cfg a = new Cfg();
+            a.admin = adminRest(wildcard);
+            assertValidates(a);
+        }
+        Cfg named = new Cfg().topologyB();
+        named.admin = adminRest("10.0.0.1");
+        assertValidates(named);
+        Cfg noTopology = new Cfg();
+        noTopology.topology = null;
+        noTopology.admin = adminRest("0.0.0.0");
+        assertValidates(noTopology);
+    }
+
+    @SuppressWarnings("NullAway")
+    private static MatchingProperties withPeg(final MatchingProperties.Peg peg) {
+        return new MatchingProperties(null, null, null, null, null, null, null, null, null, null, null, 1, null, 0,
+                null, null, null, null, null, null, peg, null);
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    @DisplayName("an enabled peg block's cascade depth is at most 64 and its retired default tick is refused")
+    void pegSettings() {
+        Cfg deep = new Cfg();
+        deep.matching = withPeg(new MatchingProperties.Peg(true, null, null, null, null, 65, 0));
+        assertFails(deep, "market.matching.peg.reprice-cascade-depth-limit must be at most 64");
+
+        Cfg tick = new Cfg();
+        tick.matching = withPeg(new MatchingProperties.Peg(true, null, null, null, null, 0, 5));
+        assertFails(tick, "market.matching.peg.default-tick-size was retired by T-0290 (ADR 046)");
+
+        Cfg ok = new Cfg();
+        ok.matching = withPeg(new MatchingProperties.Peg(true, null, null, null, null, 64, 0));
+        assertValidates(ok);
+
+        Cfg disabled = new Cfg();
+        disabled.matching = withPeg(new MatchingProperties.Peg(false, null, null, null, null, 65, 5));
+        assertValidates(disabled);
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    @DisplayName("a missing or blank group id is refused")
+    void groupIds() {
+        for (final String blank : java.util.Arrays.asList(null, " ")) {
+            Cfg cfg = new Cfg();
+            cfg.instrumentGroups = new InstrumentGroupsProperties(null, null, List.of(
+                    new InstrumentGroupsProperties.GroupConfig(blank, "Group", null, null, null, null, null, null)));
+            assertFails(cfg, "market.instrument-groups.groups[].group-id must not be blank");
+        }
+    }
+
+    /// A typed-config service over the given keys, whose baseline read of `failing` throws.
+    private static com.soliscode.market.refdata.InMemorySystemConfigService typedKeys(
+            final com.soliscode.market.api.@Nullable ConfigKey<?> failing,
+            final com.soliscode.market.api.ConfigKey<?>... keys) {
+        com.soliscode.market.api.ConfigKeyCatalog catalog = new com.soliscode.market.api.ConfigKeyCatalog() {
+            @Override
+            public java.util.Optional<com.soliscode.market.api.ConfigKey<?>> find(final String name) {
+                return java.util.Arrays.stream(keys).filter(k -> k.name().equals(name)).findFirst();
+            }
+
+            @Override
+            public java.util.Collection<com.soliscode.market.api.ConfigKey<?>> all() {
+                return List.of(keys);
+            }
+        };
+        return new com.soliscode.market.refdata.InMemorySystemConfigService(null, catalog) {
+            @Override
+            public <T> T get(final com.soliscode.market.api.ConfigKey<T> key) {
+                if (key == failing) {
+                    throw new IllegalStateException("store unavailable");
+                }
+                return super.get(key);
+            }
+        };
+    }
+
+    @SuppressWarnings("NullAway")
+    private static com.soliscode.market.api.ConfigKey<Long> key(final String name, final @Nullable Long baseline,
+            final com.soliscode.market.api.Validator<Long> validator) {
+        return new com.soliscode.market.api.ConfigKey<>(name, Long.class, baseline,
+                com.soliscode.market.api.Mutability.LIVE, com.soliscode.market.api.TakesEffect.IMMEDIATE, validator);
+    }
+
+    @Test
+    @DisplayName("each typed key's baseline is validated at start-up, a failure naming the key and its reason")
+    void typedKeyBaselines() {
+        var rejected = key("test.rejected", 5L,
+                (v, s) -> com.soliscode.market.api.ValidationResult.reject("OUT_OF_RANGE", "too big"));
+        var bare = key("test.bare", 5L, (v, s) -> new com.soliscode.market.api.ValidationResult(false, null, null));
+        var failing = key("test.failing", 5L, com.soliscode.market.api.Validator.alwaysValid());
+        var unset = key("test.unset", null, (v, s) -> com.soliscode.market.api.ValidationResult.reject("X", "y"));
+        var fine = key("test.fine", 5L, com.soliscode.market.api.Validator.alwaysValid());
+        Cfg cfg = new Cfg();
+        cfg.systemConfig = typedKeys(failing, rejected, bare, failing, unset, fine);
+        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(cfg.validator()::afterSingletonsInstantiated);
+        assertThat(thrown).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("typed key 'test.rejected' failed baseline validation: OUT_OF_RANGE — too big")
+                .hasMessageContaining("typed key 'test.bare' failed baseline validation: INVALID — <no reason>")
+                .hasMessageContaining("typed key 'test.failing' — baseline read failed: store unavailable")
+                .message().doesNotContain("test.unset").doesNotContain("test.fine");
+    }
+
+    private static org.springframework.core.env.ConfigurableEnvironment environment(
+            final java.util.Map<String, Object> keys) {
+        org.springframework.core.env.StandardEnvironment env = new org.springframework.core.env.StandardEnvironment();
+        env.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("test", keys));
+        return env;
+    }
+
+    @Test
+    @DisplayName("R-07: a legacy toggle set true while its catalog list leaves out the value it stands for is refused")
+    void legacyAliasContradictions() {
+        Cfg cfg = new Cfg();
+        cfg.environment = environment(java.util.Map.of(
+                "market.rfq.enabled", "true",
+                "market.features.quote-management[0]", "QUOTE",
+                "market.drop-copy.enabled", "TRUE",
+                "market.features.auxiliary-channels[0]", "admin_fix",
+                "market.market-data.incremental.enabled", " true ",
+                "market.features.market-data[0]", "SNAPSHOT",
+                "market.admin.fix.enabled", "true",
+                "market.admin.rest.enabled", "true"));
+        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(cfg.validator()::afterSingletonsInstantiated);
+        assertThat(thrown).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Configuration contradiction: legacy market.rfq.enabled=true conflicts with "
+                        + "market.features.quote-management not containing RFQ. Remove the legacy key.")
+                .hasMessageContaining("legacy market.drop-copy.enabled=true conflicts with "
+                        + "market.features.auxiliary-channels not containing DROP_COPY.")
+                .hasMessageContaining("legacy market.market-data.incremental.enabled=true conflicts with "
+                        + "market.features.market-data not containing INCREMENTAL.")
+                .hasMessageContaining("legacy market.admin.rest.enabled=true conflicts with "
+                        + "market.features.auxiliary-channels not containing ADMIN_REST.")
+                // admin_fix is listed (case and spaces aside), so the admin FIX toggle agrees.
+                .message().doesNotContain("market.admin.fix.enabled=true conflicts");
+    }
+
+    @Test
+    @DisplayName("R-07: no contradiction without a catalog list, with the toggle false, or from the projection")
+    void legacyAliasAgreements() {
+        Cfg absent = new Cfg();
+        absent.environment = environment(java.util.Map.of("market.rfq.enabled", "true",
+                "market.drop-copy.enabled", "false",
+                "market.features.auxiliary-channels[0]", "ADMIN_FIX"));
+        assertValidates(absent);
+
+        // A toggle with no value is not true; a list item with no value is not the expected one.
+        java.util.Map<String, Object> unset = new java.util.HashMap<>();
+        unset.put("market.admin.rest.enabled", null);
+        unset.put("market.admin.fix.enabled", "true");
+        unset.put("market.features.auxiliary-channels[0]", null);
+        unset.put("market.features.auxiliary-channels[1]", "ADMIN_FIX");
+        Cfg nulls = new Cfg();
+        nulls.environment = environment(unset);
+        assertValidates(nulls);
+
+        // The legacy-alias projection is not the operator's: its true and its list are ignored.
+        org.springframework.core.env.ConfigurableEnvironment env = environment(
+                java.util.Map.of("market.features.quote-management[0]", "QUOTE"));
+        env.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+                com.soliscode.market.app.config.LegacyFeatureAliasResolver.PROPERTY_SOURCE_NAME,
+                java.util.Map.of("market.rfq.enabled", "true", "market.features.quote-management[0]", "X")));
+        Cfg projected = new Cfg();
+        projected.environment = env;
+        assertValidates(projected);
     }
 }

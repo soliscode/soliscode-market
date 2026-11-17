@@ -535,23 +535,36 @@ public final class MdArtioSessionHandler implements SessionHandler {
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                        final int offset, final int length) {
             instruments.onField(tag, buffer, offset, length);
+            if (!onIdField(tag, buffer, offset, length)) {
+                onValueField(tag, buffer, offset, length);
+            }
+            // Any other tag is ignored. Plugin-dialect tags (10000+) flow through to the plugin
+            // SPI's `parseDialectMdReqExtensions(...)` in a future step.
+            return MessageControl.CONTINUE;
+        }
+
+        /// Copies an identifier field (`Symbol`, `MDReqID`, `ApplVerID`, `ApplReqID`,
+        /// `RefApplID`) into its buffer.
+        ///
+        /// @return whether the tag was one of them
+        private boolean onIdField(final int tag, final AsciiBuffer buffer, final int offset, final int length) {
             switch (tag) {
-                case TAG_SYMBOL -> {
-                    final int copy = Math.min(length, symbolBuffer.length);
-                    buffer.getBytes(symbolBuffer, offset, copy);
-                    symbolLength = copy;
-                    if (symbolCount < MAX_SYMBOLS) {
-                        buffer.getBytes(offset, symbolsBuffer, symbolCount * FIELD_BUFFER_SIZE, copy);
-                        symbolLengths[symbolCount++] = copy;
-                    } else {
-                        symbolOverflow = true;
-                    }
+                case TAG_SYMBOL -> onSymbol(buffer, offset, length);
+                case TAG_MD_REQ_ID -> mdReqIdLength = copy(buffer, offset, length, mdReqIdBuffer);
+                case TAG_APPL_VER_ID -> applVerIdLength = copy(buffer, offset, length, applVerIdBuffer);
+                case TAG_APPL_REQ_ID -> applReqIdLength = copy(buffer, offset, length, applReqIdBuffer);
+                case TAG_REF_APPL_ID -> refApplIdLength = copy(buffer, offset, length, refApplIdBuffer);
+                default -> {
+                    return false;
                 }
-                case TAG_MD_REQ_ID -> {
-                    final int copy = Math.min(length, mdReqIdBuffer.length);
-                    buffer.getBytes(mdReqIdBuffer, offset, copy);
-                    mdReqIdLength = copy;
-                }
+            }
+            return true;
+        }
+
+        /// Reads a value field: the request type, update type, entry types, symbol count and the
+        /// replay range.
+        private void onValueField(final int tag, final AsciiBuffer buffer, final int offset, final int length) {
+            switch (tag) {
                 case TAG_SUBSCRIPTION_REQUEST_TYPE -> {
                     if (length > 0) {
                         subscriptionRequestType = buffer.getByte(offset);
@@ -562,12 +575,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
                         incremental = true;
                     }
                 }
-                case TAG_MD_ENTRY_TYPE -> {
-                    // A multi-character value is not one of the venue's entry types.
-                    entryTypes |= length == 1
-                            ? MdRequestedEntryTypes.bitFor(buffer.getByte(offset))
-                            : MdRequestedEntryTypes.UNSUPPORTED;
-                }
+                case TAG_MD_ENTRY_TYPE -> entryTypes |= entryTypeBit(buffer, offset, length);
                 case TAG_NO_RELATED_SYM -> {
                     if (length > 0) {
                         noRelatedSym = parseAsciiInt(buffer, offset, length);
@@ -583,28 +591,37 @@ public final class MdArtioSessionHandler implements SessionHandler {
                         applEndSeqNo = parseAsciiLong(buffer, offset, length);
                     }
                 }
-                case TAG_APPL_VER_ID -> {
-                    final int copy = Math.min(length, applVerIdBuffer.length);
-                    buffer.getBytes(applVerIdBuffer, offset, copy);
-                    applVerIdLength = copy;
-                }
-                case TAG_APPL_REQ_ID -> {
-                    final int copy = Math.min(length, applReqIdBuffer.length);
-                    buffer.getBytes(applReqIdBuffer, offset, copy);
-                    applReqIdLength = copy;
-                }
-                case TAG_REF_APPL_ID -> {
-                    final int copy = Math.min(length, refApplIdBuffer.length);
-                    buffer.getBytes(refApplIdBuffer, offset, copy);
-                    refApplIdLength = copy;
-                }
                 default -> {
-                    // Unknown / non-relevant tag — ignored. Plugin-dialect
-                    // tags (10000+) flow through to the plugin SPI's
-                    // `parseDialectMdReqExtensions(...)` in a future step.
+                    // Not a field the request is read for.
                 }
             }
-            return MessageControl.CONTINUE;
+        }
+
+        private void onSymbol(final AsciiBuffer buffer, final int offset, final int length) {
+            final int copy = copy(buffer, offset, length, symbolBuffer);
+            symbolLength = copy;
+            if (symbolCount < MAX_SYMBOLS) {
+                buffer.getBytes(offset, symbolsBuffer, symbolCount * FIELD_BUFFER_SIZE, copy);
+                symbolLengths[symbolCount++] = copy;
+            } else {
+                symbolOverflow = true;
+            }
+        }
+
+        /// Copies a field's value into `target`, truncated to its size.
+        ///
+        /// @return the bytes copied
+        private static int copy(final AsciiBuffer buffer, final int offset, final int length, final byte[] target) {
+            final int copy = Math.min(length, target.length);
+            buffer.getBytes(target, offset, copy);
+            return copy;
+        }
+
+        /// A multi-character `MDEntryType` is not one of the venue's entry types.
+        private static int entryTypeBit(final AsciiBuffer buffer, final int offset, final int length) {
+            return length == 1
+                    ? MdRequestedEntryTypes.bitFor(buffer.getByte(offset))
+                    : MdRequestedEntryTypes.UNSUPPORTED;
         }
 
         @Override

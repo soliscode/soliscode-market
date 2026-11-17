@@ -2,6 +2,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,9 @@ import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.UnavailableRefAction;
 import com.soliscode.market.app.MarketPropertiesStubs;
+import com.soliscode.market.app.config.MatchingProperties.IcebergConfig.DisplayPriorityRule;
 import com.soliscode.market.matching.CancelReplacePriority;
+import com.soliscode.market.matching.IcebergPriorityMode;
 import com.soliscode.market.matching.MarketOrderNoLiquidity;
 import com.soliscode.market.matching.SelfMatchPrevention;
 
@@ -218,6 +221,51 @@ class MatchingPolicyResolverTest {
         List<InstrumentsProperties.InstrumentConfig> instruments = List.of(inst(1, 10, 1));
 
         assertThat(MatchingPolicyResolver.resolveTickSize(instruments, 0, peg)).isEqualTo(1L);
+    }
+
+    private static MatchingProperties withIceberg(final MatchingProperties.@Nullable IcebergConfig iceberg) {
+        MatchingProperties base = MarketPropertiesStubs.defaultMatching();
+        return new MatchingProperties(
+                base.threadCount(), base.cancelReplacePriority(), base.selfMatchPrevention(),
+                base.marketOrderNoLiquidity(), base.marketOrderPriceProtection(),
+                base.marketOrderCollar(), base.orderStatePoolSize(),
+                base.poolExhaustionPolicy(), base.maxPriceLevelsPerInstrument(),
+                base.maxOrdersPerLevel(), base.stopTriggerMode(),
+                base.stopTriggerBatchSize(), base.stopCascadeDepthLimit(),
+                base.stopTriggerFanOutLimit(), base.stopMaxLevels(), base.stopMaxOrders(),
+                base.bookChangedPoolSize(), base.bookChangedMaxDepth(),
+                base.engineResultPoolSize(), iceberg, base.peg(), base.auction());
+    }
+
+    /// T-0423: the iceberg display-priority rule maps onto the engine's, SAME_PRIORITY when unset.
+    @Test
+    @DisplayName("resolve iceberg priority mode maps each rule and defaults to same priority")
+    void resolveIcebergPriorityMode() {
+        assertThat(MatchingPolicyResolver.resolveIcebergPriorityMode(withIceberg(
+                new MatchingProperties.IcebergConfig(DisplayPriorityRule.DISPLAY_FIRST))))
+                .isEqualTo(IcebergPriorityMode.DISPLAY_FIRST);
+        assertThat(MatchingPolicyResolver.resolveIcebergPriorityMode(withIceberg(
+                new MatchingProperties.IcebergConfig(DisplayPriorityRule.SAME_PRIORITY))))
+                .isEqualTo(IcebergPriorityMode.SAME_PRIORITY);
+        assertThat(MatchingPolicyResolver.resolveIcebergPriorityMode(withIceberg(
+                new MatchingProperties.IcebergConfig(null))))
+                .isEqualTo(IcebergPriorityMode.SAME_PRIORITY);
+    }
+
+    /// T-0423: an instrument's peg tick is its own positive tick, else 1.
+    @Test
+    @DisplayName("resolve instrument tick size takes the instrument's positive tick, else one")
+    void resolveInstrumentTickSize() {
+        MatchingProperties.Peg peg = new MatchingProperties.Peg(true, null, null, null, null, 8, 0L);
+        List<InstrumentsProperties.InstrumentConfig> instruments = List.of(
+                inst(1, 0, 0),    // id 1 but tick 0 — skipped
+                inst(2, 25, 0),
+                inst(1, 50, 1));  // id 1 again, positive — wins
+
+        assertThat(MatchingPolicyResolver.resolveInstrumentTickSize(instruments, 2, peg)).isEqualTo(2_500_000L);
+        assertThat(MatchingPolicyResolver.resolveInstrumentTickSize(instruments, 1, peg)).isEqualTo(5_000_000L);
+        assertThat(MatchingPolicyResolver.resolveInstrumentTickSize(instruments, 9, peg)).isEqualTo(1L);
+        assertThat(MatchingPolicyResolver.resolveInstrumentTickSize(null, 2, peg)).isEqualTo(1L);
     }
 
     @Test

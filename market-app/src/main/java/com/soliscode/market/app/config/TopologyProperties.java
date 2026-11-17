@@ -3,8 +3,6 @@ package com.soliscode.market.app.config;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-import com.soliscode.market.app.MarketTopology;
-
 /// Binds the `market.topology` deployment-topology selector (T-0145).
 ///
 /// Extracted from the former `MarketProperties.topology` root component as

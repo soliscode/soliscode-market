@@ -101,55 +101,17 @@ public final class SettingsCatalogGenerator {
     /// @return the catalog
     static ObjectNode catalog(final String version) {
         JsonNode metadata = JSON.readTree(resource(METADATA));
-        Map<String, Object> stated = statedDefaults();
-        Map<String, Object> defaults = defaults(metadata);
-        Map<String, Object> yamlValues = yamlValues();
-        List<String[]> scopes = scopes();
-        Set<String> runtime = runtimeKeys();
-        Map<String, ArrayNode> itemFields = itemFields();
+        Sources sources = new Sources(statedDefaults(), defaults(metadata), yamlValues(yamlSources()), scopes(),
+                runtimeKeys(), itemFields());
 
         Map<String, ObjectNode> settings = new TreeMap<>();
         for (final JsonNode property : merged(metadata)) {
             String key = property.path("name").asString();
-            if (!key.startsWith(PREFIX)) {
-                continue;
+            if (key.startsWith(PREFIX)) {
+                settings.put(key, setting(key, property, sources));
             }
-            ObjectNode setting = JSON.createObjectNode();
-            setting.put("key", key);
-            String type = property.path("type").asString("java.lang.String");
-            setting.put("type", typeName(type));
-            ArrayNode allowed = allowedValues(type);
-            if (allowed != null) {
-                setting.set("allowedValues", allowed);
-            }
-            // A default stated in the additional metadata (one the reading code applies) comes first;
-            // then the record's value bound against application.yml; then application.yml itself.
-            Object value = stated.containsKey(key) ? stated.get(key)
-                    : defaults.containsKey(key) ? defaults.get(key) : yamlValues.get(key);
-            if (value == null && property.has("defaultValue") && !isRecordSetting(property)) {
-                value = scalar(property.get("defaultValue"));
-            }
-            if (value != null) {
-                setting.put("default", render(value));
-            } else {
-                setting.putNull("default");
-            }
-            setting.put("description", oneLine(property.path("description").asString("")));
-            setting.put("appliesTo", appliesTo(key, scopes));
-            setting.put("runtimeChangeable", runtime.contains(key));
-            JsonNode deprecation = property.path("deprecation");
-            if (!deprecation.isMissingNode()) {
-                String replacement = deprecation.path("replacement").asString("");
-                setting.put("deprecated", replacement.isEmpty() ? oneLine(deprecation.path("reason").asString("yes"))
-                        : "use " + replacement);
-            }
-            ArrayNode fields = itemFields.get(key);
-            if (fields != null) {
-                setting.set("fields", fields);
-            }
-            settings.put(key, setting);
         }
-        for (final String list : itemFields.keySet()) {
+        for (final String list : sources.itemFields().keySet()) {
             if (!settings.containsKey(list)) {
                 throw new IllegalStateException(FIELDS + " lists the keys of " + list + ", which is not a setting");
             }
@@ -162,6 +124,50 @@ public final class SettingsCatalogGenerator {
         ArrayNode list = catalog.putArray("settings");
         settings.values().forEach(list::add);
         return catalog;
+    }
+
+    /// One setting's entry in the catalog.
+    private static ObjectNode setting(final String key, final JsonNode property, final Sources sources) {
+        ObjectNode setting = JSON.createObjectNode();
+        setting.put("key", key);
+        String type = property.path("type").asString("java.lang.String");
+        setting.put("type", typeName(type));
+        ArrayNode allowed = allowedValues(type);
+        if (allowed != null) {
+            setting.set("allowedValues", allowed);
+        }
+        Object value = defaultOf(key, property, sources);
+        if (value != null) {
+            setting.put("default", render(value));
+        } else {
+            setting.putNull("default");
+        }
+        setting.put("description", oneLine(property.path("description").asString("")));
+        setting.put("appliesTo", appliesTo(key, sources.scopes()));
+        setting.put("runtimeChangeable", sources.runtime().contains(key));
+        JsonNode deprecation = property.path("deprecation");
+        if (!deprecation.isMissingNode()) {
+            String replacement = deprecation.path("replacement").asString("");
+            setting.put("deprecated", replacement.isEmpty() ? oneLine(deprecation.path("reason").asString("yes"))
+                    : "use " + replacement);
+        }
+        ArrayNode fields = sources.itemFields().get(key);
+        if (fields != null) {
+            setting.set("fields", fields);
+        }
+        return setting;
+    }
+
+    /// A setting's default: one stated in the additional metadata (one the reading code applies) comes
+    /// first; then the record's value bound against application.yml; then application.yml itself; then
+    /// the processor's default of a setting that is not a record's.
+    private static @Nullable Object defaultOf(final String key, final JsonNode property, final Sources sources) {
+        Object value = sources.stated().containsKey(key) ? sources.stated().get(key)
+                : sources.defaults().containsKey(key) ? sources.defaults().get(key) : sources.yamlValues().get(key);
+        if (value == null && property.has("defaultValue") && !isRecordSetting(property)) {
+            value = scalar(property.get("defaultValue"));
+        }
+        return value;
     }
 
     /// The keys of the settings that can be changed at runtime, with the venue's `market.` prefix.
@@ -236,7 +242,10 @@ public final class SettingsCatalogGenerator {
     }
 
     /// The defaults of the records' settings: each record bound against `application.yml`.
-    private static Map<String, Object> defaults(final JsonNode metadata) {
+    ///
+    /// @param metadata the configuration processor's metadata
+    /// @return the defaults by key
+    static Map<String, Object> defaults(final JsonNode metadata) {
         Binder binder = new Binder(ConfigurationPropertySources.from(yamlSources()));
         Map<String, Object> defaults = new TreeMap<>();
         for (final JsonNode group : metadata.path("groups")) {
@@ -279,28 +288,34 @@ public final class SettingsCatalogGenerator {
         }
     }
 
-    private static Map<String, Object> yamlValues() {
+    /// The `market.` values of the property sources, a list's items gathered into the list's value.
+    ///
+    /// @param sources `application.yml`, as Spring loads it
+    /// @return the values by key
+    static Map<String, Object> yamlValues(final List<PropertySource<?>> sources) {
         Map<String, Object> values = new TreeMap<>();
-        for (final PropertySource<?> source : yamlSources()) {
+        for (final PropertySource<?> source : sources) {
             if (source.getSource() instanceof Map<?, ?> map) {
                 for (final Map.Entry<?, ?> entry : map.entrySet()) {
-                    String key = String.valueOf(entry.getKey());
-                    Object v = entry.getValue();
-                    Object value = v instanceof OriginTrackedValue o ? o.getValue() : v;
-                    int bracket = key.indexOf('[');
-                    if (!key.startsWith(PREFIX)) {
-                        continue;
-                    }
-                    if (bracket < 0) {
-                        values.put(key, value);
-                    } else {
-                        // A list (of values or of objects), as `application.yml` gives it.
-                        listItem(values, key, bracket, value);
-                    }
+                    yamlValue(values, String.valueOf(entry.getKey()), entry.getValue());
                 }
             }
         }
         return values;
+    }
+
+    private static void yamlValue(final Map<String, Object> values, final String key, final @Nullable Object v) {
+        if (!key.startsWith(PREFIX)) {
+            return;
+        }
+        Object value = v instanceof OriginTrackedValue o ? o.getValue() : v;
+        int bracket = key.indexOf('[');
+        if (bracket < 0) {
+            values.put(key, value);
+        } else {
+            // A list (of values or of objects), as `application.yml` gives it.
+            listItem(values, key, bracket, value);
+        }
     }
 
     /// Adds `key` (`list[i]` or `list[i].field`) of a list in `application.yml` to the list's value:
@@ -338,7 +353,14 @@ public final class SettingsCatalogGenerator {
 
     /// The scope table: `[prefix, appliesTo]` pairs.
     private static List<String[]> scopes() {
-        Map<String, Object> root = new Yaml().load(new String(resource(SCOPE), StandardCharsets.UTF_8));
+        return scopes(new Yaml().load(new String(resource(SCOPE), StandardCharsets.UTF_8)));
+    }
+
+    /// The scope table, from the scope file as YAML loads it.
+    ///
+    /// @param root the file's content, or null when it is empty
+    /// @return `[prefix, appliesTo]` pairs
+    static List<String[]> scopes(final @Nullable Map<String, Object> root) {
         List<String[]> scopes = new ArrayList<>();
         Object entries = root == null ? null : root.get("scopes");
         if (entries instanceof List<?> list) {
@@ -358,49 +380,61 @@ public final class SettingsCatalogGenerator {
     /// @throws IllegalStateException if the fields file and the record an item binds to do not name
     ///         the same keys
     static Map<String, ArrayNode> itemFields() {
-        Map<String, Object> root = new Yaml().load(new String(resource(FIELDS), StandardCharsets.UTF_8));
+        return itemFields(new Yaml().load(new String(resource(FIELDS), StandardCharsets.UTF_8)));
+    }
+
+    /// The fields of each list setting, from the fields file as YAML loads it.
+    ///
+    /// @param root the file's content, or null when it is empty
+    /// @return the fields of each list setting
+    /// @throws IllegalStateException if the file and the record an item binds to do not name the same keys
+    static Map<String, ArrayNode> itemFields(final @Nullable Map<String, Object> root) {
         Map<String, ArrayNode> lists = new TreeMap<>();
         Object entries = root == null ? null : root.get("lists");
-        if (!(entries instanceof List<?> list)) {
-            return lists;
-        }
-        for (final Object entry : list) {
-            Map<?, ?> map = (Map<?, ?>) entry;
-            String setting = String.valueOf(map.get("setting"));
-            String recordName = String.valueOf(map.get("record"));
-            Class<?> record = load(recordName);
-            if (record == null || !record.isRecord()) {
-                throw new IllegalStateException(FIELDS + ": " + setting + "'s record " + recordName
-                        + " is not a record on the class path");
+        if (entries instanceof List<?> list) {
+            for (final Object entry : list) {
+                Map<?, ?> map = (Map<?, ?>) entry;
+                String setting = String.valueOf(map.get("setting"));
+                lists.put(setting, listFields(setting, map));
             }
-            Map<String, String> bound = new LinkedHashMap<>();
-            itemKeys(record, "", bound);
-            ArrayNode fields = JSON.createArrayNode();
-            List<String> unknown = new ArrayList<>();
-            Set<String> listed = new TreeSet<>();
-            Object declared = map.get("fields");
-            for (final Object f : declared instanceof List<?> l ? l : List.of()) {
-                Map<?, ?> field = (Map<?, ?>) f;
-                String key = String.valueOf(field.get("key"));
-                String type = bound.get(key);
-                if (type == null) {
-                    unknown.add(key);
-                    continue;
-                }
-                if (!listed.add(key)) {
-                    throw new IllegalStateException(FIELDS + ": " + setting + " lists " + key + " twice");
-                }
-                fields.add(field(key, type, field));
-            }
-            List<String> missing = new ArrayList<>(bound.keySet());
-            missing.removeAll(listed);
-            if (!missing.isEmpty() || !unknown.isEmpty()) {
-                throw new IllegalStateException(FIELDS + ": the keys of " + setting + " are not those "
-                        + record.getSimpleName() + " binds. Not listed: " + missing + "; not bound: " + unknown);
-            }
-            lists.put(setting, fields);
         }
         return lists;
+    }
+
+    /// The fields of one list setting, checked against the keys its record binds.
+    private static ArrayNode listFields(final String setting, final Map<?, ?> map) {
+        String recordName = String.valueOf(map.get("record"));
+        Class<?> record = load(recordName);
+        if (record == null || !record.isRecord()) {
+            throw new IllegalStateException(FIELDS + ": " + setting + "'s record " + recordName
+                    + " is not a record on the class path");
+        }
+        Map<String, String> bound = new LinkedHashMap<>();
+        itemKeys(record, "", bound);
+        ArrayNode fields = JSON.createArrayNode();
+        List<String> unknown = new ArrayList<>();
+        Set<String> listed = new TreeSet<>();
+        Object declared = map.get("fields");
+        for (final Object f : declared instanceof List<?> l ? l : List.of()) {
+            Map<?, ?> field = (Map<?, ?>) f;
+            String key = String.valueOf(field.get("key"));
+            String type = bound.get(key);
+            if (type == null) {
+                unknown.add(key);
+                continue;
+            }
+            if (!listed.add(key)) {
+                throw new IllegalStateException(FIELDS + ": " + setting + " lists " + key + " twice");
+            }
+            fields.add(field(key, type, field));
+        }
+        List<String> missing = new ArrayList<>(bound.keySet());
+        missing.removeAll(listed);
+        if (!missing.isEmpty() || !unknown.isEmpty()) {
+            throw new IllegalStateException(FIELDS + ": the keys of " + setting + " are not those "
+                    + record.getSimpleName() + " binds. Not listed: " + missing + "; not bound: " + unknown);
+        }
+        return fields;
     }
 
     private static ObjectNode field(final String key, final String type, final Map<?, ?> declared) {
@@ -481,7 +515,11 @@ public final class SettingsCatalogGenerator {
         return values;
     }
 
-    private static String typeName(final String type) {
+    /// A setting's type as the catalog names it.
+    ///
+    /// @param type the Java type
+    /// @return the name
+    static String typeName(final String type) {
         Class<?> cls = load(type);
         if (cls != null && cls.isEnum()) {
             return "enum";
@@ -508,7 +546,11 @@ public final class SettingsCatalogGenerator {
         return name.equals(element) ? element.substring(element.lastIndexOf('.') + 1) : name;
     }
 
-    private static @Nullable Object scalar(final JsonNode node) {
+    /// A JSON default as a value.
+    ///
+    /// @param node the default
+    /// @return the value, null for a JSON null
+    static @Nullable Object scalar(final JsonNode node) {
         if (node.isBoolean()) {
             return node.asBoolean();
         }
@@ -701,5 +743,17 @@ public final class SettingsCatalogGenerator {
         } catch (final IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /// What the catalog is made from, besides the processor's metadata.
+    ///
+    /// @param stated the defaults stated in the additional metadata
+    /// @param defaults the records' defaults
+    /// @param yamlValues `application.yml`'s values
+    /// @param scopes the scope table
+    /// @param runtime the keys that can be changed at runtime
+    /// @param itemFields the fields of each list setting
+    private record Sources(Map<String, Object> stated, Map<String, Object> defaults, Map<String, Object> yamlValues,
+                           List<String[]> scopes, Set<String> runtime, Map<String, ArrayNode> itemFields) {
     }
 }

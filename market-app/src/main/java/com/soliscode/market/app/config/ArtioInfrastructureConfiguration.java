@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -227,61 +228,9 @@ public class ArtioInfrastructureConfiguration {
         cfg.inboundLibraryStream(properties.marketData().inboundLibraryStream());
         cfg.outboundLibraryStream(properties.marketData().outboundLibraryStream());
 
-        // T-0034 / ADR-034: register the MD FIXT.1.1 / application-version Logon
-        // negotiation strategy (DIA-4 / DIA-5 via SessionDialectResolver) on the
-        // MD acceptor when the F-038 plugin subsystem is enabled. When absent
-        // (md-fix disabled) the engine keeps Artio's default accept-all auth.
-        final MdLogonAuthenticationStrategy authStrategy = mdLogonAuthStrategy.getIfAvailable();
-        if (authStrategy != null) {
-            cfg.authenticationStrategy(authStrategy);
-            LOG.info("Artio MD FixEngine: FIXT.1.1 Logon negotiation strategy registered");
-        }
-        // T-0034 / ADR-034: stamp DefaultApplVerID (1137) on the acceptor's FIXT
-        // Logon reply (Artio's gateway does not populate it, and the FIXT
-        // LogonEncoder requires it). Present only when a FIXT.1.1 dialect plugin
-        // is loaded.
-        final MdFixtLogonCustomisationStrategy fixtCustomisation =
-                mdFixtLogonCustomisation.getIfAvailable();
-        if (fixtCustomisation != null) {
-            cfg.sessionCustomisationStrategy(fixtCustomisation);
-            LOG.info("Artio MD FixEngine: FIXT.1.1 acceptor Logon DefaultApplVerID customisation registered");
-        }
-
-        // T-0121: when the market-data Artio path is enabled, bind the
-        // engine to the MD port. The port is sourced from
-        // `MarketDataProperties.port()` (the venue's legacy
-        // `market.market-data.port`) so that test configurations and
-        // production deployments don't have to duplicate the port number
-        // under `market.artio.market-data.port`. Artio's
-        // `EngineConfiguration` binds to one host+port; T-0123 (OE / Admin /
-        // DC) will spawn per-role engines for the other roles per the
-        // empirical finding logged with T-0121.
-        if (properties.marketData().enabled()) {
-            final int mdPort = marketDataProperties.port();
-            BoundPorts.requireReportable(BoundPorts.MARKET_DATA, mdPort, slotProcess.isBlank(),
-                    "a market-data process of a scaled-out layer binds its acceptor only while it holds a slot");
-            // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
-            cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, boundPorts.listener(
-                    BoundPorts.MARKET_DATA)));
-            if (slotProcess.isBlank()) {
-                cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
-                LOG.info("Artio FixEngine binding to MD port: {}:{}",
-                        properties.engine().acceptorBindHost(), mdPort);
-            } else {
-                // T-0266: bound while this process holds a slot. After bindTo, which sets
-                // bindAtStartup(true) itself (T-0092).
-                SessionArtioLibraryConfiguration.bindLater(cfg, properties.engine().acceptorBindHost(), mdPort);
-                LOG.info("Artio FixEngine MD port {}:{} left unbound until market-data process {} holds a slot",
-                        properties.engine().acceptorBindHost(), mdPort, slotProcess);
-            }
-        }
-
-        // Tie the engine to the embedded driver's aeron directory when present.
-        if (driver != null) {
-            cfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
-        } else if (!properties.aeronDirectory().isBlank()) {
-            cfg.aeronContext().aeronDirectoryName(properties.aeronDirectory());
-        }
+        applyLogonStrategies(cfg, mdLogonAuthStrategy.getIfAvailable(), mdFixtLogonCustomisation.getIfAvailable());
+        applyAcceptor(cfg, properties, marketDataProperties.port(), slotProcess, boundPorts);
+        applyAeronDirectory(cfg, driver, properties);
 
         // T-0295: an engine that waits too long to close says so.
         cfg.archiverIdleStrategy(new ArchiverStallReporter("md-engine",
@@ -293,6 +242,78 @@ public class ArtioInfrastructureConfiguration {
         LOG.info("Artio FixEngine launched: logFileDir={} marketDataEnabled={}",
                 logDir, properties.marketData().enabled());
         return engine;
+    }
+
+    /// T-0034 / ADR-034: the market-data acceptor's FIXT.1.1 Logon handling, where the F-038 plugins
+    /// provide it.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param authStrategy the FIXT.1.1 / application-version Logon negotiation (DIA-4 / DIA-5 via
+    ///        `SessionDialectResolver`), present when the plugin subsystem is enabled; without it the
+    ///        engine keeps Artio's default accept-all authentication
+    /// @param fixtCustomisation stamps `DefaultApplVerID` (1137) on the acceptor's FIXT Logon reply
+    ///        (Artio's gateway does not populate it, and the FIXT `LogonEncoder` requires it), present
+    ///        when a FIXT.1.1 dialect plugin is loaded
+    static void applyLogonStrategies(final EngineConfiguration cfg,
+            final @Nullable MdLogonAuthenticationStrategy authStrategy,
+            final @Nullable MdFixtLogonCustomisationStrategy fixtCustomisation) {
+        if (authStrategy != null) {
+            cfg.authenticationStrategy(authStrategy);
+            LOG.info("Artio MD FixEngine: FIXT.1.1 Logon negotiation strategy registered");
+        }
+        if (fixtCustomisation != null) {
+            cfg.sessionCustomisationStrategy(fixtCustomisation);
+            LOG.info("Artio MD FixEngine: FIXT.1.1 acceptor Logon DefaultApplVerID customisation registered");
+        }
+    }
+
+    /// T-0121: when the market-data Artio path is enabled, binds the engine to the MD port. The port
+    /// is `market.market-data.port`, so that test configurations and production deployments don't
+    /// have to duplicate it under `market.artio.market-data.port`. Artio's `EngineConfiguration`
+    /// binds to one host and port; the other roles have engines of their own.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param properties the Artio settings
+    /// @param mdPort the market-data port
+    /// @param slotProcess T-0266: the market-data process of a scaled-out layer, bound only while it
+    ///        holds a slot; blank otherwise
+    /// @param boundPorts where the acceptor's port is reported once bound (T-0270)
+    static void applyAcceptor(final EngineConfiguration cfg, final ArtioProperties properties, final int mdPort,
+            final String slotProcess, final BoundPorts boundPorts) {
+        if (!properties.marketData().enabled()) {
+            return;
+        }
+        BoundPorts.requireReportable(BoundPorts.MARKET_DATA, mdPort, slotProcess.isBlank(),
+                "a market-data process of a scaled-out layer binds its acceptor only while it holds a slot");
+        // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
+        cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, boundPorts.listener(
+                BoundPorts.MARKET_DATA)));
+        if (slotProcess.isBlank()) {
+            cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
+            LOG.info("Artio FixEngine binding to MD port: {}:{}",
+                    properties.engine().acceptorBindHost(), mdPort);
+        } else {
+            // T-0266: bound while this process holds a slot. After bindTo, which sets
+            // bindAtStartup(true) itself (T-0092).
+            SessionArtioLibraryConfiguration.bindLater(cfg, properties.engine().acceptorBindHost(), mdPort);
+            LOG.info("Artio FixEngine MD port {}:{} left unbound until market-data process {} holds a slot",
+                    properties.engine().acceptorBindHost(), mdPort, slotProcess);
+        }
+    }
+
+    /// Ties the engine to the embedded driver's aeron directory when present, else to
+    /// `market.artio.aeron-directory` when set.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param driver the embedded driver, if any
+    /// @param properties the Artio settings
+    static void applyAeronDirectory(final EngineConfiguration cfg, final @Nullable MediaDriver driver,
+            final ArtioProperties properties) {
+        if (driver != null) {
+            cfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
+        } else if (!properties.aeronDirectory().isBlank()) {
+            cfg.aeronContext().aeronDirectoryName(properties.aeronDirectory());
+        }
     }
 
     /// Parses the threading-mode string to Aeron's enum, defaulting to SHARED.

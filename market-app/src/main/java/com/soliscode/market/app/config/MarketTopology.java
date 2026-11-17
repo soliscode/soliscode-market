@@ -1,4 +1,4 @@
-package com.soliscode.market.app;
+package com.soliscode.market.app.config;
 
 /// Deployment topology selector bound from `market.topology` (T-0145 —
 /// formerly the `MarketProperties.Topology` nested enum).

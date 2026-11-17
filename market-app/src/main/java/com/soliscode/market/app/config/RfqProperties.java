@@ -84,21 +84,23 @@ public record RfqProperties(
     public static final int DEFAULT_MAX_DEALERS = 64;
     /// The default of `timer-batch-size` and `expiry-batch-size` (T-0304).
     public static final int DEFAULT_BATCH_SIZE = 50;
+    /// T-0309: the quotes an RFQ's best-execution record lists when `market.rfq.max-dealers` is lower.
+    public static final int DEFAULT_BEST_EXECUTION_MAX_QUOTES = 64;
 
     /// Applies the defaults.
     @ConstructorBinding
     public RfqProperties {
-        maxConcurrentRfqs = maxConcurrentRfqs > 0 ? maxConcurrentRfqs : DEFAULT_MAX_CONCURRENT_RFQS;
-        maxDealers = maxDealers > 0 ? maxDealers : DEFAULT_MAX_DEALERS;
+        maxConcurrentRfqs = positiveOr(maxConcurrentRfqs, DEFAULT_MAX_CONCURRENT_RFQS);
+        maxDealers = positiveOr(maxDealers, DEFAULT_MAX_DEALERS);
         // T-0304: left out, the requester accepts (Feature 011's default).
-        executionMode = executionMode != null ? executionMode : ExecutionMode.EXPLICIT;
-        quantityMatching = quantityMatching != null ? quantityMatching : QuantityMatching.EXACT;
-        timerBatchSize = timerBatchSize > 0 ? timerBatchSize : DEFAULT_BATCH_SIZE;
-        expiryBatchSize = expiryBatchSize > 0 ? expiryBatchSize : DEFAULT_BATCH_SIZE;
-        noDealerList = noDealerList != null ? noDealerList : NoDealerList.EVERYONE;
-        showSizeToDealers = showSizeToDealers != null ? showSizeToDealers : Boolean.TRUE;
-        dealerFeedback = dealerFeedback != null ? dealerFeedback : RfqDealerFeedback.TRADED_AWAY;
-        quoteLife = quoteLife != null ? quoteLife : RfqQuoteLife.PAST_CLOSE;
+        executionMode = orElse(executionMode, ExecutionMode.EXPLICIT);
+        quantityMatching = orElse(quantityMatching, QuantityMatching.EXACT);
+        timerBatchSize = positiveOr(timerBatchSize, DEFAULT_BATCH_SIZE);
+        expiryBatchSize = positiveOr(expiryBatchSize, DEFAULT_BATCH_SIZE);
+        noDealerList = orElse(noDealerList, NoDealerList.EVERYONE);
+        showSizeToDealers = orElse(showSizeToDealers, Boolean.TRUE);
+        dealerFeedback = orElse(dealerFeedback, RfqDealerFeedback.TRADED_AWAY);
+        quoteLife = orElse(quoteLife, RfqQuoteLife.PAST_CLOSE);
     }
 
     /// The settings before T-0361: a quote may stay good after quoting closes.
@@ -314,6 +316,24 @@ public record RfqProperties(
         this(enabledArg, maxConcurrentRfqsArg, maxDealersArg, quoteWindowArg, quoteTypeArg, quoteSelectionArg,
                 anonymizationArg, executionModeArg, selectionTimeoutSecondsArg, dealerFeedbackArg,
                 (QuotePresentation) null);
+    }
+
+    /// T-0309: the quotes an RFQ's best-execution record lists: the larger of 64 and
+    /// `market.rfq.max-dealers` unless set.
+    ///
+    /// @param maxDealers `market.rfq.max-dealers`
+    /// @param configured `market.rfq.best-execution.max-quotes`, or 0 when unset
+    /// @return the value
+    public static int bestExecutionMaxQuotes(final int maxDealers, final int configured) {
+        return configured > 0 ? configured : Math.max(DEFAULT_BEST_EXECUTION_MAX_QUOTES, maxDealers);
+    }
+
+    private static int positiveOr(final int value, final int fallback) {
+        return value > 0 ? value : fallback;
+    }
+
+    private static <T> T orElse(final @Nullable T value, final T fallback) {
+        return value != null ? value : fallback;
     }
 
     /// T-0352: what a QuoteRequest gets on an instrument that names no dealer list.

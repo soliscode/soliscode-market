@@ -3,15 +3,20 @@ package com.soliscode.market.app.config;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.cluster.ClusterSessionTransport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /// T-0269 (ADR 043) — an order-entry spare's poller follows its active's journal, then takes over:
 /// events past what the active reported wait; after the takeover, those between the end of the
 /// active's journal and the fence are possible resends, and later ones are not.
+@Tag("unit")
 final class FollowingRoutingTest {
 
     @Test
@@ -45,6 +50,40 @@ final class FollowingRoutingTest {
     void eventsOutsideTheClusterAreRoutedAsEver() {
         FollowingRouting routing = new FollowingRouting(List.of());
         assertThat(routing.admit(event(-1, 0))).isTrue();
+    }
+
+    @Test
+    @DisplayName("after the takeover, an event outside the cluster or of an unknown shard is not a resend")
+    void outsideTheClusterOrAnUnknownShardIsNotAResend() {
+        FollowingRouting routing = new FollowingRouting(List.of());
+        routing.takeOver();
+        assertThat(routing.uncertain(event(-1, 0))).as("not from the cluster").isFalse();
+        assertThat(routing.uncertain(event(4, 1))).as("a shard this process does not know").isFalse();
+        routing.awaitDrained(new long[0]);
+        assertThat(routing.uncertain(event(0, 1))).as("no fence for the shard: the old process's").isTrue();
+        routing.reported(id(4, 8));
+        routing.reported(0L);
+        assertThat(routing.reportedThrough(0)).as("a report of no shard of this process is ignored").isZero();
+    }
+
+    @Test
+    @DisplayName("the poller is drained once every shard has routed its events through the fence")
+    void thePollerIsDrainedOnceEveryShardHasRoutedThroughTheFence() {
+        ClusterSessionTransport first = mock(ClusterSessionTransport.class);
+        ClusterSessionTransport second = mock(ClusterSessionTransport.class);
+        when(first.drainedThrough(4L)).thenReturn(true);
+        when(second.drainedThrough(9L)).thenReturn(false, true);
+        FollowingRouting routing = new FollowingRouting(List.of(first, second));
+
+        routing.onPolled();
+        assertThat(routing.drained()).as("nothing asked").isFalse();
+        routing.awaitDrained(new long[] {4L, 9L});
+        routing.onPolled();
+        assertThat(routing.drained()).as("the second shard is behind").isFalse();
+        routing.onPolled();
+        assertThat(routing.drained()).isTrue();
+        routing.onPolled();
+        assertThat(routing.drained()).isTrue();
     }
 
     private static long id(final int shard, final long record) {

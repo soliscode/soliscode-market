@@ -772,20 +772,30 @@ public class MdSbeConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                final int work;
-                try {
-                    work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
-                } catch (final RuntimeException e) {
-                    // T-0225: a library's Aeron client rethrows its errors to the poller.
-                    if (guard.onPollFailure("md-sbe-control-plane-library", e)) {
-                        return;
-                    }
-                    throw e;
-                }
-                if (work == 0) {
-                    LockSupport.parkNanos(IDLE_PARK_NANOS);
+                if (!pollOnce()) {
+                    return;
                 }
             }
+        }
+
+        /// One turn of the poll loop: polls the library and parks when there was no work.
+        ///
+        /// @return `false` when the guard has taken a fatal Aeron error and the poller stops
+        boolean pollOnce() {
+            final int work;
+            try {
+                work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+            } catch (final RuntimeException e) {
+                // T-0225: a library's Aeron client rethrows its errors to the poller.
+                if (guard.onPollFailure("md-sbe-control-plane-library", e)) {
+                    return false;
+                }
+                throw e;
+            }
+            if (work == 0) {
+                LockSupport.parkNanos(IDLE_PARK_NANOS);
+            }
+            return true;
         }
     }
 

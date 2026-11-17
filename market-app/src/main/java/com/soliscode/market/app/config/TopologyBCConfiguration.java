@@ -22,7 +22,6 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MdEventChannel;
 import com.soliscode.market.matching.BookDeltaBufferPool;
 import com.soliscode.market.matching.EventLogRelayServer;
@@ -134,15 +133,7 @@ public class TopologyBCConfiguration {
     /// @return BookDelta buffer pool
     @Bean
     public BookDeltaBufferPool bookDeltaBufferPool(final MarketDataProperties md) {
-        int poolSize = md.poolSize() > 0 ? md.poolSize() : 256;
-        MarketDataProperties.Incremental inc =
-                md.incremental() != null
-                    ? md.incremental()
-                    : MarketDataProperties.Incremental.disabled();
-        boolean orderCountEnabled = md.fields() != null
-                && md.fields().contains(FieldGroup.ORDER_COUNT);
-        return new BookDeltaBufferPool(poolSize, inc.maxDeltaEntries(),
-                orderCountEnabled);
+        return BookDeltaPools.fromSettings(md);
     }
 
     /// Off-path queue: matching to audit consumer (in-memory SPSC).

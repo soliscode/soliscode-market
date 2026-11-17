@@ -1,8 +1,6 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
-import java.util.EnumSet;
-import java.util.Set;
 import java.util.function.Consumer;
 
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
@@ -16,10 +14,8 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.marketdata.ChronicleRelayChannel;
-import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
-import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 import com.soliscode.market.marketdata.MarketDataPoint;
 import com.soliscode.market.marketdata.MatchingEventBroker;
@@ -59,19 +55,7 @@ public class MarketDataPrimaryConfiguration {
     public DepthCacheStore depthCacheStore(
             final MarketDataProperties marketData,
             final InstrumentsProperties instrumentsProps) {
-        int instrumentCount = instrumentsProps.instruments() != null
-                ? instrumentsProps.instruments().size() : 0;
-        var store = new DepthCacheStore(instrumentCount);
-        Set<FieldGroup> enabledGroups = resolveFieldGroups(marketData);
-        int depth = marketData.depth() > 0 ? marketData.depth() : 10;
-        if (instrumentsProps.instruments() != null) {
-            for (final var instrument : instrumentsProps.instruments()) {
-                store.register(instrument.id(),
-                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups,
-                                instrument.referenceOrNone()));
-            }
-        }
-        return store;
+        return MarketDataSettings.seededDepthCache(marketData, instrumentsProps);
     }
 
     /// Primary-process market-data lease holder.
@@ -90,7 +74,7 @@ public class MarketDataPrimaryConfiguration {
     /// @return the primary relay channel
     @Bean(destroyMethod = "close")
     public RelayChannel relayChannel(final MarketDataProperties marketData) {
-        var channel = requireChronicleSettings(marketData);
+        var channel = MarketDataSettings.requireChronicle(marketData, "topology-b-primary");
         int maxBodyBytes = 4096;
         return new ChronicleRelayChannel(Path.of(channel.path()),
                 LegacyRollCycles.valueOf(channel.rollCycle()),
@@ -185,33 +169,6 @@ public class MarketDataPrimaryConfiguration {
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
-
-    private static MarketDataProperties.RelayChannel.Chronicle
-            requireChronicleSettings(final MarketDataProperties md) {
-        if (md.relayChannel() == null
-                || md.relayChannel().chronicle() == null) {
-            throw new IllegalStateException(
-                    "topology-b-primary requires market.market-data.relay-channel."
-                            + "chronicle.{path,rollCycle,sourceId}");
-        }
-        if (md.relayChannel().mode()
-                != MarketDataProperties.RelayChannel.Mode.CHRONICLE) {
-            throw new IllegalStateException(
-                    "topology-b-primary requires relay-channel.mode=CHRONICLE; got "
-                            + md.relayChannel().mode());
-        }
-        return md.relayChannel().chronicle();
-    }
-
-    private static Set<FieldGroup> resolveFieldGroups(final MarketDataProperties marketData) {
-        if (marketData.fields() == null
-                || marketData.fields().isEmpty()) {
-            return EnumSet.of(FieldGroup.DEPTH);
-        }
-        Set<FieldGroup> groups = EnumSet.copyOf(marketData.fields());
-        groups.add(FieldGroup.DEPTH);
-        return groups;
-    }
 
     @SuppressWarnings("unused")
     private static void ignoreUnusedImport(final MarketDataPoint ignored) { }

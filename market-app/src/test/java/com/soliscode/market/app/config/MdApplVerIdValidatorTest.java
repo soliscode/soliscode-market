@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -120,5 +121,26 @@ final class MdApplVerIdValidatorTest {
         // Reject framed as FIXT.1.1 carries the session's supported ApplVerID.
         assertThat(wire).contains(soh + "1128=9" + soh);
         assertThat(typeCap.getValue()).as("messageType = ASCII '3'").isEqualTo((long) '3');
+    }
+
+    @Test
+    void unsupportedApplVerIdOnAnInactiveSessionIsDroppedWithNoReject() {
+        when(session.isActive()).thenReturn(false);
+        final byte[] seven = "7".getBytes(StandardCharsets.US_ASCII);
+
+        assertThat(validator.validate(session, seven, seven.length)).isFalse();
+
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void aRejectRefusedByThePublicationIsSentOnceAndTheMessageStillDropped() {
+        when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenReturn(io.aeron.Publication.NOT_CONNECTED);
+        final byte[] seven = "7".getBytes(StandardCharsets.US_ASCII);
+
+        assertThat(validator.validate(session, seven, seven.length)).isFalse();
+
+        verify(session, times(1)).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
     }
 }

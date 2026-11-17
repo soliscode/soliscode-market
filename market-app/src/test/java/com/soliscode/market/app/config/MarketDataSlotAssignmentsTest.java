@@ -31,6 +31,31 @@ class MarketDataSlotAssignmentsTest {
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("MD1");
     }
 
+    @Test
+    @DisplayName("a firms sessions are read with the infrastructure sessions")
+    void aFirmsSessionsAreReadWithTheInfrastructureSessions() {
+        FirmsProperties firms = new FirmsProperties(List.of(
+                new FirmsProperties.Firm("A", 1, false, List.of(session("FA1", 0), session("FA2", null))),
+                new FirmsProperties.Firm("B", 2, false, null)));
+        SessionsProperties sessions = new SessionsProperties(null, null, null, 0, 0, 0, 0, "VENUE", null);
+
+        MarketDataSlotAssignments assignments = MarketDataSlotAssignments.from(firms, sessions);
+
+        assertThat(assignments.all()).containsExactlyEntriesOf(java.util.Map.of("FA1", 0));
+        assertThat(MarketDataSlotAssignments.from(new FirmsProperties(null), null).all()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a firms negative slot is refused naming the firm")
+    void aFirmsNegativeSlotIsRefusedNamingTheFirm() {
+        FirmsProperties firms = new FirmsProperties(List.of(
+                new FirmsProperties.Firm("A", 1, false, List.of(session("FA1", -2)))));
+
+        assertThatThrownBy(() -> MarketDataSlotAssignments.from(firms, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("market.firms[A].sessions[FA1].market-data-slot: -2 is negative");
+    }
+
     private static SessionsProperties.SessionConfig session(final String compId, final Integer slot) {
         return new SessionsProperties.SessionConfig(null, compId, 30, false, null, "MARKET_DATA", null, slot);
     }

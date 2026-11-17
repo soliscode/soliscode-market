@@ -10,13 +10,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.Account;
+import com.soliscode.market.api.AccountUpdate;
 import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.FirmUpdate;
 import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
+import com.soliscode.market.api.SessionUpdate;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -201,6 +204,55 @@ class MembershipBroadcastTailerTest {
             assertThat(drained).isEqualTo(1);
             assertThat(relay.allFirms()).isEmpty();
             assertThat(relay.allAccounts()).isEmpty();
+        }
+    }
+
+    /// T-0423: the update, resume and close records reach the relay too, each applied against the
+    /// relay's own previous state.
+    @Test
+    @DisplayName("dispatch applies update, resume and close records")
+    void dispatchAppliesUpdateResumeAndCloseRecords(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        try (AdminBroadcastChannel writer =
+                     new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader =
+                     new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogMembershipService primary = new CommandLogMembershipService(
+                    new InMemoryMembershipService(), writer, mapper);
+            primary.createFirm(new NewFirmRequest(1, "alpha", false), VENUE, "setup").get();
+            primary.updateFirm(1, new FirmUpdate("alpha-renamed", true), VENUE, "rename").get();
+            primary.suspendFirm(1, VENUE, "check").get();
+            primary.resumeFirm(1, VENUE, "cleared").get();
+            primary.createAccount(NewAccountRequest.of(42, 1, "BOOK"), VENUE, "open").get();
+            primary.updateAccount(42, new AccountUpdate("BOOK-2", null, null, null, null, null, null, null),
+                    VENUE, "rename").get();
+            primary.closeAccount(42, VENUE, "done").get();
+            primary.addSession(new NewSessionRequest("CLIENT-A", "MARKET", 1, SessionType.ORDER_ENTRY,
+                    Set.of(), true), VENUE, "onboard").get();
+            primary.updateSession("MARKET", "CLIENT-A", new SessionUpdate(Set.of(5), false), VENUE, "narrow")
+                    .get();
+
+            InMemoryMembershipService relay = new InMemoryMembershipService();
+            AtomicReference<Firm> previousFirm = new AtomicReference<>();
+            relay.onFirmUpdated((previous, current, by) -> previousFirm.set(previous));
+            AtomicReference<Session> previousSession = new AtomicReference<>();
+            relay.onSessionUpdated((previous, current, by) -> previousSession.set(previous));
+
+            assertThat(drainInto(reader, new MembershipBroadcastTailer(relay, mapper))).isEqualTo(9);
+
+            Firm firm = relay.findFirm(1).orElseThrow();
+            assertThat(firm.name()).isEqualTo("alpha-renamed");
+            assertThat(firm.smpEnabled()).isTrue();
+            assertThat(firm.suspended()).isFalse();
+            assertThat(java.util.Objects.requireNonNull(previousFirm.get()).name()).isEqualTo("alpha");
+            Account account = relay.findAccount(42).orElseThrow();
+            assertThat(account.name()).isEqualTo("BOOK-2");
+            assertThat(account.closed()).isTrue();
+            Session session = relay.findSession("MARKET", "CLIENT-A").orElseThrow();
+            assertThat(session.allowedInstrumentIds()).containsExactly(5);
+            assertThat(session.cancelOnDisconnect()).isFalse();
+            assertThat(java.util.Objects.requireNonNull(previousSession.get()).cancelOnDisconnect()).isTrue();
         }
     }
 }

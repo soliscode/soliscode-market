@@ -45,6 +45,7 @@ public final class MarketDataSlotControl implements MdLogonAuthenticationStrateg
     private final MarketDataSlotAssignments assignments;
     private final MdSessionStates states;
     private final int outboundMargin;
+    private final long engineTimeoutNs;
     private final Map<String, Boolean> resets = new ConcurrentHashMap<>();
     private final ExecutorService binder = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "md-slot-binder");
@@ -65,11 +66,19 @@ public final class MarketDataSlotControl implements MdLogonAuthenticationStrateg
     public MarketDataSlotControl(final FixEngine engineArg, final @Nullable ClusterLineChannelBinding linesArg,
             final MarketDataSlotAssignments assignmentsArg, final MdSessionStates statesArg,
             final int outboundMarginArg) {
+        this(engineArg, linesArg, assignmentsArg, statesArg, outboundMarginArg, ENGINE_TIMEOUT_NS);
+    }
+
+    /// As the public constructor, with how long the engine is waited for (tests wait less).
+    MarketDataSlotControl(final FixEngine engineArg, final @Nullable ClusterLineChannelBinding linesArg,
+            final MarketDataSlotAssignments assignmentsArg, final MdSessionStates statesArg,
+            final int outboundMarginArg, final long engineTimeoutNsArg) {
         this.engine = engineArg;
         this.lines = linesArg;
         this.assignments = assignmentsArg;
         this.states = statesArg;
         this.outboundMargin = outboundMarginArg;
+        this.engineTimeoutNs = engineTimeoutNsArg;
     }
 
     /// The slot this process holds now.
@@ -101,19 +110,30 @@ public final class MarketDataSlotControl implements MdLogonAuthenticationStrateg
         slot = held;
         ClusterLineChannelBinding live = lines;
         if (live != null) {
-            live.line(held == 0 ? ClusterLineChannelBinding.Line.A
-                    : held == 1 ? ClusterLineChannelBinding.Line.B : null);
+            live.line(lineOf(held));
         }
-        binder.execute(() -> {
-            if (previous >= 0 && held != previous && bound) {
-                unbind(); // its sessions belong to another slot now
-            }
-            if (held >= 0 && !bound) {
-                bind();
-            } else if (held < 0) {
-                states.release();
-            }
-        });
+        binder.execute(() -> moveAcceptor(previous, held));
+    }
+
+    /// The SBE feed's line a slot publishes: line A for slot 0, line B for slot 1, else none.
+    ///
+    /// @param held the slot, -1 for none
+    /// @return the line, or `null`
+    static ClusterLineChannelBinding.@Nullable Line lineOf(final int held) {
+        return held == 0 ? ClusterLineChannelBinding.Line.A
+                : held == 1 ? ClusterLineChannelBinding.Line.B : null;
+    }
+
+    /// On the binder thread: unbinds from a slot no longer held, binds for one now held.
+    private void moveAcceptor(final int previous, final int held) {
+        if (previous >= 0 && held != previous && bound) {
+            unbind(); // its sessions belong to another slot now
+        }
+        if (held >= 0 && !bound) {
+            bind();
+        } else if (held < 0) {
+            states.release();
+        }
     }
 
     @Override
@@ -165,7 +185,7 @@ public final class MarketDataSlotControl implements MdLogonAuthenticationStrateg
     }
 
     private void bind() {
-        long deadline = System.nanoTime() + ENGINE_TIMEOUT_NS;
+        long deadline = System.nanoTime() + engineTimeoutNs;
         while (true) {
             Reply<?> reply = engine.bind();
             if (reply != null && await(reply) && reply.hasCompleted()) {
@@ -174,12 +194,22 @@ public final class MarketDataSlotControl implements MdLogonAuthenticationStrateg
                 return;
             }
             if (System.nanoTime() > deadline) {
-                LOG.error("Market-data acceptor could not be bound for slot {}: {}", slot,
-                        reply == null ? "no reply" : reply.hasErrored() ? reply.error() : reply.state());
+                LOG.error("Market-data acceptor could not be bound for slot {}: {}", slot, failure(reply));
                 return;
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(200));
         }
+    }
+
+    /// What a failed bind's last reply says.
+    ///
+    /// @param reply the reply, or `null` for none
+    /// @return the reason
+    static @Nullable Object failure(final @Nullable Reply<?> reply) {
+        if (reply == null) {
+            return "no reply";
+        }
+        return reply.hasErrored() ? reply.error() : reply.state();
     }
 
     private void unbind() {
@@ -191,8 +221,8 @@ public final class MarketDataSlotControl implements MdLogonAuthenticationStrateg
         LOG.info("Market-data acceptor unbound, its sessions disconnected");
     }
 
-    private static boolean await(final Reply<?> reply) {
-        long deadline = System.nanoTime() + ENGINE_TIMEOUT_NS;
+    private boolean await(final Reply<?> reply) {
+        long deadline = System.nanoTime() + engineTimeoutNs;
         while (reply.isExecuting()) {
             if (System.nanoTime() > deadline) {
                 return false;

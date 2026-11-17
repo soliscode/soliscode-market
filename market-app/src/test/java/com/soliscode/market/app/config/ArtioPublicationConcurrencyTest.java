@@ -134,32 +134,7 @@ final class ArtioPublicationConcurrencyTest {
 
             CountDownLatch done = new CountDownLatch(SENDER_THREADS);
             for (int t = 0; t < SENDER_THREADS; t++) {
-                int threadIndex = t;
-                Thread sender = new Thread(() -> {
-                    try {
-                        // One encoder per target session: Artio stamps the session's header
-                        // (49/56) into the encoder, so an encoder must not hop between sessions.
-                        SecurityStatusEncoder[] encoders = new SecurityStatusEncoder[SESSIONS];
-                        for (int i = 0; i < SESSIONS; i++) {
-                            encoders[i] = new SecurityStatusEncoder();
-                            encoders[i].instrument().symbol("SYM" + threadIndex);
-                        }
-                        for (int m = 0; m < MESSAGES_PER_THREAD; m++) {
-                            int sessionIndex = (threadIndex + m) % SESSIONS;
-                            Session target = acceptorSessions.get(sessionIndex);
-                            SecurityStatusEncoder encoder = encoders[sessionIndex];
-                            encoder.securityTradingStatus(17);
-                            while (SessionOutboundWriter.send(target, encoder) < 0) {
-                                LockSupport.parkNanos(10_000L);
-                            }
-                        }
-                    } catch (final Throwable e) {
-                        failures.add(e);
-                    } finally {
-                        done.countDown();
-                    }
-                }, "pubrace-sender-" + t);
-                sender.start();
+                startSender(t, acceptorSessions, failures, done);
             }
             assertThat(done.await(60, TimeUnit.SECONDS)).as("senders finished").isTrue();
             assertThat(failures).as("no sender or poller failed (encoder corruption)").isEmpty();
@@ -200,6 +175,41 @@ final class ArtioPublicationConcurrencyTest {
                 .lookupDefaultAcceptorfixDictionary(true);
         cfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
         return cfg;
+    }
+
+    /// Starts one sender thread: [#MESSAGES_PER_THREAD] SecurityStatus messages, round-robin over the
+    /// sessions.
+    private static void startSender(final int threadIndex, final List<Session> acceptorSessions,
+            final List<Throwable> failures, final CountDownLatch done) {
+        Thread sender = new Thread(() -> {
+            try {
+                sendAll(threadIndex, acceptorSessions);
+            } catch (final Throwable e) {
+                failures.add(e);
+            } finally {
+                done.countDown();
+            }
+        }, "pubrace-sender-" + threadIndex);
+        sender.start();
+    }
+
+    private static void sendAll(final int threadIndex, final List<Session> acceptorSessions) {
+        // One encoder per target session: Artio stamps the session's header
+        // (49/56) into the encoder, so an encoder must not hop between sessions.
+        SecurityStatusEncoder[] encoders = new SecurityStatusEncoder[SESSIONS];
+        for (int i = 0; i < SESSIONS; i++) {
+            encoders[i] = new SecurityStatusEncoder();
+            encoders[i].instrument().symbol("SYM" + threadIndex);
+        }
+        for (int m = 0; m < MESSAGES_PER_THREAD; m++) {
+            int sessionIndex = (threadIndex + m) % SESSIONS;
+            Session target = acceptorSessions.get(sessionIndex);
+            SecurityStatusEncoder encoder = encoders[sessionIndex];
+            encoder.securityTradingStatus(17);
+            while (SessionOutboundWriter.send(target, encoder) < 0) {
+                LockSupport.parkNanos(10_000L);
+            }
+        }
     }
 
     private static Thread pollerThread(final FixLibrary library, final AtomicBoolean running,

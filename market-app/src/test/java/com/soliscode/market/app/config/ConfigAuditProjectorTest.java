@@ -98,6 +98,55 @@ class ConfigAuditProjectorTest {
         }
     }
 
+    @Test
+    @DisplayName("each value is written as text and a type it does not know is named")
+    void eachValueIsWrittenAsTextAndATypeItDoesNotKnowIsNamed() {
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.ABSENT, new byte[0])))
+                .isNull();
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.LONG,
+                AdminBroadcastFrame.encodeLong(-5L)))).isEqualTo("-5");
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.INTEGER,
+                AdminBroadcastFrame.encodeInteger(12)))).isEqualTo("12");
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.BOOLEAN,
+                AdminBroadcastFrame.encodeBoolean(true)))).isEqualTo("true");
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.STRING,
+                AdminBroadcastFrame.encodeString("text")))).isEqualTo("text");
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.ENUM,
+                AdminBroadcastFrame.encodeString("HALTED")))).isEqualTo("HALTED");
+        assertThat(ConfigAuditProjector.describeValue(entry(AdminBroadcastFrame.TypeTag.DOUBLE,
+                AdminBroadcastFrame.encodeDouble(0.5)))).isEqualTo("<unknown-tag:7>");
+    }
+
+    private static AdminBroadcastFrame.Entry entry(final byte tag, final byte[] value) {
+        return new AdminBroadcastFrame.Entry("k", tag, value);
+    }
+
+    @Test
+    @DisplayName("the projector thread writes the records published while it runs")
+    void theProjectorThreadWritesTheRecordsPublishedWhileItRuns(final @TempDir Path dir) throws Exception {
+        JdbcDataSource ds = newDataSource();
+        try (AdminBroadcastChannel writer =
+                     new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader =
+                     new AdminBroadcastChannel(dir.toString(), true)) {
+            ConfigAuditProjector projector = new ConfigAuditProjector(reader, ds, "test-projector", 1_000_000L);
+            projector.start();
+            projector.start();
+            try {
+                byte[] record = encodeSingle("risk.max-order-notional", 7L);
+                writer.publish(record, 0, record.length);
+                long deadline = System.nanoTime() + 10_000_000_000L;
+                while (rowCount(ds) == 0 && System.nanoTime() < deadline) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+                }
+                assertThat(values(ds, "risk.max-order-notional")).containsExactly("7");
+            } finally {
+                projector.stop();
+                projector.stop();
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------

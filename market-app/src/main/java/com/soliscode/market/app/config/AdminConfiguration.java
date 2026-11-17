@@ -46,7 +46,9 @@ import com.soliscode.market.admin.jmx.SystemConfigMBean;
 import com.soliscode.market.admin.membership.AdminMembershipRestController;
 import com.soliscode.market.admin.response.AdminResponseConverter;
 import com.soliscode.market.admin.rfq.AdminRfqRestController;
+import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.InstrumentService;
@@ -192,9 +194,7 @@ public class AdminConfiguration {
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final ObjectProvider<TradingSessions> tradingSessions,
             final ObjectProvider<VenueClock> venueClock) {
-        List<Integer> instrumentIds = instrumentsProps.instruments() == null
-                ? List.of()
-                : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
+        List<Integer> instrumentIds = EndOfDayConfiguration.instrumentIds(instrumentsProps);
         SequencerAdminCommandHandler handler = new SequencerAdminCommandHandler(
                 adminCommandProcessor, sessionTradingStateCache, instrumentIds, matchingTransport);
         TradingSessions sessions = tradingSessions.getIfAvailable();
@@ -218,24 +218,33 @@ public class AdminConfiguration {
     /// @return matching admin transport
     @Bean
     public AdminTransport matchingAdminTransport(final SessionTradingStateCache sessionTradingStateCache) {
-        return new InProcessAdminTransport("matching", command -> {
-            if (command.commandType() == AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue()) {
-                int instrumentId = command.instrumentId();
-                TradingState state = sessionTradingStateCache.getState(instrumentId);
-                AuctionSubPhase subPhase = sessionTradingStateCache.getSubPhase(instrumentId);
-                boolean auction = state == TradingState.OPENING_AUCTION
-                        || state == TradingState.INTRADAY_AUCTION
-                        || state == TradingState.CLOSING_AUCTION;
-                return new SimpleAdminResponse(0, command.correlationId(), 0L,
-                        "{\"instrumentId\":" + instrumentId
-                        + ",\"tradingState\":\"" + state + "\""
-                        + ",\"subPhase\":\"" + subPhase + "\""
-                        + ",\"halted\":" + (state == TradingState.HALTED)
-                        + ",\"suspended\":" + (state == TradingState.SUSPENDED)
-                        + ",\"auction\":" + auction + "}");
-            }
+        return new InProcessAdminTransport("matching", command -> matchingQuery(sessionTradingStateCache, command));
+    }
+
+    /// The matching admin transport's answer ([#matchingAdminTransport]): an instrument's state for
+    /// `QUERY_INSTRUMENT_STATE`, an empty OK otherwise.
+    ///
+    /// @param sessionTradingStateCache session trading state cache
+    /// @param command the query
+    /// @return the answer
+    static AdminResponse matchingQuery(final SessionTradingStateCache sessionTradingStateCache,
+            final AdminCommand command) {
+        if (command.commandType() != AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue()) {
             return SimpleAdminResponse.ok(command.correlationId(), 0L);
-        });
+        }
+        int instrumentId = command.instrumentId();
+        TradingState state = sessionTradingStateCache.getState(instrumentId);
+        AuctionSubPhase subPhase = sessionTradingStateCache.getSubPhase(instrumentId);
+        boolean auction = state == TradingState.OPENING_AUCTION
+                || state == TradingState.INTRADAY_AUCTION
+                || state == TradingState.CLOSING_AUCTION;
+        return new SimpleAdminResponse(0, command.correlationId(), 0L,
+                "{\"instrumentId\":" + instrumentId
+                + ",\"tradingState\":\"" + state + "\""
+                + ",\"subPhase\":\"" + subPhase + "\""
+                + ",\"halted\":" + (state == TradingState.HALTED)
+                + ",\"suspended\":" + (state == TradingState.SUSPENDED)
+                + ",\"auction\":" + auction + "}");
     }
 
     /// Topology A: market-data admin transport -- no-op.
@@ -459,7 +468,7 @@ public class AdminConfiguration {
         return registration;
     }
 
-    private static AdminCredentialsStore buildCredentialsStore(final AdminProperties admin) {
+    static AdminCredentialsStore buildCredentialsStore(final AdminProperties admin) {
         AdminProperties.AdminRest rest = admin.rest();
         if (rest == null) {
             return AdminCredentialsStore.singleUser("", "", List.of());

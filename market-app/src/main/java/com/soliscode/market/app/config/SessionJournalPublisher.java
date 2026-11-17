@@ -257,44 +257,73 @@ public final class SessionJournalPublisher implements SessionJournal, AutoClosea
     }
 
     private void offer(final UnsafeBuffer b, final int length) {
+        if (offer(publication, b, length, OFFER_PATIENCE_NANOS)) {
+            records.incrementAndGet();
+            return;
+        }
+        long count = dropped.incrementAndGet();
+        if (warnsOfDrop(count)) {
+            LOG.warn("Session journal: {} records could not be offered (the archive is not recording?)", count);
+        }
+    }
+
+    /// Offers a record, retrying under back pressure for up to `patienceNanos`.
+    ///
+    /// @param publication the journal's stream
+    /// @param b the record
+    /// @param length its length
+    /// @param patienceNanos how long back pressure is waited out
+    /// @return whether the record was offered; `false` if the stream is closed or full, or stayed
+    ///     back-pressured
+    static boolean offer(final Publication publication, final DirectBuffer b, final int length,
+            final long patienceNanos) {
         long deadline = 0L;
         while (true) {
             long result = publication.offer(b, 0, length);
             if (result > 0) {
-                records.incrementAndGet();
-                return;
+                return true;
             }
             if (result == Publication.CLOSED || result == Publication.MAX_POSITION_EXCEEDED) {
-                break;
+                return false;
             }
             long now = System.nanoTime();
             if (deadline == 0L) {
-                deadline = now + OFFER_PATIENCE_NANOS;
+                deadline = now + patienceNanos;
             } else if (now > deadline) {
-                break;
+                return false;
             }
             Thread.onSpinWait();
         }
-        if (dropped.incrementAndGet() == 1L || dropped.get() % 1000 == 0) {
-            LOG.warn("Session journal: {} records could not be offered (the archive is not recording?)",
-                    dropped.get());
-        }
+    }
+
+    /// Whether a dropped record is logged: the first, and every thousandth.
+    ///
+    /// @param dropped the records dropped so far
+    /// @return whether to log
+    static boolean warnsOfDrop(final long dropped) {
+        return dropped == 1L || dropped % 1000 == 0;
     }
 
     private void recordSequences() {
         while (running) {
             try {
-                Snapshot snapshot = read();
-                if (snapshot != null) {
-                    pending.addLast(snapshot);
-                }
-                while (!pending.isEmpty() && acknowledged(pending.peekFirst().requests())) {
-                    publish(pending.pollFirst().numbers());
-                }
+                recordSequencesOnce();
             } catch (final RuntimeException e) {
                 LOG.warn("Session journal: recording the sequence numbers failed", e);
             }
             LockSupport.parkNanos(intervalNanos);
+        }
+    }
+
+    /// Reads the sessions' numbers, and records each reading the matching cluster has acknowledged
+    /// every request of.
+    private void recordSequencesOnce() {
+        Snapshot snapshot = read();
+        if (snapshot != null) {
+            pending.addLast(snapshot);
+        }
+        while (!pending.isEmpty() && acknowledged(pending.peekFirst().requests())) {
+            publish(pending.pollFirst().numbers());
         }
     }
 

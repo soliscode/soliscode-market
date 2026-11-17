@@ -66,7 +66,7 @@ public class SessionRegistryConfiguration {
             try (Connection conn = dataSource.getConnection()) {
                 loader.loadFromJdbc(conn);
             } catch (final SQLException e) {
-                throw new RuntimeException("Failed to load firm/session config from JDBC", e);
+                throw new IllegalStateException("Failed to load firm/session config from JDBC", e);
             }
         }
 

@@ -82,6 +82,18 @@ public final class MatchingChannelCluster implements AutoCloseable {
         Settings settings = Settings.of(environment);
         VenueAeronClient client = VenueAeronClient.connect(environment.getProperty(PREFIX + "directory", ""),
                 mediaDriver, guard, clientName, PREFIX + "directory");
+        ClusterSessionTransport[] transports = connectShards(client, settings, clientName);
+        if (transports.length == 1) {
+            return new MatchingChannelCluster(client, transports[0], null, settings, transports);
+        }
+        checkRoute(route, transports.length);
+        ShardedClusterTransport venue = new ShardedClusterTransport(transports, route);
+        return new MatchingChannelCluster(client, venue, venue, settings, transports);
+    }
+
+    /// Connects a session to each shard's cluster.
+    private static ClusterSessionTransport[] connectShards(final VenueAeronClient client, final Settings settings,
+            final String clientName) {
         String directory = client.aeron().context().aeronDirectoryName();
         List<Shard> shards = settings.shards();
         ClusterSessionTransport[] transports = new ClusterSessionTransport[shards.size()];
@@ -95,17 +107,21 @@ public final class MatchingChannelCluster implements AutoCloseable {
                     settings.producerId(), settings.epoch(),
                     TimeUnit.MILLISECONDS.toNanos(settings.resendAfterMillis()), i);
         }
-        if (transports.length == 1) {
-            return new MatchingChannelCluster(client, transports[0], null, settings, transports);
-        }
+        return transports;
+    }
+
+    /// Checks that every instrument's shard is one of the venue's.
+    ///
+    /// @param route the shard of each instrument, by instrument id
+    /// @param shards the number of shards
+    /// @throws IllegalStateException if an instrument is on a shard past the last
+    static void checkRoute(final int[] route, final int shards) {
         for (int id = 0; id < route.length; id++) {
-            if (route[id] >= transports.length) {
+            if (route[id] >= shards) {
                 throw new IllegalStateException("instrument " + id + " is on shard " + route[id] + "; " + PREFIX
-                        + "shards is " + transports.length);
+                        + "shards is " + shards);
             }
         }
-        ShardedClusterTransport venue = new ShardedClusterTransport(transports, route);
-        return new MatchingChannelCluster(client, venue, venue, settings, transports);
     }
 
     /// T-0269: a producer epoch for now: seconds since the epochs' origin.

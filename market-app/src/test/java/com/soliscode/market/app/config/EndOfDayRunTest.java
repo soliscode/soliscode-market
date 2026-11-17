@@ -178,6 +178,51 @@ class EndOfDayRunTest {
         assertThat(ledger.lastCompleted()).isNull();
     }
 
+    @Test
+    @DisplayName("a run whose end-of-day marker is not taken fails")
+    void aRunWhoseEndOfDayMarkerIsNotTakenFails() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        transport.remaining = 1;
+
+        Result failed = run.run(MONDAY, "operator", "queue full");
+
+        assertThat(failed.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(failed.detail()).isEqualTo("the end-of-day marker was not taken; try again");
+        assertThat(settled).isEmpty();
+        assertThat(ledger.lastCompleted()).isNull();
+    }
+
+    @Test
+    @DisplayName("the RFQ engine is sent the end of the day after matching and a refusal fails the run")
+    void theRfqEngineIsSentTheEndOfTheDayAfterMatchingAndARefusalFailsTheRun() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.setRfqCut(date -> false);
+
+        Result failed = run.run(MONDAY, "operator", "rfq queue full");
+
+        assertThat(failed.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(failed.detail()).isEqualTo("the RFQ end-of-day marker was not taken; try again");
+        assertThat(settled).isEmpty();
+
+        List<Long> rfqCuts = new ArrayList<>();
+        run.setRfqCut(rfqCuts::add);
+        assertThat(run.run(MONDAY, "operator", "again").outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(rfqCuts).containsExactly(20260105L);
+    }
+
+    @Test
+    @DisplayName("an instrument whose pre-open is not taken is not counted")
+    void anInstrumentWhosePreOpenIsNotTakenIsNotCounted() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        transport.remaining = 3;
+
+        Result result = run.run(MONDAY, "operator", "queue fills");
+
+        assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(result.detail()).endsWith(", 1 instrument(s) moved to PRE_OPEN");
+        assertThat(preOpened()).containsExactly(EQUITY);
+    }
+
     // ---- the schedule's trigger ----
 
     @Test
@@ -507,13 +552,17 @@ class EndOfDayRunTest {
     private static final class RecordingTransport implements Transport<MatchingCommand, MatchingEvent> {
         private final ConcurrentLinkedQueue<MatchingCommand> commands = new ConcurrentLinkedQueue<>();
         private volatile boolean accept = true;
+        /// How many more commands are taken.
+        private volatile int remaining = Integer.MAX_VALUE;
 
         @Override
         public boolean send(final MatchingCommand command) {
-            if (accept) {
+            boolean taken = accept && remaining > 0;
+            if (taken) {
+                remaining--;
                 commands.add(command);
             }
-            return accept;
+            return taken;
         }
 
         @Override

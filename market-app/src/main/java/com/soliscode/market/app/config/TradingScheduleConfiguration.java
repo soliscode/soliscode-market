@@ -85,24 +85,11 @@ public class TradingScheduleConfiguration {
             final ObjectProvider<MarketStateManager> marketStateManager,
             final TradingCalendar tradingCalendar,
             final @Value("${market.topology:}") String topology) {
-        List<Integer> instrumentIds = instrumentsProps.instruments() != null
-                ? instrumentsProps.instruments().stream()
-                        .map(InstrumentsProperties.InstrumentConfig::id)
-                        .collect(Collectors.toList())
-                : List.of();
-
-        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new LinkedHashMap<>();
-        if (instrumentsProps.instruments() != null) {
-            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
-                schedules.put(cfg.id(), cfg.scheduleWith(tradingSchedule));
-            }
-        }
-
         ZoneId zoneId = tradingSchedule.zoneId();
         TradingScheduler scheduler = new TradingScheduler(
-                matchingTransport, sessionTradingStateCache, instrumentIds,
+                matchingTransport, sessionTradingStateCache, instrumentIds(instrumentsProps),
                 orderContextStore, dailyVolumeStore,
-                schedules, zoneId, venueClock,
+                schedules(instrumentsProps, tradingSchedule), zoneId, venueClock,
                 adminBroadcastChannel);
         scheduler.setTradingCalendar(tradingCalendar);
         scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
@@ -114,5 +101,33 @@ public class TradingScheduleConfiguration {
             scheduler.setLocalMarketState(marketStateManager.getIfAvailable());
         }
         return scheduler;
+    }
+
+    /// The configured instruments' ids, in order.
+    ///
+    /// @param instrumentsProps the instrument settings
+    /// @return the ids, empty when there are none
+    static List<Integer> instrumentIds(final InstrumentsProperties instrumentsProps) {
+        return instrumentsProps.instruments() != null
+                ? instrumentsProps.instruments().stream()
+                        .map(InstrumentsProperties.InstrumentConfig::id)
+                        .collect(Collectors.toList())
+                : List.of();
+    }
+
+    /// Each configured instrument's schedule: its own, else the venue's.
+    ///
+    /// @param instrumentsProps the instrument settings
+    /// @param tradingSchedule the venue's schedule settings
+    /// @return the schedules by instrument id, in order
+    static Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules(
+            final InstrumentsProperties instrumentsProps, final TradingScheduleProperties tradingSchedule) {
+        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new LinkedHashMap<>();
+        if (instrumentsProps.instruments() != null) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+                schedules.put(cfg.id(), cfg.scheduleWith(tradingSchedule));
+            }
+        }
+        return schedules;
     }
 }

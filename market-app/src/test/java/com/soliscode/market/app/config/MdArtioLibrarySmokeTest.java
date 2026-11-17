@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -216,17 +217,7 @@ final class MdArtioLibrarySmokeTest {
             libCfg.aeronContext().aeronDirectoryName(driver.mediaDriver().aeronDirectoryName());
             library = FixLibrary.connect(libCfg);
 
-            final FixLibrary lib = library;
-            pollThread = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted() && !lib.isClosed()) {
-                    int work = lib.poll(10);
-                    if (work == 0) {
-                        LockSupport.parkNanos(1_000_000L);
-                    }
-                }
-            }, "md-acquire-library-poller");
-            pollThread.setDaemon(true);
-            pollThread.start();
+            pollThread = startPoller(library, "md-acquire-library-poller");
 
             awaitLibraryConnected(library, Duration.ofSeconds(5));
 
@@ -244,17 +235,7 @@ final class MdArtioLibrarySmokeTest {
                     FixLibrary.NO_MESSAGE_REPLAY,
                     FixLibrary.NO_MESSAGE_REPLAY,
                     Duration.ofSeconds(5).toMillis());
-            long deadline = System.currentTimeMillis() + Duration.ofSeconds(5).toMillis();
-            while (!reply.isExecuting() ? false : true) {
-                // Reply state machine: EXECUTING → COMPLETED|ERRORED|TIMED_OUT
-                if (reply.hasCompleted() || reply.hasErrored() || reply.hasTimedOut()) {
-                    break;
-                }
-                if (System.currentTimeMillis() > deadline) {
-                    break;
-                }
-                LockSupport.parkNanos(20_000_000L);
-            }
+            awaitReply(reply, Duration.ofSeconds(5));
 
             assertThat(reply.hasCompleted())
                     .as("requestSession reply (status=%s)",
@@ -264,28 +245,66 @@ final class MdArtioLibrarySmokeTest {
 
             // Wait briefly for the acquire callback to fire after the
             // reply completes. May be the same poll cycle.
-            long acqDeadline = System.currentTimeMillis() + Duration.ofSeconds(3).toMillis();
-            while (acquiredSession.get() == null && System.currentTimeMillis() < acqDeadline) {
-                LockSupport.parkNanos(20_000_000L);
-            }
+            awaitAcquired(acquiredSession, Duration.ofSeconds(3));
 
             assertThat(acquiredSession.get())
                     .as("sessionAcquireHandler should fire after requestSession completes")
                     .isNotNull();
         } finally {
-            if (pollThread != null) {
-                pollThread.interrupt();
-                pollThread.join(2_000L);
+            stopAll(pollThread, library, engine, driver);
+        }
+    }
+
+    private static Thread startPoller(final FixLibrary lib, final String name) {
+        final Thread pollThread = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted() && !lib.isClosed()) {
+                int work = lib.poll(10);
+                if (work == 0) {
+                    LockSupport.parkNanos(1_000_000L);
+                }
             }
-            if (library != null) {
-                library.close();
+        }, name);
+        pollThread.setDaemon(true);
+        pollThread.start();
+        return pollThread;
+    }
+
+    /// Waits while the reply executes (EXECUTING → COMPLETED|ERRORED|TIMED_OUT), up to `timeout`.
+    private static void awaitReply(final Reply<?> reply, final Duration timeout) {
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        while (reply.isExecuting()) {
+            if (reply.hasCompleted() || reply.hasErrored() || reply.hasTimedOut()) {
+                break;
             }
-            if (engine != null) {
-                engine.close();
+            if (System.currentTimeMillis() > deadline) {
+                break;
             }
-            if (driver != null) {
-                driver.close();
-            }
+            LockSupport.parkNanos(20_000_000L);
+        }
+    }
+
+    private static void awaitAcquired(final AtomicReference<Session> acquiredSession, final Duration timeout) {
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        while (acquiredSession.get() == null && System.currentTimeMillis() < deadline) {
+            LockSupport.parkNanos(20_000_000L);
+        }
+    }
+
+    private static void stopAll(final @Nullable Thread pollThread, final @Nullable FixLibrary library,
+                                final @Nullable FixEngine engine, final @Nullable ArchivingMediaDriver driver)
+            throws InterruptedException {
+        if (pollThread != null) {
+            pollThread.interrupt();
+            pollThread.join(2_000L);
+        }
+        if (library != null) {
+            library.close();
+        }
+        if (engine != null) {
+            engine.close();
+        }
+        if (driver != null) {
+            driver.close();
         }
     }
 

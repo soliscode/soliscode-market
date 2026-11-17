@@ -55,8 +55,6 @@ public final class RfqSettingsValidator {
     static final int MAX_RECORD_QUOTES = RfqBestExecutionCodec.MAX_QUOTES;
     /// T-0309: see [#MAX_RECORD_QUOTES].
     static final int MAX_RECORD_DEALERS = RfqBestExecutionCodec.MAX_DEALERS;
-    /// T-0309: the quotes listed when `market.rfq.max-dealers` is lower.
-    static final int DEFAULT_RECORD_QUOTES = 64;
 
     private static final Logger LOG = LoggerFactory.getLogger(RfqSettingsValidator.class);
 
@@ -235,49 +233,66 @@ public final class RfqSettingsValidator {
                 errors);
         if (groups.groups() != null) {
             for (final InstrumentGroupsProperties.GroupConfig g : groups.groups()) {
-                if (g == null) {
-                    continue;
+                if (g != null) {
+                    checkGroupDealerBounds(g, capacity, errors);
                 }
-                String at = "market.instrument-groups.groups[" + g.groupId() + "].rfq-dealers-per-request-";
-                checkBound(at + "min", g.rfqDealersPerRequestMin(), capacity, false, errors);
-                checkBound(at + "max", g.rfqDealersPerRequestMax(), capacity, true, errors);
-                checkBound("market.instrument-groups.groups[" + g.groupId() + "].rfq-anonymization-min-dealers",
-                        g.rfqAnonymizationMinDealers(), capacity, true, errors);
             }
         }
         for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
-            InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig own = inst.rfq();
-            String at = "market.instruments[" + inst.symbol() + "].rfq.dealers-per-request-";
-            Integer ownMin = own != null ? own.dealersPerRequestMin() : null;
-            Integer ownMax = own != null ? own.dealersPerRequestMax() : null;
-            checkBound(at + "min", ownMin, capacity, false, errors);
-            checkBound(at + "max", ownMax, capacity, true, errors);
-            InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
-            int min = ownMin != null ? ownMin
-                    : group != null && group.rfqDealersPerRequestMin() != null ? group.rfqDealersPerRequestMin()
-                    : venueMin;
-            int max = ownMax != null ? ownMax
-                    : group != null && group.rfqDealersPerRequestMax() != null ? group.rfqDealersPerRequestMax()
-                    : venueMax;
-            String id = inst.symbol() + " (id " + inst.id() + ")";
-            if (min > max) {
-                errors.add("instrument " + id + ": dealers-per-request min " + min + " is above its max " + max);
-            }
-            if (min > 1 && windowType(inst) == RfqWindowType.FIRST_RESPONSE) {
-                errors.add("instrument " + id + ": dealers-per-request min " + min + " with a FIRST_RESPONSE "
-                        + "window: Rule W-4 allows one dealer, so no request on it could be taken");
-            }
-            // T-0313: the anonymous minimum, and an anonymous instrument's under Rule W-4.
-            checkBound("market.instruments[" + inst.symbol() + "].rfq.anonymization-min-dealers",
-                    own != null ? own.anonymizationMinDealers() : null, capacity, true, errors);
-            int anonymousMin = anonymousMin(inst);
-            if (disclosure(inst) == RfqDisclosure.ANONYMOUS && anonymousMin > 1
-                    && windowType(inst) == RfqWindowType.FIRST_RESPONSE) {
-                errors.add("instrument " + id + ": anonymization min-dealers " + anonymousMin + " for an "
-                        + "ANONYMOUS model with a FIRST_RESPONSE window: Rule W-4 allows one dealer, so no "
-                        + "request on it could be taken");
-            }
+            checkInstrumentDealerBounds(inst, capacity, errors);
         }
+    }
+
+    /// T-0311, T-0313: a group's dealers-per-request and anonymous-minimum bounds.
+    private static void checkGroupDealerBounds(final InstrumentGroupsProperties.GroupConfig g, final int capacity,
+                                               final List<String> errors) {
+        String at = "market.instrument-groups.groups[" + g.groupId() + "].rfq-dealers-per-request-";
+        checkBound(at + "min", g.rfqDealersPerRequestMin(), capacity, false, errors);
+        checkBound(at + "max", g.rfqDealersPerRequestMax(), capacity, true, errors);
+        checkBound("market.instrument-groups.groups[" + g.groupId() + "].rfq-anonymization-min-dealers",
+                g.rfqAnonymizationMinDealers(), capacity, true, errors);
+    }
+
+    /// T-0311, T-0313: an instrument's own bounds, and its resolved pair (instrument, then group, then
+    /// venue) against each other and against a FIRST_RESPONSE window.
+    private void checkInstrumentDealerBounds(final InstrumentsProperties.InstrumentConfig inst, final int capacity,
+                                             final List<String> errors) {
+        InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig own = inst.rfq();
+        String at = "market.instruments[" + inst.symbol() + "].rfq.dealers-per-request-";
+        checkBound(at + "min", own != null ? own.dealersPerRequestMin() : null, capacity, false, errors);
+        checkBound(at + "max", own != null ? own.dealersPerRequestMax() : null, capacity, true, errors);
+        int min = perRequestMin(inst);
+        int max = perRequestMax(inst);
+        String id = inst.symbol() + " (id " + inst.id() + ")";
+        if (min > max) {
+            errors.add("instrument " + id + ": dealers-per-request min " + min + " is above its max " + max);
+        }
+        boolean firstResponse = windowType(inst) == RfqWindowType.FIRST_RESPONSE;
+        if (min > 1 && firstResponse) {
+            errors.add("instrument " + id + ": dealers-per-request min " + min + " with a FIRST_RESPONSE "
+                    + "window: Rule W-4 allows one dealer, so no request on it could be taken");
+        }
+        // T-0313: the anonymous minimum, and an anonymous instrument's under Rule W-4.
+        checkBound("market.instruments[" + inst.symbol() + "].rfq.anonymization-min-dealers",
+                own != null ? own.anonymizationMinDealers() : null, capacity, true, errors);
+        int anonymousMin = anonymousMin(inst);
+        if (disclosure(inst) == RfqDisclosure.ANONYMOUS && anonymousMin > 1 && firstResponse) {
+            errors.add("instrument " + id + ": anonymization min-dealers " + anonymousMin + " for an "
+                    + "ANONYMOUS model with a FIRST_RESPONSE window: Rule W-4 allows one dealer, so no "
+                    + "request on it could be taken");
+        }
+    }
+
+    /// T-0311: the instrument's dealers-per-request minimum as it resolves (instrument, then group, then
+    /// venue).
+    private int perRequestMin(final InstrumentsProperties.InstrumentConfig inst) {
+        Integer own = inst.rfq() != null ? inst.rfq().dealersPerRequestMin() : null;
+        if (own != null) {
+            return own;
+        }
+        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
+        Integer ofGroup = group != null ? group.rfqDealersPerRequestMin() : null;
+        return ofGroup != null ? ofGroup : intProperty("market.rfq.dealers-per-request.min", 1);
     }
 
     /// T-0313: the venue's `market.rfq.anonymization` block, or its defaults when it is left out.
@@ -385,21 +400,8 @@ public final class RfqSettingsValidator {
         }
     }
 
-    /// T-0309: the quotes an RFQ's best-execution record lists: the larger of 64 and
-    /// `market.rfq.max-dealers` unless set.
-    ///
-    /// @param maxDealers `market.rfq.max-dealers`
-    /// @param configured the setting, or 0 when unset
-    /// @return the value
-    public static int bestExecutionMaxQuotes(final int maxDealers, final int configured) {
-        return configured > 0 ? configured : Math.max(DEFAULT_RECORD_QUOTES, maxDealers);
-    }
-
     /// T-0311 (RQ-11): each firm's `rfq-dealer-firms` names firms that exist, and not itself.
     private void checkRelationships(final List<String> errors) {
-        if (firms == null || firms.firms() == null) {
-            return;
-        }
         Map<Integer, String> ids = firmIds();
         for (final Map.Entry<Integer, String> firm : ids.entrySet()) {
             FirmsProperties.Firm config = firmByName(firm.getValue());
@@ -420,11 +422,8 @@ public final class RfqSettingsValidator {
     /// The firms' ids, as the membership bootstrap gives them (an explicit id, else the next in order).
     private Map<Integer, String> firmIds() {
         Map<Integer, String> ids = new LinkedHashMap<>();
-        if (firms == null || firms.firms() == null) {
-            return ids;
-        }
         int nextAutoId = 1;
-        for (final FirmsProperties.Firm firm : firms.firms()) {
+        for (final FirmsProperties.Firm firm : firmList()) {
             if (firm == null || firm.name() == null) {
                 continue;
             }
@@ -435,11 +434,24 @@ public final class RfqSettingsValidator {
         return ids;
     }
 
+    /// The configured firms, none when they are not bound.
+    private List<FirmsProperties.Firm> firmList() {
+        FirmsProperties f = firms;
+        return f != null && f.firms() != null ? f.firms() : List.of();
+    }
+
+    /// A firm's sessions, none when it lists none.
+    private static List<SessionsProperties.SessionConfig> sessionsOf(final FirmsProperties.Firm firm) {
+        return firm.sessions() != null ? firm.sessions() : List.of();
+    }
+
+    /// Whether the session's RFQ role lets it quote, by its client CompID.
+    private static boolean quotes(final SessionsProperties.@Nullable SessionConfig s) {
+        return s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote();
+    }
+
     private FirmsProperties.@Nullable Firm firmByName(final String name) {
-        if (firms == null || firms.firms() == null) {
-            return null;
-        }
-        for (final FirmsProperties.Firm firm : firms.firms()) {
+        for (final FirmsProperties.Firm firm : firmList()) {
             if (firm != null && name.equals(firm.name())) {
                 return firm;
             }
@@ -454,11 +466,11 @@ public final class RfqSettingsValidator {
         Map<Integer, String> ids = firmIds();
         for (final Map.Entry<Integer, String> firm : ids.entrySet()) {
             FirmsProperties.Firm config = firmByName(firm.getValue());
-            if (config == null || config.sessions() == null) {
+            if (config == null) {
                 continue;
             }
-            for (final SessionsProperties.SessionConfig s : config.sessions()) {
-                if (s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote()) {
+            for (final SessionsProperties.SessionConfig s : sessionsOf(config)) {
+                if (quotes(s)) {
                     byCompId.put(s.targetCompId(), firm.getKey());
                 }
             }
@@ -545,25 +557,28 @@ public final class RfqSettingsValidator {
                     + "AUTO_BEST executes when quoting closes, so no quote can be countered (Feature 011 "
                     + "Rule NEG-0). Use execution-mode=EXPLICIT or allow-negotiation=false.");
         }
-        if (autoBest) {
-            List<String> requesterClose = requesterCloseWindows();
-            if (!requesterClose.isEmpty()) {
-                errors.add("execution-mode=AUTO_BEST is incompatible with quote-window-type=REQUESTER_CLOSE "
-                        + "(W-3). W-3 requires EXPLICIT execution mode. Set on: "
-                        + String.join(", ", requesterClose));
-            }
+        List<String> requesterClose = autoBest ? requesterCloseWindows() : List.of();
+        if (!requesterClose.isEmpty()) {
+            errors.add("execution-mode=AUTO_BEST is incompatible with quote-window-type=REQUESTER_CLOSE "
+                    + "(W-3). W-3 requires EXPLICIT execution mode. Set on: "
+                    + String.join(", ", requesterClose));
         }
         if (rfq.quoteSelection() != null
                 && rfq.quoteSelection().strategy() == RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED) {
-            Double price = weight("market.rfq.quote-selection.weighted.price-weight");
-            Double size = weight("market.rfq.quote-selection.weighted.size-weight");
-            if (price == null || size == null) {
-                errors.add("market.rfq.quote-selection.weighted.price-weight and size-weight are required "
-                        + "when strategy=WEIGHTED");
-            } else if (!(price >= 0 && price <= 1) || !(size >= 0 && size <= 1)) {
-                errors.add("market.rfq.quote-selection.weighted.price-weight and size-weight must each be "
-                        + "between 0.0 and 1.0 (got " + price + " and " + size + ")");
-            }
+            checkWeights(errors);
+        }
+    }
+
+    /// The WEIGHTED strategy's two weights are set, each from 0 to 1.
+    private void checkWeights(final List<String> errors) {
+        Double price = weight("market.rfq.quote-selection.weighted.price-weight");
+        Double size = weight("market.rfq.quote-selection.weighted.size-weight");
+        if (price == null || size == null) {
+            errors.add("market.rfq.quote-selection.weighted.price-weight and size-weight are required "
+                    + "when strategy=WEIGHTED");
+        } else if (!(price >= 0 && price <= 1) || !(size >= 0 && size <= 1)) {
+            errors.add("market.rfq.quote-selection.weighted.price-weight and size-weight must each be "
+                    + "between 0.0 and 1.0 (got " + price + " and " + size + ")");
         }
     }
 
@@ -585,80 +600,114 @@ public final class RfqSettingsValidator {
         int minDealers = window().minDealers();
         int everyDealer = dealerCapableSessions();
         for (final InstrumentsProperties.InstrumentConfig inst : instrumentList()) {
-            if (!tradesByRfq(inst)) {
-                continue;
+            if (tradesByRfq(inst)) {
+                warnInstrument(inst, autoBest, minDealers, everyDealer, warnings);
             }
-            Set<String> own = inst.rfq() != null && inst.rfq().dealers() != null
-                    ? new HashSet<>(inst.rfq().dealers()) : Set.of();
-            Set<String> listed = own.isEmpty() ? groupDealers(inst.groupId()) : own;
-            String id = inst.symbol() + " (id " + inst.id() + ")";
-            if (listed.isEmpty() && rfq.noDealerList() == RfqProperties.NoDealerList.REJECT) {
-                // T-0352: unless the database's rfq_dealer_allowlist names its dealers.
-                warnings.add(fmt("no-dealer-list=REJECT and RFQ instrument {} names no dealer list (nor its "
-                        + "group) — every QuoteRequest on it will be refused (658=8) unless its "
-                        + "rfq_dealer_allowlist rows or a list set through the admin API name its dealers.", id));
-                continue;
-            }
-            int eligible = listed.isEmpty() ? everyDealer : listed.size();
-            RfqWindowType type = inst.rfq() != null && inst.rfq().quoteWindowType() != null
-                    ? inst.rfq().quoteWindowType() : venueWindowType();
-            // T-0313: each instrument's own resolved model, not the venue's.
-            RfqDisclosure anonymization = disclosure(inst);
-            warnDealerFirms(inst, id, listed, type, anonymization, warnings);
-            int anonymousMin = anonymousMin(inst);
-            int perRequestMax = perRequestMax(inst);
-            if (anonymization == RfqDisclosure.ANONYMOUS && anonymousMin > perRequestMax) {
-                warnings.add(fmt("anonymization.min-dealers {} for ANONYMOUS RFQ instrument {} is above its "
-                        + "dealers-per-request max {} — every anonymous request on it that names dealers will be "
-                        + "refused (658=8); only an ask-all request can reach the minimum", anonymousMin, id,
-                        perRequestMax));
-            }
-            boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
-            // T-0314: each instrument's own resolved dealer-feedback level.
-            if (dealerFeedback(inst) == RfqDealerFeedback.NONE && multiDealer) {
-                warnings.add(fmt("dealer-feedback=NONE for multi-dealer RFQ instrument {} — losing dealers are "
-                        + "told only that their quote was removed, not that the RFQ traded elsewhere. Dealer risk "
-                        + "systems that rely on post-trade done-away messages for position reconciliation cannot "
-                        + "tell a lost RFQ from a withdrawn quote. Consider dealer-feedback=TRADED_AWAY (the "
-                        + "default) or COVER.", id));
-                if (anonymization == RfqDisclosure.FULL_DISCLOSURE) {
-                    warnings.add(fmt("anonymization.strategy=FULL_DISCLOSURE with dealer-feedback=NONE for "
-                            + "instrument {} — dealer identities are disclosed to the requester during selection, "
-                            + "but non-selected dealers are not told the RFQ traded elsewhere. Consider "
-                            + "dealer-feedback=TRADED_AWAY for symmetric post-trade disclosure.", id));
-                } else if (anonymization == RfqDisclosure.POST_TRADE) {
-                    warnings.add(fmt("anonymization.strategy=POST_TRADE with dealer-feedback=NONE for "
-                            + "instrument {} — the winning dealer's identity is revealed to the requester after "
-                            + "the trade, but non-selected dealers are not told the RFQ traded elsewhere. Consider "
-                            + "dealer-feedback=TRADED_AWAY so that non-winning dealers can reconcile their open "
-                            + "quote records.", id));
-                }
-            }
-            // T-0312 (RQ-12): dealers not told the size can only quote for the whole of it under EXACT.
-            if (!showsSize(inst) && rfq.quantityMatching() == RfqProperties.QuantityMatching.EXACT) {
-                warnings.add(fmt("show-size-to-dealers=false with quantity-matching=EXACT for instrument {} — "
-                        + "dealers quote without the size and must quote for the whole of it; a quote stating any "
-                        + "other size is refused. Consider quantity-matching=DEALER_QUANTITY or MINIMUM, where a "
-                        + "dealer states the size it will trade.", id));
-            }
-            if (autoBest && rfq.quantityMatching() == RfqProperties.QuantityMatching.DEALER_QUANTITY) {
-                warnings.add(fmt("execution-mode=AUTO_BEST with quantity-matching=DEALER_QUANTITY for instrument {} "
-                        + "— auto-execution will occur at the dealer's quoted quantity even if less than the "
-                        + "requested quantity, producing partial fills without requester confirmation. Consider "
-                        + "quantity-matching=EXACT if full-quantity auto-execution is required.", id));
-            }
-            if (type == RfqWindowType.MIN_DEALER && eligible > 0) {
-                if (minDealers > eligible) {
-                    warnings.add(fmt("quote-window.min-dealers={} for instrument {} with {} eligible dealers — the "
-                            + "MIN_DEALER threshold cannot be reached; the window always closes at its timer",
-                            minDealers, id, eligible));
-                } else if (minDealers == 1 && eligible > 1) {
-                    warnings.add(fmt("quote-window.min-dealers=1 for instrument {} with {} eligible dealers — W-2 "
-                            + "will close on the first tradeable quote, equivalent to W-4 (FIRST_RESPONSE); consider "
-                            + "using quote-window-type=FIRST_RESPONSE explicitly if single-response close is "
-                            + "intended.", id, eligible));
-                }
-            }
+        }
+    }
+
+    private void warnInstrument(final InstrumentsProperties.InstrumentConfig inst, final boolean autoBest,
+                                final int minDealers, final int everyDealer, final List<String> warnings) {
+        Set<String> listed = listedDealers(inst);
+        String id = inst.symbol() + " (id " + inst.id() + ")";
+        if (listed.isEmpty() && rfq.noDealerList() == RfqProperties.NoDealerList.REJECT) {
+            // T-0352: unless the database's rfq_dealer_allowlist names its dealers.
+            warnings.add(fmt("no-dealer-list=REJECT and RFQ instrument {} names no dealer list (nor its "
+                    + "group) — every QuoteRequest on it will be refused (658=8) unless its "
+                    + "rfq_dealer_allowlist rows or a list set through the admin API name its dealers.", id));
+            return;
+        }
+        int eligible = listed.isEmpty() ? everyDealer : listed.size();
+        RfqWindowType type = windowType(inst);
+        // T-0313: each instrument's own resolved model, not the venue's.
+        RfqDisclosure anonymization = disclosure(inst);
+        warnDealerFirms(inst, id, listed, type, anonymization, warnings);
+        if (anonymization == RfqDisclosure.ANONYMOUS) {
+            warnAnonymousAboveMax(inst, id, warnings);
+        }
+        boolean multiDealer = eligible > 1 || (type == RfqWindowType.MIN_DEALER && minDealers > 1);
+        // T-0314: each instrument's own resolved dealer-feedback level.
+        if (dealerFeedback(inst) == RfqDealerFeedback.NONE && multiDealer) {
+            warnNoFeedback(id, anonymization, warnings);
+        }
+        warnQuantity(inst, id, autoBest, warnings);
+        if (type == RfqWindowType.MIN_DEALER && eligible > 0) {
+            warnMinDealers(id, minDealers, eligible, warnings);
+        }
+    }
+
+    /// The dealers the instrument lists, else its group's; none when neither lists any.
+    private Set<String> listedDealers(final InstrumentsProperties.InstrumentConfig inst) {
+        Set<String> own = inst.rfq() != null && inst.rfq().dealers() != null
+                ? new HashSet<>(inst.rfq().dealers()) : Set.of();
+        return own.isEmpty() ? groupDealers(inst.groupId()) : own;
+    }
+
+    /// T-0313: an ANONYMOUS instrument whose anonymous minimum is above its dealers-per-request maximum.
+    private void warnAnonymousAboveMax(final InstrumentsProperties.InstrumentConfig inst, final String id,
+                                       final List<String> warnings) {
+        int anonymousMin = anonymousMin(inst);
+        int perRequestMax = perRequestMax(inst);
+        if (anonymousMin > perRequestMax) {
+            warnings.add(fmt("anonymization.min-dealers {} for ANONYMOUS RFQ instrument {} is above its "
+                    + "dealers-per-request max {} — every anonymous request on it that names dealers will be "
+                    + "refused (658=8); only an ask-all request can reach the minimum", anonymousMin, id,
+                    perRequestMax));
+        }
+    }
+
+    /// T-0314: a multi-dealer instrument whose losing dealers are not told the RFQ traded elsewhere.
+    private static void warnNoFeedback(final String id, final RfqDisclosure anonymization,
+                                       final List<String> warnings) {
+        warnings.add(fmt("dealer-feedback=NONE for multi-dealer RFQ instrument {} — losing dealers are "
+                + "told only that their quote was removed, not that the RFQ traded elsewhere. Dealer risk "
+                + "systems that rely on post-trade done-away messages for position reconciliation cannot "
+                + "tell a lost RFQ from a withdrawn quote. Consider dealer-feedback=TRADED_AWAY (the "
+                + "default) or COVER.", id));
+        if (anonymization == RfqDisclosure.FULL_DISCLOSURE) {
+            warnings.add(fmt("anonymization.strategy=FULL_DISCLOSURE with dealer-feedback=NONE for "
+                    + "instrument {} — dealer identities are disclosed to the requester during selection, "
+                    + "but non-selected dealers are not told the RFQ traded elsewhere. Consider "
+                    + "dealer-feedback=TRADED_AWAY for symmetric post-trade disclosure.", id));
+        } else if (anonymization == RfqDisclosure.POST_TRADE) {
+            warnings.add(fmt("anonymization.strategy=POST_TRADE with dealer-feedback=NONE for "
+                    + "instrument {} — the winning dealer's identity is revealed to the requester after "
+                    + "the trade, but non-selected dealers are not told the RFQ traded elsewhere. Consider "
+                    + "dealer-feedback=TRADED_AWAY so that non-winning dealers can reconcile their open "
+                    + "quote records.", id));
+        }
+    }
+
+    /// T-0312 (RQ-12) and AUTO_BEST: the instrument's quantity matching against what dealers are told.
+    private void warnQuantity(final InstrumentsProperties.InstrumentConfig inst, final String id,
+                              final boolean autoBest, final List<String> warnings) {
+        // T-0312 (RQ-12): dealers not told the size can only quote for the whole of it under EXACT.
+        if (!showsSize(inst) && rfq.quantityMatching() == RfqProperties.QuantityMatching.EXACT) {
+            warnings.add(fmt("show-size-to-dealers=false with quantity-matching=EXACT for instrument {} — "
+                    + "dealers quote without the size and must quote for the whole of it; a quote stating any "
+                    + "other size is refused. Consider quantity-matching=DEALER_QUANTITY or MINIMUM, where a "
+                    + "dealer states the size it will trade.", id));
+        }
+        if (autoBest && rfq.quantityMatching() == RfqProperties.QuantityMatching.DEALER_QUANTITY) {
+            warnings.add(fmt("execution-mode=AUTO_BEST with quantity-matching=DEALER_QUANTITY for instrument {} "
+                    + "— auto-execution will occur at the dealer's quoted quantity even if less than the "
+                    + "requested quantity, producing partial fills without requester confirmation. Consider "
+                    + "quantity-matching=EXACT if full-quantity auto-execution is required.", id));
+        }
+    }
+
+    /// A MIN_DEALER instrument whose threshold can't be reached, or is 1 with several dealers.
+    private static void warnMinDealers(final String id, final int minDealers, final int eligible,
+                                       final List<String> warnings) {
+        if (minDealers > eligible) {
+            warnings.add(fmt("quote-window.min-dealers={} for instrument {} with {} eligible dealers — the "
+                    + "MIN_DEALER threshold cannot be reached; the window always closes at its timer",
+                    minDealers, id, eligible));
+        } else if (minDealers == 1 && eligible > 1) {
+            warnings.add(fmt("quote-window.min-dealers=1 for instrument {} with {} eligible dealers — W-2 "
+                    + "will close on the first tradeable quote, equivalent to W-4 (FIRST_RESPONSE); consider "
+                    + "using quote-window-type=FIRST_RESPONSE explicitly if single-response close is "
+                    + "intended.", id, eligible));
         }
     }
 
@@ -671,29 +720,12 @@ public final class RfqSettingsValidator {
                                  final Set<String> listed, final RfqWindowType type, final RfqDisclosure model,
                                  final List<String> warnings) {
         Map<String, Integer> firmOf = firmOfCompId();
-        Set<String> quoting = new HashSet<>(firmOf.keySet());
-        if (sessions.list() != null) {
-            for (final SessionsProperties.SessionConfig s : sessions.list()) {
-                if (s != null && s.targetCompId() != null && s.rfqRoleOrDefault().mayQuote()) {
-                    quoting.add(s.targetCompId());
-                }
-            }
-        }
+        Set<String> quoting = quotingCompIds(firmOf);
         if (quoting.isEmpty()) {
             return;
         }
-        Set<String> reach = listed.isEmpty() ? quoting : listed;
-        // A firm's sessions count once; a session with no firm counts as one of its own.
-        Set<String> firmsReached = new HashSet<>();
-        for (final String compId : reach) {
-            Integer firm = firmOf.get(compId);
-            firmsReached.add(firm != null ? "firm " + firm : "session " + compId);
-        }
-        InstrumentGroupsProperties.@Nullable GroupConfig group = group(inst.groupId());
-        Integer ownMin = inst.rfq() != null ? inst.rfq().dealersPerRequestMin() : null;
-        int min = ownMin != null ? ownMin
-                : group != null && group.rfqDealersPerRequestMin() != null ? group.rfqDealersPerRequestMin()
-                : intProperty("market.rfq.dealers-per-request.min", 1);
+        Set<String> firmsReached = firmsReached(listed.isEmpty() ? quoting : listed, firmOf);
+        int min = perRequestMin(inst);
         if (min > firmsReached.size()) {
             warnings.add(fmt("dealers-per-request min {} for RFQ instrument {} with {} dealer firms it could reach "
                     + "— every QuoteRequest on it will be refused (658=8)", min, id, firmsReached.size()));
@@ -704,11 +736,41 @@ public final class RfqSettingsValidator {
                     + "could reach — every QuoteRequest on it will be refused (658=8)", anonymousMin, id,
                     firmsReached.size()));
         }
-        if (type == RfqWindowType.FIRST_RESPONSE && (listed.isEmpty() || firmsReached.size() > 1)) {
+        if (type == RfqWindowType.FIRST_RESPONSE) {
+            warnFirstResponse(id, listed.isEmpty(), firmsReached.size(), warnings);
+        }
+    }
+
+    /// The CompIDs of the sessions that may quote: the firms' and `market.sessions.list`'s.
+    private Set<String> quotingCompIds(final Map<String, Integer> firmOf) {
+        Set<String> quoting = new HashSet<>(firmOf.keySet());
+        for (final SessionsProperties.SessionConfig s : listedSessions()) {
+            if (quotes(s)) {
+                quoting.add(s.targetCompId());
+            }
+        }
+        return quoting;
+    }
+
+    /// T-0311: a FIRST_RESPONSE instrument whose ask-all requests Rule W-4 refuses.
+    private static void warnFirstResponse(final String id, final boolean noList, final int firms,
+                                          final List<String> warnings) {
+        if (noList || firms > 1) {
             warnings.add(fmt("FIRST_RESPONSE RFQ instrument {} {} — Rule W-4 refuses (658=99) a request reaching "
                     + "more than one dealer firm, so only a request naming one firm is taken", id,
-                    listed.isEmpty() ? "names no dealer list" : "lists " + firmsReached.size() + " dealer firms"));
+                    noList ? "names no dealer list" : "lists " + firms + " dealer firms"));
         }
+    }
+
+    /// The dealer firms the CompIDs reach: a firm's sessions count once; a session with no firm counts
+    /// as one of its own.
+    private static Set<String> firmsReached(final Set<String> reach, final Map<String, Integer> firmOf) {
+        Set<String> firmsReached = new HashSet<>();
+        for (final String compId : reach) {
+            Integer firm = firmOf.get(compId);
+            firmsReached.add(firm != null ? "firm " + firm : "session " + compId);
+        }
+        return firmsReached;
     }
 
     /// Fills each `{}` in `template` with the next argument, as the logger would.
@@ -750,24 +812,26 @@ public final class RfqSettingsValidator {
     /// The configured sessions whose RFQ role lets them quote; 0 when none is configured here (the
     /// membership may be in the database), which skips the dealer-count warnings.
     private int dealerCapableSessions() {
-        int count = 0;
-        if (sessions.list() != null) {
-            for (final SessionsProperties.SessionConfig s : sessions.list()) {
-                if (s != null && s.rfqRoleOrDefault().mayQuote()) {
-                    count++;
-                }
+        int count = mayQuote(listedSessions());
+        for (final FirmsProperties.Firm firm : firmList()) {
+            if (firm != null) {
+                count += mayQuote(sessionsOf(firm));
             }
         }
-        if (firms != null && firms.firms() != null) {
-            for (final FirmsProperties.Firm firm : firms.firms()) {
-                if (firm == null || firm.sessions() == null) {
-                    continue;
-                }
-                for (final SessionsProperties.SessionConfig s : firm.sessions()) {
-                    if (s != null && s.rfqRoleOrDefault().mayQuote()) {
-                        count++;
-                    }
-                }
+        return count;
+    }
+
+    /// The sessions of `market.sessions.list`, none when it is left out.
+    private List<SessionsProperties.SessionConfig> listedSessions() {
+        return sessions.list() != null ? sessions.list() : List.of();
+    }
+
+    /// How many of the sessions have an RFQ role that lets them quote.
+    private static int mayQuote(final List<SessionsProperties.SessionConfig> list) {
+        int count = 0;
+        for (final SessionsProperties.SessionConfig s : list) {
+            if (s != null && s.rfqRoleOrDefault().mayQuote()) {
+                count++;
             }
         }
         return count;

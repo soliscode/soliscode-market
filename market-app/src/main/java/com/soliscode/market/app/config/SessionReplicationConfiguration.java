@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -55,11 +56,18 @@ public class SessionReplicationConfiguration {
     @Bean(destroyMethod = "close")
     public SessionReplicationArchive sessionReplicationArchive(final SessionReplicationSettings settings,
             final ArtioProperties properties, final @Autowired(required = false) MediaDriver mediaDriver) {
+        return new SessionReplicationArchive(settings, aeronDirectory(mediaDriver, properties));
+    }
+
+    /// The media driver the archive runs on: the embedded one, else `market.artio.aeron-directory`,
+    /// else Aeron's default.
+    ///
+    /// @param mediaDriver the embedded driver, where the process has one
+    /// @param properties the Artio settings
+    /// @return the driver's directory
+    static String aeronDirectory(final @Nullable MediaDriver mediaDriver, final ArtioProperties properties) {
         String directory = mediaDriver != null ? mediaDriver.aeronDirectoryName() : properties.aeronDirectory();
-        if (directory == null || directory.isBlank()) {
-            directory = CommonContext.getAeronDirectoryName();
-        }
-        return new SessionReplicationArchive(settings, directory);
+        return directory == null || directory.isBlank() ? CommonContext.getAeronDirectoryName() : directory;
     }
 
     /// The poller's routing: a cold spare follows its active's journal; the active routes as ever.

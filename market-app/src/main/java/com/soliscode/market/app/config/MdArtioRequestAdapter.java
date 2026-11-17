@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 
@@ -170,23 +171,43 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         Objects.requireNonNull(session, "session");
         final byte[] mdReqIdCopy = copyOf(mdReqIdAscii, mdReqIdLength);
         final LinkedHashSet<String> symbols = new LinkedHashSet<>(Arrays.asList(requested));
+        if (!admits(session, mdReqIdCopy, symbols, Math.max(noRelatedSym, requested.length), incremental)) {
+            return false;
+        }
+        final int[] instrumentIds = resolveAll(session, mdReqIdCopy, symbols);
+        if (instrumentIds == null
+                || !servesAsAsked(session, mdReqIdCopy, symbols, incremental, entryTypes)
+                || !withinSubscriptionLimits(session, mdReqIdCopy, symbols)
+                || !subscribeEach(session, mdReqIdCopy, symbols, instrumentIds, incremental, entryTypes)) {
+            return false;
+        }
+        LOG.info("MD subscribe: session={} symbols={} incremental={}", session.id(), symbols, incremental);
+        return true;
+    }
 
-        final int named = Math.max(noRelatedSym, requested.length);
+    /// The request's own limits: the symbols it names, and the incremental feed being on.
+    private boolean admits(final Session session, final byte[] mdReqId, final Set<String> symbols,
+                           final int named, final boolean incremental) {
         if (maxSymbolsPerRequest != null && named > maxSymbolsPerRequest) {
             LOG.info("MD subscribe rejected (symbols per request): session={} count={} limit={}",
                     session.id(), named, maxSymbolsPerRequest);
-            sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Too many symbols in request");
+            sendRequestReject(session, mdReqId, REJ_LIMIT_EXCEEDED, "Too many symbols in request");
             return false;
         }
-
         if (incremental && !incrementalEnabled) {
             LOG.info("MD subscribe rejected (incremental disabled): session={} symbols={}",
                     session.id(), symbols);
-            sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
+            sendRequestReject(session, mdReqId, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
                     FeatureRejectText.forValue(MarketDataFeature.INCREMENTAL));
             return false;
         }
+        return true;
+    }
 
+    /// Each symbol's instrument, in the request's order, or `null` (with the reject sent) when one
+    /// is unknown.
+    private int @Nullable [] resolveAll(final Session session, final byte[] mdReqId,
+                                        final Set<String> symbols) {
         final int[] instrumentIds = new int[symbols.size()];
         int n = 0;
         for (final String symbol : symbols) {
@@ -194,70 +215,91 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             if (instrumentId < 0) {
                 LOG.info("MD subscribe rejected (unknown symbol): session={} symbol={}",
                         session.id(), symbol);
-                sendRequestReject(session, mdReqIdCopy,
+                sendRequestReject(session, mdReqId,
                         REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
-                return false;
+                return null;
             }
             instrumentIds[n++] = instrumentId;
         }
+        return instrumentIds;
+    }
 
-        // T-0216: the venue's market-data profile decides whether the request can be served
-        // as asked. A mock or partially wired bridge has no profile; the defaults then apply.
+    /// T-0216: the venue's market-data profile decides whether the request can be served as asked.
+    /// A mock or partially wired bridge has no profile; the defaults then apply.
+    private boolean servesAsAsked(final Session session, final byte[] mdReqId, final Set<String> symbols,
+                                  final boolean incremental, final int entryTypes) {
         final MarketDataProfile wired = bridge.profile();
         final MarketDataProfile profile = wired != null ? wired : MarketDataProfile.defaults();
         if (!MdRequestedEntryTypes.acceptable(profile.entryTypePolicy(), entryTypes)) {
             LOG.info("MD subscribe rejected (entry types): session={} symbols={} entryTypes={}",
                     session.id(), symbols, entryTypes);
-            sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_ENTRY_TYPE,
+            sendRequestReject(session, mdReqId, REJ_UNSUPPORTED_MD_ENTRY_TYPE,
                     "Unsupported MDEntryType: this venue publishes 0 (Bid), 1 (Offer) and 2 (Trade)");
             return false;
         }
         // T-0259: what is offered depends on the session's own conflation setting.
-        final boolean offered = profile.offers(incremental,
-                wired != null ? bridge.conflationNanosFor(session) > 0L : profile.conflationIntervalNanos() > 0L);
-        if (profile.updateTypeMismatch() == MarketDataProfile.UpdateTypeMismatch.REJECT && !offered) {
+        final boolean conflated = wired != null
+                ? bridge.conflationNanosFor(session) > 0L : profile.conflationIntervalNanos() > 0L;
+        if (profile.updateTypeMismatch() == MarketDataProfile.UpdateTypeMismatch.REJECT
+                && !profile.offers(incremental, conflated)) {
             LOG.info("MD subscribe rejected (update type not offered): session={} symbols={} incremental={}",
                     session.id(), symbols, incremental);
-            sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
-                    incremental
-                            ? "Unsupported MDUpdateType: this venue publishes full refreshes only"
-                            : "Unsupported MDUpdateType: this venue publishes incremental refreshes only");
+            sendRequestReject(session, mdReqId, REJ_UNSUPPORTED_MD_UPDATE_TYPE, updateTypeNotOffered(incremental));
             return false;
         }
+        return true;
+    }
 
-        // The limit counts what the request would add to the session's subscriptions.
+    /// The reject text for an `MDUpdateType` the venue does not publish.
+    ///
+    /// @param incremental whether the request asked for incremental refreshes
+    /// @return the text
+    static String updateTypeNotOffered(final boolean incremental) {
+        return incremental
+                ? "Unsupported MDUpdateType: this venue publishes full refreshes only"
+                : "Unsupported MDUpdateType: this venue publishes incremental refreshes only";
+    }
+
+    /// The session's limit, then (T-0259) the venue-wide one: each counts what the request would
+    /// add, and a request that would pass either is refused whole.
+    private boolean withinSubscriptionLimits(final Session session, final byte[] mdReqId,
+                                             final Set<String> symbols) {
         int added = 0;
         for (final String symbol : symbols) {
             if (!activeSubscriptions.containsKey(subscriptionKey(session, symbol))) {
                 added++;
             }
         }
-        if (maxSubscriptionsPerSession != null && added > 0
+        if (added == 0) {
+            return true;
+        }
+        if (maxSubscriptionsPerSession != null
                 && countSubscriptionsForSession(session.id()) + added > maxSubscriptionsPerSession) {
             LOG.info("MD subscribe rejected (session limit): session={} symbols={} limit={}",
                     session.id(), symbols, maxSubscriptionsPerSession);
-            sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Subscription limit exceeded");
+            sendRequestReject(session, mdReqId, REJ_LIMIT_EXCEEDED, "Subscription limit exceeded");
             return false;
         }
-
-        // T-0259: the venue-wide limit, after the session's: a request that would take the venue
-        // past it is refused whole, as one past the session's limit is.
         final int venueLimit = maxSubscriptions;
-        if (venueLimit > 0 && added > 0 && activeSubscriptions.size() + added > venueLimit) {
+        if (venueLimit > 0 && activeSubscriptions.size() + added > venueLimit) {
             LOG.info("MD subscribe rejected (venue limit): session={} symbols={} limit={}",
                     session.id(), symbols, venueLimit);
-            sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Venue subscription limit exceeded");
+            sendRequestReject(session, mdReqId, REJ_LIMIT_EXCEEDED, "Venue subscription limit exceeded");
             return false;
         }
+        return true;
+    }
 
+    /// Subscribes each symbol through the bridge; on a refusal, undoes what this request added and
+    /// rejects it.
+    private boolean subscribeEach(final Session session, final byte[] mdReqId, final Set<String> symbols,
+                                  final int[] instrumentIds, final boolean incremental, final int entryTypes) {
         final List<String> newlySubscribed = new ArrayList<>(symbols.size());
-        n = 0;
+        int n = 0;
         for (final String symbol : symbols) {
             final int instrumentId = instrumentIds[n++];
-            final String subKey = subscriptionKey(session, symbol);
             symbolToInstrument.put(symbol, instrumentId);
-            final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental, entryTypes);
-            if (!ok) {
+            if (!bridge.onSubscribeArtio(session, instrumentId, mdReqId, incremental, entryTypes)) {
                 // Nothing of a rejected request stays subscribed: undo what this request added.
                 for (final String done : newlySubscribed) {
                     bridge.onUnsubscribeArtio(session, symbolToInstrument.getOrDefault(done, -1));
@@ -265,14 +307,13 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 }
                 LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
                         session.id(), symbol);
-                sendRequestReject(session, mdReqIdCopy, REJ_NO_REASON, "Dialect binding not resolved");
+                sendRequestReject(session, mdReqId, REJ_NO_REASON, "Dialect binding not resolved");
                 return false;
             }
-            if (activeSubscriptions.put(subKey, session.id()) == null) {
+            if (activeSubscriptions.put(subscriptionKey(session, symbol), session.id()) == null) {
                 newlySubscribed.add(symbol);
             }
         }
-        LOG.info("MD subscribe: session={} symbols={} incremental={}", session.id(), symbols, incremental);
         return true;
     }
 
@@ -417,10 +458,8 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                         seqNum, RealTime.millis())),
                 MSG_TYPE_APPL_MSG_REQ_ACK);
         if (position < 0L) {
-            final boolean backPressure = position == Publication.BACK_PRESSURED
-                    || position == Publication.ADMIN_ACTION;
             LOG.warn("MD 35=BX ack trySend failed (position={}{}): session={}",
-                    position, backPressure ? ", back-pressured" : "", session.id());
+                    position, backPressureNote(position), session.id());
         }
     }
 
@@ -504,11 +543,18 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                         seqNum, RealTime.millis())),
                 /*messageType=*/ (long) 'Y');
         if (position < 0L) {
-            final boolean isBackPressure = position == Publication.BACK_PRESSURED
-                    || position == Publication.ADMIN_ACTION;
             LOG.warn("MD reject trySend failed (position={}{}): session={}",
-                    position, isBackPressure ? ", back-pressured" : "", session.id());
+                    position, backPressureNote(position), session.id());
         }
+    }
+
+    /// What a failed send's log line adds for a back-pressured publication.
+    ///
+    /// @param position the failed send's position
+    /// @return `", back-pressured"` for back pressure or an admin action, else empty
+    static String backPressureNote(final long position) {
+        return position == Publication.BACK_PRESSURED || position == Publication.ADMIN_ACTION
+                ? ", back-pressured" : "";
     }
 
     /// Constructs the reject body bytes in [#rejectBodyBuffer]. Returns

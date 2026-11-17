@@ -114,53 +114,122 @@ public class AuditConfiguration {
         AuditStore store = AuditStores.store(persistence.getIfAvailable(), dataSource.getIfAvailable(), eod);
         TradeDateFunction dates = tradeDates(tradingSessions.getIfAvailable());
         boolean roleDriven = "ROLE_DRIVEN".equalsIgnoreCase(topology);
-        List<AuditSource> sources = new ArrayList<>();
-        AuditFeed[] feed = new AuditFeed[1];
-        boolean feedMatching = false;
-        boolean feedRfq = false;
+        AuditSources sources = new AuditSources(feedCapacity, dates);
 
         // Matching's executions.
         EventLogTailerSupplier eventLog = roleDriven ? null : tailers.getIfAvailable();
         boolean outbound = beans.getBeanNamesForType(ArtioOutboundEventPoller.class, false, false).length > 0;
-        if (eventLog != null) {
-            sources.add(new MatchingJournalSource(eventLog::openAt, dates));
-            LOG.info("Audit: order-book trades from matching's event log");
-        } else if (roleDriven && !outbound && "CHRONICLE".equalsIgnoreCase(channelType)
-                && !chroniclePath.isBlank()) {
-            Path events = Path.of(chroniclePath).resolve("events");
-            Codec<MatchingCommand, MatchingEvent> codec = "TEXT".equalsIgnoreCase(codecType)
-                    ? new TextCodec() : new SbeCodec();
-            sources.add(new MatchingJournalSource(after -> new ChronicleTransportEventReader(events, codec, after),
-                    dates));
-            LOG.info("Audit: order-book trades from the matching transport's events queue {}", events);
-        } else if (outbound) {
-            feed(feed, feedCapacity, dates, sources);
-            feedMatching = true;
-            LOG.info("Audit: order-book trades fed by the outbound poller (not durable across a crash)");
-        } else {
-            LOG.warn("Audit: this process records no order-book trade: no queue it can tail, and no session layer "
-                    + "(audit trade records come from the session process until #367)");
-        }
+        boolean feedMatching = sources.addMatching(
+                new MatchingRoute(eventLog, roleDriven, outbound, channelType, chroniclePath, codecType));
 
         // RFQ trade legs.
         RfqStores rfq = rfqStores.getIfAvailable();
         boolean rfqResponses = beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length > 0;
         // T-0309: and each RFQ's best-execution record, by the same route.
-        RfqClientIds clientIds = new LazyClientIds(rfqIds);
-        BestExecutionFeed bestExecutionFeed = null;
-        if (rfq != null && rfq.isDurable()) {
-            sources.add(new RfqJournalSource(rfq.journal(), dates, clientIds));
-            LOG.info("Audit: RFQ trades and best-execution records from the RFQ event journal");
-        } else if (rfqResponses) {
-            feed(feed, feedCapacity, dates, sources);
-            feedRfq = true;
-            bestExecutionFeed = new BestExecutionFeed(bestExecutionFeedCapacity, dates, clientIds);
+        BestExecutionFeed bestExecutionFeed = sources.addRfq(rfq, rfqResponses, new LazyClientIds(rfqIds),
+                bestExecutionFeedCapacity);
+        return new AuditRecording(new AuditTradeRecorder(sources.sources(), store, new AuditMetrics(), BATCH_SIZE,
+                BACKOFF_NANOS), sources.feed(), feedMatching, bestExecutionFeed != null, bestExecutionFeed);
+    }
+
+    /// Where audit could read matching's executions in this process ([AuditSources#addMatching]).
+    ///
+    /// @param eventLog matching's event log, where this process reads it (not ROLE_DRIVEN)
+    /// @param roleDriven whether the topology is ROLE_DRIVEN
+    /// @param outbound whether the outbound poller runs here
+    /// @param channelType `market.transport.matching-channel.type`
+    /// @param chroniclePath `market.transport.matching-channel.chronicle-path`
+    /// @param codecType `market.codec.type`
+    record MatchingRoute(@Nullable EventLogTailerSupplier eventLog, boolean roleDriven, boolean outbound,
+                         String channelType, String chroniclePath, String codecType) {
+    }
+
+    /// The sources the recorder reads, and the pollers' feed once one of them needs it.
+    static final class AuditSources {
+        private final List<AuditSource> sources = new ArrayList<>();
+        private final int feedCapacity;
+        private final TradeDateFunction dates;
+        private @Nullable AuditFeed feed;
+
+        AuditSources(final int feedCapacityArg, final TradeDateFunction datesArg) {
+            this.feedCapacity = feedCapacityArg;
+            this.dates = datesArg;
+        }
+
+        List<AuditSource> sources() {
+            return sources;
+        }
+
+        @Nullable AuditFeed feed() {
+            return feed;
+        }
+
+        /// Matching's executions: from its event log; else, ROLE_DRIVEN with no session layer here,
+        /// from the matching transport's Chronicle events queue; else fed by the outbound poller.
+        ///
+        /// @param route where they could be read
+        /// @return whether the outbound poller feeds them
+        boolean addMatching(final MatchingRoute route) {
+            EventLogTailerSupplier eventLog = route.eventLog();
+            if (eventLog != null) {
+                sources.add(new MatchingJournalSource(eventLog::openAt, dates));
+                LOG.info("Audit: order-book trades from matching's event log");
+                return false;
+            }
+            if (route.roleDriven() && !route.outbound() && "CHRONICLE".equalsIgnoreCase(route.channelType())
+                    && !route.chroniclePath().isBlank()) {
+                Path events = Path.of(route.chroniclePath()).resolve("events");
+                Codec<MatchingCommand, MatchingEvent> codec = "TEXT".equalsIgnoreCase(route.codecType())
+                        ? new TextCodec() : new SbeCodec();
+                sources.add(new MatchingJournalSource(after -> new ChronicleTransportEventReader(events, codec, after),
+                        dates));
+                LOG.info("Audit: order-book trades from the matching transport's events queue {}", events);
+                return false;
+            }
+            if (route.outbound()) {
+                ensureFeed();
+                LOG.info("Audit: order-book trades fed by the outbound poller (not durable across a crash)");
+                return true;
+            }
+            LOG.warn("Audit: this process records no order-book trade: no queue it can tail, and no session layer "
+                    + "(audit trade records come from the session process until #367)");
+            return false;
+        }
+
+        /// The RFQ trade legs and best-execution records: from the RFQ event journal where it is on
+        /// disk; else fed by the RFQ response poller where it runs here.
+        ///
+        /// @param rfq the RFQ stores, where RFQ runs
+        /// @param rfqResponses whether the RFQ response poller runs here
+        /// @param clientIds the session layer's RFQ ids
+        /// @param bestExecutionFeedCapacity `market.audit.best-execution-feed-capacity`
+        /// @return the best-execution feed the poller feeds, or `null` where the poller feeds nothing
+        @Nullable BestExecutionFeed addRfq(final @Nullable RfqStores rfq, final boolean rfqResponses,
+                final RfqClientIds clientIds, final int bestExecutionFeedCapacity) {
+            if (rfq != null && rfq.isDurable()) {
+                sources.add(new RfqJournalSource(rfq.journal(), dates, clientIds));
+                LOG.info("Audit: RFQ trades and best-execution records from the RFQ event journal");
+                return null;
+            }
+            if (!rfqResponses) {
+                return null;
+            }
+            ensureFeed();
+            BestExecutionFeed bestExecutionFeed = new BestExecutionFeed(bestExecutionFeedCapacity, dates, clientIds);
             sources.add(bestExecutionFeed);
             LOG.info("Audit: RFQ trades and best-execution records fed by the RFQ response poller "
                     + "(not durable across a crash)");
+            return bestExecutionFeed;
         }
-        return new AuditRecording(new AuditTradeRecorder(sources, store, new AuditMetrics(), BATCH_SIZE,
-                BACKOFF_NANOS), feed[0], feedMatching, feedRfq, bestExecutionFeed);
+
+        /// The pollers' feed, made and added to the sources once.
+        private void ensureFeed() {
+            if (feed == null) {
+                AuditFeed f = new AuditFeed(feedCapacity, dates);
+                feed = f;
+                sources.add(f);
+            }
+        }
     }
 
     /// T-0309: the session layer's RFQ ids, looked up when the recorder first needs them (the bean is
@@ -232,30 +301,35 @@ public class AuditConfiguration {
     public SmartInitializingSingleton auditFeedWiring(final AuditRecording recording,
             final ObjectProvider<ArtioOutboundEventPoller> outboundPoller,
             final ObjectProvider<ArtioRfqResponsePoller> rfqPoller) {
-        return () -> {
-            BestExecutionFeed bestExecution = recording.bestExecutionFeed();
-            ArtioRfqResponsePoller responses = rfqPoller.getIfAvailable();
-            if (bestExecution != null && responses != null) {
-                responses.addBestExecutionListener(bestExecution::offer);
-            }
-            AuditFeed feed = recording.feed();
-            if (feed == null) {
-                return;
-            }
-            ArtioOutboundEventPoller outbound = outboundPoller.getIfAvailable();
-            if (recording.feedMatching() && outbound != null) {
-                outbound.addExecutionListener(feed::offerMatching);
-            }
-            ArtioRfqResponsePoller rfq = rfqPoller.getIfAvailable();
-            if (recording.feedRfq() && rfq != null) {
-                rfq.addTradeListener(new RfqTradeListener() {
-                    @Override
-                    public void onJournaled(final RfqEvent event, final long position) {
-                        feed.offerRfq(event);
-                    }
-                });
-            }
-        };
+        return () -> wireFeeds(recording, outboundPoller.getIfAvailable(), rfqPoller.getIfAvailable());
+    }
+
+    /// The pollers feed the recorder, where it takes their feed ([#auditFeedWiring]).
+    ///
+    /// @param recording the recorder and its feed
+    /// @param outbound the outbound poller, where it runs here
+    /// @param rfq the RFQ response poller, where it runs here
+    static void wireFeeds(final AuditRecording recording, final @Nullable ArtioOutboundEventPoller outbound,
+            final @Nullable ArtioRfqResponsePoller rfq) {
+        BestExecutionFeed bestExecution = recording.bestExecutionFeed();
+        if (bestExecution != null && rfq != null) {
+            rfq.addBestExecutionListener(bestExecution::offer);
+        }
+        AuditFeed feed = recording.feed();
+        if (feed == null) {
+            return;
+        }
+        if (recording.feedMatching() && outbound != null) {
+            outbound.addExecutionListener(feed::offerMatching);
+        }
+        if (recording.feedRfq() && rfq != null) {
+            rfq.addTradeListener(new RfqTradeListener() {
+                @Override
+                public void onJournaled(final RfqEvent event, final long position) {
+                    feed.offerRfq(event);
+                }
+            });
+        }
     }
 
     /// Runs the recorder on its own thread from the context's start to its stop, again after each
@@ -315,17 +389,6 @@ public class AuditConfiguration {
                 return thread != null;
             }
         };
-    }
-
-    private static AuditFeed feed(final AuditFeed[] holder, final int capacity, final TradeDateFunction dates,
-                                  final List<AuditSource> sources) {
-        AuditFeed f = holder[0];
-        if (f == null) {
-            f = new AuditFeed(capacity, dates);
-            holder[0] = f;
-            sources.add(f);
-        }
-        return f;
     }
 
     private static TradeDateFunction tradeDates(final @Nullable TradingSessions sessions) {

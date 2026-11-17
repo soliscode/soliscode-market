@@ -452,6 +452,7 @@ public class SessionArtioLibraryConfiguration {
         private final FixEngine engine;
         private final FixLibrary library;
         private final boolean deferred;
+        private final long timeoutMs;
 
         EngineBinder(final String roleTagArg, final FixEngine engineArg, final FixLibrary libraryArg) {
             this(roleTagArg, engineArg, libraryArg, false);
@@ -459,10 +460,23 @@ public class SessionArtioLibraryConfiguration {
 
         EngineBinder(final String roleTagArg, final FixEngine engineArg, final FixLibrary libraryArg,
                 final boolean deferredArg) {
+            this(roleTagArg, engineArg, libraryArg, deferredArg, CONNECT_TIMEOUT_MS);
+        }
+
+        /// A binder that waits up to `timeoutMsArg` for the library, and again for the bind.
+        ///
+        /// @param roleTagArg the engine's role, for the log
+        /// @param engineArg the engine
+        /// @param libraryArg its library
+        /// @param deferredArg whether the bind waits until the process is named active
+        /// @param timeoutMsArg how long to wait for the library to connect, and for the bind
+        EngineBinder(final String roleTagArg, final FixEngine engineArg, final FixLibrary libraryArg,
+                final boolean deferredArg, final long timeoutMsArg) {
             this.roleTag = roleTagArg;
             this.engine = engineArg;
             this.library = libraryArg;
             this.deferred = deferredArg;
+            this.timeoutMs = timeoutMsArg;
         }
 
         /// Binds at start, unless the bind is deferred (T-0092: a cold-spare session binds when
@@ -481,12 +495,12 @@ public class SessionArtioLibraryConfiguration {
         /// unbound engine would otherwise hang every client logon.
         public void bindWhenLibraryConnected() {
             final long deadlineNs = System.nanoTime()
-                    + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS);
+                    + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
             while (!library.isConnected()) {
                 if (System.nanoTime() > deadlineNs) {
                     throw new IllegalStateException(
                             "Artio[" + roleTag + "] library did not connect within "
-                                    + CONNECT_TIMEOUT_MS + " ms; acceptor port left unbound");
+                                    + timeoutMs + " ms; acceptor port left unbound");
                 }
                 LockSupport.parkNanos(1_000_000L);
             }
@@ -501,27 +515,35 @@ public class SessionArtioLibraryConfiguration {
         /// process does not report an acceptor that is not there.
         private void bindAcceptor(final long deadlineNs) {
             final long bindDeadlineNs = Math.max(deadlineNs,
-                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS));
-            while (true) {
-                final Reply<?> reply = engine.bind();
-                if (reply != null) {
-                    while (reply.isExecuting()) {
-                        LockSupport.parkNanos(1_000_000L);
-                    }
-                    if (reply.hasCompleted()) {
-                        return;
-                    }
-                    if (System.nanoTime() > bindDeadlineNs) {
-                        throw new IllegalStateException("Artio[" + roleTag + "] could not bind its acceptor: "
-                                + (reply.hasErrored() ? reply.error() : reply.state()), reply.error());
-                    }
-                    LOG.warn("Session-layer Artio[{}] acceptor bind refused ({}); retrying", roleTag,
-                            reply.hasErrored() ? reply.error().toString() : reply.state());
-                } else if (System.nanoTime() > bindDeadlineNs) {
-                    throw new IllegalStateException("Artio[" + roleTag + "] engine took no bind request");
-                }
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs));
+            while (!tryBind(bindDeadlineNs)) {
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(200));
             }
+        }
+
+        /// One bind request: whether the engine bound its acceptor; a refusal past the deadline is
+        /// raised.
+        private boolean tryBind(final long bindDeadlineNs) {
+            final Reply<?> reply = engine.bind();
+            if (reply == null) {
+                if (System.nanoTime() > bindDeadlineNs) {
+                    throw new IllegalStateException("Artio[" + roleTag + "] engine took no bind request");
+                }
+                return false;
+            }
+            while (reply.isExecuting()) {
+                LockSupport.parkNanos(1_000_000L);
+            }
+            if (reply.hasCompleted()) {
+                return true;
+            }
+            final String why = reply.hasErrored() ? reply.error().toString() : String.valueOf(reply.state());
+            if (System.nanoTime() > bindDeadlineNs) {
+                throw new IllegalStateException("Artio[" + roleTag + "] could not bind its acceptor: " + why,
+                        reply.error());
+            }
+            LOG.warn("Session-layer Artio[{}] acceptor bind refused ({}); retrying", roleTag, why);
+            return false;
         }
     }
 
@@ -564,6 +586,35 @@ public class SessionArtioLibraryConfiguration {
                 .monitoringFile(monitoringFile)
                 .inboundLibraryStream(inboundStreamId)
                 .outboundLibraryStream(outboundStreamId);
+        applyLimits(cfg, slowConsumer, buffers);
+        bindLater(cfg, bindHost, port);
+        // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
+        cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, onBound));
+
+        if (!aeronDirectory.isBlank()) {
+            cfg.aeronContext().aeronDirectoryName(aeronDirectory);
+        }
+        applyStores(cfg, authStrategy, sessionStore, replication);
+
+        // T-0295: an engine that waits too long for an archive recording, or to close, says so.
+        cfg.archiverIdleStrategy(new ArchiverStallReporter(roleTag + "-engine",
+                () -> cfg.aeronContext().aeronDirectoryName()));
+        // T-0295: not while another engine's publications are still on its library streams.
+        DriverCounters.awaitStreamsFree(roleTag + "-engine", cfg);
+        guard.protect(cfg, roleTag + "-engine");
+        FixEngine engine = FixEngine.launch(cfg);
+        LOG.info("Session-layer Artio FixEngine[{}] launched: {}:{} logFileDir={}",
+                roleTag, bindHost, port, logDir);
+        return engine;
+    }
+
+    /// ADR 045 and T-0355: the engine's limits on a slow client, and its message buffers, where set.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param slowConsumer the limits on a client that does not read its connection, if set
+    /// @param buffers the message buffers, if set
+    static void applyLimits(final EngineConfiguration cfg, final @Nullable SlowConsumerLimit slowConsumer,
+            final @Nullable MessageBuffers buffers) {
         if (slowConsumer != null) {
             // ADR 045: a client that does not read its connection is disconnected alone, past either
             // limit; what the engine accepted is numbered and archived, so it recovers by resend.
@@ -576,13 +627,18 @@ public class SessionArtioLibraryConfiguration {
             cfg.receiverBufferSize(buffers.receiverBytes());
             cfg.sessionBufferSize(buffers.sessionBytes());
         }
-        bindLater(cfg, bindHost, port);
-        // T-0270: the port bound (a free one, for 0) is reported for the readiness file.
-        cfg.channelSupplierFactory(c -> new PortReportingChannelSupplier(c, onBound));
+    }
 
-        if (!aeronDirectory.isBlank()) {
-            cfg.aeronContext().aeronDirectoryName(aeronDirectory);
-        }
+    /// T-0237 and T-0269: where the engine keeps its sessions, and the replication's archive, where
+    /// the process has them.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param authStrategy the Logon authentication (it says which Logons start afresh)
+    /// @param sessionStore the order-entry session store, if any
+    /// @param replication the session replication's archive, if any
+    static void applyStores(final EngineConfiguration cfg, final OrderEntryAuthenticationStrategy authStrategy,
+            final @Nullable OrderEntrySessionStore sessionStore,
+            final @Nullable SessionReplicationArchive replication) {
         if (sessionStore != null) {
             // T-0237 (the exchange model; T-0269, ADR 043): the sessions' messages are logged, and their numbers
             // kept across logons within a trading day, so a client's resend request is answered with the messages
@@ -600,17 +656,6 @@ public class SessionArtioLibraryConfiguration {
             // T-0269: the spare's engine holds the active's messages the same way (FixLibrary.followerSession).
             replication.configure(cfg);
         }
-
-        // T-0295: an engine that waits too long for an archive recording, or to close, says so.
-        cfg.archiverIdleStrategy(new ArchiverStallReporter(roleTag + "-engine",
-                () -> cfg.aeronContext().aeronDirectoryName()));
-        // T-0295: not while another engine's publications are still on its library streams.
-        DriverCounters.awaitStreamsFree(roleTag + "-engine", cfg);
-        guard.protect(cfg, roleTag + "-engine");
-        FixEngine engine = FixEngine.launch(cfg);
-        LOG.info("Session-layer Artio FixEngine[{}] launched: {}:{} logFileDir={}",
-                roleTag, bindHost, port, logDir);
-        return engine;
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
@@ -637,19 +682,7 @@ public class SessionArtioLibraryConfiguration {
             // acquire and sees the same composite-key collision.
             LOG.info("Session-layer Artio[{}] session exists at engine: id={} {}->{}",
                     roleTag, sessionId, localCompId, remoteCompId);
-            FixLibrary current = libRef[0];
-            if (current != null) {
-                // T-0325: the engine hands the session over just after its Logon reply, and a client
-                // may write at once. The engine logs every inbound message (T-0237), so the library
-                // asks for what arrived since the Logon to be replayed to it as it takes the session:
-                // nothing sent in that window is lost. (Before, NO_MESSAGE_REPLAY dropped it without a
-                // reject; T-0155 had no inbound log to replay from.)
-                current.requestSession(
-                        sessionId,
-                        replayFromLogon ? logonReceivedSequenceNumber : FixLibrary.NO_MESSAGE_REPLAY,
-                        replayFromLogon ? logonSequenceIndex : FixLibrary.NO_MESSAGE_REPLAY,
-                        5_000L);
-            }
+            requestSession(libRef[0], sessionId, replayFromLogon, logonReceivedSequenceNumber, logonSequenceIndex);
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
                 .sessionAcquireHandler(acquireHandler)
@@ -684,6 +717,31 @@ public class SessionArtioLibraryConfiguration {
         libRef[0] = library;
         LOG.info("Session-layer Artio[{}] FixLibrary launched: libraryId={}", roleTag, library.libraryId());
         return library;
+    }
+
+    /// The library asks for a session the engine says exists, once the library is connected.
+    ///
+    /// T-0325: the engine hands the session over just after its Logon reply, and a client may write
+    /// at once. The engine logs every inbound message (T-0237), so the library asks for what arrived
+    /// since the Logon to be replayed to it as it takes the session: nothing sent in that window is
+    /// lost. (Before, NO_MESSAGE_REPLAY dropped it without a reject; T-0155 had no inbound log to
+    /// replay from.)
+    ///
+    /// @param current the library, `null` before it is connected
+    /// @param sessionId the session's id
+    /// @param replayFromLogon whether the engine logs inbound messages, so can replay them
+    /// @param logonReceivedSequenceNumber the Logon's sequence number
+    /// @param logonSequenceIndex the Logon's sequence index
+    static void requestSession(final @Nullable FixLibrary current, final long sessionId,
+            final boolean replayFromLogon, final int logonReceivedSequenceNumber, final int logonSequenceIndex) {
+        if (current == null) {
+            return;
+        }
+        if (replayFromLogon) {
+            current.requestSession(sessionId, logonReceivedSequenceNumber, logonSequenceIndex, 5_000L);
+        } else {
+            current.requestSession(sessionId, FixLibrary.NO_MESSAGE_REPLAY, FixLibrary.NO_MESSAGE_REPLAY, 5_000L);
+        }
     }
 
     /// ADR 045: the order-entry engine's limits on a client that does not read its connection.

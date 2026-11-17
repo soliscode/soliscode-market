@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
@@ -286,6 +288,32 @@ class RfqSettingsValidatorTest {
         assertThat(errors).isEmpty();
     }
 
+    @ParameterizedTest
+    @CsvSource({"-0.1, 0.5, true", "1.1, 0.5, true", "0.5, -0.1, true", "0.5, 1.1, true", "x, 0.5, true",
+        "0, 1, false", "1, 0, false"})
+    @DisplayName("each weighted weight is refused below zero, above one or unreadable, and both ends start")
+    void eachWeightedWeightIsBounded(final String price, final String size, final boolean refused) {
+        selection = new RfqProperties.QuoteSelection(RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED);
+        keys.put("market.rfq.quote-selection.weighted.price-weight", price);
+        keys.put("market.rfq.quote-selection.weighted.size-weight", size);
+        run();
+        if (refused) {
+            assertThat(errors).singleElement().asString().contains("must each be between 0.0 and 1.0");
+        } else {
+            assertThat(errors).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("weighted with only the size weight is refused")
+    void weightedWithOnlyTheSizeWeightIsRefused() {
+        selection = new RfqProperties.QuoteSelection(RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED);
+        keys.put("market.rfq.quote-selection.weighted.size-weight", "0.3");
+        keys.put("market.rfq.quote-selection.weighted.price-weight", " ");
+        run();
+        assertThat(errors).singleElement().asString().contains("are required when strategy=WEIGHTED");
+    }
+
     @Test
     @DisplayName("the fatal rules apply only when rfq is enabled")
     void theFatalRulesApplyOnlyWhenRfqIsEnabled() {
@@ -435,9 +463,9 @@ class RfqSettingsValidatorTest {
         keys.put("market.rfq.best-execution.max-quotes", "64");
         run();
         assertThat(errors).isEmpty();
-        assertThat(RfqSettingsValidator.bestExecutionMaxQuotes(10, 0)).isEqualTo(64);
-        assertThat(RfqSettingsValidator.bestExecutionMaxQuotes(200, 0)).isEqualTo(200);
-        assertThat(RfqSettingsValidator.bestExecutionMaxQuotes(10, 100)).isEqualTo(100);
+        assertThat(RfqProperties.bestExecutionMaxQuotes(10, 0)).isEqualTo(64);
+        assertThat(RfqProperties.bestExecutionMaxQuotes(200, 0)).isEqualTo(200);
+        assertThat(RfqProperties.bestExecutionMaxQuotes(10, 100)).isEqualTo(100);
     }
 
     @Test

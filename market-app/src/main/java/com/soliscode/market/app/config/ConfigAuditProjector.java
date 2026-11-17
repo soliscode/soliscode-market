@@ -157,7 +157,7 @@ public final class ConfigAuditProjector {
         }
     }
 
-    private static @Nullable String describeValue(final AdminBroadcastFrame.Entry entry) {
+    static @Nullable String describeValue(final AdminBroadcastFrame.Entry entry) {
         if (entry.isAbsent()) {
             return null;
         }

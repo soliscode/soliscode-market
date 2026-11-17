@@ -95,8 +95,7 @@ public class EndOfDayConfiguration {
             final ObjectProvider<TestResetService> testReset,
             final ListableBeanFactory beans,
             final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport) {
-        List<Integer> instrumentIds = instrumentsProps.instruments() == null ? List.of()
-                : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
+        List<Integer> instrumentIds = instrumentIds(instrumentsProps);
         EodController controller = eodController.getIfAvailable();
         Consumer<LocalDate> settlement = controller == null ? null : controller::settle;
         EndOfDayRun.Trigger trigger = trigger(eod.getIfAvailable());
@@ -107,17 +106,41 @@ public class EndOfDayConfiguration {
         // Whether the RFQ engine runs here, from the bean definitions (creating it now would bring its
         // beans forward, before the configuration database is migrated); its transport when the cut is sent.
         if (beans.getBeanNamesForType(RfqEngine.class, false, false).length > 0) {
-            run.setRfqCut(date -> {
-                Transport<RfqCommand, RfqEvent> rfq = rfqTransport.getIfAvailable();
-                return rfq != null && rfq.send(new MutableRfqCommand()
-                        .commandType(RfqCommandType.EOD_CUT.wireValue()).quantity(date));
-            });
+            run.setRfqCut(date -> sendRfqCut(rfqTransport.getIfAvailable(), date));
         }
         testReset.ifAvailable(reset -> reset.setEndOfDayRun(run));
         LOG.info("End of day: trigger {}{}, settlement {}", run.trigger(),
-                trigger == EndOfDayRun.Trigger.ADMIN_CUT ? " at " + adminCutTime(eod.getIfAvailable(), trigger) : "",
+                cutDescription(eod.getIfAvailable(), trigger),
                 settlement == null ? "not configured" : "configured");
         return run;
+    }
+
+    /// The venue's instrument ids.
+    ///
+    /// @param instrumentsProps the instruments' settings
+    /// @return the ids, in their order
+    static List<Integer> instrumentIds(final InstrumentsProperties instrumentsProps) {
+        return instrumentsProps.instruments() == null ? List.of()
+                : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
+    }
+
+    /// T-0307 (ADR 049): sends the RFQ engine the end of a business date.
+    ///
+    /// @param rfq the RFQ engine's inbound transport, or `null` where it is not made
+    /// @param date the business date, as the cut's quantity
+    /// @return whether it was sent
+    static boolean sendRfqCut(final @Nullable Transport<RfqCommand, RfqEvent> rfq, final long date) {
+        return rfq != null && rfq.send(new MutableRfqCommand()
+                .commandType(RfqCommandType.EOD_CUT.wireValue()).quantity(date));
+    }
+
+    /// The administrative cut's time, as the start-up line names it: empty with another trigger.
+    ///
+    /// @param eod end-of-day properties, or `null`
+    /// @param trigger the trigger
+    /// @return " at HH:mm", or ""
+    static String cutDescription(final @Nullable EodProperties eod, final EndOfDayRun.Trigger trigger) {
+        return trigger == EndOfDayRun.Trigger.ADMIN_CUT ? " at " + adminCutTime(eod, trigger) : "";
     }
 
     /// Runs a missed end of day once the venue has started (ADR-040 "Catch up").

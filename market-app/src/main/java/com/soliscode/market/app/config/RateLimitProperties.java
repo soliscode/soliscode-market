@@ -25,6 +25,13 @@ public record RateLimitProperties(
         @Nullable Double warningThresholdPct,
         @Nullable Otr otr
 ) {
+    /// A block left out: every setting at its default.
+    private static final Session NO_SESSION = new Session(null, null, null, null, null, null);
+    private static final Queue NO_QUEUE = new Queue(null, null);
+    private static final Disconnect NO_DISCONNECT = new Disconnect(null, null, null);
+    private static final Extension NO_EXTENSION = new Extension(null, null);
+    private static final Otr NO_OTR = new Otr(0, null, null);
+
     /// The venue defaults of the per-session throttle.
     ///
     /// @param capacity bucket capacity; default 100
@@ -132,34 +139,33 @@ public record RateLimitProperties(
     /// @return the boot values
     public RateLimitSettings.Defaults defaults() {
         RateLimitSettings.Defaults d = RateLimitSettings.Defaults.standard(enabled);
-        Session s = session;
-        Queue q = s != null ? s.queue() : null;
-        Disconnect dc = s != null ? s.disconnect() : null;
-        Otr o = otr;
+        Session s = orElse(session, NO_SESSION);
+        Queue q = orElse(s.queue(), NO_QUEUE);
+        Disconnect dc = orElse(s.disconnect(), NO_DISCONNECT);
+        Otr o = orElse(otr, NO_OTR);
         return new RateLimitSettings.Defaults(enabled,
-                or(s != null ? s.capacity() : null, (int) d.capacity()),
-                or(s != null ? s.refillPerSecond() : null, (int) d.refillPerSecond()),
-                (s != null && s.action() != null) ? s.action() : d.action(),
-                or(q != null ? q.maxMessages() : null, d.queueMaxMessages()),
-                or(q != null ? q.maxWaitMillis() : null, (int) d.queueMaxWaitMillis()),
-                (dc != null && dc.enabled() != null) ? dc.enabled() : d.disconnectEnabled(),
-                or(dc != null ? dc.maxThrottled() : null, d.disconnectMaxThrottled()),
-                or(dc != null ? dc.windowSeconds() : null, d.disconnectWindowSeconds()),
-                warningThresholdPct != null ? warningThresholdPct : d.warningThresholdPct(),
-                (o != null && o.maxRatio() != null) ? o.maxRatio() : d.otrMaxRatio(),
-                (o != null && o.action() != null) ? o.action() : d.otrAction());
+                or(s.capacity(), (int) d.capacity()),
+                or(s.refillPerSecond(), (int) d.refillPerSecond()),
+                orElse(s.action(), d.action()),
+                or(q.maxMessages(), d.queueMaxMessages()),
+                or(q.maxWaitMillis(), (int) d.queueMaxWaitMillis()),
+                orElse(dc.enabled(), d.disconnectEnabled()),
+                or(dc.maxThrottled(), d.disconnectMaxThrottled()),
+                or(dc.windowSeconds(), d.disconnectWindowSeconds()),
+                orElse(warningThresholdPct, d.warningThresholdPct()),
+                orElse(o.maxRatio(), d.otrMaxRatio()),
+                orElse(o.action(), d.otrAction()));
     }
 
     /// Returns the venue defaults of the extension's settings.
     ///
     /// @return the defaults
     public SessionRateLimitContextFactory.ExtensionDefaults extensionDefaults() {
-        Extension e = session != null ? session.extension() : null;
+        Extension e = orElse(orElse(session, NO_SESSION).extension(), NO_EXTENSION);
         SessionRateLimitContextFactory.ExtensionDefaults std =
                 SessionRateLimitContextFactory.ExtensionDefaults.STANDARD;
         return new SessionRateLimitContextFactory.ExtensionDefaults(
-                (e != null && e.enabled() != null) ? e.enabled() : std.enabled(),
-                (e != null && e.notifyOnLogon() != null) ? e.notifyOnLogon() : std.notifyOnLogon());
+                orElse(e.enabled(), std.enabled()), orElse(e.notifyOnLogon(), std.notifyOnLogon()));
     }
 
     /// Returns the OTR window, seconds.
@@ -177,6 +183,10 @@ public record RateLimitProperties(
     }
 
     private static int or(final @Nullable Integer v, final int fallback) {
+        return v != null ? v : fallback;
+    }
+
+    private static <T> T orElse(final @Nullable T v, final T fallback) {
         return v != null ? v : fallback;
     }
 }

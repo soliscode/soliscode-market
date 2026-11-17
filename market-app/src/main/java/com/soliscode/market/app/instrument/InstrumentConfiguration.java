@@ -1,6 +1,6 @@
 package com.soliscode.market.app.instrument;
 
-import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -21,11 +21,6 @@ import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.Principal;
-import com.soliscode.market.api.QuotePresentation;
-import com.soliscode.market.api.RfqDealerFeedback;
-import com.soliscode.market.api.RfqDisclosure;
-import com.soliscode.market.api.RfqQuoteLife;
-import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -167,86 +162,97 @@ public class InstrumentConfiguration {
                 if (overlay.findInstrument(cfg.id()).isPresent()) {
                     continue;
                 }
-                boolean pbEnabled = cfg.priceBand() != null && cfg.priceBand().enabled();
-                String pbRef = (cfg.priceBand() != null && cfg.priceBand().reference() != null)
-                        ? cfg.priceBand().reference().name()
-                        : "LAST_TRADE";
-                int pbWidthBps = cfg.priceBand() != null ? cfg.priceBand().widthBps() : 0;
-
-                String groupId = cfg.groupId() != null && !cfg.groupId().isBlank()
-                        ? cfg.groupId() : "DEFAULT";
-
-                // T-0162 — seed the per-instrument (Tier 1) RFQ quote-window
-                // override from boot YAML (`market.instruments[].rfq.quote-window`)
-                // into the live `Instrument.configOverrides()`. This replaces the
-                // former static `rfqWindowsBySymbol` map in the resolver wiring;
-                // runtime changes thereafter flow through `UPDATE_INSTRUMENT`.
-                Duration rfqWindow = (cfg.rfq() != null) ? cfg.rfq().quoteWindow() : null;
-                // T-0289: the price basis and contract multiplier are instrument-tier overrides too;
-                // T-0303: so is the RFQ quote presentation.
-                QuotePresentation presentation = cfg.rfq() != null ? cfg.rfq().quotePresentation() : null;
-                // T-0304: the instrument's RFQ dealer list and window type are instrument-tier
-                // overrides too, so they can be changed at runtime (PATCH /admin/instruments/{id}).
-                Set<String> rfqDealers = cfg.rfq() != null && cfg.rfq().dealers() != null
-                        && !cfg.rfq().dealers().isEmpty()
-                        ? Set.copyOf(cfg.rfq().dealers()) : null;
-                RfqWindowType rfqWindowType = cfg.rfq() != null ? cfg.rfq().quoteWindowType() : null;
-                // T-0311: so are the dealers-per-request bounds.
-                Integer perRequestMin = cfg.rfq() != null ? cfg.rfq().dealersPerRequestMin() : null;
-                Integer perRequestMax = cfg.rfq() != null ? cfg.rfq().dealersPerRequestMax() : null;
-                // T-0313: and the disclosure model and anonymous minimum.
-                RfqDisclosure disclosure = cfg.rfq() != null ? cfg.rfq().anonymizationStrategy() : null;
-                Integer anonymousMin = cfg.rfq() != null ? cfg.rfq().anonymizationMinDealers() : null;
-                // T-0314: and the dealer-feedback level.
-                RfqDealerFeedback feedback = cfg.rfq() != null ? cfg.rfq().dealerFeedback() : null;
-                // T-0312: and the size disclosure.
-                Boolean showSize = cfg.rfq() != null ? cfg.rfq().showSizeToDealers() : null;
-                // T-0358: and the minimum quote size.
-                Long minQuoteSize = cfg.rfq() != null ? cfg.rfq().minQuoteSize() : null;
-                // T-0361: and the quote life.
-                RfqQuoteLife quoteLife = cfg.rfq() != null ? cfg.rfq().quoteLife() : null;
-                InstrumentConfigOverrides overrides =
-                        rfqWindow != null || cfg.priceBasis() != null || cfg.contractMultiplier() != null
-                                || presentation != null || rfqDealers != null || rfqWindowType != null
-                                || perRequestMin != null || perRequestMax != null
-                                || disclosure != null || anonymousMin != null || feedback != null
-                                || showSize != null || minQuoteSize != null || quoteLife != null
-                        ? new InstrumentConfigOverrides(null, rfqWindow, rfqDealers, null, null, null,
-                                rfqWindowType, null, cfg.priceBasis(), cfg.contractMultiplier(), presentation,
-                                perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize,
-                                minQuoteSize, quoteLife)
-                        : InstrumentConfigOverrides.NONE;
-
-                Instrument instrument = new Instrument(
-                        cfg.id(),
-                        cfg.symbol(),
-                        cfg.tickUnits(),
-                        cfg.lowestPriceUnits(),
-                        cfg.highestPriceUnits(),
-                        cfg.lotSize() != null ? (long) cfg.lotSize() : 1L,
-                        cfg.maxQty() != null ? cfg.maxQty() : 0L,
-                        resolveTradingMode(cfg.tradingMode()),
-                        cfg.minQty() != null ? cfg.minQty() : 1L,
-                        cfg.maxQty() != null ? cfg.maxQty() : 0L,
-                        pbEnabled,
-                        pbRef,
-                        pbWidthBps,
-                        cfg.minDisplayQty() != null ? (long) cfg.minDisplayQty() : 0L,
-                        false,
-                        false,
-                        groupId,
-                        0L,
-                        0L,
-                        overrides,
-                        cfg.referenceOrNone());
+                Instrument instrument = toInstrument(cfg);
                 overlay.applyInstrumentCreated(instrument, Principal.SYSTEM);
                 // T-0258, T-0290: the instrument's tick and price bounds as a participant sees them.
                 LOG.info("Instrument {} (id {}): tick {}, price {} to {} (prices to {} decimals)",
                         instrument.symbol(), instrument.id(), PriceScale.format(instrument.tickSize()),
-                        instrument.minPrice() > 0 ? PriceScale.format(instrument.minPrice()) : "(none)",
-                        instrument.maxPrice() > 0 ? PriceScale.format(instrument.maxPrice()) : "(none)",
+                        boundForLog(instrument.minPrice()), boundForLog(instrument.maxPrice()),
                         PriceScale.DECIMALS);
             }
+        }
+
+        /// The instrument an entry of `market.instruments[]` seeds.
+        ///
+        /// @param cfg the entry
+        /// @return the instrument
+        static Instrument toInstrument(final InstrumentsProperties.InstrumentConfig cfg) {
+            InstrumentsProperties.InstrumentConfig.PriceBandInstrument band = cfg.priceBand();
+            return new Instrument(
+                    cfg.id(),
+                    cfg.symbol(),
+                    cfg.tickUnits(),
+                    cfg.lowestPriceUnits(),
+                    cfg.highestPriceUnits(),
+                    cfg.lotSize() != null ? (long) cfg.lotSize() : 1L,
+                    orZero(cfg.maxQty()),
+                    resolveTradingMode(cfg.tradingMode()),
+                    cfg.minQty() != null ? cfg.minQty() : 1L,
+                    orZero(cfg.maxQty()),
+                    band != null && band.enabled(),
+                    priceBandReference(band),
+                    band != null ? band.widthBps() : 0,
+                    cfg.minDisplayQty() != null ? (long) cfg.minDisplayQty() : 0L,
+                    false,
+                    false,
+                    groupId(cfg.groupId()),
+                    0L,
+                    0L,
+                    overrides(cfg),
+                    cfg.referenceOrNone());
+        }
+
+        private static long orZero(final @Nullable Long value) {
+            return value != null ? value : 0L;
+        }
+
+        private static String boundForLog(final long price) {
+            return price > 0 ? PriceScale.format(price) : "(none)";
+        }
+
+        /// The price band's reference, `LAST_TRADE` when the entry names none.
+        ///
+        /// @param band the entry's price band, or `null`
+        /// @return the reference's name
+        static String priceBandReference(
+                final InstrumentsProperties.InstrumentConfig.@Nullable PriceBandInstrument band) {
+            return band != null && band.reference() != null ? band.reference().name() : "LAST_TRADE";
+        }
+
+        /// The instrument's group, `DEFAULT` when the entry names none.
+        ///
+        /// @param groupId the entry's group, or `null`
+        /// @return the group
+        static String groupId(final @Nullable String groupId) {
+            return groupId != null && !groupId.isBlank() ? groupId : "DEFAULT";
+        }
+
+        /// The instrument-tier overrides an entry seeds into the live `Instrument.configOverrides()`:
+        /// T-0162 the RFQ quote window (replacing the former static `rfqWindowsBySymbol` map; runtime
+        /// changes thereafter flow through `UPDATE_INSTRUMENT`), T-0289 the price basis and contract
+        /// multiplier, T-0303 the quote presentation, T-0304 the dealer list and window type (so they
+        /// can be changed at runtime, PATCH /admin/instruments/{id}), T-0311 the dealers-per-request
+        /// bounds, T-0313 the disclosure model and anonymous minimum, T-0314 the dealer-feedback level,
+        /// T-0312 the size disclosure, T-0358 the minimum quote size and T-0361 the quote life.
+        ///
+        /// @param cfg the entry
+        /// @return the overrides, [InstrumentConfigOverrides#NONE] when the entry sets none
+        static InstrumentConfigOverrides overrides(final InstrumentsProperties.InstrumentConfig cfg) {
+            InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig rfq = cfg.rfq();
+            InstrumentConfigOverrides overrides = rfq == null
+                    ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null,
+                            cfg.priceBasis(), cfg.contractMultiplier(), null, null, null, null, null, null, null,
+                            null, null)
+                    : new InstrumentConfigOverrides(null, rfq.quoteWindow(), rfqDealers(rfq.dealers()), null,
+                            null, null, rfq.quoteWindowType(), null, cfg.priceBasis(), cfg.contractMultiplier(),
+                            rfq.quotePresentation(), rfq.dealersPerRequestMin(), rfq.dealersPerRequestMax(),
+                            rfq.anonymizationStrategy(), rfq.anonymizationMinDealers(), rfq.dealerFeedback(),
+                            rfq.showSizeToDealers(), rfq.minQuoteSize(), rfq.quoteLife());
+            return overrides.equals(InstrumentConfigOverrides.NONE) ? InstrumentConfigOverrides.NONE : overrides;
+        }
+
+        private static @Nullable Set<String> rfqDealers(final @Nullable List<String> dealers) {
+            return dealers != null && !dealers.isEmpty() ? Set.copyOf(dealers) : null;
         }
 
         /// A price as it is written on the wire (ADR 046).

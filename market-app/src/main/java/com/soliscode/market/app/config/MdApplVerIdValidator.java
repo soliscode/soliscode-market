@@ -13,7 +13,6 @@ import com.soliscode.market.api.RealTime;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.session.SessionOutboundWriter;
 
-import io.aeron.Publication;
 import uk.co.real_logic.artio.session.Session;
 
 /// T-0034 / ADR-034 — enforces F-038 **Rule DIC-4** on the market-data path:
@@ -160,10 +159,8 @@ public final class MdApplVerIdValidator {
                 },
                 /*messageType=*/ (long) '3');
         if (position < 0L) {
-            final boolean backPressure = position == Publication.BACK_PRESSURED
-                    || position == Publication.ADMIN_ACTION;
             LOG.warn("DIC-4 reject trySend failed (position={}{}): session={}",
-                    position, backPressure ? ", back-pressured" : "", session.id());
+                    position, MdArtioRequestAdapter.backPressureNote(position), session.id());
         }
     }
 

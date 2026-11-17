@@ -45,6 +45,21 @@ class RfqDealerPolicyTest {
     }
 
     @Test
+    @DisplayName("an id the map does not name and a dealer with no session have no firm until the registry changes")
+    void anIdTheMapDoesNotNameAndADealerWithNoSessionHaveNoFirmUntilTheRegistryChanges() {
+        RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
+        int ghost = DealerListLoader.dealerIdFor(dealerIds, "GHOST");
+
+        assertThat(policy.firmOf(DealerListLoader.DEALER_ID_BASE + 500)).isEqualTo(DealerPolicy.NO_FIRM);
+        assertThat(policy.firmOf(ghost)).isEqualTo(DealerPolicy.NO_FIRM);
+        assertThat(policy.firmOf(ghost)).as("the answer kept").isEqualTo(DealerPolicy.NO_FIRM);
+
+        register("GHOST", 6, RfqRole.DEALER);
+        assertThat(policy.firmOf(ghost)).as("drawn again after the registry changed").isEqualTo(6);
+        assertThat(policy.firmOf(ghost)).isEqualTo(6);
+    }
+
+    @Test
     @DisplayName("a dealers firm is found even when its id is given after the policy has answered")
     void aDealersFirmIsFoundEvenWhenItsIdIsGivenAfterThePolicyHasAnswered() {
         register("D2", 2, RfqRole.DEALER);

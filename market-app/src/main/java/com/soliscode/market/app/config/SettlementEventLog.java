@@ -35,6 +35,12 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 final class SettlementEventLog implements SettlementRecords, AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettlementEventLog.class);
+    /// A read: the end of the log.
+    private static final int AT_END = 0;
+    /// A read: an entry that is no settlement record.
+    private static final int SKIPPED = 1;
+    /// A read: a settlement record.
+    private static final int FOUND = 2;
 
     private final Path directory;
     private final OrderContextStore contexts;
@@ -122,50 +128,71 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
         @Override
         public boolean next() {
             while (true) {
+                int read;
                 try (DocumentContext document = tailer.readingDocument()) {
-                    if (!document.isPresent()) {
-                        return false;
-                    }
-                    long index = document.index();
-                    if (document.isMetaData() || document.wire() == null || index <= after) {
-                        continue;
-                    }
-                    Bytes<?> bytes = document.wire().bytes();
-                    if (!EventLogRecordCodec.decode(bytes, event)) {
-                        continue;
-                    }
-                    int eventKind = SettlementRecordReader.kindOf(event);
-                    if (eventKind == NONE) {
-                        continue;
-                    }
-                    position = index;
-                    kind = eventKind;
-                    if (eventKind == CUT) {
-                        // T-0247: the end of a business day; no order.
-                        accountId = 0;
-                        instrumentId = 0;
-                        side = 0;
-                        return true;
-                    }
-                    if (event.instrumentId() != 0) {
-                        // T-0271: the execution carries its order's attribution.
-                        accountId = event.accountId();
-                        instrumentId = event.instrumentId();
-                        side = event.side();
-                        return true;
-                    }
-                    // An entry written before T-0271: the order's context, if it is still kept.
-                    MutableOrderContext context = contexts.get(event.orderId());
-                    if (context == null) {
-                        unattributed++;
-                        continue;
-                    }
-                    accountId = context.accountId();
-                    instrumentId = context.instrumentId();
-                    side = context.side();
-                    return true;
+                    read = read(document);
+                }
+                if (read != SKIPPED) {
+                    return read == FOUND;
                 }
             }
+        }
+
+        /// Reads one document of the log.
+        ///
+        /// @param document the document
+        /// @return `FOUND` for a settlement record, `SKIPPED` for an entry that is none, `AT_END`
+        private int read(final DocumentContext document) {
+            if (!document.isPresent()) {
+                return AT_END;
+            }
+            long index = document.index();
+            if (document.isMetaData() || document.wire() == null || index <= after) {
+                return SKIPPED;
+            }
+            Bytes<?> bytes = document.wire().bytes();
+            if (!EventLogRecordCodec.decode(bytes, event)) {
+                return SKIPPED;
+            }
+            int eventKind = SettlementRecordReader.kindOf(event);
+            if (eventKind == NONE) {
+                return SKIPPED;
+            }
+            return attribute(index, eventKind);
+        }
+
+        /// Gives the execution just read its account, instrument and side.
+        ///
+        /// @param index its position
+        /// @param eventKind its kind
+        /// @return `FOUND`, or `SKIPPED` for an execution that cannot be attributed
+        private int attribute(final long index, final int eventKind) {
+            position = index;
+            kind = eventKind;
+            if (eventKind == CUT) {
+                // T-0247: the end of a business day; no order.
+                accountId = 0;
+                instrumentId = 0;
+                side = 0;
+                return FOUND;
+            }
+            if (event.instrumentId() != 0) {
+                // T-0271: the execution carries its order's attribution.
+                accountId = event.accountId();
+                instrumentId = event.instrumentId();
+                side = event.side();
+                return FOUND;
+            }
+            // An entry written before T-0271: the order's context, if it is still kept.
+            MutableOrderContext context = contexts.get(event.orderId());
+            if (context == null) {
+                unattributed++;
+                return SKIPPED;
+            }
+            accountId = context.accountId();
+            instrumentId = context.instrumentId();
+            side = context.side();
+            return FOUND;
         }
 
         @Override

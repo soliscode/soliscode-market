@@ -53,6 +53,7 @@ import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.LeaseProperties;
 import com.soliscode.market.app.config.LegacyFeatureAliasResolver;
 import com.soliscode.market.app.config.MarketDataProperties;
+import com.soliscode.market.app.config.MarketTopology;
 import com.soliscode.market.app.config.MatchingProperties;
 import com.soliscode.market.app.config.PersistenceProperties;
 import com.soliscode.market.app.config.PreTradeProperties;
@@ -82,6 +83,14 @@ import com.soliscode.market.marketdata.FieldGroup;
 public class MarketConfigValidator implements SmartInitializingSingleton {
 
     private static final Logger LOG = LoggerFactory.getLogger(MarketConfigValidator.class);
+
+    /// Rule R-07's legacy toggles, each with the catalog value it stands for.
+    private static final List<LegacyAlias> LEGACY_ALIASES = List.of(
+            new LegacyAlias("market.rfq.enabled", "market.features.quote-management", "RFQ"),
+            new LegacyAlias("market.drop-copy.enabled", "market.features.auxiliary-channels", "DROP_COPY"),
+            new LegacyAlias("market.market-data.incremental.enabled", "market.features.market-data", "INCREMENTAL"),
+            new LegacyAlias("market.admin.fix.enabled", "market.features.auxiliary-channels", "ADMIN_FIX"),
+            new LegacyAlias("market.admin.rest.enabled", "market.features.auxiliary-channels", "ADMIN_REST"));
 
     private final @Nullable MarketTopology topology;
     private final TransportProperties transport;
@@ -395,16 +404,15 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         if (!persistence.enabled()) {
             return;
         }
-        boolean commandLogMissing = persistence.commandLogPath() == null
-                || persistence.commandLogPath().isBlank();
-        boolean eventLogMissing   = persistence.eventLogPath() == null
-                || persistence.eventLogPath().isBlank();
-        boolean snapshotMissing   = persistence.snapshotPath() == null
-                || persistence.snapshotPath().isBlank();
-        if (commandLogMissing || eventLogMissing || snapshotMissing) {
+        if (isBlank(persistence.commandLogPath()) || isBlank(persistence.eventLogPath())
+                || isBlank(persistence.snapshotPath())) {
             errors.add("persistence paths (commandLogPath, eventLogPath, snapshotPath)"
                     + " are required when persistence is enabled");
         }
+    }
+
+    private static boolean isBlank(final @Nullable String value) {
+        return value == null || value.isBlank();
     }
 
     private void validateJdbcDatasource(final List<String> errors) {
@@ -461,37 +469,50 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
         for (final var inst : instrumentsProps.instruments()) {
             String at = "market.instruments[" + inst.symbol() + "]";
-            if (inst.tickSize() != null) {
-                String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.tickSize());
-                errors.add(at + ".tick-size was retired by T-0290 (ADR 046): tick-size: " + inst.tickSize()
-                        + " is " + decimal + "; set tick: \"" + decimal + "\"");
+            if (!refuseRawUnitPrices(errors, at, inst)) {
+                checkDecimalPrices(errors, at, inst);
             }
-            if (inst.minPrice() != null) {
-                String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.minPrice());
-                errors.add(at + ".min-price was retired by T-0290 (ADR 046): min-price: " + inst.minPrice() + " is "
-                        + decimal + "; set lowest-price: \"" + decimal + "\"");
-            }
-            if (inst.maxPrice() != null) {
-                String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.maxPrice());
-                errors.add(at + ".max-price was retired by T-0290 (ADR 046): max-price: " + inst.maxPrice() + " is "
-                        + decimal + "; set highest-price: \"" + decimal + "\"");
-            }
-            if (inst.tickSize() != null || inst.minPrice() != null || inst.maxPrice() != null) {
-                continue;
-            }
-            if (inst.tick() == null) {
-                errors.add(at + ".tick is required: the price increment as a decimal, e.g. \"0.01\"");
-            }
-            long tick = price(errors, at + ".tick", inst.tick());
-            if (inst.tick() != null && tick <= 0) {
-                errors.add(at + ".tick must be positive; got " + inst.tick());
-            }
-            long lowest = price(errors, at + ".lowest-price", inst.lowestPrice());
-            long highest = price(errors, at + ".highest-price", inst.highestPrice());
-            if (lowest > 0 && highest > 0 && lowest > highest) {
-                errors.add(at + ".lowest-price " + inst.lowestPrice() + " is above highest-price "
-                        + inst.highestPrice());
-            }
+        }
+    }
+
+    /// T-0290: refuses each raw-unit price key the instrument sets, with the decimal to set instead.
+    ///
+    /// @return whether the instrument sets any
+    private static boolean refuseRawUnitPrices(final List<String> errors, final String at,
+                                               final InstrumentsProperties.InstrumentConfig inst) {
+        if (inst.tickSize() != null) {
+            String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.tickSize());
+            errors.add(at + ".tick-size was retired by T-0290 (ADR 046): tick-size: " + inst.tickSize()
+                    + " is " + decimal + "; set tick: \"" + decimal + "\"");
+        }
+        if (inst.minPrice() != null) {
+            String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.minPrice());
+            errors.add(at + ".min-price was retired by T-0290 (ADR 046): min-price: " + inst.minPrice() + " is "
+                    + decimal + "; set lowest-price: \"" + decimal + "\"");
+        }
+        if (inst.maxPrice() != null) {
+            String decimal = InstrumentsProperties.InstrumentConfig.fromRawUnits(inst.maxPrice());
+            errors.add(at + ".max-price was retired by T-0290 (ADR 046): max-price: " + inst.maxPrice() + " is "
+                    + decimal + "; set highest-price: \"" + decimal + "\"");
+        }
+        return inst.tickSize() != null || inst.minPrice() != null || inst.maxPrice() != null;
+    }
+
+    /// T-0290: the instrument's tick and price limits are decimals the venue can hold.
+    private static void checkDecimalPrices(final List<String> errors, final String at,
+                                           final InstrumentsProperties.InstrumentConfig inst) {
+        if (inst.tick() == null) {
+            errors.add(at + ".tick is required: the price increment as a decimal, e.g. \"0.01\"");
+        }
+        long tick = price(errors, at + ".tick", inst.tick());
+        if (inst.tick() != null && tick <= 0) {
+            errors.add(at + ".tick must be positive; got " + inst.tick());
+        }
+        long lowest = price(errors, at + ".lowest-price", inst.lowestPrice());
+        long highest = price(errors, at + ".highest-price", inst.highestPrice());
+        if (lowest > 0 && highest > 0 && lowest > highest) {
+            errors.add(at + ".lowest-price " + inst.lowestPrice() + " is above highest-price "
+                    + inst.highestPrice());
         }
     }
 
@@ -816,7 +837,12 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         Set<String> known = new HashSet<>();
         // DEFAULT is always implicitly known.
         known.add(instrumentGroups.defaultGroupIdOrDefault());
+        validateGroupDeclarations(errors, known);
+        validateInstrumentGroupReferences(errors, known);
+    }
 
+    /// Feature 033: each declared group has a unique, non-blank id and a name; adds each to `known`.
+    private void validateGroupDeclarations(final List<String> errors, final Set<String> known) {
         if (instrumentGroups.groups() != null) {
             Set<String> seen = new HashSet<>();
             for (final InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
@@ -840,7 +866,10 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                 known.add(gid);
             }
         }
+    }
 
+    /// Feature 033: each instrument's group is known; T-0012: its RFQ quote window is positive.
+    private void validateInstrumentGroupReferences(final List<String> errors, final Set<String> known) {
         if (instrumentsProps.instruments() != null) {
             for (final InstrumentsProperties.InstrumentConfig inst : instrumentsProps.instruments()) {
                 if (inst == null) {
@@ -932,40 +961,12 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         // Iterate property sources EXCEPT the projection from
         // LegacyFeatureAliasResolver — we need the operator's literal
         // YAML, not the projected union.
-        if (legacySaysTrue(configurable, "market.rfq.enabled")
-                && operatorExplicitlyEmpty(configurable, "market.features.quote-management")) {
-            errors.add("Configuration contradiction: legacy market.rfq.enabled=true conflicts "
-                    + "with market.features.quote-management not containing RFQ. "
-                    + "Remove the legacy key.");
-        }
-        if (legacySaysTrue(configurable, "market.drop-copy.enabled")
-                && operatorExplicitlyOmits(configurable,
-                        "market.features.auxiliary-channels", "DROP_COPY")) {
-            errors.add("Configuration contradiction: legacy market.drop-copy.enabled=true "
-                    + "conflicts with market.features.auxiliary-channels not containing "
-                    + "DROP_COPY. Remove the legacy key.");
-        }
-        if (legacySaysTrue(configurable, "market.market-data.incremental.enabled")
-                && operatorExplicitlyOmits(configurable,
-                        "market.features.market-data", "INCREMENTAL")) {
-            errors.add("Configuration contradiction: legacy "
-                    + "market.market-data.incremental.enabled=true conflicts with "
-                    + "market.features.market-data not containing INCREMENTAL. "
-                    + "Remove the legacy key.");
-        }
-        if (legacySaysTrue(configurable, "market.admin.fix.enabled")
-                && operatorExplicitlyOmits(configurable,
-                        "market.features.auxiliary-channels", "ADMIN_FIX")) {
-            errors.add("Configuration contradiction: legacy market.admin.fix.enabled=true "
-                    + "conflicts with market.features.auxiliary-channels not containing "
-                    + "ADMIN_FIX. Remove the legacy key.");
-        }
-        if (legacySaysTrue(configurable, "market.admin.rest.enabled")
-                && operatorExplicitlyOmits(configurable,
-                        "market.features.auxiliary-channels", "ADMIN_REST")) {
-            errors.add("Configuration contradiction: legacy market.admin.rest.enabled=true "
-                    + "conflicts with market.features.auxiliary-channels not containing "
-                    + "ADMIN_REST. Remove the legacy key.");
+        for (final LegacyAlias alias : LEGACY_ALIASES) {
+            if (legacySaysTrue(configurable, alias.legacyKey())
+                    && operatorExplicitlyOmits(configurable, alias.featureKey(), alias.value())) {
+                errors.add("Configuration contradiction: legacy " + alias.legacyKey() + "=true conflicts with "
+                        + alias.featureKey() + " not containing " + alias.value() + ". Remove the legacy key.");
+            }
         }
     }
 
@@ -1024,21 +1025,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         return operatorDeclaredKey && !expectedFound;
     }
 
-    /// True if some non-projection source declares the catalog key with
-    /// zero elements (`market.features.quote-management: []`). This is
-    /// the explicit-empty case Rule R-07 calls out as FATAL when paired
-    /// with a legacy=true.
-    ///
-    /// Spring binds an empty YAML list to no indexed properties, so there is
-    /// no portable signal for "operator wrote `[]`" — the common contradictory
-    /// pattern is "operator wrote a list missing the expected value", which
-    /// `operatorExplicitlyOmits` already detects. This method delegates to
-    /// that path; an earlier draft enumerated property sources to look for an
-    /// explicit-empty marker but no such marker exists.
-    private static boolean operatorExplicitlyEmpty(final ConfigurableEnvironment env, final String key) {
-        return operatorExplicitlyOmits(env, key, "RFQ");
-    }
-
     /// Logs a startup WARN per enabled catalog value whose
     /// `FeatureStatus` is `Unimplemented(taskId)`. Operators see one
     /// line per unimplemented feature naming the owning BOARD task and
@@ -1071,5 +1057,19 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                         v.category(), v.name(), u.taskId());
             }
         }
+    }
+
+    /// A legacy single-concern toggle and the catalog value it stands for (Rule R-07).
+    ///
+    /// For `market.rfq.enabled` the contradiction R-07 calls FATAL is an explicitly empty
+    /// `market.features.quote-management: []`. Spring binds an empty YAML list to no indexed
+    /// properties, so there is no portable signal for "operator wrote `[]`"; the common
+    /// contradictory pattern, a list missing the expected value, is what is detected, as for the
+    /// other toggles.
+    ///
+    /// @param legacyKey the legacy toggle
+    /// @param featureKey the catalog key
+    /// @param value the catalog value the toggle stands for
+    private record LegacyAlias(String legacyKey, String featureKey, String value) {
     }
 }

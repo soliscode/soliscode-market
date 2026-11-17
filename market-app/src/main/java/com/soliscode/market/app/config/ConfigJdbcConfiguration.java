@@ -11,16 +11,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.ConfigKeyCatalog;
-import com.soliscode.market.api.InstrumentGroupService;
-import com.soliscode.market.api.InstrumentService;
-import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
-import com.soliscode.market.app.instrument.InstrumentGroupJdbcDualWriter;
-import com.soliscode.market.app.instrument.InstrumentJdbcStore;
-import com.soliscode.market.app.membership.MembershipJdbcDualWriter;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
-
-import tools.jackson.databind.ObjectMapper;
 
 /// Feature 031 Phase 3 — JDBC-source wiring for the config subsystem.
 ///
@@ -34,6 +26,9 @@ import tools.jackson.databind.ObjectMapper;
 /// the broadcast channel may be absent, in which case only the
 /// dual-writer is active (no audit projector since there's nothing to
 /// tail).
+///
+/// The membership, instrument and instrument-group stores' JDBC wiring is in
+/// `membership.MembershipJdbcConfiguration` and `instrument.InstrumentJdbcConfiguration`.
 @Configuration
 @ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")
 public class ConfigJdbcConfiguration {
@@ -69,77 +64,6 @@ public class ConfigJdbcConfiguration {
             final ConfigJdbcDualWriter dualWriter, final SystemConfigService service,
             final ConfigKeyCatalog catalog) {
         return event -> dualWriter.register(service, catalog);
-    }
-
-    /// Feature 031 Phase 3b.2-deferred — dual-writes firm + account
-    /// mutations into `market_firms` / `market_accounts`. Same lifecycle
-    /// semantics as the config dual-writer (REPLAY events filtered out;
-    /// log-first durability).
-    ///
-    /// @param dataSource the JDBC `DataSource`
-    /// @return the membership dual-writer
-    @Bean(destroyMethod = "close")
-    public MembershipJdbcDualWriter membershipJdbcDualWriter(final DataSource dataSource) {
-        return new MembershipJdbcDualWriter(dataSource);
-    }
-
-    /// Registers the membership dual-writer as a listener on the
-    /// membership service once the context is fully initialized.
-    ///
-    /// @param membershipDualWriter the dual-writer
-    /// @param membershipService    the membership service
-    /// @return the listener
-    @Bean
-    public ApplicationListener<ApplicationReadyEvent> membershipJdbcDualWriterRegistrar(
-            final MembershipJdbcDualWriter membershipDualWriter, final MembershipService membershipService) {
-        return event -> membershipDualWriter.register(membershipService);
-    }
-
-    /// Feature 033 Phase E — dual-writes instrument-group mutations into
-    /// `market_instrument_groups`. Same lifecycle semantics as the config
-    /// and membership dual-writers (REPLAY events filtered out; log-first
-    /// durability).
-    ///
-    /// @param dataSource the JDBC `DataSource`
-    /// @return the instrument-group dual-writer
-    @Bean(destroyMethod = "close")
-    public InstrumentGroupJdbcDualWriter instrumentGroupJdbcDualWriter(final DataSource dataSource) {
-        return new InstrumentGroupJdbcDualWriter(dataSource);
-    }
-
-    /// Registers the instrument-group dual-writer as a listener on the
-    /// group service once the context is fully initialized.
-    ///
-    /// @param instrumentGroupDualWriter the dual-writer
-    /// @param instrumentGroupService    the group service
-    /// @return the listener
-    @Bean
-    public ApplicationListener<ApplicationReadyEvent> instrumentGroupJdbcDualWriterRegistrar(
-            final InstrumentGroupJdbcDualWriter instrumentGroupDualWriter,
-            final InstrumentGroupService instrumentGroupService) {
-        return event -> instrumentGroupDualWriter.register(instrumentGroupService);
-    }
-
-    /// Feature 041 RD-8 (T-0294): the instrument store. `InstrumentBootstrap` loads it after the
-    /// settings seed the instruments; the listener below writes later changes through.
-    ///
-    /// @param dataSource the JDBC `DataSource`
-    /// @param mapper     the JSON mapper
-    /// @return the store
-    @Bean(destroyMethod = "close")
-    public InstrumentJdbcStore instrumentJdbcStore(final DataSource dataSource, final ObjectMapper mapper) {
-        return new InstrumentJdbcStore(dataSource, mapper);
-    }
-
-    /// Registers the instrument store on the instrument service once the context is ready.
-    ///
-    /// @param store             the store
-    /// @param instrumentService the instrument service
-    /// @return the listener
-    @Bean
-    public ApplicationListener<ApplicationReadyEvent> instrumentJdbcStoreRegistrar(
-            final InstrumentJdbcStore store, final InstrumentService instrumentService) {
-        return event -> store.register(instrumentService);
     }
 
     /// The audit projector bean. Created only when an

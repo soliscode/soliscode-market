@@ -28,6 +28,35 @@ class RfqDealerRelationshipsTest {
         return c;
     }
 
+    /// The settings' relationships, under the ids the membership bootstrap gives: an explicit id, else
+    /// the next after the highest so far.
+    @Test
+    @DisplayName("the settings relationships are under each firms id")
+    void theSettingsRelationshipsAreUnderEachFirmsId() {
+        java.util.List<FirmsProperties.Firm> firms = new java.util.ArrayList<>();
+        firms.add(new FirmsProperties.Firm("AUTO_ONE", null, false, null, java.util.List.of(5)));
+        firms.add(new FirmsProperties.Firm("TEN", 10, false, null, java.util.List.of(1)));
+        firms.add(null);
+        firms.add(new FirmsProperties.Firm(null, 20, false, null, java.util.List.of(1)));
+        firms.add(new FirmsProperties.Firm("AUTO_ELEVEN", null, false, null, java.util.List.of(10)));
+        firms.add(new FirmsProperties.Firm("EMPTY", 30, false, null, java.util.List.of()));
+        firms.add(new FirmsProperties.Firm("NONE", 31, false, null, null));
+
+        RfqDealerRelationships relationships = RfqDealerRelationships.fromSettings(new FirmsProperties(firms));
+
+        assertThat(relationships.mayAsk(1, 5)).isTrue();
+        assertThat(relationships.mayAsk(1, 10)).isFalse();
+        assertThat(relationships.mayAsk(10, 1)).isTrue();
+        assertThat(relationships.mayAsk(10, 5)).isFalse();
+        assertThat(relationships.has(11)).as("after 10, the next id").isTrue();
+        assertThat(relationships.mayAsk(11, 10)).isTrue();
+        assertThat(relationships.has(20)).as("a firm with no name is left out").isFalse();
+        assertThat(relationships.has(30)).isFalse();
+        assertThat(relationships.has(31)).isFalse();
+        assertThat(RfqDealerRelationships.fromSettings(null).has(1)).isFalse();
+        assertThat(RfqDealerRelationships.fromSettings(new FirmsProperties(null)).has(1)).isFalse();
+    }
+
     @Test
     @DisplayName("the tables rows are each firms relationships")
     void theTablesRowsAreEachFirmsRelationships() throws SQLException {

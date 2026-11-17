@@ -64,7 +64,7 @@ public class MarketDataRelayConfiguration {
     /// @return the relay-side relay channel
     @Bean(destroyMethod = "close")
     public RelayChannel relayChannel(final MarketDataProperties marketData) {
-        var channel = requireChronicleSettings(marketData);
+        var channel = MarketDataSettings.requireChronicle(marketData, "topology-b-relay");
         int maxBodyBytes = 4096;
         return new ChronicleRelayChannel(Path.of(channel.path()),
                 LegacyRollCycles.valueOf(channel.rollCycle()),
@@ -154,23 +154,6 @@ public class MarketDataRelayConfiguration {
     // helpers
     // ------------------------------------------------------------------
 
-    private static MarketDataProperties.RelayChannel.Chronicle
-            requireChronicleSettings(final MarketDataProperties md) {
-        if (md.relayChannel() == null
-                || md.relayChannel().chronicle() == null) {
-            throw new IllegalStateException(
-                    "topology-b-relay requires market.market-data.relay-channel."
-                            + "chronicle.{path,rollCycle,sourceId}");
-        }
-        if (md.relayChannel().mode()
-                != MarketDataProperties.RelayChannel.Mode.CHRONICLE) {
-            throw new IllegalStateException(
-                    "topology-b-relay requires relay-channel.mode=CHRONICLE; got "
-                            + md.relayChannel().mode());
-        }
-        return md.relayChannel().chronicle();
-    }
-
     /// Single-threaded relay frame-poll loop. Drives
     /// `channel.pollFrame(consumer::onFrame)` in a spin-wait loop until
     /// `stop()` is called.
@@ -213,18 +196,24 @@ public class MarketDataRelayConfiguration {
         private void run() {
             LOG.info("RelayFramePollLoop started");
             while (running) {
-                try {
-                    boolean consumed = channel.pollFrame(consumer::onFrame);
-                    if (!consumed) {
-                        Thread.onSpinWait();
-                    }
-                } catch (final Exception e) {
-                    if (running) {
-                        LOG.warn("RelayFramePollLoop poll error", e);
-                    }
-                }
+                pollOnce();
             }
             LOG.info("RelayFramePollLoop stopped");
+        }
+
+        /// One turn of the loop: polls a frame, spin-waiting when there was none. A poll error is
+        /// logged unless the loop is stopping.
+        void pollOnce() {
+            try {
+                boolean consumed = channel.pollFrame(consumer::onFrame);
+                if (!consumed) {
+                    Thread.onSpinWait();
+                }
+            } catch (final Exception e) {
+                if (running) {
+                    LOG.warn("RelayFramePollLoop poll error", e);
+                }
+            }
         }
     }
 }

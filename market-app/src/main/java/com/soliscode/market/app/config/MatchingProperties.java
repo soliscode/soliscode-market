@@ -88,51 +88,21 @@ public record MatchingProperties(
     /// additional convenience constructor below.
     @ConstructorBinding
     public MatchingProperties {
-        if (threadCount == null) {
-            threadCount = 1;
-        }
-        if (cancelReplacePriority == null) {
-            cancelReplacePriority = CancelReplacePriority.PRESERVE_ON_DECREASE_ONLY;
-        }
-        if (selfMatchPrevention == null) {
-            selfMatchPrevention = SelfMatchPrevention.NONE;
-        }
-        if (marketOrderNoLiquidity == null) {
-            marketOrderNoLiquidity = MarketOrderNoLiquidity.CANCEL;
-        }
-        if (marketOrderPriceProtection == null) {
-            marketOrderPriceProtection = MarketOrderPriceProtection.NONE;
-        }
-        if (orderStatePoolSize == null) {
-            orderStatePoolSize = 10_000;
-        }
-        if (poolExhaustionPolicy == null) {
-            poolExhaustionPolicy = PoolExhaustionPolicy.REJECT;
-        }
-        if (maxPriceLevelsPerInstrument == null) {
-            maxPriceLevelsPerInstrument = 500;
-        }
-        if (maxOrdersPerLevel == null) {
-            maxOrdersPerLevel = 100;
-        }
-        if (stopCascadeDepthLimit == null) {
-            stopCascadeDepthLimit = 8;
-        }
-        if (stopMaxLevels == null) {
-            stopMaxLevels = 200;
-        }
-        if (stopMaxOrders == null) {
-            stopMaxOrders = 2_000;
-        }
-        if (bookChangedPoolSize == null) {
-            bookChangedPoolSize = 256;
-        }
-        if (bookChangedMaxDepth == null) {
-            bookChangedMaxDepth = 10;
-        }
-        if (engineResultPoolSize == null) {
-            engineResultPoolSize = 1_024;
-        }
+        threadCount = orElse(threadCount, 1);
+        cancelReplacePriority = orElse(cancelReplacePriority, CancelReplacePriority.PRESERVE_ON_DECREASE_ONLY);
+        selfMatchPrevention = orElse(selfMatchPrevention, SelfMatchPrevention.NONE);
+        marketOrderNoLiquidity = orElse(marketOrderNoLiquidity, MarketOrderNoLiquidity.CANCEL);
+        marketOrderPriceProtection = orElse(marketOrderPriceProtection, MarketOrderPriceProtection.NONE);
+        orderStatePoolSize = orElse(orderStatePoolSize, 10_000);
+        poolExhaustionPolicy = orElse(poolExhaustionPolicy, PoolExhaustionPolicy.REJECT);
+        maxPriceLevelsPerInstrument = orElse(maxPriceLevelsPerInstrument, 500);
+        maxOrdersPerLevel = orElse(maxOrdersPerLevel, 100);
+        stopCascadeDepthLimit = orElse(stopCascadeDepthLimit, 8);
+        stopMaxLevels = orElse(stopMaxLevels, 200);
+        stopMaxOrders = orElse(stopMaxOrders, 2_000);
+        bookChangedPoolSize = orElse(bookChangedPoolSize, 256);
+        bookChangedMaxDepth = orElse(bookChangedMaxDepth, 10);
+        engineResultPoolSize = orElse(engineResultPoolSize, 1_024);
         if (auction == null) {
             auction = new Auction();
         }
@@ -157,6 +127,10 @@ public record MatchingProperties(
                 200, 2_000, 256, 10, 1_024,
                 /* iceberg */ null, /* peg */ null,
                 new Auction());
+    }
+
+    private static <T> T orElse(final @Nullable T value, final T fallback) {
+        return value != null ? value : fallback;
     }
 
     /// Cancel-replace time priority policy.

@@ -589,7 +589,7 @@ public class TradingScheduler {
         Runnable task = () -> {
             String outcome = "fired";
             try {
-                fire(instrumentId, boundary, next);
+                fire(instrumentId, boundary, next.schedule(), next.time());
             } catch (final RuntimeException e) {
                 outcome = "failed: " + e;
                 LOG.error("TradingScheduler boundary task failed for instrument {} at {} ({})",
@@ -658,7 +658,14 @@ public class TradingScheduler {
         return next == null ? null : next.at();
     }
 
-    private void fire(final int instrumentId, final Boundary boundary, final Occurrence occurrence) {
+    /// Fires a boundary of an instrument's day: sends the transition it makes.
+    ///
+    /// @param instrumentId the instrument
+    /// @param boundary the boundary
+    /// @param schedule the day's schedule
+    /// @param time the boundary's time in it (an intraday auction's)
+    void fire(final int instrumentId, final Boundary boundary,
+            final InstrumentsProperties.InstrumentConfig.Schedule schedule, final LocalTime time) {
         switch (boundary) {
             // Open continuous trading. T-0244: the two opening boundaries are marked, so that an
             // instrument still CLOSED (no end-of-day run left it in PRE_OPEN) is taken through
@@ -677,7 +684,7 @@ public class TradingScheduler {
             case PRE_CLOSE -> {
                 transition(instrumentId, TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L, SCHEDULED_MARKER);
                 long deadlineNanos = deadlineCalculator
-                        .nextClosingUncrossNanos(occurrence.schedule().closingUncross());
+                        .nextClosingUncrossNanos(schedule.closingUncross());
                 transition(instrumentId, TradingState.CLOSING_AUCTION,
                         AuctionSubPhase.COLLECTING, deadlineNanos, SCHEDULED_MARKER);
             }
@@ -689,7 +696,7 @@ public class TradingScheduler {
                 transition(instrumentId, TradingState.CLOSED, AuctionSubPhase.NONE, 0L, SCHEDULED_MARKER);
             }
             case INTRADAY_AUCTION -> {
-                long deadlineNanos = deadlineCalculator.nextDeadlineNanos(occurrence.time());
+                long deadlineNanos = deadlineCalculator.nextDeadlineNanos(time);
                 transition(instrumentId, TradingState.INTRADAY_AUCTION,
                         AuctionSubPhase.COLLECTING, deadlineNanos, SCHEDULED_MARKER);
             }

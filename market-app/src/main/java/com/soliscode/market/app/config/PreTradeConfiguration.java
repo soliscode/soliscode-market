@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
@@ -94,9 +95,7 @@ public class PreTradeConfiguration {
             final ObjectProvider<CollarKeys> collarKeys,
             final ObjectProvider<SystemConfigService> systemConfig) {
 
-        int maxRestingOrders = preTrade.maxRestingOrders() > 0
-                ? preTrade.maxRestingOrders()
-                : 1000;
+        int maxRestingOrders = maxRestingOrders(preTrade);
         long transactTimeStalenessMs = 30_000L;
         long transactTimeFutureSkewMs = 5_000L;
 
@@ -125,7 +124,32 @@ public class PreTradeConfiguration {
 
         // T-0260: the resting-order limits, per session, per firm and for the venue (Rule R-2).
         validator.setRestingOrderCounts(restingOrderCounts);
+        configure(validator, preTrade, matching, tradingSchedule, effectiveConfig.getIfAvailable(),
+                collarKeys.getIfAvailable(), systemConfig.getIfAvailable());
+        return validator;
+    }
 
+    /// `market.pre-trade.max-resting-orders`, 1,000 when unset.
+    ///
+    /// @param preTrade the pre-trade settings
+    /// @return the limit
+    static int maxRestingOrders(final PreTradeProperties preTrade) {
+        return preTrade.maxRestingOrders() > 0 ? preTrade.maxRestingOrders() : 1000;
+    }
+
+    /// Sets the validator's optional checks from the settings and the beans this process has.
+    ///
+    /// @param validator the validator
+    /// @param preTrade the pre-trade settings
+    /// @param matching the matching settings
+    /// @param tradingSchedule the trading schedule settings (the venue's time zone)
+    /// @param resolver each instrument's price basis and contract multiplier, or `null`
+    /// @param keys the market-order collar's keys, or `null`
+    /// @param config the typed config service holding the collar's settings, or `null`
+    static void configure(final PreTradeValidator validator, final PreTradeProperties preTrade,
+            final MatchingProperties matching, final TradingScheduleProperties tradingSchedule,
+            final @Nullable InstrumentEffectiveConfigResolver resolver, final @Nullable CollarKeys keys,
+            final @Nullable SystemConfigService config) {
         // T-0236: how far ahead a good-till-date expiry may fall (Rule T-4).
         if (preTrade.maxGtdDays() != null && preTrade.maxGtdDays() > 0) {
             validator.setMaxGtdDays(preTrade.maxGtdDays(), tradingSchedule.zoneId());
@@ -133,13 +157,10 @@ public class PreTradeConfiguration {
 
         // T-0289: the notional limits count each instrument on its price basis and multiplier, and a
         // market buy at the collar's upper bound when the collar is on.
-        InstrumentEffectiveConfigResolver resolver = effectiveConfig.getIfAvailable();
         if (resolver != null) {
             validator.setNotionalBasisLookup(resolver);
         }
         validator.setMarketOrderNoReference(preTrade.marketOrderNoReference());
-        CollarKeys keys = collarKeys.getIfAvailable();
-        SystemConfigService config = systemConfig.getIfAvailable();
         if (keys != null && config != null) {
             validator.setMarketOrderCollar(new CollarForNotional(config, keys));
         }
@@ -148,6 +169,5 @@ public class PreTradeConfiguration {
         if (matching.peg() != null) {
             validator.setPegConfig(MatchingPolicyResolver.buildPegConfig(matching.peg()));
         }
-        return validator;
     }
 }

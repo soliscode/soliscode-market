@@ -194,27 +194,10 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         long token = sessionTradingStateCache.nextTransitionToken();
         List<TradingState> targets = new ArrayList<>();
         for (final int id : ids) {
-            TradingState held = sessionTradingStateCache.getState(id);
-            TradingSessions.ScheduledState scheduled = schedule.stateAt(id, now);
-            boolean stopped = held == TradingState.HALTED || held == TradingState.SUSPENDED;
-            // In its session, a resume (and a resume via an auction) goes where it always went.
-            boolean asBefore = !stopped || scheduled.state() == TradingState.CONTINUOUS;
-            TradingState target = asBefore ? resumeTarget : scheduled.state();
-            AuctionSubPhase subPhase = asBefore ? AuctionSubPhase.NONE : scheduled.subPhase();
-            LocalTime uncross = scheduled.closingUncross();
-            long deadlineNanos = asBefore || uncross == null ? 0L : deadlines.nextClosingUncrossNanos(uncross);
-            MutableMatchingCommand transition = new MutableMatchingCommand()
-                    .commandType(CommandType.STATE_TRANSITION.wireValue())
-                    .instrumentId(id)
-                    .quantity(target.wireValue())
-                    .displayQuantity(subPhase.wireValue() + 1L)
-                    .price(deadlineNanos)
-                    .minQuantity(asBefore ? 0L : RESUME_MARKER)
-                    .stopPrice(token);
-            if (!matchingTransport.send(transition)) {
+            TradingState target = sendResume(id, schedule.stateAt(id, now), resumeTarget, token, deadlines);
+            if (target == null) {
                 return queueFull(command, "STATE_TRANSITION");
             }
-            LOG.info("Admin resume of instrument {} ({}): to {} ({})", id, held, target, subPhase);
             targets.add(target);
         }
         StringBuilder refused = new StringBuilder();
@@ -231,6 +214,34 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
                     command.correlationId(), 0L, "not resumed:" + refused);
         }
         return SimpleAdminResponse.ok(command.correlationId(), 0L);
+    }
+
+    /// Sequences the resume of one instrument ([#resumeToSchedule]).
+    ///
+    /// @return the state it resumes to, or `null` when the matching inbound queue is full
+    private @Nullable TradingState sendResume(final int id, final TradingSessions.ScheduledState scheduled,
+            final TradingState resumeTarget, final long token, final AuctionUncrossDeadlineCalculator deadlines) {
+        TradingState held = sessionTradingStateCache.getState(id);
+        boolean stopped = held == TradingState.HALTED || held == TradingState.SUSPENDED;
+        // In its session, a resume (and a resume via an auction) goes where it always went.
+        boolean asBefore = !stopped || scheduled.state() == TradingState.CONTINUOUS;
+        TradingState target = asBefore ? resumeTarget : scheduled.state();
+        AuctionSubPhase subPhase = asBefore ? AuctionSubPhase.NONE : scheduled.subPhase();
+        LocalTime uncross = scheduled.closingUncross();
+        long deadlineNanos = asBefore || uncross == null ? 0L : deadlines.nextClosingUncrossNanos(uncross);
+        MutableMatchingCommand transition = new MutableMatchingCommand()
+                .commandType(CommandType.STATE_TRANSITION.wireValue())
+                .instrumentId(id)
+                .quantity(target.wireValue())
+                .displayQuantity(subPhase.wireValue() + 1L)
+                .price(deadlineNanos)
+                .minQuantity(asBefore ? 0L : RESUME_MARKER)
+                .stopPrice(token);
+        if (!matchingTransport.send(transition)) {
+            return null;
+        }
+        LOG.info("Admin resume of instrument {} ({}): to {} ({})", id, held, target, subPhase);
+        return target;
     }
 
     private AdminResponse sequence(final AdminCommand command, final int commandType,

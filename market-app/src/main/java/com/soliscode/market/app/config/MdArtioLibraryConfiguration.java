@@ -398,23 +398,33 @@ public class MdArtioLibraryConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                int work;
-                try {
-                    work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
-                } catch (final RuntimeException e) {
-                    // T-0225: a library's Aeron client rethrows its errors to the poller.
-                    final AeronClientTerminationGuard g = guard;
-                    if (g != null && g.onPollFailure(clientName, e)) {
-                        return;
-                    }
-                    throw e;
+                if (!pollOnce()) {
+                    return;
                 }
-                work += afterPoll.getAsInt();
-                if (work == 0 && idleParkNanos > 0L) {
-                    LockSupport.parkNanos(idleParkNanos);
-                }
-                // idleParkNanos == 0 ⇒ busy-spin (perf tuning).
             }
+        }
+
+        /// One turn of the poll loop: polls the library, runs the after-poll work, and parks when
+        /// there was none (`idleParkNanos == 0` busy-spins, for perf tuning).
+        ///
+        /// @return `false` when the guard has taken a fatal Aeron error and the poller stops
+        boolean pollOnce() {
+            int work;
+            try {
+                work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+            } catch (final RuntimeException e) {
+                // T-0225: a library's Aeron client rethrows its errors to the poller.
+                final AeronClientTerminationGuard g = guard;
+                if (g != null && g.onPollFailure(clientName, e)) {
+                    return false;
+                }
+                throw e;
+            }
+            work += afterPoll.getAsInt();
+            if (work == 0 && idleParkNanos > 0L) {
+                LockSupport.parkNanos(idleParkNanos);
+            }
+            return true;
         }
     }
 }

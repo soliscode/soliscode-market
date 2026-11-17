@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.LongStream;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
@@ -165,11 +166,7 @@ public class RiskBeansConfiguration {
     /// @return risk config
     @Bean
     public RiskConfig riskConfig(final RiskProperties r) {
-        boolean configured = r.maxNetLongPosition() != 0 || r.maxNetShortPosition() != 0
-                || r.maxGrossPosition() != 0 || r.maxDailyQty() != 0
-                || r.maxDailyNotional() != 0 || r.maxOpenExposure() != 0
-                || r.maxFirmOpenExposure() != 0 || r.maxOrderNotional() != 0;
-        if (!configured) {
+        if (!anyLimitSet(r)) {
             // Absent (or empty) market.risk block — all limits disabled,
             // matching the pre-split null-block semantics (T-0145).
             return RiskConfig.NONE;
@@ -183,6 +180,16 @@ public class RiskBeansConfiguration {
                 r.maxOpenExposure(),
                 r.maxFirmOpenExposure(),
                 r.maxOrderNotional());
+    }
+
+    /// Whether the `market.risk` block sets any limit (a limit of 0 is unset).
+    ///
+    /// @param r risk properties
+    /// @return `true` if any limit is non-zero
+    static boolean anyLimitSet(final RiskProperties r) {
+        return LongStream.of(r.maxNetLongPosition(), r.maxNetShortPosition(), r.maxGrossPosition(),
+                r.maxDailyQty(), r.maxDailyNotional(), r.maxOpenExposure(), r.maxFirmOpenExposure(),
+                r.maxOrderNotional()).anyMatch(limit -> limit != 0);
     }
 
     /// Creates the limit resolver backed by the typed `SystemConfigService`

@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
@@ -193,14 +194,24 @@ public class MatchingTransportConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.lease.type", havingValue = "ETCD")
     public EtcdMatchingLease etcdMatchingLease(final LeaseProperties lease, final Environment environment) {
-        if (lease.etcd() == null || lease.etcd().endpoints() == null || lease.etcd().endpoints().isEmpty()) {
-            throw new IllegalStateException("market.lease.type=ETCD requires market.lease.etcd.endpoints");
-        }
+        List<String> endpoints = etcdEndpoints(lease);
         String key = environment.getProperty("market.lease.etcd.key", "/market/lease/matching/shard-0");
         String holder = environment.getProperty("spring.profiles.active", "matching") + "@"
                 + ProcessHandle.current().pid();
         LOG.info("Matching lease: ETCD key={} ttlSeconds={} holder={}", key, lease.ttlSeconds(), holder);
-        return new EtcdMatchingLease(lease.etcd().endpoints(), key, holder, Math.max(1, lease.ttlSeconds()));
+        return new EtcdMatchingLease(endpoints, key, holder, Math.max(1, lease.ttlSeconds()));
+    }
+
+    /// The etcd endpoints of the matching lease.
+    ///
+    /// @param lease the lease settings
+    /// @return `market.lease.etcd.endpoints`
+    /// @throws IllegalStateException if there are none
+    static List<String> etcdEndpoints(final LeaseProperties lease) {
+        if (lease.etcd() == null || lease.etcd().endpoints() == null || lease.etcd().endpoints().isEmpty()) {
+            throw new IllegalStateException("market.lease.type=ETCD requires market.lease.etcd.endpoints");
+        }
+        return lease.etcd().endpoints();
     }
 
     /// T-0092 — acquires and renews the etcd matching lease; when this process acquires it (a

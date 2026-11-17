@@ -127,13 +127,7 @@ public final class SessionTakeover {
         // A new producer epoch, newer than the active's whenever the two started: the order ids and
         // the ExecIDs this process issues start above it, and every order id below is the active's.
         int epoch = Math.max(MatchingChannelCluster.epochNow(), bootEpoch + 1);
-        for (final ClusterSessionTransport transport : shards) {
-            try {
-                transport.newEpoch(epoch);
-            } catch (final IllegalStateException e) {
-                LOG.warn("Session takeover: the epoch stays ({})", e.getMessage());
-            }
-        }
+        openEpoch(epoch);
         long floor = (long) epoch << 20;
         acceptor.raiseOrderIdFloor(floor);
         execIdGenerator.raiseFloor(floor);
@@ -141,14 +135,41 @@ public final class SessionTakeover {
         poller.setOrphans(orphans, orderId -> (orderId & 0x0000_FFFF_FFFF_FFFFL) < floor);
         acceptor.setOrphanOrders(orphans);
 
+        int sessions = takeOverSessions();
+        routing.takeOver();
+        long[] targets = fence();
+        recoverGoodTillDate();
+        openOwnJournal();
+        takenOver = true;
+        LOG.info("Session takeover: {} sessions taken over, {} contexts, {} orders kept for their resends; "
+                + "fenced at {}; in {} ms", sessions, store.size(), orphans.size(), Arrays.toString(targets),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+    }
+
+    private void openEpoch(final int epoch) {
+        for (final ClusterSessionTransport transport : shards) {
+            try {
+                transport.newEpoch(epoch);
+            } catch (final IllegalStateException e) {
+                LOG.warn("Session takeover: the epoch stays ({})", e.getMessage());
+            }
+        }
+    }
+
+    private int takeOverSessions() {
         int sessions = 0;
         for (final SessionJournalFollower.Participant p : follower.participants()) {
             if (takeOverOffline(p)) {
                 sessions++;
             }
         }
+        return sessions;
+    }
 
-        routing.takeOver();
+    /// A fence on each shard, and every event up to it routed.
+    ///
+    /// @return the last record announced on each shard after its fence
+    private long[] fence() {
         long[] targets = new long[shards.size()];
         for (int shard = 0; shard < shards.size(); shard++) {
             ClusterSessionTransport transport = shards.get(shard);
@@ -158,19 +179,25 @@ public final class SessionTakeover {
         }
         routing.awaitDrained(targets);
         await(routing::drained, "the events up to the fence");
+        return targets;
+    }
 
+    private void recoverGoodTillDate() {
         GtdExpiryMonitor gtd = gtdExpiryMonitor;
-        if (gtd != null) {
-            List<MutableOrderContext> recovered = new ArrayList<>();
-            for (final long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
-                MutableOrderContext ctx = store.get(orderId);
-                if (ctx != null) {
-                    recovered.add(ctx);
-                }
-            }
-            gtd.recover(recovered, instrumentId -> false);
+        if (gtd == null) {
+            return;
         }
+        List<MutableOrderContext> recovered = new ArrayList<>();
+        for (final long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
+            MutableOrderContext ctx = store.get(orderId);
+            if (ctx != null) {
+                recovered.add(ctx);
+            }
+        }
+        gtd.recover(recovered, instrumentId -> false);
+    }
 
+    private void openOwnJournal() {
         SessionJournalPublisher own = journal.get();
         long[] reported = new long[routing.shardCount()];
         for (int shard = 0; shard < reported.length; shard++) {
@@ -178,10 +205,6 @@ public final class SessionTakeover {
         }
         own.snapshot(store::forEach, reported);
         own.start();
-        takenOver = true;
-        LOG.info("Session takeover: {} sessions taken over, {} contexts, {} orders kept for their resends; "
-                + "fenced at {}; in {} ms", sessions, store.size(), orphans.size(), Arrays.toString(targets),
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
     }
 
     /// Sets an acquired session's numbers to continue the active's, if the session is one the

@@ -249,12 +249,7 @@ public final class SessionJournalFollower implements AutoCloseable {
 
     private void run() {
         while (running) {
-            try (AeronArchive peer = AeronArchive.connect(new AeronArchive.Context()
-                    .aeron(archive.aeron())
-                    .ownsAeronClient(false)
-                    .controlRequestChannel("aeron:udp?endpoint=" + settings.peerArchiveControlEndpoint())
-                    .controlResponseChannel("aeron:udp?endpoint=" + settings.host() + ":0")
-                    .messageTimeoutNs(TimeUnit.SECONDS.toNanos(2)))) {
+            try (AeronArchive peer = connectToActive()) {
                 follow(peer);
             } catch (final RuntimeException e) {
                 connected = false;
@@ -270,7 +265,40 @@ public final class SessionJournalFollower implements AutoCloseable {
         }
     }
 
+    private AeronArchive connectToActive() {
+        return AeronArchive.connect(new AeronArchive.Context()
+                .aeron(archive.aeron())
+                .ownsAeronClient(false)
+                .controlRequestChannel("aeron:udp?endpoint=" + settings.peerArchiveControlEndpoint())
+                .controlResponseChannel("aeron:udp?endpoint=" + settings.host() + ":0")
+                .messageTimeoutNs(TimeUnit.SECONDS.toNanos(2)));
+    }
+
     private void follow(final AeronArchive peer) {
+        long[] found = latestRecording(peer);
+        if (!selectRecording(found[0], found[1])) {
+            return; // the active has not opened its journal yet
+        }
+        String channel = "aeron:udp?endpoint=" + settings.replayEndpoint();
+        long replaySession = peer.startReplay(recordingId, position, AeronArchive.NULL_LENGTH, channel,
+                settings.replayStreamId());
+        try (Subscription subscription = archive.aeron().addSubscription(
+                ChannelUri.addSessionId(channel, (int) replaySession), settings.replayStreamId())) {
+            Image image = awaitImage(subscription);
+            if (image == null) {
+                return;
+            }
+            connected = true;
+            LOG.info("Session journal follower: replaying the active's journal (recording {}) from {}", recordingId,
+                    position);
+            replay(peer, image);
+        } finally {
+            connected = false;
+        }
+    }
+
+    /// The newest recording of the active's journal stream, and where it starts.
+    private long[] latestRecording(final AeronArchive peer) {
         long[] found = {-1L, 0L};
         peer.listRecordingsForUri(0L, Integer.MAX_VALUE, "aeron:ipc", settings.journalStreamId(),
                 (controlSessionId, correlationId, id, startTimestamp, stopTimestamp, startPosition, stopPosition,
@@ -281,70 +309,111 @@ public final class SessionJournalFollower implements AutoCloseable {
                         found[1] = startPosition;
                     }
                 });
-        if (found[0] < 0L) {
-            return; // the active has not opened its journal yet
+        return found;
+    }
+
+    /// Takes the active's newest journal recording: a new one (the active opened a new journal) is
+    /// replayed from its start; the one followed before, from where this follower was.
+    ///
+    /// @param id the newest recording's id, -1 if none
+    /// @param startPosition where it starts
+    /// @return whether there is a recording to replay
+    boolean selectRecording(final long id, final long startPosition) {
+        if (id < 0L) {
+            return false;
         }
-        if (found[0] != recordingId) {
+        if (id != recordingId) {
             if (recordingId >= 0L) {
                 LOG.warn("Session journal follower: the active opened a new journal (recording {}, was {})",
-                        found[0], recordingId);
+                        id, recordingId);
             }
-            recordingId = found[0];
-            position = found[1];
+            recordingId = id;
+            position = startPosition;
         }
-        String channel = "aeron:udp?endpoint=" + settings.replayEndpoint();
-        long replaySession = peer.startReplay(recordingId, position, AeronArchive.NULL_LENGTH, channel,
-                settings.replayStreamId());
-        try (Subscription subscription = archive.aeron().addSubscription(
-                ChannelUri.addSessionId(channel, (int) replaySession), settings.replayStreamId())) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (subscription.imageCount() == 0) {
-                if (!running || System.nanoTime() > deadline) {
-                    return;
-                }
-                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        return true;
+    }
+
+    /// The position this follower replays from next.
+    ///
+    /// @return the position
+    long position() {
+        return position;
+    }
+
+    private @Nullable Image awaitImage(final Subscription subscription) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (subscription.imageCount() == 0) {
+            if (!running || System.nanoTime() > deadline) {
+                return null;
             }
-            Image image = subscription.imageAtIndex(0);
-            connected = true;
-            LOG.info("Session journal follower: replaying the active's journal (recording {}) from {}", recordingId,
-                    position);
-            long nextLag = 0L;
-            long nextStatus = System.nanoTime() + STATUS_INTERVAL_NANOS;
-            while (running) {
-                int fragments = image.poll(assembler, 64);
-                position = image.position();
-                long now = System.nanoTime();
-                if (fragments > 0) {
-                    lastFragmentNanos = now;
-                }
-                if (now > nextLag && !draining) {
-                    nextLag = now + LAG_INTERVAL_NANOS;
-                    try {
-                        long head = peer.getRecordingPosition(recordingId);
-                        lagBytes = head < 0L ? 0L : Math.max(0L, head - position);
-                    } catch (final RuntimeException e) {
-                        break; // the active's archive is gone
-                    }
-                }
-                if (now > nextStatus) {
-                    nextStatus = now + STATUS_INTERVAL_NANOS;
-                    LOG.info("Session replication: following the active's journal, {} records applied, "
-                            + "{} participants, lag {} bytes, {} ms", records.get(), participants.size(), lagBytes,
-                            lagMillis());
-                }
-                if (image.isClosed() || image.isEndOfStream()) {
-                    break;
-                }
-                if (fragments == 0) {
-                    LockSupport.parkNanos(TimeUnit.MICROSECONDS.toNanos(100));
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
+        return subscription.imageAtIndex(0);
+    }
+
+    private void replay(final AeronArchive peer, final Image image) {
+        long nextLag = 0L;
+        long nextStatus = System.nanoTime() + STATUS_INTERVAL_NANOS;
+        while (running) {
+            int fragments = image.poll(assembler, 64);
+            position = image.position();
+            long now = System.nanoTime();
+            if (fragments > 0) {
+                lastFragmentNanos = now;
+            }
+            if (now > nextLag && !draining) {
+                nextLag = now + LAG_INTERVAL_NANOS;
+                if (!measureLag(peer)) {
+                    break; // the active's archive is gone
                 }
             }
-        } finally {
-            connected = false;
+            nextStatus = reportStatus(now, nextStatus);
+            if (ended(image)) {
+                break;
+            }
+            if (fragments == 0) {
+                LockSupport.parkNanos(TimeUnit.MICROSECONDS.toNanos(100));
+            }
         }
     }
 
-    private void onFragment(final DirectBuffer buffer, final int offset, final int length, final Header header) {
+    /// Logs how the replay goes, every [#STATUS_INTERVAL_NANOS].
+    ///
+    /// @return when to log next
+    private long reportStatus(final long now, final long nextStatus) {
+        if (now <= nextStatus) {
+            return nextStatus;
+        }
+        LOG.info("Session replication: following the active's journal, {} records applied, "
+                + "{} participants, lag {} bytes, {} ms", records.get(), participants.size(), lagBytes,
+                lagMillis());
+        return now + STATUS_INTERVAL_NANOS;
+    }
+
+    private static boolean ended(final Image image) {
+        return image.isClosed() || image.isEndOfStream();
+    }
+
+    /// How far behind the active's journal this follower is.
+    ///
+    /// @return `false` if the active's archive is gone
+    private boolean measureLag(final AeronArchive peer) {
+        try {
+            long head = peer.getRecordingPosition(recordingId);
+            lagBytes = head < 0L ? 0L : Math.max(0L, head - position);
+            return true;
+        } catch (final RuntimeException e) {
+            return false;
+        }
+    }
+
+    /// Applies one record of the active's journal.
+    ///
+    /// @param buffer the record
+    /// @param offset where it starts
+    /// @param length its length
+    /// @param header the fragment's header
+    void onFragment(final DirectBuffer buffer, final int offset, final int length, final Header header) {
         int type = buffer.getInt(offset + SessionJournalRecords.TYPE_OFFSET);
         lastRecordTime = buffer.getLong(offset + SessionJournalRecords.TIME_OFFSET);
         int body = offset + SessionJournalRecords.BODY_OFFSET;

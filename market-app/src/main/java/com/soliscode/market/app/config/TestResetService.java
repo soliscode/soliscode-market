@@ -293,10 +293,7 @@ public class TestResetService implements VenueClockAware {
         // empty breach count, warning and OTR window cleared, and its queue discarded, so that no
         // queued message of one test reaches matching after the books are cleared. A runtime change of
         // the rate-limit keys no longer refills a bucket (Rule RL-19), so step 16 alone would not.
-        RateLimitSettings rl = rateLimitSettings;
-        if (rl != null) {
-            rl.requestTestReset();
-        }
+        requestThrottleReset();
         // T-0238: end of day starts afresh. Tests move the venue clock across business dates in
         // both directions, and a date completed by one test must not hold back the next.
         EndOfDayRun endOfDayToReset = endOfDayRun;
@@ -314,13 +311,31 @@ public class TestResetService implements VenueClockAware {
             artioOutboundEventPoller.pause();
         }
         try {
-
-        // 2. Wait for any in-flight poller iteration to finish
-        try {
-            Thread.sleep(10);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
+            resetWhilePollerPaused();
+        } finally {
+            // 15. Resume the poller unconditionally — T-0157: any exception in
+            //     the steps above (transport send/drain, transitionAll,
+            //     resumeFirm join) must NOT leave the poller paused, or the
+            //     venue accepts and matches orders but never emits
+            //     ExecutionReports for the rest of the fork (a connected-but-
+            //     wedged session, heartbeats still flowing).
+            if (artioOutboundEventPoller != null) {
+                artioOutboundEventPoller.resume();
+            }
         }
+
+        // 17. T-0161: fan the reset out to tailing processes (relay / standby)
+        //     in a multi-process topology so they reset their local state too.
+        //     No-op in Topology A (no broadcast channel / no peers).
+        publishVenueReset();
+
+        LOG.debug("Test reset complete");
+    }
+
+    /// Steps 2 to 16b of [#resetAll], run while the outbound poller is paused.
+    private void resetWhilePollerPaused() {
+        // 2. Wait for any in-flight poller iteration to finish
+        pause(10);
 
         // 3. Clear session-layer state
         orderContextStore.reset();
@@ -338,85 +353,8 @@ public class TestResetService implements VenueClockAware {
             dropCopyDispatcher.reset();
         }
 
-        // 6. Send RESET to matching engine and wait
-        MutableMatchingCommand resetCmd =
-                new MutableMatchingCommand();
-        resetCmd.commandType(CommandType.RESET.wireValue());
-        resetCmd.instrumentId(0);
-        resetCmd.sessionId(0);
-        matchingTransport.send(resetCmd);
-
-        try {
-            Thread.sleep(50);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
-        // 7. Drain stale events from the outbound queue.
-        //    Safe because the poller is paused — we are the
-        //    sole consumer of the SPSC event queue.
-        matchingTransport.drain(event -> { }, 4096);
-
-        // 8. Send second RESET for in-flight commands
-        MutableMatchingCommand resetCmd2 =
-                new MutableMatchingCommand();
-        resetCmd2.commandType(CommandType.RESET.wireValue());
-        matchingTransport.send(resetCmd2);
-
-        try {
-            Thread.sleep(50);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
-        // 8b. T-0048: bounce every instrument back to CONTINUOUS / NONE
-        //     BEFORE the post-RESET drain so the state-transition
-        //     `BookChanged` events generated here are consumed
-        //     alongside the RESET-induced ones rather than leaking
-        //     into the next test's outbound stream. `transitionAll`
-        //     also mirrors to the session-layer trading-state cache.
-        //     When the scheduler bean is absent, skip — instruments
-        //     retain whatever the matching engine RESET left them
-        //     in (typically the boot-time default).
-        if (tradingScheduler != null) {
-            tradingScheduler.transitionAll(
-                    TradingState.CONTINUOUS, AuctionSubPhase.NONE);
-            try {
-                Thread.sleep(50);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-
-        // 9. Drain again after second RESET (and the T-0048 state
-        //    transitions, when applicable).
-        matchingTransport.drain(event -> { }, 4096);
-        // ADR 045: the events reach the session layer through the event journal, not the
-        // transport: its reader passes over those the reset made (the poller is paused).
-        if (artioOutboundEventPoller != null
-                && !artioOutboundEventPoller.skipJournalToTail(Duration.ofSeconds(5))) {
-            LOG.warn("Test reset: the outbound-event poller did not move to the journal's tail in time");
-        }
-
-        // 10. Drain BookChanged events, clear subscriptions, and reset depth cache.
-        //     On topology-C primary the MD-acceptor lives on the relay process;
-        //     when null, skip ALL MD-side steps including the depth-cache reset.
-        //     The relay owns its own depth cache and subscriber state and
-        //     clears them naturally via the empty-snapshot frame that
-        //     `BookChangeConsumer` emits when the post-RESET book is empty.
-        //     Clearing the primary's local depth cache here would erase the
-        //     `previousBookSnapshot` baseline that the post-RESET BookChanged
-        //     diff is computed against, masking the next legitimate update.
-        if (marketDataFIXAcceptor != null) {
-            // T-0121 Wave 4: the Artio acceptor doesn't track per-session
-            // subscription counts (that state lives in `MdArtioRequestAdapter`
-            // and the bridge). Test isolation between system tests is
-            // achieved by FixLibrary session disconnect on initiator
-            // teardown; the bridge's `onSessionDisconnectArtio` clears
-            // its subscription / resolver maps.
-            marketDataFIXAcceptor.drainPendingEvents();
-            depthCacheStore.reset();
-        }
+        resetMatching();
+        resetMarketData();
 
         // 11. Clear pre-trade risk state
         positionStore.resetAll();
@@ -437,14 +375,97 @@ public class TestResetService implements VenueClockAware {
         //     consumed by step 9's drain. (Step number kept for
         //     ordering clarity vs the pre-T-0048 layout.)
 
-        // 14. T-0048: revert any firm suspensions applied by admin
-        //     commands during the test. Iterate `allFirms()` and
-        //     resume the suspended ones via the public service API
-        //     (works for both InMemoryMembershipService and
-        //     CommandLogMembershipService). The future returned by
-        //     `resumeFirm` resolves synchronously for in-memory
-        //     impl; we join() rather than fire-and-forget so the
-        //     reset is observable before the next test method runs.
+        resumeSuspendedFirms();
+        resetRuntimeKeys();
+
+        // 16b. T-0246: settlement starts afresh, after the events of the tests before (the
+        //      poller is still paused, so none of them is counted after this).
+        Runnable settlementToReset = settlementReset;
+        if (settlementToReset != null) {
+            settlementToReset.run();
+        }
+        moreSettlementResets.forEach(Runnable::run);
+    }
+
+    /// Steps 6 to 9 of [#resetAll]: the matching engine's state, and the events the reset made.
+    private void resetMatching() {
+        // 6. Send RESET to matching engine and wait
+        MutableMatchingCommand resetCmd =
+                new MutableMatchingCommand();
+        resetCmd.commandType(CommandType.RESET.wireValue());
+        resetCmd.instrumentId(0);
+        resetCmd.sessionId(0);
+        matchingTransport.send(resetCmd);
+
+        pause(50);
+
+        // 7. Drain stale events from the outbound queue.
+        //    Safe because the poller is paused — we are the
+        //    sole consumer of the SPSC event queue.
+        matchingTransport.drain(event -> { }, 4096);
+
+        // 8. Send second RESET for in-flight commands
+        MutableMatchingCommand resetCmd2 =
+                new MutableMatchingCommand();
+        resetCmd2.commandType(CommandType.RESET.wireValue());
+        matchingTransport.send(resetCmd2);
+
+        pause(50);
+
+        // 8b. T-0048: bounce every instrument back to CONTINUOUS / NONE
+        //     BEFORE the post-RESET drain so the state-transition
+        //     `BookChanged` events generated here are consumed
+        //     alongside the RESET-induced ones rather than leaking
+        //     into the next test's outbound stream. `transitionAll`
+        //     also mirrors to the session-layer trading-state cache.
+        //     When the scheduler bean is absent, skip — instruments
+        //     retain whatever the matching engine RESET left them
+        //     in (typically the boot-time default).
+        if (tradingScheduler != null) {
+            tradingScheduler.transitionAll(
+                    TradingState.CONTINUOUS, AuctionSubPhase.NONE);
+            pause(50);
+        }
+
+        // 9. Drain again after second RESET (and the T-0048 state
+        //    transitions, when applicable).
+        matchingTransport.drain(event -> { }, 4096);
+        // ADR 045: the events reach the session layer through the event journal, not the
+        // transport: its reader passes over those the reset made (the poller is paused).
+        if (artioOutboundEventPoller != null
+                && !artioOutboundEventPoller.skipJournalToTail(Duration.ofSeconds(5))) {
+            LOG.warn("Test reset: the outbound-event poller did not move to the journal's tail in time");
+        }
+    }
+
+    /// Step 10 of [#resetAll]: drain BookChanged events, clear subscriptions, and reset depth cache.
+    private void resetMarketData() {
+        // On topology-C primary the MD-acceptor lives on the relay process;
+        // when null, skip ALL MD-side steps including the depth-cache reset.
+        // The relay owns its own depth cache and subscriber state and
+        // clears them naturally via the empty-snapshot frame that
+        // `BookChangeConsumer` emits when the post-RESET book is empty.
+        // Clearing the primary's local depth cache here would erase the
+        // `previousBookSnapshot` baseline that the post-RESET BookChanged
+        // diff is computed against, masking the next legitimate update.
+        if (marketDataFIXAcceptor != null) {
+            // T-0121 Wave 4: the Artio acceptor doesn't track per-session
+            // subscription counts (that state lives in `MdArtioRequestAdapter`
+            // and the bridge). Test isolation between system tests is
+            // achieved by FixLibrary session disconnect on initiator
+            // teardown; the bridge's `onSessionDisconnectArtio` clears
+            // its subscription / resolver maps.
+            marketDataFIXAcceptor.drainPendingEvents();
+            depthCacheStore.reset();
+        }
+    }
+
+    /// Step 14 of [#resetAll]: T-0048, revert any firm suspensions applied by admin commands
+    /// during the test. Iterate `allFirms()` and resume the suspended ones via the public service
+    /// API (works for both InMemoryMembershipService and CommandLogMembershipService). The future
+    /// returned by `resumeFirm` resolves synchronously for in-memory impl; we join() rather than
+    /// fire-and-forget so the reset is observable before the next test method runs.
+    private void resumeSuspendedFirms() {
         for (final Firm firm : membershipService.allFirms()) {
             if (firm.suspended()) {
                 membershipService.resumeFirm(
@@ -453,9 +474,12 @@ public class TestResetService implements VenueClockAware {
                         .join();
             }
         }
+    }
 
-        // 16. T-0159: revert runtime rate-limit overrides (the venue defaults and the per-session
-        //     keys) to the booted config. T-0375: the sessions' throttle state was reset at the start.
+    /// Step 16 of [#resetAll]: T-0159, revert runtime rate-limit overrides (the venue defaults and
+    /// the per-session keys) to the booted config; and the collar and feature-catalog keys.
+    private void resetRuntimeKeys() {
+        // T-0375: the sessions' throttle state was reset at the start.
         if (systemConfigService != null && rateLimitKeys != null) {
             // T-0375: only the keys changed from their boot value; there is one per field of each
             // configured session, and each RESET is broadcast.
@@ -466,10 +490,7 @@ public class TestResetService implements VenueClockAware {
         // T-0375: once more, now that the booted settings are back: a session that applied the first
         // reset on its own thread meanwhile (one with messages queued, on its duty cycle) did so under
         // the previous test's settings, and would keep that bucket under the booted ones.
-        RateLimitSettings rlAgain = rateLimitSettings;
-        if (rlAgain != null) {
-            rlAgain.requestTestReset();
-        }
+        requestThrottleReset();
         if (systemConfigService != null && collarKeys != null) {
             for (final ConfigKey<?> key : collarKeys.all()) {
                 resetKey(key);
@@ -480,33 +501,25 @@ public class TestResetService implements VenueClockAware {
                 resetKey(key);
             }
         }
+    }
 
-        // 16b. T-0246: settlement starts afresh, after the events of the tests before (the
-        //      poller is still paused, so none of them is counted after this).
-        Runnable settlementToReset = settlementReset;
-        if (settlementToReset != null) {
-            settlementToReset.run();
+    /// T-0375: asks every session to reset its throttle state, where there is a throttle.
+    private void requestThrottleReset() {
+        RateLimitSettings rl = rateLimitSettings;
+        if (rl != null) {
+            rl.requestTestReset();
         }
-        moreSettlementResets.forEach(Runnable::run);
+    }
 
-        } finally {
-            // 15. Resume the poller unconditionally — T-0157: any exception in
-            //     the steps above (transport send/drain, transitionAll,
-            //     resumeFirm join) must NOT leave the poller paused, or the
-            //     venue accepts and matches orders but never emits
-            //     ExecutionReports for the rest of the fork (a connected-but-
-            //     wedged session, heartbeats still flowing).
-            if (artioOutboundEventPoller != null) {
-                artioOutboundEventPoller.resume();
-            }
+    /// Sleeps a little, keeping the thread's interrupt status.
+    ///
+    /// @param millis how long
+    private static void pause(final long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-
-        // 17. T-0161: fan the reset out to tailing processes (relay / standby)
-        //     in a multi-process topology so they reset their local state too.
-        //     No-op in Topology A (no broadcast channel / no peers).
-        publishVenueReset();
-
-        LOG.debug("Test reset complete");
     }
 
     /// Publishes a `RESET_VENUE_STATE` record on the admin broadcast channel

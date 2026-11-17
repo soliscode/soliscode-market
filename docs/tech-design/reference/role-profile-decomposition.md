@@ -88,7 +88,7 @@ Every existing test that calls `@ActiveProfiles("topology-b")` continues to work
 
 A class of `@Configuration`s wires beans that every role's JVM needs — Jackson, Micrometer, JDBC, config-property service. These remain ungated (`no @Profile`), so they activate in every Spring context regardless of role. Examples:
 
-- `DatabaseConfiguration`, `ConfigJdbcConfiguration`, `ConfigBroadcastConfiguration`
+- `DatabaseConfiguration`, `ConfigJdbcConfiguration` (with `MembershipJdbcConfiguration` and `InstrumentJdbcConfiguration`), `ConfigBroadcastConfiguration`
 - `SecurityConfiguration`, `MetricsConfiguration`
 - `FeatureCatalogConfiguration`, `TradingScheduleConfiguration`
 - `InstrumentConfiguration`, `InstrumentGroupConfiguration`, `MembershipConfiguration`, `ReferencePriceConfiguration`

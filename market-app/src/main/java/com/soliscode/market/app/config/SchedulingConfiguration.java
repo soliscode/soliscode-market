@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -24,18 +24,23 @@ import com.soliscode.market.api.VenueClock;
 @EnableScheduling
 public class SchedulingConfiguration {
 
-    /// T-0248: the end-of-day run, whose administrative cut this poll checks.
-    @Autowired(required = false)
-    private @Nullable EndOfDayRun endOfDayRun;
+    /// T-0248: the end-of-day run, whose administrative cut this poll checks, when there is one.
+    private final ObjectProvider<EndOfDayRun> endOfDayRun;
 
     /// T-0218: the business date is the venue clock's date.
-    @Autowired
-    private VenueClock venueClock;
+    private final VenueClock venueClock;
 
     private volatile @Nullable LastRun eodCheck;
 
     /// Creates scheduling configuration.
-    public SchedulingConfiguration() {}
+    ///
+    /// @param endOfDayRunArg the end-of-day run, absent when this process runs none
+    /// @param venueClockArg the venue clock
+    public SchedulingConfiguration(final ObjectProvider<EndOfDayRun> endOfDayRunArg,
+                                   final VenueClock venueClockArg) {
+        this.endOfDayRun = endOfDayRunArg;
+        this.venueClock = venueClockArg;
+    }
 
     /// The administrative cut (T-0248, Feature 029 Rule EOD-1): every
     /// `market.eod.admin-cut-check-interval-ms` (default 60 s) the end-of-day run is asked whether a
@@ -45,7 +50,7 @@ public class SchedulingConfiguration {
     public void checkEodAdminCut() {
         String outcome = "no end-of-day run in this process";
         try {
-            EndOfDayRun run = endOfDayRun;
+            EndOfDayRun run = endOfDayRun.getIfAvailable();
             if (run != null && run.trigger() != EndOfDayRun.Trigger.ADMIN_CUT) {
                 outcome = "the end-of-day trigger is " + run.trigger() + ", not ADMIN_CUT";
             } else if (run != null) {

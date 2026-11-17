@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.IntPredicate;
 
@@ -148,93 +149,161 @@ public final class MatchingInstrumentsRecipe {
     /// @param pool the shard's BookChanged buffer pool
     /// @param clusterMarketData the shard's market data in a cluster member, or `null`
     /// @return the instruments
-    @SuppressWarnings("unchecked")
     public MatchingInstruments build(final Transport<MatchingCommand, MatchingEvent> side,
             final IntPredicate createAtStart, final BookChangedBufferPool pool,
             final @Nullable ClusterMarketData clusterMarketData) {
-        int maxPriceLevels = matching.maxPriceLevelsPerInstrument();
-        int poolSize = matching.orderStatePoolSize();
-        int cascadeDepth = matching.stopCascadeDepthLimit();
+        ShardFactory factory = new ShardFactory(side, pool, clusterMarketData);
+        MatchingInstruments instruments = new MatchingInstruments(factory);
+        if (eventLogWriter != null && eventJournal == eventLogWriter) {
+            // T-0404: the event log is the journal: each record says which command wrote it, so that
+            // recovery can write what a command logged before a stop did not.
+            instruments.setCommandEventStamp(eventLogWriter);
+        }
+        if (!clusterMember) {
+            // T-0161 (Feature 039): runtime collar reconfiguration reaches every instrument's engine,
+            // including ones created later. ADR 041: not in a cluster member, where a collar change is
+            // a command in the log, applied on the service thread at the same command on every member.
+            CollarConfigReloader reloader = new CollarConfigReloader(systemConfigService, collarKeys, instruments);
+            factory.collarReloader = reloader;
+            reloader.register();
+        }
+        if (instrumentsProps.instruments() != null) {
+            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
+                if (createAtStart.test(cfg.shard())) {
+                    instruments.getOrCreate(cfg.id());
+                }
+            }
+        }
+        return instruments;
+    }
 
-        // Shared engine config
-        CancelReplacePriority crPriority = MatchingPolicyResolver.resolveCancelReplacePriority(matching);
-        SelfMatchPrevention smp = MatchingPolicyResolver.resolveSelfMatchPrevention(matching);
-        MarketOrderNoLiquidity noLiquidity = MatchingPolicyResolver.resolveMarketOrderNoLiquidity(matching);
-        MarketOrderPriceProtection priceProtection =
-                MatchingPolicyResolver.resolveMarketOrderPriceProtection(matching);
-        int collarWidthBps = (matching.marketOrderCollar() != null)
-                ? matching.marketOrderCollar().widthBps()
-                : 0;
-        CollarReference collarRef = MatchingPolicyResolver.resolveCollarReference(matching);
-        IcebergPriorityMode icebergMode = MatchingPolicyResolver.resolveIcebergPriorityMode(matching);
-        MatchingProperties.Auction auction = matching.auction();
-        long newOrderFreezeNanos = auction.newOrderFreezeMillis() * 1_000_000L;
-        long cancelFreezeNanos   = auction.cancelFreezeMillis()   * 1_000_000L;
-        EntryPolicy entryPolicy = auction.resolvedEntryPolicy();
-        int pendingQueueCapacity = auction.pendingQueueCapacity();
+    /// T-0202: the order capacity each instrument's structures (order index, event pool, peg index,
+    /// dormant list) are pre-sized to: a share of the venue-wide order pool, not the whole pool —
+    /// sizing each instrument at order-state-pool-size multiplied memory by the instrument count.
+    /// They grow (logged) if one instrument outgrows its share; live orders stay capped by the
+    /// shared OrderStatePool.
+    ///
+    /// @param poolSize the venue-wide order-state pool size
+    /// @param configuredInstruments the configured instruments, or `null`
+    /// @return the capacity
+    static int instrumentCapacity(final int poolSize,
+            final @Nullable List<InstrumentsProperties.InstrumentConfig> configuredInstruments) {
+        int instruments = configuredInstruments == null ? 1 : Math.max(1, configuredInstruments.size());
+        return Math.min(poolSize, Math.max(MIN_INSTRUMENT_ORDER_CAPACITY, poolSize / instruments));
+    }
 
-        // T-0202: per-instrument structures (order index, event pool, peg index, dormant list) are
-        // pre-sized to a share of the venue-wide order pool, not the whole pool — sizing each
-        // instrument at order-state-pool-size multiplied memory by the instrument count. They
-        // grow (logged) if one instrument outgrows its share; live orders stay capped by the
-        // shared OrderStatePool.
-        int configuredInstruments = instrumentsProps.instruments() == null
-                ? 1 : Math.max(1, instrumentsProps.instruments().size());
-        int instrumentCapacity = Math.min(poolSize, Math.max(MIN_INSTRUMENT_ORDER_CAPACITY,
-                poolSize / configuredInstruments));
+    /// Whether the market data counts the orders at each level.
+    private boolean orderCount() {
+        return marketData.fields() != null && marketData.fields().contains(FieldGroup.ORDER_COUNT);
+    }
 
-        // Pools shared by the shard's instruments (single matching thread)
-        ClosingPriceStore closingPriceStore = new ClosingPriceStore(1024);
-        OrderStatePool statePool = new OrderStatePool(poolSize);
-        StopEntryPool stopEntryPool = new StopEntryPool(1000);
-        ArrayDequePool<StopEntry> stopDequePool = new ArrayDequePool<>(200, 8);
-        OrderEntryPool orderEntryPool = new OrderEntryPool(poolSize);
-        DormantEntryPool dormantEntryPool = matching.peg() != null ? new DormantEntryPool(poolSize) : null;
+    /// The incremental market-data settings, or the disabled ones when there are none.
+    private MarketDataProperties.Incremental incrementalOrDisabled() {
+        MarketDataProperties.Incremental incremental = marketData.incremental();
+        return incremental != null ? incremental : MarketDataProperties.Incremental.disabled();
+    }
 
-        // Session transports for routeEvent(). Index = sessionId (upper 16 bits of orderId).
-        // All slots point to the same adapter since in Topology A all sessions share one transport.
-        int maxSessions = 256; // supports up to 256 concurrent sessions
-        Transport<MatchingCommand, MatchingEvent>[] sessionTransports = new Transport[maxSessions];
-        Arrays.fill(sessionTransports, side);
+    /// Builds one shard's processors (T-0202): the engine settings and the pools the shard's
+    /// instruments share (single matching thread), and where their events go.
+    private final class ShardFactory implements InstrumentProcessorFactory {
 
-        // T-0143 / ADR-033: book events cross to the MD event pump via the channel's Transport
-        // facades. A null channel (context without a market-data pipeline) gets a small
-        // disconnected channel so emission sites stay null-free.
-        MdEventChannel channel = mdEventChannel != null ? mdEventChannel : new MdEventChannel(16);
-        Transport<?, BookChanged> marketDataTransport = clusterMarketData != null
-                ? clusterMarketData.bookChangedTransport() : channel.bookChangedTransport();
-        Transport<BookDelta, BookDelta> deltaTransport = clusterMarketData != null
-                ? clusterMarketData.bookDeltaTransport() : channel.bookDeltaTransport();
-        BookDeltaBufferPool deltaPool = clusterMarketData != null ? clusterMarketData.deltaPool() : bookDeltaPool;
-        MarketDataProperties.Incremental incrementalProps = marketData.incremental();
-        boolean deltasEnabled = incrementalProps != null && incrementalProps.enabled() && deltaPool != null;
-        int maxDeltaEntries = (incrementalProps != null
-                ? incrementalProps : MarketDataProperties.Incremental.disabled()).maxDeltaEntries();
-        boolean orderCount = marketData.fields() != null
-                && marketData.fields().contains(FieldGroup.ORDER_COUNT);
+        /// Session transports for routeEvent(): 256 concurrent sessions. Index = sessionId (upper 16
+        /// bits of orderId).
+        private static final int MAX_SESSIONS = 256;
 
-        CollarConfigReloader[] collarReloader = new CollarConfigReloader[1];
-        InstrumentProcessorFactory factory = instrumentId -> {
+        private final Transport<MatchingCommand, MatchingEvent> side;
+        private final BookChangedBufferPool pool;
+        private final int maxPriceLevels;
+        private final int cascadeDepth;
+        private final CancelReplacePriority crPriority;
+        private final SelfMatchPrevention smp;
+        private final MarketOrderNoLiquidity noLiquidity;
+        private final MarketOrderPriceProtection priceProtection;
+        private final int collarWidthBps;
+        private final CollarReference collarRef;
+        private final IcebergPriorityMode icebergMode;
+        private final long newOrderFreezeNanos;
+        private final long cancelFreezeNanos;
+        private final EntryPolicy entryPolicy;
+        private final int pendingQueueCapacity;
+        private final int instrumentCapacity;
+        private final ClosingPriceStore closingPriceStore;
+        private final OrderStatePool statePool;
+        private final StopEntryPool stopEntryPool;
+        private final ArrayDequePool<StopEntry> stopDequePool;
+        private final OrderEntryPool orderEntryPool;
+        private final @Nullable DormantEntryPool dormantEntryPool;
+        private final Transport<MatchingCommand, MatchingEvent>[] sessionTransports;
+        private final Transport<?, BookChanged> marketDataTransport;
+        private final Transport<BookDelta, BookDelta> deltaTransport;
+        private final @Nullable BookDeltaBufferPool deltaPool;
+        private final boolean deltasEnabled;
+        private final int maxDeltaEntries;
+        private final boolean orderCount;
+        /// T-0161: set after the instruments are made, outside a cluster member.
+        private @Nullable CollarConfigReloader collarReloader;
+
+        @SuppressWarnings("unchecked")
+        ShardFactory(final Transport<MatchingCommand, MatchingEvent> sideArg, final BookChangedBufferPool poolArg,
+                     final @Nullable ClusterMarketData clusterMarketData) {
+            this.side = sideArg;
+            this.pool = poolArg;
+            int poolSize = matching.orderStatePoolSize();
+            this.maxPriceLevels = matching.maxPriceLevelsPerInstrument();
+            this.cascadeDepth = matching.stopCascadeDepthLimit();
+
+            // Shared engine config
+            this.crPriority = MatchingPolicyResolver.resolveCancelReplacePriority(matching);
+            this.smp = MatchingPolicyResolver.resolveSelfMatchPrevention(matching);
+            this.noLiquidity = MatchingPolicyResolver.resolveMarketOrderNoLiquidity(matching);
+            this.priceProtection = MatchingPolicyResolver.resolveMarketOrderPriceProtection(matching);
+            this.collarWidthBps = matching.marketOrderCollar() != null ? matching.marketOrderCollar().widthBps() : 0;
+            this.collarRef = MatchingPolicyResolver.resolveCollarReference(matching);
+            this.icebergMode = MatchingPolicyResolver.resolveIcebergPriorityMode(matching);
+            MatchingProperties.Auction auction = matching.auction();
+            this.newOrderFreezeNanos = auction.newOrderFreezeMillis() * 1_000_000L;
+            this.cancelFreezeNanos = auction.cancelFreezeMillis() * 1_000_000L;
+            this.entryPolicy = auction.resolvedEntryPolicy();
+            this.pendingQueueCapacity = auction.pendingQueueCapacity();
+            this.instrumentCapacity = instrumentCapacity(poolSize, instrumentsProps.instruments());
+
+            // Pools shared by the shard's instruments (single matching thread)
+            this.closingPriceStore = new ClosingPriceStore(1024);
+            this.statePool = new OrderStatePool(poolSize);
+            this.stopEntryPool = new StopEntryPool(1000);
+            this.stopDequePool = new ArrayDequePool<>(200, 8);
+            this.orderEntryPool = new OrderEntryPool(poolSize);
+            this.dormantEntryPool = matching.peg() != null ? new DormantEntryPool(poolSize) : null;
+
+            // All slots point to the same adapter since in Topology A all sessions share one transport.
+            this.sessionTransports = new Transport[MAX_SESSIONS];
+            Arrays.fill(sessionTransports, sideArg);
+
+            // T-0143 / ADR-033: book events cross to the MD event pump via the channel's Transport
+            // facades. A null channel (context without a market-data pipeline) gets a small
+            // disconnected channel so emission sites stay null-free.
+            MdEventChannel channel = mdEventChannel != null ? mdEventChannel : new MdEventChannel(16);
+            if (clusterMarketData != null) {
+                this.marketDataTransport = clusterMarketData.bookChangedTransport();
+                this.deltaTransport = clusterMarketData.bookDeltaTransport();
+                this.deltaPool = clusterMarketData.deltaPool();
+            } else {
+                this.marketDataTransport = channel.bookChangedTransport();
+                this.deltaTransport = channel.bookDeltaTransport();
+                this.deltaPool = bookDeltaPool;
+            }
+            MarketDataProperties.Incremental incremental = incrementalOrDisabled();
+            this.deltasEnabled = incremental.enabled() && deltaPool != null;
+            this.maxDeltaEntries = incremental.maxDeltaEntries();
+            this.orderCount = orderCount();
+        }
+
+        @Override
+        public InstrumentProcessor create(final int instrumentId) {
             StopList stopList = new StopList(
                     matching.stopMaxLevels(), matching.stopMaxOrders(),
                     stopEntryPool, stopDequePool, cascadeDepth);
             OrderManager orderManager = new OrderManager(instrumentCapacity, statePool, stopList);
-            ArrayDequePool<OrderEntry> orderDequePool = new ArrayDequePool<>(maxPriceLevels, 8);
-            ClobMatchingEngine engine = new ClobMatchingEngine(
-                    maxPriceLevels, matching.maxOrdersPerLevel(),
-                    crPriority, icebergMode,
-                    IcebergDisplayChangePriority.RESET,
-                    IcebergHiddenChangePriority.PRESERVE,
-                    smp, SelfMatchPreventionKey.ACCOUNT,
-                    noLiquidity, priceProtection, collarWidthBps, collarRef,
-                    orderEntryPool, orderDequePool);
-            // T-0142: pre-size the engine's per-command result pool from config so steady-state
-            // growth (matching-thread allocation) is impossible; growth past it is surfaced via WARN.
-            engine.preSizeResultPool(matching.engineResultPoolSize());
-            if (collarReloader[0] != null) {
-                // T-0161: seed with the current runtime collar values, not the boot defaults.
-                collarReloader[0].apply(engine);
-            }
             InstrumentStateStore stateStore = new InstrumentStateStore(instrumentId,
                     TradingState.CONTINUOUS, newOrderFreezeNanos, cancelFreezeNanos,
                     cancelReplaceStateGating);
@@ -242,14 +311,10 @@ public final class MatchingInstrumentsRecipe {
                     MaxVolumeAuctionStrategy.INSTANCE, closingPriceStore, instrumentId);
             PostCloseManager postCloseManager = new PostCloseManager(
                     PostCloseMode.NO_ENTRY, closingPriceStore);
-            BookDeltaEmission deltaEmission = deltasEnabled
-                    ? new BookDeltaEmission(Objects.requireNonNull(deltaPool),
-                            deltaTransport, maxDeltaEntries, orderCount)
-                    : null;
             InstrumentProcessor processor = new InstrumentProcessor(
                     instrumentId,
                     orderManager,
-                    engine,
+                    newEngine(),
                     stopList,
                     pool,
                     stateStore,
@@ -265,7 +330,10 @@ public final class MatchingInstrumentsRecipe {
                     new MutableSyntheticMatchingCommand(),
                     eventLogWriter,
                     bookChangedLogWriter,
-                    deltaEmission,
+                    deltasEnabled
+                            ? new BookDeltaEmission(Objects.requireNonNull(deltaPool),
+                                    deltaTransport, maxDeltaEntries, orderCount)
+                            : null,
                     entryPolicy,
                     pendingQueueCapacity);
             // ADR 045: the session layer reads the journal; nothing is pushed to it.
@@ -274,40 +342,43 @@ public final class MatchingInstrumentsRecipe {
             if (meterRegistry != null) {
                 processor.setMeterRegistry(meterRegistry);
             }
-            // Feature 025: peg support when configured
-            if (matching.peg() != null) {
-                MatchingProperties.Peg pegProps = matching.peg();
-                PegConfig pegConfig = MatchingPolicyResolver.buildPegConfig(pegProps);
-                DormantPegList dormantPegList = new DormantPegList(instrumentCapacity,
-                        Objects.requireNonNull(dormantEntryPool));
-                long tickSize = MatchingPolicyResolver.resolveInstrumentTickSize(
-                        instrumentsProps.instruments(), instrumentId, pegProps);
-                processor.initPegSupport(pegConfig, dormantPegList, instrumentCapacity, tickSize);
-            }
+            initPegSupport(processor, instrumentId);
             return processor;
-        };
+        }
 
-        MatchingInstruments instruments = new MatchingInstruments(factory);
-        if (eventLogWriter != null && eventJournal == eventLogWriter) {
-            // T-0404: the event log is the journal: each record says which command wrote it, so that
-            // recovery can write what a command logged before a stop did not.
-            instruments.setCommandEventStamp(eventLogWriter);
-        }
-        if (!clusterMember) {
-            // T-0161 (Feature 039): runtime collar reconfiguration reaches every instrument's engine,
-            // including ones created later. ADR 041: not in a cluster member, where a collar change is
-            // a command in the log, applied on the service thread at the same command on every member.
-            collarReloader[0] = new CollarConfigReloader(systemConfigService, collarKeys, instruments);
-            collarReloader[0].register();
-        }
-        if (instrumentsProps.instruments() != null) {
-            for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
-                if (createAtStart.test(cfg.shard())) {
-                    instruments.getOrCreate(cfg.id());
-                }
+        private ClobMatchingEngine newEngine() {
+            ArrayDequePool<OrderEntry> orderDequePool = new ArrayDequePool<>(maxPriceLevels, 8);
+            ClobMatchingEngine engine = new ClobMatchingEngine(
+                    maxPriceLevels, matching.maxOrdersPerLevel(),
+                    crPriority, icebergMode,
+                    IcebergDisplayChangePriority.RESET,
+                    IcebergHiddenChangePriority.PRESERVE,
+                    smp, SelfMatchPreventionKey.ACCOUNT,
+                    noLiquidity, priceProtection, collarWidthBps, collarRef,
+                    orderEntryPool, orderDequePool);
+            // T-0142: pre-size the engine's per-command result pool from config so steady-state
+            // growth (matching-thread allocation) is impossible; growth past it is surfaced via WARN.
+            engine.preSizeResultPool(matching.engineResultPoolSize());
+            if (collarReloader != null) {
+                // T-0161: seed with the current runtime collar values, not the boot defaults.
+                collarReloader.apply(engine);
             }
+            return engine;
         }
-        return instruments;
+
+        /// Feature 025: peg support when configured.
+        private void initPegSupport(final InstrumentProcessor processor, final int instrumentId) {
+            MatchingProperties.Peg pegProps = matching.peg();
+            if (pegProps == null) {
+                return;
+            }
+            PegConfig pegConfig = MatchingPolicyResolver.buildPegConfig(pegProps);
+            DormantPegList dormantPegList = new DormantPegList(instrumentCapacity,
+                    Objects.requireNonNull(dormantEntryPool));
+            long tickSize = MatchingPolicyResolver.resolveInstrumentTickSize(
+                    instrumentsProps.instruments(), instrumentId, pegProps);
+            processor.initPegSupport(pegConfig, dormantPegList, instrumentCapacity, tickSize);
+        }
     }
 
     /// T-0266: a BookDelta buffer pool for one shard of a matching cluster member, or `null` when
@@ -322,8 +393,7 @@ public final class MatchingInstrumentsRecipe {
         // As TopologyBCConfiguration's pool. The buffers go back at once (ClusterMarketData), so
         // the pool never runs dry.
         return new BookDeltaBufferPool(marketData.poolSize() > 0 ? marketData.poolSize() : 256,
-                incremental.maxDeltaEntries(),
-                marketData.fields() != null && marketData.fields().contains(FieldGroup.ORDER_COUNT));
+                incremental.maxDeltaEntries(), orderCount());
     }
 
     /// T-0266: a matching cluster member shard's market data, written to its output stream.
@@ -333,9 +403,8 @@ public final class MatchingInstrumentsRecipe {
     /// @return the shard's market data
     public ClusterMarketData clusterMarketData(final BookChangedBufferPool bookPool,
             final @Nullable BookDeltaBufferPool deltaPool) {
-        MarketDataProperties.Incremental incremental = marketData.incremental();
         return new ClusterMarketData(bookPool, deltaPool, matching.bookChangedMaxDepth(),
-                (incremental != null ? incremental : MarketDataProperties.Incremental.disabled()).maxDeltaEntries());
+                incrementalOrDisabled().maxDeltaEntries());
     }
 
     /// A BookChanged buffer pool sized from the matching properties.

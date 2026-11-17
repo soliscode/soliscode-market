@@ -80,18 +80,9 @@ public final class ConfigBroadcastTailer {
                                  final String threadNameArg,
                                  final long parkNanosOnIdleArg,
                                  final List<Consumer<AdminBroadcastFrame.Decoded>> extraHandlersArg) {
-        if (channelArg == null) {
-            throw new IllegalArgumentException("channel is required");
-        }
-        if (overlayArg == null) {
-            throw new IllegalArgumentException("overlay is required");
-        }
-        if (catalogArg == null) {
-            throw new IllegalArgumentException("catalog is required");
-        }
-        this.channel = channelArg;
-        this.overlay = overlayArg;
-        this.catalog = catalogArg;
+        this.channel = required(channelArg, "channel");
+        this.overlay = required(overlayArg, "overlay");
+        this.catalog = required(catalogArg, "catalog");
         this.threadName = threadNameArg != null ? threadNameArg : "config-broadcast-tailer";
         this.parkNanosOnIdle = Math.max(parkNanosOnIdleArg, 1_000L);
         this.extraHandlers = extraHandlersArg != null ? List.copyOf(extraHandlersArg) : List.of();
@@ -142,6 +133,20 @@ public final class ConfigBroadcastTailer {
     // ------------------------------------------------------------------
     // internals
     // ------------------------------------------------------------------
+
+    /// A constructor argument that must be given.
+    ///
+    /// @param value the argument
+    /// @param name its name, for the message
+    /// @param <T> its type
+    /// @return the argument
+    /// @throws IllegalArgumentException if it is `null`
+    private static <T> T required(final @Nullable T value, final String name) {
+        if (value == null) {
+            throw new IllegalArgumentException(name + " is required");
+        }
+        return value;
+    }
 
     private void loop() {
         while (running.get() && !Thread.currentThread().isInterrupted()) {

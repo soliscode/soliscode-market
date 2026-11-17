@@ -61,8 +61,22 @@ public final class LegacyFeatureAliasResolver implements EnvironmentPostProcesso
     @Override
     public void postProcessEnvironment(final ConfigurableEnvironment env, final SpringApplication app) {
         Map<String, Object> projected = new HashMap<>();
+        projectLegacyToCatalog(env, projected);
+        projectCatalogToLegacy(env, projected);
 
-        // ----- legacy → catalog: ensure MarketFeatureSet sees legacy values -----
+        if (!projected.isEmpty()) {
+            // addFirst so projected keys override any earlier source for
+            // the specific keys we set. The original property sources
+            // remain in place under us — MarketConfigValidator can still
+            // detect contradictions by inspecting them directly.
+            env.getPropertySources().addFirst(
+                    new MapPropertySource(PROPERTY_SOURCE_NAME, projected));
+        }
+    }
+
+    /// Legacy → catalog: ensures `MarketFeatureSet` sees the legacy values.
+    private static void projectLegacyToCatalog(final ConfigurableEnvironment env,
+                                               final Map<String, Object> projected) {
         if (boolProperty(env, LEGACY_RFQ)) {
             addToList(projected, env, CATALOG_QM, "RFQ");
         }
@@ -82,34 +96,27 @@ public final class LegacyFeatureAliasResolver implements EnvironmentPostProcesso
         if (boolProperty(env, LEGACY_ADMIN_REST)) {
             addToList(projected, env, CATALOG_AUX, "ADMIN_REST");
         }
+    }
 
-        // ----- catalog → legacy: keep @ConditionalOnProperty consistent -----
+    /// Catalog → legacy: keeps `@ConditionalOnProperty` consistent.
+    private static void projectCatalogToLegacy(final ConfigurableEnvironment env,
+                                               final Map<String, Object> projected) {
         Set<String> qm = listProperty(env, CATALOG_QM);
-        if (qm.contains("RFQ") && !boolPropertyExplicitlyFalse(env, LEGACY_RFQ)) {
-            projected.put(LEGACY_RFQ, "true");
-        }
+        projectIfListed(env, projected, qm, "RFQ", LEGACY_RFQ);
         Set<String> aux = listProperty(env, CATALOG_AUX);
-        if (aux.contains("DROP_COPY") && !boolPropertyExplicitlyFalse(env, LEGACY_DROP_COPY)) {
-            projected.put(LEGACY_DROP_COPY, "true");
-        }
-        if (aux.contains("ADMIN_FIX") && !boolPropertyExplicitlyFalse(env, LEGACY_ADMIN_FIX)) {
-            projected.put(LEGACY_ADMIN_FIX, "true");
-        }
-        if (aux.contains("ADMIN_REST") && !boolPropertyExplicitlyFalse(env, LEGACY_ADMIN_REST)) {
-            projected.put(LEGACY_ADMIN_REST, "true");
-        }
+        projectIfListed(env, projected, aux, "DROP_COPY", LEGACY_DROP_COPY);
+        projectIfListed(env, projected, aux, "ADMIN_FIX", LEGACY_ADMIN_FIX);
+        projectIfListed(env, projected, aux, "ADMIN_REST", LEGACY_ADMIN_REST);
         Set<String> md = listProperty(env, CATALOG_MD);
-        if (md.contains("INCREMENTAL") && !boolPropertyExplicitlyFalse(env, LEGACY_INCREMENTAL)) {
-            projected.put(LEGACY_INCREMENTAL, "true");
-        }
+        projectIfListed(env, projected, md, "INCREMENTAL", LEGACY_INCREMENTAL);
+    }
 
-        if (!projected.isEmpty()) {
-            // addFirst so projected keys override any earlier source for
-            // the specific keys we set. The original property sources
-            // remain in place under us — MarketConfigValidator can still
-            // detect contradictions by inspecting them directly.
-            env.getPropertySources().addFirst(
-                    new MapPropertySource(PROPERTY_SOURCE_NAME, projected));
+    /// Sets `legacyKey=true` when the catalog lists `value`, unless the operator set the legacy key
+    /// to `false`.
+    private static void projectIfListed(final ConfigurableEnvironment env, final Map<String, Object> projected,
+                                        final Set<String> listed, final String value, final String legacyKey) {
+        if (listed.contains(value) && !boolPropertyExplicitlyFalse(env, legacyKey)) {
+            projected.put(legacyKey, "true");
         }
     }
 

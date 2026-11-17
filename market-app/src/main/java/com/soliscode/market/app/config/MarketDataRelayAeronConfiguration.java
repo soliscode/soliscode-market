@@ -52,7 +52,7 @@ public class MarketDataRelayAeronConfiguration {
     @Bean(destroyMethod = "close")
     public Aeron aeronClient(final MarketDataProperties marketData,
                              final AeronClientTerminationGuard guard) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-relay");
         Aeron.Context ctx = new Aeron.Context();
         String dir = cfg.mediaDriverDir();
         if (dir != null && !dir.isEmpty()) {
@@ -80,7 +80,7 @@ public class MarketDataRelayAeronConfiguration {
     /// @return relay-side relay channel
     @Bean(destroyMethod = "close")
     public RelayChannel relayChannel(final Aeron aeronClient, final MarketDataProperties marketData) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-relay");
         if (cfg.archive() != null) {
             // AeronArchiveReplay owns the subscription; a real (unpolled)
             // subscription here would accumulate back-pressure on the primary.
@@ -111,7 +111,7 @@ public class MarketDataRelayAeronConfiguration {
     /// @return archive replay completion flag
     @Bean("archiveReplayComplete")
     public AtomicBoolean archiveReplayComplete(final MarketDataProperties marketData) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-relay");
         return new AtomicBoolean(cfg.archive() == null);
     }
 
@@ -171,7 +171,7 @@ public class MarketDataRelayAeronConfiguration {
             final MarketDataProperties marketData,
             final @Qualifier("archiveReplayComplete") AtomicBoolean archiveReplayComplete,
             final @Qualifier("relayReady") AtomicBoolean relayReady) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-relay");
         if (cfg.archive() != null) {
             var arc = cfg.archive();
             AeronArchiveReplay replay = new AeronArchiveReplay(
@@ -194,23 +194,6 @@ public class MarketDataRelayAeronConfiguration {
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
-
-    private static MarketDataProperties.RelayChannel.Aeron
-            requireAeronSettings(final MarketDataProperties md) {
-        if (md.relayChannel() == null
-                || md.relayChannel().aeron() == null) {
-            throw new IllegalStateException(
-                    "topology-c-relay requires market.market-data.relay-channel."
-                            + "aeron.{channel,stream-id}");
-        }
-        if (md.relayChannel().mode()
-                != MarketDataProperties.RelayChannel.Mode.AERON) {
-            throw new IllegalStateException(
-                    "topology-c-relay requires relay-channel.mode=AERON; got "
-                            + md.relayChannel().mode());
-        }
-        return md.relayChannel().aeron();
-    }
 
     /// Single-threaded relay frame-poll loop for the Aeron relay channel.
     public static final class RelayFramePollLoop implements DisposableBean {
@@ -261,18 +244,24 @@ public class MarketDataRelayAeronConfiguration {
         private void run() {
             LOG.info("RelayFramePollLoop (Aeron) started");
             while (running) {
-                try {
-                    boolean consumed = channel.pollFrame(consumer::onFrame);
-                    if (!consumed) {
-                        Thread.onSpinWait();
-                    }
-                } catch (final Exception e) {
-                    if (running) {
-                        LOG.warn("RelayFramePollLoop (Aeron) poll error", e);
-                    }
-                }
+                pollOnce();
             }
             LOG.info("RelayFramePollLoop (Aeron) stopped");
+        }
+
+        /// One turn of the loop: polls a frame, spin-waiting when there was none. A poll error is
+        /// logged unless the loop is stopping.
+        void pollOnce() {
+            try {
+                boolean consumed = channel.pollFrame(consumer::onFrame);
+                if (!consumed) {
+                    Thread.onSpinWait();
+                }
+            } catch (final Exception e) {
+                if (running) {
+                    LOG.warn("RelayFramePollLoop (Aeron) poll error", e);
+                }
+            }
         }
     }
 }

@@ -68,11 +68,23 @@ public final class MigrationFollower implements AutoCloseable {
     /// @param keyPrefix the migration records' prefix, e.g. `/market/orchestrator/migrations/`
     /// @param venueArg the session's transport to the shards
     public MigrationFollower(final String endpoints, final String keyPrefix, final ShardedClusterTransport venueArg) {
-        this.client = Client.builder().endpoints(endpoints.split(",")).build();
+        this(Client.builder().endpoints(endpoints.split(",")).build(), keyPrefix, venueArg,
+                new ShardMigrationAgent(venueArg));
+    }
+
+    /// Follows through a given etcd client and agent.
+    ///
+    /// @param clientArg the etcd client
+    /// @param keyPrefix the migration records' prefix
+    /// @param venueArg the session's transport to the shards
+    /// @param agentArg the agent that moves the instruments
+    MigrationFollower(final Client clientArg, final String keyPrefix, final ShardedClusterTransport venueArg,
+            final ShardMigrationAgent agentArg) {
+        this.client = clientArg;
         this.recordsPrefix = keyPrefix.endsWith("/") ? keyPrefix : keyPrefix + "/";
         this.progressPrefix = recordsPrefix.substring(0, recordsPrefix.length() - 1) + "-progress/";
         this.venue = venueArg;
-        this.agent = new ShardMigrationAgent(venueArg);
+        this.agent = agentArg;
         this.thread = new Thread(this::run, "migration-follower");
         this.thread.setDaemon(true);
     }
@@ -117,7 +129,14 @@ public final class MigrationFollower implements AutoCloseable {
         }
     }
 
-    private void follow(final int instrumentId, final int source, final int target, final String phase,
+    /// Acts on one migration record.
+    ///
+    /// @param instrumentId the instrument moved
+    /// @param source the shard it moves from
+    /// @param target the shard it moves to
+    /// @param phase the coordinator's phase of the move
+    /// @param startedAt when the move started: a record is followed once per start time
+    void follow(final int instrumentId, final int source, final int target, final String phase,
             final long startedAt) {
         Long current = followed.get(instrumentId);
         boolean thisMove = current != null && current == startedAt;
@@ -159,7 +178,8 @@ public final class MigrationFollower implements AutoCloseable {
         }
     }
 
-    private void writeProgress() {
+    /// Writes each followed move's progress, where it changed.
+    void writeProgress() {
         for (final Integer instrumentId : followed.keySet()) {
             agent.progress(instrumentId).ifPresent(p -> put(instrumentId, json(p.instrumentId(), p.state().name(),
                     p.copiedAt(), p.head(), p.applied(), p.fencedAt(), p.error())));

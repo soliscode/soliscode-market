@@ -306,6 +306,20 @@ class SequencerAdminCommandHandlerTest {
         assertThat(response.payload()).isEqualTo("not resumed: instrument 1 stays HALTED");
     }
 
+    @Test
+    @DisplayName("a resume the matching queue does not take is an error and the cache is not changed")
+    void aResumeTheMatchingQueueDoesNotTakeIsAnErrorAndTheCacheIsNotChanged() {
+        SequencerAdminCommandHandler scheduled = scheduledAt("2026-01-05T12:00:00Z");
+        cache.setState(1, TradingState.HALTED);
+        matching.accept = false;
+
+        AdminResponse response = scheduled.handle(command(AdminCommandType.RESUME_INSTRUMENT).withInstrumentId(1));
+
+        assertThat(response.status()).isEqualTo(AdminResponseStatus.ERROR.wireValue());
+        assertThat(response.payload()).isEqualTo("Matching inbound queue full");
+        assertThat(cache.getState(1)).isEqualTo(TradingState.HALTED);
+    }
+
     private SequencerAdminCommandHandler scheduledAt(final String instant) {
         SequencerAdminCommandHandler scheduled = new SequencerAdminCommandHandler(
                 new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null), cache, List.of(1, 2), matching);

@@ -185,7 +185,11 @@ public final class MdSessionStates implements AutoCloseable {
         write(compId, new State(current.inbound(), current.outbound(), requests));
     }
 
-    private void checkpoint(final List<Live> live) {
+    /// Writes the sequence numbers of each live session whose numbers changed since they were last
+    /// recorded (run every [#CHECKPOINT_INTERVAL_MS]).
+    ///
+    /// @param live the live sessions
+    void checkpoint(final List<Live> live) {
         for (final Live session : live) {
             State current = state(session.compId());
             Map<String, byte[]> requests = current != null ? current.requests() : Map.of();

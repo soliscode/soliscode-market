@@ -133,66 +133,11 @@ public final class AeronArchiveReplay implements DisposableBean {
                         .controlResponseChannel("aeron:udp?endpoint=localhost:0"));
 
         try {
-            long recordingId = findLastRecordingId(archive);
-
-            if (recordingId == Aeron.NULL_VALUE) {
-                LOG.info("AeronArchiveReplay: no recording found — skipping to live");
+            if (replayHistory(archive)) {
                 archiveReplayComplete.set(true);
                 relayReady.set(true);
                 pollLive(liveSub);
-                return;
             }
-
-            // Bound the replay to the current write head so we do not tail
-            // an ongoing recording indefinitely.
-            long replayLength = resolveReplayLength(archive, recordingId);
-            if (replayLength <= 0) {
-                LOG.info("AeronArchiveReplay: empty recording — skipping to live");
-                archiveReplayComplete.set(true);
-                relayReady.set(true);
-                pollLive(liveSub);
-                return;
-            }
-
-            LOG.info("AeronArchiveReplay: replaying recordingId={} length={}",
-                    recordingId, replayLength);
-
-            long replaySessionId = archive.startReplay(
-                    recordingId, 0, replayLength, replayChannel, replayStreamId);
-            Subscription replaySub = aeron.addSubscription(replayChannel, replayStreamId);
-
-            try {
-                // Wait for the replay image to appear.
-                while (running && replaySub.imageCount() == 0) {
-                    Thread.onSpinWait();
-                }
-
-                // Poll until the bounded replay image closes.
-                boolean imageActive = replaySub.imageCount() > 0;
-                while (running && imageActive) {
-                    int count = replaySub.poll(this::handleFragment, FRAGMENT_LIMIT);
-                    if (count == 0) {
-                        imageActive = replaySub.imageCount() > 0;
-                        if (imageActive) {
-                            Thread.onSpinWait();
-                        }
-                    }
-                }
-
-                if (!running) {
-                    return;
-                }
-
-                LOG.info("AeronArchiveReplay: replay complete — switching to live");
-            } finally {
-                replaySub.close();
-                archive.stopReplay(replaySessionId);
-            }
-
-            archiveReplayComplete.set(true);
-            relayReady.set(true);
-            pollLive(liveSub);
-
         } catch (final Exception e) {
             if (running) {
                 LOG.error("AeronArchiveReplay failed", e);
@@ -200,6 +145,63 @@ public final class AeronArchiveReplay implements DisposableBean {
         } finally {
             liveSub.close();
             archive.close();
+        }
+    }
+
+    /// Replays the last recording up to where it was written when the replay began.
+    ///
+    /// @return whether to go on to the live stream: `false` if stopped during the replay
+    private boolean replayHistory(final AeronArchive archive) {
+        long recordingId = findLastRecordingId(archive);
+        if (recordingId == Aeron.NULL_VALUE) {
+            LOG.info("AeronArchiveReplay: no recording found — skipping to live");
+            return true;
+        }
+
+        // Bound the replay to the current write head so we do not tail
+        // an ongoing recording indefinitely.
+        long replayLength = resolveReplayLength(archive, recordingId);
+        if (replayLength <= 0) {
+            LOG.info("AeronArchiveReplay: empty recording — skipping to live");
+            return true;
+        }
+
+        LOG.info("AeronArchiveReplay: replaying recordingId={} length={}",
+                recordingId, replayLength);
+
+        long replaySessionId = archive.startReplay(
+                recordingId, 0, replayLength, replayChannel, replayStreamId);
+        Subscription replaySub = aeron.addSubscription(replayChannel, replayStreamId);
+        try {
+            pollReplay(replaySub);
+            if (!running) {
+                return false;
+            }
+            LOG.info("AeronArchiveReplay: replay complete — switching to live");
+            return true;
+        } finally {
+            replaySub.close();
+            archive.stopReplay(replaySessionId);
+        }
+    }
+
+    /// Polls the bounded replay until its image closes.
+    private void pollReplay(final Subscription replaySub) {
+        // Wait for the replay image to appear.
+        while (running && replaySub.imageCount() == 0) {
+            Thread.onSpinWait();
+        }
+
+        // Poll until the bounded replay image closes.
+        boolean imageActive = replaySub.imageCount() > 0;
+        while (running && imageActive) {
+            int count = replaySub.poll(this::handleFragment, FRAGMENT_LIMIT);
+            if (count == 0) {
+                imageActive = replaySub.imageCount() > 0;
+                if (imageActive) {
+                    Thread.onSpinWait();
+                }
+            }
         }
     }
 
@@ -234,8 +236,14 @@ public final class AeronArchiveReplay implements DisposableBean {
         return latest[0];
     }
 
-    private void handleFragment(final DirectBuffer buffer, final int offset,
-                                final int length, final Header header) {
+    /// Dispatches one relay frame: its header, then its body.
+    ///
+    /// @param buffer the frame
+    /// @param offset where it starts
+    /// @param length its length
+    /// @param header the fragment's header
+    void handleFragment(final DirectBuffer buffer, final int offset,
+                        final int length, final Header header) {
         if (length < AeronRelayChannel.FRAME_HEADER_BYTES) {
             return;
         }

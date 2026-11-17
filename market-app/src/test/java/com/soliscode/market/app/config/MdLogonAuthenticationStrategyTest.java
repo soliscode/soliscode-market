@@ -1,5 +1,7 @@
 package com.soliscode.market.app.config;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -11,6 +13,7 @@ import com.soliscode.market.session.dialect.SessionDialectResolver;
 
 import uk.co.real_logic.artio.decoder.AbstractLogonDecoder;
 import uk.co.real_logic.artio.decoder.SessionHeaderDecoder;
+import uk.co.real_logic.artio.fixt.decoder.LogonDecoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -79,6 +82,63 @@ final class MdLogonAuthenticationStrategyTest {
         // is a BEGINSTRING_MISMATCH (DIA-4) — rejected.
         final AbstractLogonDecoder logon = logon("FIX.4.4", "FIXTMD");
         assertThat(strategy.authenticate(logon)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a FIXT logon naming its DefaultApplVerID is accepted")
+    void aFixtLogonNamingItsDefaultApplVerIdIsAccepted() {
+        assertThat(strategy.authenticate(fixtLogon("FIXTMD", "9"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("a FIXT logon with an empty DefaultApplVerID is refused as absent")
+    void aFixtLogonWithAnEmptyDefaultApplVerIdIsRefusedAsAbsent() {
+        assertThat(strategy.authenticate(fixtLogon("FIXTMD", ""))).isFalse();
+    }
+
+    /// T-0266 — the slot gate hears the CompID and whether the Logon resets; a refusal rejects it.
+    @Test
+    @DisplayName("the slot gate refuses or admits the logon")
+    void theSlotGateRefusesOrAdmitsTheLogon() {
+        final List<String> heard = new ArrayList<>();
+        strategy.gate((compId, reset) -> {
+            heard.add(compId + ":" + reset);
+            return "SOMEONE".equals(compId) ? "not this slot" : null;
+        });
+
+        assertThat(strategy.authenticate(logon("FIX.4.4", "SOMEONE"))).isFalse();
+        final AbstractLogonDecoder resetting = logon("FIX.4.4", "MD44");
+        when(resetting.hasResetSeqNumFlag()).thenReturn(true);
+        when(resetting.resetSeqNumFlag()).thenReturn(true);
+        assertThat(strategy.authenticate(resetting)).isTrue();
+        final AbstractLogonDecoder flagNo = logon("FIX.4.4", "MD44");
+        when(flagNo.hasResetSeqNumFlag()).thenReturn(true);
+        assertThat(strategy.authenticate(flagNo)).isTrue();
+
+        assertThat(heard).containsExactly("SOMEONE:false", "MD44:true", "MD44:false");
+    }
+
+    @Test
+    @DisplayName("a limit with no session count or of zero refuses nothing")
+    void aLimitWithNoSessionCountOrOfZeroRefusesNothing() {
+        assertThat(new MdLogonAuthenticationStrategy(resolver, null, 1)
+                .authenticate(logon("FIX.4.4", "MD44"))).isTrue();
+        assertThat(new MdLogonAuthenticationStrategy(resolver, compId -> 5, 0)
+                .authenticate(logon("FIX.4.4", "MD44"))).isTrue();
+    }
+
+    private static AbstractLogonDecoder fixtLogon(final String senderCompId, final String defaultApplVerId) {
+        final LogonDecoder logon = mock(LogonDecoder.class);
+        final uk.co.real_logic.artio.fixt.decoder.HeaderDecoder header =
+                mock(uk.co.real_logic.artio.fixt.decoder.HeaderDecoder.class);
+        when(logon.header()).thenReturn(header);
+        when(header.beginString()).thenReturn("FIXT.1.1".toCharArray());
+        when(header.beginStringLength()).thenReturn("FIXT.1.1".length());
+        when(header.senderCompID()).thenReturn(senderCompId.toCharArray());
+        when(header.senderCompIDLength()).thenReturn(senderCompId.length());
+        when(logon.defaultApplVerID()).thenReturn(defaultApplVerId.toCharArray());
+        when(logon.defaultApplVerIDLength()).thenReturn(defaultApplVerId.length());
+        return logon;
     }
 
     private static AbstractLogonDecoder logon(final String beginString, final String senderCompId) {

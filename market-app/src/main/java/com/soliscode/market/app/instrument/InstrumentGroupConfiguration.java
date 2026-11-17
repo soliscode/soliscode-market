@@ -117,12 +117,7 @@ public class InstrumentGroupConfiguration {
         // Maintain the group-membership index from instrument lifecycle events.
         instrumentService.onInstrumentCreated((inst, by) ->
                 svc.applyAssignment(inst.id(), null, inst.groupId()));
-        instrumentService.onInstrumentUpdated((prev, curr, by) -> {
-            if (prev == null || !prev.groupId().equals(curr.groupId())) {
-                String old = prev != null ? prev.groupId() : null;
-                svc.applyAssignment(curr.id(), old, curr.groupId());
-            }
-        });
+        instrumentService.onInstrumentUpdated((prev, curr, by) -> reassign(svc, prev, curr));
 
         // Seed the index for instruments already present (e.g., YAML-seeded
         // before this bean was constructed).
@@ -131,6 +126,20 @@ public class InstrumentGroupConfiguration {
         }
 
         return svc;
+    }
+
+    /// Moves an updated instrument in the group-membership index when its group changed (or when
+    /// there is no previous state).
+    ///
+    /// @param svc  the group service
+    /// @param prev the instrument before the update, or `null`
+    /// @param curr the instrument after it
+    static void reassign(final InMemoryInstrumentGroupService svc, final @Nullable Instrument prev,
+                         final Instrument curr) {
+        if (prev == null || !prev.groupId().equals(curr.groupId())) {
+            String old = prev != null ? prev.groupId() : null;
+            svc.applyAssignment(curr.id(), old, curr.groupId());
+        }
     }
 
     /// Creates the effective-config resolver, wired to the instrument and

@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.function.ToIntFunction;
 
 import javax.sql.DataSource;
@@ -43,7 +44,6 @@ import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
-import com.soliscode.market.app.RfqSettingsValidator;
 import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.RfqTradePrintChannel;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
@@ -253,25 +253,45 @@ public class RfqConfiguration {
 
         boolean useJdbc = configSource.source() == ConfigSourceProperties.Source.JDBC;
         if (useJdbc && dataSource != null) {
-            try (Connection conn = dataSource.getConnection()) {
-                loader.loadFromJdbc(conn);
-            } catch (final SQLException e) {
-                throw new RuntimeException("Failed to load RFQ dealer lists from JDBC", e);
-            }
+            loadDealersFromJdbc(loader, dataSource);
         }
 
         // Load from YAML instrument configs. T-0304: with the effective-config resolver they are the
         // instruments' own overrides (InstrumentBootstrap), resolved when each RFQ opens instead.
-        if (!useJdbc && effectiveConfigResolver == null && instrumentsProps.instruments() != null) {
-            for (final var inst : instrumentsProps.instruments()) {
-                if (inst.rfq() != null && inst.rfq().dealers() != null) {
-                    for (final String dealerCompId : inst.rfq().dealers()) {
-                        loader.addDealer(inst.id(), dealerCompId);
-                    }
+        if (!useJdbc && effectiveConfigResolver == null) {
+            addSettingsDealers(loader, instrumentsProps);
+        }
+        return loader;
+    }
+
+    /// The dealer lists of the JDBC source ([#dealerListLoader]).
+    ///
+    /// @param loader the loader
+    /// @param dataSource the venue's database
+    static void loadDealersFromJdbc(final DealerListLoader loader, final DataSource dataSource) {
+        try (Connection conn = dataSource.getConnection()) {
+            loader.loadFromJdbc(conn);
+        } catch (final SQLException e) {
+            throw new IllegalStateException("Failed to load RFQ dealer lists from JDBC", e);
+        }
+    }
+
+    /// The dealer lists of the instruments' settings (`market.instruments[*].rfq.dealers`,
+    /// [#dealerListLoader]).
+    ///
+    /// @param loader the loader
+    /// @param instrumentsProps the instruments' settings
+    static void addSettingsDealers(final DealerListLoader loader, final InstrumentsProperties instrumentsProps) {
+        if (instrumentsProps.instruments() == null) {
+            return;
+        }
+        for (final var inst : instrumentsProps.instruments()) {
+            if (inst.rfq() != null && inst.rfq().dealers() != null) {
+                for (final String dealerCompId : inst.rfq().dealers()) {
+                    loader.addDealer(inst.id(), dealerCompId);
                 }
             }
         }
-        return loader;
     }
 
     /// T-0311 (RQ-11): the firms' RFQ dealer relationships: `market.firms[*].rfq-dealer-firms`, or on
@@ -320,20 +340,29 @@ public class RfqConfiguration {
         RfqPreTradeRisk risk = new RfqPreTradeRisk(killSwitchRegistry, membershipService, limitResolver,
                 positionStore, dailyVolumeStore, new RfqTradesInFlight(),
                 dealerPolicy::firmOf,
-                dealerId -> {
-                    for (final Map.Entry<String, Integer> e : dealerIdMap.entrySet()) {
-                        if (e.getValue() == dealerId) {
-                            return Math.max(RfqPreTradeRisk.NO_SESSION, sessionRegistry.sessionIdForCompId(e.getKey()));
-                        }
-                    }
-                    // A dealer the map doesn't name is known by its session id.
-                    return dealerId < DealerListLoader.DEALER_ID_BASE ? dealerId : RfqPreTradeRisk.NO_SESSION;
-                });
+                dealerId -> sessionOfDealer(dealerIdMap, sessionRegistry, dealerId));
         InstrumentEffectiveConfigResolver resolver = effectiveConfig.getIfAvailable();
         if (resolver != null) {
             risk.setNotionalBasisLookup(resolver);
         }
         return risk;
+    }
+
+    /// T-0308: a dealer's session ([#rfqPreTradeRisk]): the session of the CompID the dealer-id map
+    /// gives it; a dealer the map doesn't name is known by its session id.
+    ///
+    /// @param dealerIdMap the shared CompID → dealer-id map
+    /// @param sessionRegistry the session registry
+    /// @param dealerId the dealer id
+    /// @return the session id, or `RfqPreTradeRisk.NO_SESSION`
+    static int sessionOfDealer(final Map<String, Integer> dealerIdMap, final SessionRegistry sessionRegistry,
+            final int dealerId) {
+        for (final Map.Entry<String, Integer> e : dealerIdMap.entrySet()) {
+            if (e.getValue() == dealerId) {
+                return Math.max(RfqPreTradeRisk.NO_SESSION, sessionRegistry.sessionIdForCompId(e.getKey()));
+            }
+        }
+        return dealerId < DealerListLoader.DEALER_ID_BASE ? dealerId : RfqPreTradeRisk.NO_SESSION;
     }
 
     /// T-0308 (Rule RK-4): `market.rfq.risk.dealer-limit-refusal`, whether a trade refused for the
@@ -365,9 +394,7 @@ public class RfqConfiguration {
             final RfqProperties rfq,
             final @Value("${market.rfq.dealers-per-request.min:1}") int venueMin,
             final @Value("${market.rfq.dealers-per-request.max:0}") int venueMax) {
-        RfqProperties.QuoteWindow window = rfq.quoteWindow();
-        RfqWindowType windowType = window != null && window.defaultType() != null
-                ? RfqWindowType.valueOf(window.defaultType().name()) : RfqWindowType.TIMER;
+        RfqWindowType windowType = venueWindowType(rfq.quoteWindow());
         RfqProperties.Anonymization anonymization = rfq.anonymization() != null
                 ? rfq.anonymization() : RfqProperties.Anonymization.defaults();
         return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
@@ -375,6 +402,15 @@ public class RfqConfiguration {
                 anonymization.minDealers(), Objects.requireNonNull(rfq.dealerFeedback()),
                 !Boolean.FALSE.equals(rfq.showSizeToDealers()), rfq.minQuoteSize(),
                 Objects.requireNonNull(rfq.quoteLife()));
+    }
+
+    /// The venue's quote window type ([#rfqDealerPolicy]): TIMER unless set.
+    ///
+    /// @param window `market.rfq.quote-window`, or `null`
+    /// @return the type
+    static RfqWindowType venueWindowType(final RfqProperties.@Nullable QuoteWindow window) {
+        return window != null && window.defaultType() != null
+                ? RfqWindowType.valueOf(window.defaultType().name()) : RfqWindowType.TIMER;
     }
 
     /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
@@ -488,12 +524,8 @@ public class RfqConfiguration {
         // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
         boolean allowNegotiation = rfq.allowNegotiation();
         // T-0304 (Rule TE-4): 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM (was always EXACT).
-        int quantityMatchingPolicy = switch (Objects.requireNonNull(rfq.quantityMatching())) {
-            case EXACT           -> 0;
-            case DEALER_QUANTITY -> 1;
-            case MINIMUM         -> 2;
-        };
-        int executionMode = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST ? 1 : 0;
+        int quantityMatchingPolicy = quantityMatchingPolicy(Objects.requireNonNull(rfq.quantityMatching()));
+        int executionMode = executionModeCode(rfq.executionMode());
         // T-0303 (Feature 011 Rule TE-8): 0, the default, arms no selection timeout (it used to be
         // read as 10 s, and the timer was never armed).
         int selectionTimeoutSeconds = Math.max(0, rfq.selectionTimeoutSeconds());
@@ -547,33 +579,81 @@ public class RfqConfiguration {
         // T-0308 (RQ-8): both sides' limits, kill switch and suspension before each trade.
         engine.setRiskCheck(riskCheck, withdrawOnDealerLimit(dealerLimitRefusal));
         // T-0303: LIVE or SEALED presentation, per instrument → group → venue (Feature 033).
-        QuotePresentation venuePresentation = rfq.quotePresentation() != null
-                ? rfq.quotePresentation() : QuotePresentation.LIVE;
-        engine.setSealedPresentation(instrumentId -> {
-            QuotePresentation p = effectiveConfigResolver != null
-                    ? effectiveConfigResolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_PRESENTATION)
-                    : null;
-            return (p != null ? p : venuePresentation) == QuotePresentation.SEALED;
-        });
+        engine.setSealedPresentation(sealedPresentation(effectiveConfigResolver, rfq.quotePresentation()));
         // T-0309 (RQ-9): each RFQ's best-execution record, its quotes listed up to the cap (start-up
         // refuses a cap below max-dealers or above the record's, RfqSettingsValidator), naming the
         // strategy and this run's start, before recovery journals any partial record.
-        String strategyName = rfq.quoteSelection() != null ? rfq.quoteSelection().strategy().name() : "BEST_PRICE";
+        String strategyName = selectionStrategyName(rfq.quoteSelection());
         engine.configureBestExecution(
-                RfqSettingsValidator.bestExecutionMaxQuotes(rfq.maxDealers(), bestExecutionMaxQuotes),
+                RfqProperties.bestExecutionMaxQuotes(rfq.maxDealers(), bestExecutionMaxQuotes),
                 strategyName, venueClock.millis());
         // ADR 048: every command numbered and logged; with persistence, the last runs' journal read
         // back and, under END, each RFQ open at the restart ended, before the engine takes a command.
         engine.setCommandLog(rfqStores.commandLog());
         if (rfqStores.isDurable()) {
-            try (RfqEventReader reader = rfqStores.journal().readerAfter(0L)) {
-                rfqStores.recoveredTail(engine.recover(reader));
-            }
-            if ("END".equalsIgnoreCase(restartOpenRfqs.trim())) {
-                engine.restart();
-            }
+            recover(engine, rfqStores, restartOpenRfqs);
         }
         return engine;
+    }
+
+    /// T-0304 (Rule TE-4): the engine's code for how a quote's size is matched.
+    ///
+    /// @param matching `market.rfq.quantity-matching`
+    /// @return 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM
+    static int quantityMatchingPolicy(final RfqProperties.QuantityMatching matching) {
+        return switch (matching) {
+            case EXACT           -> 0;
+            case DEALER_QUANTITY -> 1;
+            case MINIMUM         -> 2;
+        };
+    }
+
+    /// The engine's code for the execution mode: 1 AUTO_BEST, 0 otherwise (EXPLICIT).
+    ///
+    /// @param mode `market.rfq.execution-mode`, or `null`
+    /// @return the code
+    static int executionModeCode(final RfqProperties.@Nullable ExecutionMode mode) {
+        return mode == RfqProperties.ExecutionMode.AUTO_BEST ? 1 : 0;
+    }
+
+    /// T-0309: the selection strategy a best-execution record names: BEST_PRICE unless set.
+    ///
+    /// @param selection `market.rfq.quote-selection`, or `null`
+    /// @return the strategy's name
+    static String selectionStrategyName(final RfqProperties.@Nullable QuoteSelection selection) {
+        return selection != null ? selection.strategy().name() : "BEST_PRICE";
+    }
+
+    /// T-0303: whether an instrument's quotes are presented SEALED: its own, its group's or the
+    /// venue's presentation (Feature 033), LIVE unless set.
+    ///
+    /// @param resolver the instrument → group → venue configuration, when wired
+    /// @param venuePresentation `market.rfq.quote-presentation`, or `null`
+    /// @return the test, by instrument id
+    static IntPredicate sealedPresentation(final @Nullable InstrumentEffectiveConfigResolver resolver,
+            final @Nullable QuotePresentation venuePresentation) {
+        QuotePresentation venue = venuePresentation != null ? venuePresentation : QuotePresentation.LIVE;
+        return instrumentId -> {
+            QuotePresentation p = resolver != null
+                    ? resolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_PRESENTATION)
+                    : null;
+            return (p != null ? p : venue) == QuotePresentation.SEALED;
+        };
+    }
+
+    /// ADR 048: the last runs' journal read back into the engine and, under END, each RFQ open at the
+    /// restart ended.
+    ///
+    /// @param engine the engine
+    /// @param rfqStores the durable stores
+    /// @param restartOpenRfqs `market.rfq.restart.open-rfqs`
+    static void recover(final RfqEngine engine, final RfqStores rfqStores, final String restartOpenRfqs) {
+        try (RfqEventReader reader = rfqStores.journal().readerAfter(0L)) {
+            rfqStores.recoveredTail(engine.recover(reader));
+        }
+        if ("END".equalsIgnoreCase(restartOpenRfqs.trim())) {
+            engine.restart();
+        }
     }
 
     /// Daemon thread firing the RFQ timers: quote windows, selection timeouts and quote expiries.
@@ -730,11 +810,7 @@ public class RfqConfiguration {
             final RfqPreTradeRisk riskCheck,
             final RejectCodeMapper rejectCodeMapper,
             final Environment environment) {
-        RfqContextLog contextLog = rfqStores.contextLog();
-        if (contextLog != null) {
-            contextLog.replayInto(rfqIds);
-            rfqIds.setContextLog(contextLog);
-        }
+        replayContextLog(rfqStores, rfqIds);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
                 rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry);
         poller.setReportedSink(rfqStores::reported);
@@ -748,14 +824,8 @@ public class RfqConfiguration {
         // offline (T-0237), found by CompID; a dealer's from its dealer id.
         OfflineSessions offline = offlineSessions.getIfAvailable();
         if (offline != null) {
-            poller.setOfflineRoute(offline::sessionFor, acceptor::sessionForParticipant, dealerId -> {
-                for (final var entry : dealerIdMap.entrySet()) {
-                    if (entry.getValue() == dealerId) {
-                        return entry.getKey();
-                    }
-                }
-                return null;
-            });
+            poller.setOfflineRoute(offline::sessionFor, acceptor::sessionForParticipant,
+                    dealerId -> compIdOfDealer(dealerIdMap, dealerId));
         }
         // T-0302: the Instrument component, TransactTime and the fill's TradeDate (T-0291).
         poller.setInstruments(instrumentService);
@@ -770,13 +840,7 @@ public class RfqConfiguration {
         poller.setRejectCodeMapper(rejectCodeMapper);
         // T-0313 (RQ-13): a participant's firm from its CompID, for the Parties that name the other side
         // and for drop copy.
-        ToIntFunction<@Nullable String> firmOfCompId = compId -> {
-            if (compId == null) {
-                return 0;
-            }
-            SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
-            return info != null ? info.firmId() : 0;
-        };
+        ToIntFunction<@Nullable String> firmOfCompId = compId -> firmOfCompId(sessionRegistry, compId);
         poller.setFirms(firmOfCompId);
         RfqTradeDownstream downstream = new RfqTradeDownstream(positionFillHandler, lastTradePriceCache,
                 dropCopyDispatcher.getIfAvailable(), firmOfCompId,
@@ -798,7 +862,47 @@ public class RfqConfiguration {
     // Helpers
     // -------------------------------------------------------------------------
 
-    private QuoteWindowStrategy resolveWindowStrategy(
+    /// ADR 048: with persistence, the RFQ context log is replayed into the RFQ ids and then written
+    /// to by them ([#rfqResponsePoller]).
+    ///
+    /// @param rfqStores the RFQ stores
+    /// @param rfqIds the RFQ ids
+    static void replayContextLog(final RfqStores rfqStores, final RfqIds rfqIds) {
+        RfqContextLog contextLog = rfqStores.contextLog();
+        if (contextLog != null) {
+            contextLog.replayInto(rfqIds);
+            rfqIds.setContextLog(contextLog);
+        }
+    }
+
+    /// T-0303: a dealer's CompID, by the dealer id the engine knows it by.
+    ///
+    /// @param dealerIdMap the shared CompID → dealer-id map
+    /// @param dealerId the dealer id
+    /// @return the CompID, or `null` when the map doesn't name it
+    static @Nullable String compIdOfDealer(final Map<String, Integer> dealerIdMap, final int dealerId) {
+        for (final var entry : dealerIdMap.entrySet()) {
+            if (entry.getValue() == dealerId) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    /// T-0313 (RQ-13): a participant's firm from its CompID; 0 when unknown.
+    ///
+    /// @param sessionRegistry the session registry
+    /// @param compId the participant's CompID, or `null`
+    /// @return the firm id, or 0
+    static int firmOfCompId(final SessionRegistry sessionRegistry, final @Nullable String compId) {
+        if (compId == null) {
+            return 0;
+        }
+        SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
+        return info != null ? info.firmId() : 0;
+    }
+
+    static QuoteWindowStrategy resolveWindowStrategy(
             final @Nullable RfqProperties rfq,
             final @Nullable InstrumentEffectiveConfigResolver resolver,
             final VenueClock venueClock) {
@@ -823,7 +927,7 @@ public class RfqConfiguration {
         };
     }
 
-    private QuoteSelectionStrategy resolveSelectionStrategy(
+    static QuoteSelectionStrategy resolveSelectionStrategy(
             final @Nullable RfqProperties rfq, final @Nullable Double priceWeight,
             final @Nullable Double sizeWeight) {
         if (rfq == null || rfq.quoteSelection()

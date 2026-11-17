@@ -104,56 +104,72 @@ public final class MdLogonAuthenticationStrategy implements AuthenticationStrate
         final String senderCompId =
                 new String(header.senderCompID(), 0, header.senderCompIDLength());
 
-        String defaultApplVerId = null;
-        if (FIXT_1_1.equals(beginString)) {
-            if (!SessionLayerFeature.FIXT_1_1.status().isImplemented()) {
-                LOG.warn("Rejecting FIXT.1.1 Logon from {}: FIXT_1_1 feature not implemented",
-                        senderCompId);
-                return false;
-            }
-            // DefaultApplVerID (1137) lives only on the FIXT session-layer
-            // Logon decoder; a non-FIXT decoder never carries it. A zero-length
-            // value is treated as absent so the resolver surfaces a clear
-            // APPLVERID_MISMATCH (DIA-5) rather than a spurious empty match.
-            if (logon instanceof LogonDecoder fixtLogon) {
-                final int len = fixtLogon.defaultApplVerIDLength();
-                if (len > 0) {
-                    defaultApplVerId = new String(fixtLogon.defaultApplVerID(), 0, len);
-                }
+        final boolean fixt = FIXT_1_1.equals(beginString);
+        if (fixt && !SessionLayerFeature.FIXT_1_1.status().isImplemented()) {
+            LOG.warn("Rejecting FIXT.1.1 Logon from {}: FIXT_1_1 feature not implemented",
+                    senderCompId);
+            return false;
+        }
+        final String defaultApplVerId = fixt ? defaultApplVerIdOf(logon) : null;
+        if (refusedByGate(logon, senderCompId) || overSessionLimit(senderCompId)) {
+            return false;
+        }
+        return negotiated(senderCompId, beginString, defaultApplVerId);
+    }
+
+    /// DefaultApplVerID (1137) lives only on the FIXT session-layer Logon decoder; a non-FIXT
+    /// decoder never carries it. A zero-length value is treated as absent so the resolver surfaces
+    /// a clear APPLVERID_MISMATCH (DIA-5) rather than a spurious empty match.
+    private static @Nullable String defaultApplVerIdOf(final AbstractLogonDecoder logon) {
+        if (logon instanceof LogonDecoder fixtLogon) {
+            final int len = fixtLogon.defaultApplVerIDLength();
+            if (len > 0) {
+                return new String(fixtLogon.defaultApplVerID(), 0, len);
             }
         }
+        return null;
+    }
 
+    /// T-0266: whether the slot gate, when set, refuses the participant.
+    private boolean refusedByGate(final AbstractLogonDecoder logon, final String senderCompId) {
         final LogonGate slotGate = gate;
-        if (slotGate != null) {
-            final boolean reset = logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag();
-            final String refusal = slotGate.refusal(senderCompId, reset);
-            if (refusal != null) {
-                LOG.warn("Rejecting MD Logon from {}: {}", senderCompId, refusal);
-                return false;
-            }
+        if (slotGate == null) {
+            return false;
         }
+        final boolean reset = logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag();
+        final String refusal = slotGate.refusal(senderCompId, reset);
+        if (refusal != null) {
+            LOG.warn("Rejecting MD Logon from {}: {}", senderCompId, refusal);
+            return true;
+        }
+        return false;
+    }
 
-        // T-0259: the venue's limit on market-data sessions. A client logging on again (its old
-        // session not yet gone) does not count against itself.
+    /// T-0259: the venue's limit on market-data sessions. A client logging on again (its old
+    /// session not yet gone) does not count against itself.
+    private boolean overSessionLimit(final String senderCompId) {
         final ToIntFunction<String> others = otherActiveSessions;
         if (maxSessions > 0 && others != null && others.applyAsInt(senderCompId) >= maxSessions) {
             LOG.warn("Rejecting MD Logon from {}: the venue's limit of {} market-data sessions is reached "
                     + "(market.market-data.max-sessions)", senderCompId, maxSessions);
-            return false;
+            return true;
         }
+        return false;
+    }
 
+    /// Resolves the session's dialect: a [ResolutionResult.RejectLogout] refuses the Logon.
+    private boolean negotiated(final String senderCompId, final String beginString,
+                               final @Nullable String defaultApplVerId) {
         final ResolutionResult result =
                 resolver.resolveAtLogon(senderCompId, beginString, defaultApplVerId);
+        final String applVerId = defaultApplVerId == null ? "<absent>" : defaultApplVerId;
         if (result instanceof ResolutionResult.RejectLogout reject) {
             LOG.warn("Rejecting MD Logon from {} (beginString={} defaultApplVerID={}): {}",
-                    senderCompId, beginString,
-                    defaultApplVerId == null ? "<absent>" : defaultApplVerId,
-                    reject.reasonText());
+                    senderCompId, beginString, applVerId, reject.reasonText());
             return false;
         }
         LOG.info("MD Logon negotiated: sender={} beginString={} applVerID={}",
-                senderCompId, beginString,
-                defaultApplVerId == null ? "n/a" : defaultApplVerId);
+                senderCompId, beginString, defaultApplVerId == null ? "n/a" : defaultApplVerId);
         return true;
     }
 }

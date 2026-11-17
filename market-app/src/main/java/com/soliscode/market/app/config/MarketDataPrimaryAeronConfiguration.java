@@ -1,7 +1,5 @@
 package com.soliscode.market.app.config;
 
-import java.util.EnumSet;
-import java.util.Set;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -15,10 +13,8 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.marketdata.AeronRelayChannel;
-import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
-import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 import com.soliscode.market.marketdata.MarketDataPoint;
 import com.soliscode.market.marketdata.MatchingEventBroker;
@@ -53,7 +49,7 @@ public class MarketDataPrimaryAeronConfiguration {
     @Bean(destroyMethod = "close")
     public Aeron aeronClient(final MarketDataProperties marketData,
                              final AeronClientTerminationGuard guard) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-primary");
         Aeron.Context ctx = new Aeron.Context();
         String dir = cfg.mediaDriverDir();
         if (dir != null && !dir.isEmpty()) {
@@ -72,7 +68,7 @@ public class MarketDataPrimaryAeronConfiguration {
     /// @return the primary relay channel
     @Bean(destroyMethod = "close")
     public RelayChannel relayChannel(final Aeron aeronClient, final MarketDataProperties marketData) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-primary");
         return AeronRelayChannel.forPrimary(aeronClient,
                 cfg.channel(), cfg.streamId(), 4096);
     }
@@ -96,19 +92,7 @@ public class MarketDataPrimaryAeronConfiguration {
     public DepthCacheStore depthCacheStore(
             final MarketDataProperties marketData,
             final InstrumentsProperties instrumentsProps) {
-        int instrumentCount = instrumentsProps.instruments() != null
-                ? instrumentsProps.instruments().size() : 0;
-        var store = new DepthCacheStore(instrumentCount);
-        Set<FieldGroup> enabledGroups = resolveFieldGroups(marketData);
-        int depth = marketData.depth() > 0 ? marketData.depth() : 10;
-        if (instrumentsProps.instruments() != null) {
-            for (final var instrument : instrumentsProps.instruments()) {
-                store.register(instrument.id(),
-                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups,
-                                instrument.referenceOrNone()));
-            }
-        }
-        return store;
+        return MarketDataSettings.seededDepthCache(marketData, instrumentsProps);
     }
 
     /// `RelayPublisher` wrapping the Aeron relay channel.
@@ -203,7 +187,7 @@ public class MarketDataPrimaryAeronConfiguration {
     @Nullable
     public AeronArchiveRecorder archiveRecorder(final Aeron aeronClient,
                                                 final MarketDataProperties marketData) {
-        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
+        MarketDataProperties.RelayChannel.Aeron cfg = MarketDataSettings.requireAeron(marketData, "topology-c-primary");
         if (cfg.archive() == null) {
             return null;
         }
@@ -220,33 +204,6 @@ public class MarketDataPrimaryAeronConfiguration {
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
-
-    private static MarketDataProperties.RelayChannel.Aeron
-            requireAeronSettings(final MarketDataProperties md) {
-        if (md.relayChannel() == null
-                || md.relayChannel().aeron() == null) {
-            throw new IllegalStateException(
-                    "topology-c-primary requires market.market-data.relay-channel."
-                            + "aeron.{channel,stream-id}");
-        }
-        if (md.relayChannel().mode()
-                != MarketDataProperties.RelayChannel.Mode.AERON) {
-            throw new IllegalStateException(
-                    "topology-c-primary requires relay-channel.mode=AERON; got "
-                            + md.relayChannel().mode());
-        }
-        return md.relayChannel().aeron();
-    }
-
-    private static Set<FieldGroup> resolveFieldGroups(final MarketDataProperties marketData) {
-        if (marketData.fields() == null
-                || marketData.fields().isEmpty()) {
-            return EnumSet.of(FieldGroup.DEPTH);
-        }
-        Set<FieldGroup> groups = EnumSet.copyOf(marketData.fields());
-        groups.add(FieldGroup.DEPTH);
-        return groups;
-    }
 
     @SuppressWarnings("unused")
     private static void ignoreUnusedImport(final MarketDataPoint ignored) { }

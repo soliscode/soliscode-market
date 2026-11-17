@@ -1,5 +1,6 @@
 package com.soliscode.market.app.membership;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -179,27 +180,7 @@ public class MembershipConfiguration {
         public void seed() {
             // 1. Bridge membership session events into SessionRegistry
             //    (skipped on relay processes that don't run a FIX acceptor).
-            if (sessionRegistry != null) {
-                overlay.onSessionAdded((session, by) ->
-                        sessionRegistry.register(toSessionInfo(session)));
-                overlay.onSessionUpdated((previous, current, by) ->
-                        sessionRegistry.register(toSessionInfo(current)));
-            }
-            // Force-logout any active FIX client and unregister from the session-layer
-            // registry when a session is removed. Both guards are checked independently
-            // so that relay processes (sessionRegistry==null, marketAcceptor==null) are
-            // handled correctly — the listener body is a no-op in that case.
-            overlay.onSessionRemoved((session, by, reason) -> {
-                if (marketAcceptor != null) {
-                    marketAcceptor.disconnectSession(
-                            session.senderCompId(), session.targetCompId(),
-                            "Session removed by " + by.name());
-                }
-                if (sessionRegistry != null) {
-                    sessionRegistry.unregister(session.senderCompId(), session.targetCompId());
-                }
-            });
-
+            bridgeSessionEvents();
             // 2. Seed firms + sessions from YAML (events flow through the listener above).
             if (firms.firms() == null) {
                 return;
@@ -210,37 +191,63 @@ public class MembershipConfiguration {
                 if (y == null || y.name() == null) {
                     continue;
                 }
-                int firmId = y.id() != null ? y.id() : nextAutoId++;
-                if (y.id() == null) {
-                    nextAutoId = Math.max(nextAutoId, firmId + 1);
-                } else {
-                    nextAutoId = Math.max(nextAutoId, y.id() + 1);
-                }
+                int firmId = y.id() != null ? y.id() : nextAutoId;
+                nextAutoId = Math.max(nextAutoId, firmId + 1);
                 if (overlay.findFirm(firmId).isEmpty()) {
                     overlay.applyFirmCreated(
                             new Firm(firmId, y.name(), y.smpEnabled(), false, 0L, 0L),
                             Principal.SYSTEM);
                 }
-                if (y.sessions() == null) {
+                seedSessions(firmId, y.sessions(), acceptorCompId);
+            }
+        }
+
+        private void bridgeSessionEvents() {
+            if (sessionRegistry != null) {
+                overlay.onSessionAdded((session, by) ->
+                        sessionRegistry.register(toSessionInfo(session)));
+                overlay.onSessionUpdated((previous, current, by) ->
+                        sessionRegistry.register(toSessionInfo(current)));
+            }
+            // Force-logout any active FIX client and unregister from the session-layer
+            // registry when a session is removed. Both guards are checked independently
+            // so that relay processes (sessionRegistry==null, marketAcceptor==null) are
+            // handled correctly — the listener body is a no-op in that case.
+            overlay.onSessionRemoved((session, by, reason) -> onSessionRemoved(session, by));
+        }
+
+        private void onSessionRemoved(final Session session, final Principal by) {
+            if (marketAcceptor != null) {
+                marketAcceptor.disconnectSession(
+                        session.senderCompId(), session.targetCompId(),
+                        "Session removed by " + by.name());
+            }
+            if (sessionRegistry != null) {
+                sessionRegistry.unregister(session.senderCompId(), session.targetCompId());
+            }
+        }
+
+        private void seedSessions(final int firmId, final @Nullable List<SessionsProperties.SessionConfig> configs,
+                                  final String acceptorCompId) {
+            if (configs == null) {
+                return;
+            }
+            for (final SessionsProperties.SessionConfig sc : configs) {
+                if (sc == null || sc.targetCompId() == null) {
                     continue;
                 }
-                for (final SessionsProperties.SessionConfig sc : y.sessions()) {
-                    if (sc == null || sc.targetCompId() == null) {
-                        continue;
-                    }
-                    String senderCompId = sc.senderCompId() != null
-                            ? sc.senderCompId() : acceptorCompId;
-                    if (overlay.findSession(senderCompId, sc.targetCompId()).isPresent()) {
-                        continue;
-                    }
-                    Session session = new Session(
-                            sc.targetCompId(), senderCompId, firmId,
-                            resolveSessionType(sc),
-                            Set.of(),  // allowed instruments — YAML "*" = all
-                            sc.cancelOnDisconnect(),
-                            false, 0L, 0L, sc.rfqRoleOrDefault(), sc.rfqCancelOnDisconnectOrDefault());
-                    overlay.applySessionAdded(session, Principal.SYSTEM);
+                String senderCompId = sc.senderCompId() != null
+                        ? sc.senderCompId() : acceptorCompId;
+                if (overlay.findSession(senderCompId, sc.targetCompId()).isPresent()) {
+                    continue;
                 }
+                Session session = new Session(
+                        sc.targetCompId(), senderCompId, firmId,
+                        resolveSessionType(sc),
+                        Set.of(),  // allowed instruments — YAML "*" = all
+                        sc.cancelOnDisconnect(),
+                        false, 0L, 0L, sc.rfqRoleOrDefault(), sc.rfqCancelOnDisconnectOrDefault());
+                overlay.applySessionAdded(session, Principal.SYSTEM);
             }
         }
 
