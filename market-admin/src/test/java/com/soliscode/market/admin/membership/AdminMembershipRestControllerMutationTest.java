@@ -627,6 +627,49 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     // ------------------------------------------------------------------
+    // rfqRole refusals (T-0428: the Refusal path in both session endpoints)
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("add session with an unknown rfqRole returns 400 INVALID and adds nothing")
+    void addSessionUnknownRfqRoleReturns400() {
+        MembershipService mockSvc = Mockito.mock(MembershipService.class);
+        AdminMembershipRestController c = new AdminMembershipRestController(mockSvc, 100L);
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("targetCompId", "CLIENT1");
+        body.put("senderCompId", "MKTC");
+        body.put("rfqRole", "OBSERVER");
+        body.put("reason", "new client");
+
+        ResponseEntity<?> response = c.addSession(1, body, request);
+
+        assertRfqRoleRefused(response);
+        Mockito.verifyNoInteractions(mockSvc);
+    }
+
+    @Test
+    @DisplayName("update session with an unknown rfqRole returns 400 INVALID and updates nothing")
+    void updateSessionUnknownRfqRoleReturns400() {
+        MembershipService mockSvc = Mockito.mock(MembershipService.class);
+        AdminMembershipRestController c = new AdminMembershipRestController(mockSvc, 100L);
+        ObjectNode body = reasonBody("change role");
+        body.put("rfqRole", "OBSERVER");
+
+        ResponseEntity<?> response = c.updateSession("MKTC", "CLIENT1", body, request);
+
+        assertRfqRoleRefused(response);
+        Mockito.verifyNoInteractions(mockSvc);
+    }
+
+    private static void assertRfqRoleRefused(final ResponseEntity<?> response) {
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("INVALID");
+        assertThat(rb.get("reason")).isEqualTo("unknown rfqRole: OBSERVER (REQUESTER, DEALER or BOTH)");
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 

@@ -424,12 +424,6 @@ public record InstrumentEffectiveConfig(
         if (field == GroupableField.TRADING_SCHEDULE_JSON) {
             return (T) tradingScheduleJson;
         }
-        if (field == GroupableField.RFQ_QUOTE_WINDOW) {
-            return (T) rfqQuoteWindow;
-        }
-        if (field == GroupableField.RFQ_DEALERS) {
-            return (T) rfqDealers;
-        }
         if (field == GroupableField.PRICE_BAND_JSON) {
             return (T) priceBandJson;
         }
@@ -439,17 +433,28 @@ public record InstrumentEffectiveConfig(
         if (field == GroupableField.SESSION_TYPE_ELIGIBILITY) {
             return (T) sessionTypeEligibility;
         }
-        if (field == GroupableField.RFQ_QUOTE_WINDOW_TYPE) {
-            return (T) rfqQuoteWindowType;
-        }
-        if (field == GroupableField.RFQ_MIN_DEALERS) {
-            return (T) Integer.valueOf(rfqMinDealers);
-        }
         if (field == GroupableField.PRICE_BASIS) {
             return (T) priceBasis;
         }
         if (field == GroupableField.CONTRACT_MULTIPLIER) {
             return (T) Long.valueOf(contractMultiplier);
+        }
+        return rfqValue(field);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> @Nullable T rfqValue(final GroupableField<T> field) {
+        if (field == GroupableField.RFQ_QUOTE_WINDOW) {
+            return (T) rfqQuoteWindow;
+        }
+        if (field == GroupableField.RFQ_DEALERS) {
+            return (T) rfqDealers;
+        }
+        if (field == GroupableField.RFQ_QUOTE_WINDOW_TYPE) {
+            return (T) rfqQuoteWindowType;
+        }
+        if (field == GroupableField.RFQ_MIN_DEALERS) {
+            return (T) Integer.valueOf(rfqMinDealers);
         }
         if (field == GroupableField.RFQ_QUOTE_PRESENTATION) {
             return (T) rfqQuotePresentation;
@@ -460,6 +465,11 @@ public record InstrumentEffectiveConfig(
         if (field == GroupableField.RFQ_DEALERS_PER_REQUEST_MAX) {
             return (T) Integer.valueOf(rfqDealersPerRequestMax);
         }
+        return rfqDealerValue(field);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> @Nullable T rfqDealerValue(final GroupableField<T> field) {
         if (field == GroupableField.RFQ_DISCLOSURE) {
             return (T) rfqDisclosure;
         }

@@ -161,7 +161,21 @@ public final class RfqEventCodec {
     /// @throws IllegalStateException (T-0313) for an entry of a schema version above [#SCHEMA_VERSION],
     ///     whose block length this codec cannot know
     public RfqEvent decode(final DirectBuffer buffer, final int offset) {
-        int version;
+        final int version = wrapDecoder(buffer, offset);
+        if (decoder.eventType() == RfqEvent.BEST_EXECUTION && version >= BEST_EXECUTION_VERSION) {
+            decoder.skipText();
+            return new RfqBestExecutionEvent(bestExecution.decode(buffer, decoder.limit(), version), version);
+        }
+        return decodeJournaled(version);
+    }
+
+    /// Wraps the decoder over the entry at `offset` by its schema version's block length.
+    ///
+    /// @param buffer where to read
+    /// @param offset the offset to read at
+    /// @return the entry's schema version, 9 for an entry without the marker
+    private int wrapDecoder(final DirectBuffer buffer, final int offset) {
+        final int version;
         if ((buffer.getByte(offset) & 0xFF) == MARKER) {
             version = buffer.getByte(offset + 1) & 0xFF;
             if (version > SCHEMA_VERSION) {
@@ -177,10 +191,14 @@ public final class RfqEventCodec {
             version = 9;
             decoder.wrap(buffer, offset, VERSION_9_BLOCK_LENGTH, 9);
         }
-        if (decoder.eventType() == RfqEvent.BEST_EXECUTION && version >= BEST_EXECUTION_VERSION) {
-            decoder.skipText();
-            return new RfqBestExecutionEvent(bestExecution.decode(buffer, decoder.limit(), version), version);
-        }
+        return version;
+    }
+
+    /// Reads the wrapped entry, other than a best-execution entry, as a [Journaled].
+    ///
+    /// @param version the entry's schema version
+    /// @return the event
+    private Journaled decodeJournaled(final int version) {
         int accountId = decoder.accountId();
         if (accountId == RfqEventDecoder.accountIdNullValue()) {
             accountId = 0;

@@ -132,31 +132,55 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
             }
             String key = pair.substring(0, eq);
             String val = pair.substring(eq + 1);
-            switch (key) {
-                case "commandType"        -> mutableCommand.commandType(Integer.parseInt(val));
-                case "sessionId"          -> mutableCommand.sessionId(Integer.parseInt(val));
-                case "instrumentId"       -> mutableCommand.instrumentId(Integer.parseInt(val));
-                case "orderId"            -> mutableCommand.orderId(Long.parseLong(val));
-                case "side"               -> mutableCommand.side(Integer.parseInt(val));
-                case "orderType"          -> mutableCommand.orderType(Integer.parseInt(val));
-                case "accountId"          -> mutableCommand.accountId(Integer.parseInt(val));
-                case "firmId"             -> mutableCommand.firmId(Integer.parseInt(val));
-                case "execInstFlags"      -> mutableCommand.execInstFlags(Integer.parseInt(val));
-                case "timeInForce"        -> mutableCommand.timeInForce(Integer.parseInt(val));
-                case "participantId"      -> mutableCommand.participantId(Integer.parseInt(val));
-                case "price"              -> mutableCommand.price(Long.parseLong(val));
-                case "stopPrice"          -> mutableCommand.stopPrice(Long.parseLong(val));
-                case "quantity"           -> mutableCommand.quantity(Long.parseLong(val));
-                case "displayQuantity"    -> mutableCommand.displayQuantity(Long.parseLong(val));
-                case "minQuantity"        -> mutableCommand.minQuantity(Long.parseLong(val));
-                case "receiptTimestampNs" -> mutableCommand.receiptTimestampNs(Long.parseLong(val));
-                case "clOrdId"            -> mutableCommand.clOrdId(val);
-                case "pegType"            -> mutableCommand.pegType(Byte.parseByte(val));
-                case "pegOffset"          -> mutableCommand.pegOffset(Integer.parseInt(val));
-                case "pegLimitPrice"      -> mutableCommand.pegLimitPrice(Long.parseLong(val));
-                default -> { /* ignore unknown keys */ }
+            if (!applyIdentityField(key, val)) {
+                applyOrderField(key, val);
             }
         }
         return mutableCommand;
+    }
+
+    /// Sets one of the command's identity and routing fields from its text.
+    ///
+    /// @param key the field's name
+    /// @param val the field's text
+    /// @return `true` if `key` named one of these fields
+    private boolean applyIdentityField(final String key, final String val) {
+        switch (key) {
+            case "commandType"        -> mutableCommand.commandType(Integer.parseInt(val));
+            case "sessionId"          -> mutableCommand.sessionId(Integer.parseInt(val));
+            case "instrumentId"       -> mutableCommand.instrumentId(Integer.parseInt(val));
+            case "orderId"            -> mutableCommand.orderId(Long.parseLong(val));
+            case "accountId"          -> mutableCommand.accountId(Integer.parseInt(val));
+            case "firmId"             -> mutableCommand.firmId(Integer.parseInt(val));
+            case "participantId"      -> mutableCommand.participantId(Integer.parseInt(val));
+            case "receiptTimestampNs" -> mutableCommand.receiptTimestampNs(Long.parseLong(val));
+            case "clOrdId"            -> mutableCommand.clOrdId(val);
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Sets one of the order's terms from its text; an unknown key is ignored.
+    ///
+    /// @param key the field's name
+    /// @param val the field's text
+    private void applyOrderField(final String key, final String val) {
+        switch (key) {
+            case "side"               -> mutableCommand.side(Integer.parseInt(val));
+            case "orderType"          -> mutableCommand.orderType(Integer.parseInt(val));
+            case "execInstFlags"      -> mutableCommand.execInstFlags(Integer.parseInt(val));
+            case "timeInForce"        -> mutableCommand.timeInForce(Integer.parseInt(val));
+            case "price"              -> mutableCommand.price(Long.parseLong(val));
+            case "stopPrice"          -> mutableCommand.stopPrice(Long.parseLong(val));
+            case "quantity"           -> mutableCommand.quantity(Long.parseLong(val));
+            case "displayQuantity"    -> mutableCommand.displayQuantity(Long.parseLong(val));
+            case "minQuantity"        -> mutableCommand.minQuantity(Long.parseLong(val));
+            case "pegType"            -> mutableCommand.pegType(Byte.parseByte(val));
+            case "pegOffset"          -> mutableCommand.pegOffset(Integer.parseInt(val));
+            case "pegLimitPrice"      -> mutableCommand.pegLimitPrice(Long.parseLong(val));
+            default -> { /* ignore unknown keys */ }
+        }
     }
 }

@@ -79,6 +79,34 @@ class AdminRfqRestControllerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("an rfq that did not trade has no trade or cover and its other codes by name")
+    void anRfqThatDidNotTradeHasNoTradeOrCover() {
+        RfqBestExecution.QuoteLine indicative = new RfqBestExecution.QuoteLine(9L, 41, 3, 0, 0L,
+                100_000_000_000L, 0L, 10L, 0L, 1_000L, 0L, RfqBestExecutionView.END_STANDING, 0, 1, 1, "Q9", "DLR1",
+                "d-9");
+        when(records.find(14L)).thenReturn(Optional.of(new RfqBestExecution(1L, 14L, 5, 1, 10L, 0, 40, 2, 9,
+                RfqBestExecutionView.MODE_AUTO_BEST, RfqBestExecutionView.PRESENTATION_LIVE, "BEST_PRICE", 500L,
+                2_000L, 3_000L, 2_500L, RfqBestExecutionView.OUTCOME_EXPIRED, "no fill", 0L, 0L, 0L, 0L,
+                RfqBestExecutionView.TRADE_SIDE_NONE, 0L, 0L, 1, 1, 1, 1, 0, 0, true, "R14", "REQ", "qr-2",
+                List.of(new RfqBestExecution.Dealer(41, 3, true, false, 0L, "DLR1")), List.of(indicative))));
+
+        Map<String, Object> body = (Map<String, Object>) controller.bestExecution("R14").getBody();
+
+        assertThat(body).containsEntry("side", "SELL").containsEntry("quoteType", "INDICATIVE_ALLOWED")
+                .containsEntry("executionMode", "AUTO_BEST").containsEntry("presentation", "LIVE")
+                .containsEntry("outcome", "EXPIRED").containsEntry("trade", null)
+                .containsEntry("coverPrice", null).containsEntry("coverQuoteId", null)
+                .containsEntry("incomplete", true);
+        Map<String, Object> dealer = ((List<Map<String, Object>>) body.get("dealers")).get(0);
+        assertThat(dealer).containsEntry("compId", "DLR1").containsEntry("firstResponseTime", null)
+                .containsEntry("firstResponseTimeMs", 0L);
+        Map<String, Object> quote = ((List<Map<String, Object>>) body.get("quotes")).get(0);
+        assertThat(quote).containsEntry("quoteType", "INDICATIVE").containsEntry("bidPrice", null)
+                .containsEntry("offerPrice", new BigDecimal("100")).containsEntry("end", "STANDING");
+    }
+
+    @Test
     @DisplayName("an rfq with no record is 404 and an id that is not one is 400")
     void anRfqWithNoRecordIs404AndAnIdThatIsNotOneIs400() {
         when(records.find(anyLong())).thenReturn(Optional.empty());

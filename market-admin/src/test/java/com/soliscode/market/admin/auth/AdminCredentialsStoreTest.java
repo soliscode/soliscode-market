@@ -130,6 +130,77 @@ class AdminCredentialsStoreTest {
     }
 
     @Test
+    @DisplayName("load from file rejects users that are not a list")
+    void loadFromFileRejectsUsersThatAreNotAList(final @TempDir Path dir) throws IOException {
+        Path file = dir.resolve("bad.yml");
+        Files.writeString(file, "users: alice\n");
+        assertThatThrownBy(() -> AdminCredentialsStore.loadFromFile(file))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("'users' must be a list");
+    }
+
+    @Test
+    @DisplayName("load from file rejects a user that is not a mapping, naming its index")
+    void loadFromFileRejectsAUserThatIsNotAMapping(final @TempDir Path dir) throws IOException {
+        Path file = dir.resolve("bad.yml");
+        Files.writeString(file, "users:\n  - name: a\n    apiKey: k\n  - just-a-string\n");
+        assertThatThrownBy(() -> AdminCredentialsStore.loadFromFile(file))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("user #1 must be a mapping");
+    }
+
+    @Test
+    @DisplayName("load from file rejects a user with no api key under either spelling")
+    void loadFromFileRejectsAUserWithNoApiKey(final @TempDir Path dir) throws IOException {
+        Path file = dir.resolve("bad.yml");
+        Files.writeString(file, "users:\n  - name: a\n    roles: [VENUE_OPERATOR]\n");
+        assertThatThrownBy(() -> AdminCredentialsStore.loadFromFile(file))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("credentials file user #0 missing apiKey");
+    }
+
+    @Test
+    @DisplayName("load from file rejects a user with no name")
+    void loadFromFileRejectsAUserWithNoName(final @TempDir Path dir) throws IOException {
+        Path file = dir.resolve("bad.yml");
+        Files.writeString(file, "users:\n  - apiKey: k\n");
+        assertThatThrownBy(() -> AdminCredentialsStore.loadFromFile(file))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("credentials file user #0 missing name");
+    }
+
+    @Test
+    @DisplayName("load from file prefers apiKey over api-key")
+    void loadFromFilePrefersCamelCaseApiKey(final @TempDir Path dir) throws IOException {
+        Path file = dir.resolve("credentials.yml");
+        Files.writeString(file, "users:\n  - name: a\n    apiKey: camel\n    api-key: kebab\n");
+        AdminCredentialsStore store = AdminCredentialsStore.loadFromFile(file);
+        assertThat(store.findByApiKey("camel")).isPresent();
+        assertThat(store.findByApiKey("kebab")).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    @DisplayName("a credential needs a non-blank name and api key, and copies its roles")
+    void aCredentialNeedsANonBlankNameAndApiKey() {
+        assertThatThrownBy(() -> new AdminCredential(null, "k", List.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("AdminCredential.name must be non-blank");
+        assertThatThrownBy(() -> new AdminCredential(" ", "k", List.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("AdminCredential.name must be non-blank");
+        assertThatThrownBy(() -> new AdminCredential("a", null, List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("AdminCredential.apiKey must be non-blank (name=a)");
+        assertThatThrownBy(() -> new AdminCredential("a", "", List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("AdminCredential.apiKey must be non-blank (name=a)");
+        assertThat(new AdminCredential("a", "k", null).roles()).isEmpty();
+        java.util.ArrayList<String> roles = new java.util.ArrayList<>(List.of("RISK_ADMIN"));
+        AdminCredential credential = new AdminCredential("a", "k", roles);
+        roles.add("VENUE_OPERATOR");
+        assertThat(credential.roles()).containsExactly("RISK_ADMIN");
+    }
+
+    @Test
     @DisplayName("credential to principal captures name and roles")
     void credentialToPrincipalCapturesNameAndRoles() {
         AdminCredential c = new AdminCredential(

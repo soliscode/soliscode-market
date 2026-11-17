@@ -50,20 +50,27 @@ public class SocketTransportServer<C, E> {
     ///
     /// @throws IOException if the server socket cannot be opened or bound
     public void start() throws IOException {
-        serverChannel = ServerSocketChannel.open();
-        serverChannel.bind(new InetSocketAddress(bindHost, bindPort));
-        serverChannel.configureBlocking(true);
+        ServerSocketChannel server = ServerSocketChannel.open();
+        serverChannel = server;
+        server.bind(new InetSocketAddress(bindHost, bindPort));
+        server.configureBlocking(true);
         running = true;
-        Thread acceptThread = new Thread(this::acceptLoop, "socket-transport-acceptor");
+        Thread acceptThread = new Thread(() -> acceptLoop(server), "socket-transport-acceptor");
         acceptThread.setDaemon(true);
         acceptThread.start();
     }
 
-    private void acceptLoop() {
+    /// The port the server listens on: the one bound, or the one chosen for a bind to port 0.
+    ///
+    /// @return the local port, or -1 before [#start]
+    /// @throws IOException if the server socket's address cannot be read, as after [#close]
+    ///     (a `ClosedChannelException`)
+    public int localPort() throws IOException {
         ServerSocketChannel server = serverChannel;
-        if (server == null) {
-            return;
-        }
+        return server == null ? -1 : ((InetSocketAddress) server.getLocalAddress()).getPort();
+    }
+
+    private void acceptLoop(final ServerSocketChannel server) {
         while (running) {
             try {
                 SocketChannel client = server.accept();
@@ -72,9 +79,7 @@ public class SocketTransportServer<C, E> {
                     handler.accept(new SocketTransport<>(client, codec, maxFrameSize));
                 }
             } catch (final IOException e) {
-                if (running) {
-                    // log error
-                }
+                // a failed accept is retried while running; close() ends the loop this way
             }
         }
     }

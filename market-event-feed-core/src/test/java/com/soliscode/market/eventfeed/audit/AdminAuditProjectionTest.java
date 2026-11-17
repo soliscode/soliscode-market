@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AdminCommandType;
@@ -78,6 +79,72 @@ class AdminAuditProjectionTest {
                 .containsEntry("principal", "carol");
         assertThat(events.get(2).record().fields()).containsEntry("action", "MARKET_STATE_OPEN")
                 .containsEntry("detail", "market.state=true");
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("each entity's changes are keyed by the entity and its id")
+    void eachEntitysChangesAreKeyedByTheEntityAndItsId() {
+        projection.onRecord(frame(AdminCommandType.CREATE_INSTRUMENT, "dan", "list", List.of(
+                json("instrument", "{\"id\":5,\"symbol\":\"UST10Y\"}"))), 1L, sink);
+        projection.onRecord(frame(AdminCommandType.UPDATE_INSTRUMENT_GROUP, "dan", "tidy", List.of(
+                json("group", "{\"groupId\":\"BONDS\"}"))), 2L, sink);
+        projection.onRecord(frame(AdminCommandType.CLOSE_ACCOUNT, "dan", "left", List.of(
+                json("account", "{\"id\":11}"))), 3L, sink);
+        projection.onRecord(frame(AdminCommandType.ADD_SESSION, "dan", "onboard", List.of(
+                json("session", "{\"senderCompId\":\"CLIENT1\",\"targetCompId\":\"MARKET\"}"))), 4L, sink);
+        projection.onRecord(frame(AdminCommandType.RESUME_FIRM, "dan", "paid", List.of(
+                number("firmId", 7))), 5L, sink);
+
+        assertThat(sink.events(AdminAuditProjection.STREAM)).extracting(InMemoryFeedSink.Event::key)
+                .containsExactly("instruments:5", "instrument-groups:BONDS", "accounts:11",
+                        "sessions:CLIENT1/MARKET", "firms");
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("an unknown command and an entity with no id are keyed venue")
+    void anUnknownCommandAndAnEntityWithNoIdAreKeyedVenue() {
+        byte[] buffer = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
+        int length = AdminBroadcastFrame.encode(buffer, (byte) 200, 9L, WALL_NANOS, "eve", List.of(), "probe",
+                List.of(number("x", 1)));
+        projection.onRecord(AdminBroadcastFrame.decode(buffer, 0, length), 1L, sink);
+        projection.onRecord(frame(AdminCommandType.CREATE_FIRM, "eve", "new",
+                List.of(json("firm", "{\"name\":\"G\"}"))), 2L, sink);
+
+        List<InMemoryFeedSink.Event> events = sink.events(AdminAuditProjection.STREAM);
+        assertThat(events).extracting(InMemoryFeedSink.Event::key).containsExactly("venue", "venue");
+        assertThat(events.get(0).record().fields()).containsEntry("action", "200").containsEntry("detail", "x=1")
+                .containsEntry("roles", "");
+        assertThat(events.get(1).record().fields()).containsEntry("action", "CREATE_FIRM")
+                .containsEntry("detail", "firm={\"name\":\"G\"}");
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("every type of field is recorded on an admin audit frame and shown in another's detail")
+    void everyTypeOfFieldIsRecordedAndShown() {
+        List<Entry> entries = List.of(
+                new Entry("count", TypeTag.INTEGER, AdminBroadcastFrame.encodeInteger(3)),
+                new Entry("forced", TypeTag.BOOLEAN, AdminBroadcastFrame.encodeBoolean(true)),
+                new Entry("ratio", TypeTag.DOUBLE, AdminBroadcastFrame.encodeDouble(0.5)),
+                new Entry("side", TypeTag.ENUM, AdminBroadcastFrame.encodeString("BUY")),
+                string("note", "n"),
+                json("firm", "{\"id\":7}"),
+                new Entry("cleared", TypeTag.ABSENT, new byte[0]));
+        projection.onRecord(frame(AdminCommandType.ADMIN_AUDIT, "fay", "audit", entries), 1L, sink);
+        projection.onRecord(frame(AdminCommandType.MARKET_STATE_OPEN, "fay", "open", entries), 2L, sink);
+
+        List<InMemoryFeedSink.Event> events = sink.events(AdminAuditProjection.STREAM);
+        assertThat(events.get(0).record().fields()).containsEntry("count", 3L).containsEntry("forced", true)
+                .containsEntry("ratio", 0.5).containsEntry("side", "BUY").containsEntry("note", "n")
+                .doesNotContainKeys("firm", "cleared", "detail");
+        assertThat(events.get(1).record().fields()).containsEntry("detail",
+                "count=3; forced=true; ratio=0.5; side=BUY; note=n; firm={\"id\":7}; cleared=");
+    }
+
+    private static Entry json(final String name, final String value) {
+        return new Entry(name, TypeTag.ENTITY_JSON, value.getBytes(StandardCharsets.UTF_8));
     }
 
     private InMemoryFeedSink.Event only() {

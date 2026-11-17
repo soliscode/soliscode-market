@@ -5,6 +5,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
@@ -260,6 +262,38 @@ class AdminCommandRouterTest {
         // Should still reach sequencer and return its response
         assertThat(sequencerTransport.lastCommand).isNotNull();
         assertThat(response.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
+    }
+
+    /// Each wire range goes to its own target, and a type outside every range has none: sequenced
+    /// 1–9 and 30–31, session 10–14 and 23–25, matching queries 20–22.
+    @ParameterizedTest(name = "commandType {0} goes to {1}")
+    @CsvSource({
+        "1, sequencer", "6, sequencer", "30, sequencer", "31, sequencer",
+        "10, session", "14, session", "23, session", "25, session",
+        "20, matching", "22, matching",
+        "0, none", "15, none", "19, none", "27, none", "29, none", "32, none"
+    })
+    @DisplayName("routes each command type range to its target")
+    void routesEachCommandTypeRangeToItsTarget(final int commandType, final String target) {
+        SimpleAdminCommand cmd = new SimpleAdminCommand()
+            .withCommandType(commandType)
+            .withCorrelationId(9L);
+
+        AdminResponse response = router.route(cmd, "op");
+
+        java.util.Map<String, RecordingTransport> transports = java.util.Map.of(
+            "sequencer", sequencerTransport, "session", sessionTransport, "matching", matchingTransport,
+            "marketdata", marketDataTransport);
+        for (final java.util.Map.Entry<String, RecordingTransport> e : transports.entrySet()) {
+            if (e.getKey().equals(target)) {
+                assertThat(e.getValue().lastCommand).as(e.getKey()).isSameAs(cmd);
+            } else {
+                assertThat(e.getValue().lastCommand).as(e.getKey()).isNull();
+            }
+        }
+        int expected = target.equals("none")
+            ? AdminResponseStatus.NOT_FOUND.wireValue() : AdminResponseStatus.OK.wireValue();
+        assertThat(response.status()).isEqualTo(expected);
     }
 
     /// Simple stub transport that records the last command sent.

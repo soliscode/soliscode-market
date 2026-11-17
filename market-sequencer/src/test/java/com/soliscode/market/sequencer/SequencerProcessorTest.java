@@ -158,6 +158,45 @@ class SequencerProcessorTest {
     }
 
     @Test
+    @DisplayName("with the lease checked on write and held, frames are sequenced")
+    void withTheLeaseCheckedOnWriteAndHeldFramesAreSequenced() {
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        SequencerProcessor proc = new SequencerProcessor(
+                queue, logWriter, new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager()), seqStore,
+                new AlwaysHeldLeaseManager(), /* leaseCheckOnWrite */ true, /* shardId */ 0, countersManager);
+
+        queue.offer(FrameEnvelope.matchingCommand(ByteBuffer.wrap(new byte[]{1})));
+        queue.offer(FrameEnvelope.matchingCommand(ByteBuffer.wrap(new byte[]{2})));
+        proc.stop();
+        proc.run();
+
+        assertThat(seqStore.read()).isEqualTo(2L);
+    }
+
+    /// An admin frame without its command or its callback is sequenced, and nothing is answered.
+    @Test
+    @DisplayName("an admin frame without its command or callback is sequenced and not answered")
+    void anAdminFrameWithoutItsCommandOrCallbackIsSequencedAndNotAnswered() {
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        List<AdminResponse> responses = new ArrayList<>();
+        SequencerProcessor proc = processor(queue,
+                new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager()));
+
+        queue.offer(new FrameEnvelope(FrameEnvelope.FRAME_TYPE_ADMIN_COMMAND, ByteBuffer.wrap(new byte[]{1}),
+                null, responses::add));
+        queue.offer(new FrameEnvelope(FrameEnvelope.FRAME_TYPE_ADMIN_COMMAND, ByteBuffer.wrap(new byte[]{2}),
+                command(20, 7L), null));
+        queue.offer(FrameEnvelope.adminCommand(ByteBuffer.wrap(new byte[]{3}), command(20, 8L), responses::add));
+        proc.stop();
+        proc.run();
+
+        assertThat(seqStore.read()).isEqualTo(3L);
+        assertThat(responses).as("only the whole frame is answered").hasSize(1);
+        assertThat(responses.get(0).correlationId()).isEqualTo(8L);
+        assertThat(responses.get(0).sequenceNumber()).isEqualTo(3L);
+    }
+
+    @Test
     @DisplayName("stop causes run to terminate")
     void stopCausesRunToTerminate() throws InterruptedException {
         MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);

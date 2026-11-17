@@ -212,9 +212,94 @@ class EventLogRelayTransportTest {
         serverThread.join(2000);
     }
 
+    @Test
+    @DisplayName("should drop a connection on a bad frame length and read on after reconnecting")
+    void shouldDropAConnectionOnABadFrameLength() throws Exception {
+        startMockServer();
+        int port = boundPort();
+        java.util.concurrent.atomic.AtomicInteger accepted = new java.util.concurrent.atomic.AtomicInteger();
+
+        Thread serverThread = Thread.startVirtualThread(() -> {
+            try {
+                ServerSocketChannel ss = serverSocket;
+                if (ss == null) {
+                    return;
+                }
+                // An empty frame, then one over the maximum: each connection is dropped.
+                for (final int badLength : new int[] {0, 256 * 1024 + 1}) {
+                    SocketChannel client = ss.accept();
+                    accepted.incrementAndGet();
+                    readHandshake(client);
+                    writeAll(client, ByteBuffer.allocate(4).putInt(badLength).flip());
+                    awaitClosed(client);
+                }
+                SocketChannel client = ss.accept();
+                accepted.incrementAndGet();
+                readHandshake(client);
+                ByteBuffer frame = eventFrame(1, 300L, 0, 10000L, 5L, 5L, 5L, 9L, 1L, 2L, "ORD-P");
+                writeAll(client, frame);
+                new CountDownLatch(1).await();
+            } catch (final IOException | InterruptedException e) {
+                // expected during teardown
+            }
+        });
+
+        transport = new EventLogRelayTransport(
+                "localhost", port, 0, 0L,
+                2000, 10, 50);
+
+        MatchingEvent event = pollWithTimeout(transport);
+        assertThat(event.orderId()).isEqualTo(300L);
+        assertThat(event.clOrdId()).isEqualTo("ORD-P");
+        assertThat(accepted.get()).as("each bad frame cost a connection").isEqualTo(3);
+
+        serverThread.interrupt();
+        serverThread.join(2000);
+    }
+
+    @Test
+    @DisplayName("should return null when interrupted while connecting")
+    void shouldReturnNullWhenInterruptedWhileConnecting() throws Exception {
+        startMockServer();
+        int port = boundPort();
+        ServerSocketChannel ss = serverSocket;
+        assertThat(ss).isNotNull();
+        ss.close();
+        serverSocket = null;
+
+        transport = new EventLogRelayTransport(
+                "localhost", port, 0, 0L,
+                500, 10, 50);
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(transport.poll()).isNull();
+        } finally {
+            assertThat(Thread.interrupted()).as("the interrupt is kept").isTrue();
+        }
+    }
+
     // -----------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------
+
+    private static void writeAll(final SocketChannel ch, final ByteBuffer buf) throws IOException {
+        while (buf.hasRemaining()) {
+            ch.write(buf);
+        }
+    }
+
+    private static void awaitClosed(final SocketChannel ch) throws IOException {
+        ByteBuffer one = ByteBuffer.allocate(1);
+        try {
+            while (ch.read(one) >= 0) {
+                one.clear();
+            }
+        } catch (final IOException e) {
+            // reset by the client: closed too
+        }
+        ch.close();
+    }
 
     /// Polls with a deadline to avoid hanging tests. Asserts
     /// non-null before returning.
@@ -276,6 +361,18 @@ class EventLogRelayTransportTest {
             final long eventSeqNo,
             final long receiptTs, final long execTs,
             final String clOrdId) throws IOException {
+        writeAll(ch, eventFrame(eventType, orderId, execType, fillPrice, fillQty, leavesQty, cumQty, eventSeqNo,
+                receiptTs, execTs, clOrdId));
+    }
+
+    /// The frame [#sendEventFrame] sends, flipped.
+    private static ByteBuffer eventFrame(
+            final int eventType, final long orderId, final int execType,
+            final long fillPrice, final long fillQty,
+            final long leavesQty, final long cumQty,
+            final long eventSeqNo,
+            final long receiptTs, final long execTs,
+            final String clOrdId) {
         byte[] clOrdIdBytes =
                 clOrdId.getBytes(StandardCharsets.UTF_8);
         byte[] lenBytes = stopBitEncode(clOrdIdBytes.length);
@@ -304,9 +401,7 @@ class EventLogRelayTransportTest {
         buf.put(lenBytes);
         buf.put(clOrdIdBytes);
         buf.flip();
-        while (buf.hasRemaining()) {
-            ch.write(buf);
-        }
+        return buf;
     }
 
     /// Encodes a long as stop-bit encoded bytes (Chronicle Wire

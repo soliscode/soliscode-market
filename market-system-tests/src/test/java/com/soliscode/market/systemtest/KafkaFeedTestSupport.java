@@ -32,15 +32,15 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedRuntime;
-import com.soliscode.market.eventfeed.VenueFeed;
 import com.soliscode.market.eventfeed.VenuePaths;
-import com.soliscode.market.eventfeed.VenueProjections;
 import com.soliscode.market.eventfeed.market.BookProjection;
 import com.soliscode.market.eventfeed.market.TradeStatsProjection;
 import com.soliscode.market.eventfeed.reference.ReferenceEntities;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.state.InstrumentStatusProjection;
 import com.soliscode.market.eventfeed.state.KillSwitchProjection;
+import com.soliscode.market.eventfeed.venue.VenueFeed;
+import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.market.test.SharedPortAllocator;
 
 import tools.jackson.databind.JsonNode;

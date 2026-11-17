@@ -15,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -47,8 +48,10 @@ class AdminCommandPluginTest {
                     exchange.getRequestURI().getRawQuery(), exchange.getRequestHeaders().getFirst("X-Admin-Key"),
                     new String(body, StandardCharsets.UTF_8)));
             boolean lookup = "GET".equals(exchange.getRequestMethod());
-            String answer = !lookup ? responseBody : exchange.getRequestURI().getPath().endsWith("/7")
+            String path = exchange.getRequestURI().getPath();
+            String answer = !lookup ? responseBody : path.endsWith("/7")
                     ? "{\"instrument\":{\"id\":7,\"symbol\":\"AAPL\"}}"
+                    : path.endsWith("/8") ? "{\"instrument\":{\"id\":8}}"
                     : "{\"code\":\"NOT_FOUND\",\"reason\":\"unknown instrument 9\"}";
             byte[] out = answer.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -133,6 +136,48 @@ class AdminCommandPluginTest {
         assertThat(outcome.code).isEqualTo("NOT_FOUND");
         assertThat(outcome.message).isEqualTo("NOT_FOUND: unknown instrument 9");
         assertThat(exchanges).hasSize(1);
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("a trading state command without an instrument is rejected on the field and never sent")
+    void aTradingStateCommandWithoutAnInstrumentIsRejectedOnTheField() {
+        Outcome absent = run("market.trading.halt", Map.of("reason", "r"));
+        Outcome blank = run("market.trading.halt", Map.of("instrumentId", " ", "reason", "r"));
+
+        assertThat(absent.code).isEqualTo("MISSING_PARAM");
+        assertThat(absent.fieldErrors).extracting(FieldError::field).containsExactly("instrumentId");
+        assertThat(blank.code).isEqualTo("MISSING_PARAM");
+        assertThat(exchanges).isEmpty();
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("a trading state command for an instrument the api answers without a symbol is not sent")
+    void aTradingStateCommandForAnInstrumentWithoutASymbolIsNotSent() {
+        Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 8L, "reason", "r"));
+
+        assertThat(outcome.code).isNull();
+        assertThat(outcome.result).as("the lookup's answer").isNotNull();
+        assertThat(exchanges).extracting(Exchange::method).containsExactly("GET");
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("without an api key the lookup and the command carry no key header")
+    void withoutAnApiKeyTheLookupAndTheCommandCarryNoKeyHeader() {
+        plugin.stop();
+        plugin = new AdminCommandPlugin();
+        plugin.init(new SimplePluginContext("admin", Map.of(AdminCommandPlugin.ADMIN_REST_BASE_URL,
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/"), scheduler));
+        plugin.start();
+
+        Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 7L, "reason", "news"));
+
+        assertThat(outcome.result).isNotNull();
+        assertThat(exchanges).extracting(Exchange::path)
+                .containsExactly("/admin/instruments/7", "/admin/instruments/AAPL/halt");
+        assertThat(exchanges).extracting(Exchange::apiKey).containsOnlyNulls();
     }
 
     @Test

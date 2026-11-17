@@ -15,7 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.soliscode.market.eventfeed.VenueProjections;
+import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
@@ -402,6 +403,51 @@ class TradeStatsProjectionTest {
                 out.row(TradeStatsProjection.ENTITY, Integer.toString(INSTRUMENT)).orElseThrow().fields());
         row.remove("srcSeq");
         return row;
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("partial fills count, an empty fill does not, and an ended order leaves the join")
+    void partialFillsCountAndAnEndedOrderLeavesTheJoin() {
+        order(1, Side.BUY);
+        order(2, Side.SELL);
+        order(3, Side.BUY);
+        both(ExecType.PARTIAL_FILL, 1, 2, 100, 4, F1);
+        fill(1, 100, 0, F2, 6);
+        assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 4L);
+        int records = sink.events(TradeStatsProjection.TRADES).size();
+        assertThat(records).as("no record for the empty fill").isEqualTo(2);
+
+        event(projection, ExecType.CANCELLED, 1, 0, 0, 0L, 0);
+        event(projection, ExecType.EXPIRED, 2, 0, 0, 0L, 0);
+        event(projection, ExecType.REJECTED, 3, 0, 0, 0L, 0);
+        // Each is no longer joined: its fill waits for an order command that does not come.
+        fill(1, 100, 5, F2, 1);
+        fill(2, 100, 5, F2, 1);
+        fill(3, 100, 5, 9L << 20 | 2L, 1);
+
+        assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 4L);
+        assertThat(sink.events(TradeStatsProjection.TRADES)).hasSize(records);
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("an rfq leg of no quantity is no trade, and only the same trade rfq and quote is a second leg")
+    void anRfqLegOfNoQuantityIsNoTradeAndOnlyTheSameIdsAreASecondLeg() {
+        rfqLegWith(60L, 160L, 260L, 0L);
+        rfqLegWith(61L, 161L, 261L, 10L);
+        rfqLegWith(61L, 162L, 261L, 10L);    // another RFQ's trade 61
+        rfqLegWith(61L, 162L, 262L, 10L);    // another quote of it
+        rfqLegWith(61L, 162L, 262L, 10L);    // its other leg
+
+        assertThat(row()).containsEntry("tradeCount", 3L).containsEntry("volume", 30L);
+        assertThat(sink.events(TradeStatsProjection.TRADES)).hasSize(5);
+    }
+
+    private void rfqLegWith(final long tradeId, final long rfqId, final long quoteId, final long qty) {
+        projection.rfqEvents().onRecord(new RfqEventCodec.Journaled(RfqEvent.TRADE_EXECUTED, 3, 0, rfqId, quoteId,
+                INSTRUMENT, Side.BUY.wireValue(), 100, qty, 0L, 0L, 0L, 0L, -1, 0L, 1, tradeId, "", 1, 0L), ++seq,
+                sink);
     }
 
     // ------------------------------------------------------------------

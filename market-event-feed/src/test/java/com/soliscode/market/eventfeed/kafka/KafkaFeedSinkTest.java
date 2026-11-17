@@ -27,6 +27,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -175,6 +176,37 @@ class KafkaFeedSinkTest {
         await(() -> view.rows().containsKey(RecordKey.of("d")));
         assertThat(view.rows().keySet()).containsExactly(RecordKey.of("d"));
         assertThat(view.deletes()).contains("a", "c");
+    }
+
+    /// A clear asked for while the broker is down waits, whether its topic is known to the sink (the
+    /// live keys cannot be read) or not (the topic cannot be checked), and is done once it returns.
+    @Test
+    @Tag("integration")
+    @DisplayName("a clear while the broker is down waits for it and then tombstones the live keys")
+    void aClearWhileTheBrokerIsDownWaitsForItAndThenTombstonesTheLiveKeys() {
+        sink = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()));
+        sink.upsert("config", "a", config("a", 1));
+        assertThat(sink.awaitDrained(TIMEOUT)).isTrue();
+        KafkaFeedSink fresh;
+        broker.stop();
+        try {
+            sink.clear("config");
+            fresh = new KafkaFeedSink(topics, KafkaFeedSettings.defaults(broker.bootstrapServers()));
+            closeables.add(fresh);
+            fresh.clear("config");
+            assertThat(sink.awaitDrained(Duration.ofSeconds(7))).as("held while the broker is down").isFalse();
+            assertThat(fresh.awaitDrained(Duration.ofMillis(1))).isFalse();
+        } finally {
+            broker.start();
+        }
+        assertThat(sink.awaitDrained(TIMEOUT)).isTrue();
+        assertThat(fresh.awaitDrained(TIMEOUT)).isTrue();
+        assertThat(sink.failure()).isEmpty();
+        assertThat(fresh.failure()).isEmpty();
+
+        ViewListener view = subscribe(topics.state("config"));
+        await(() -> view.deletes().contains("a"));
+        assertThat(view.rows()).isEmpty();
     }
 
     @Test

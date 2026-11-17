@@ -101,10 +101,10 @@ public final class ChronicleQueueTransportMatchingSide<C, E> implements Transpor
             return null;
         }
         try (DocumentContext dc = commandsTailer.readingDocument()) {
-            if (!dc.isPresent() || dc.wire() == null) {
+            Bytes<?> bytes = ChronicleReads.entry(dc);
+            if (bytes == null) {
                 return null;
             }
-            Bytes<?> bytes = dc.wire().bytes();
             int len = (int) bytes.readRemaining();
             if (len == 0) {
                 return null;

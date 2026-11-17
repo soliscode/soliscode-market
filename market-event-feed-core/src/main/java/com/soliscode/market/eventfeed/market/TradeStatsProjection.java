@@ -297,7 +297,18 @@ public final class TradeStatsProjection implements StatefulProjection {
         lastRfqQuoteId = MISSING;
         int first = in.getInt();
         boolean perMechanism = first == STATE_FORMAT_PER_MECHANISM;
-        int orderCount = perMechanism ? in.getInt() : first;
+        restoreOrders(in, perMechanism ? in.getInt() : first, perMechanism);
+        restoreRing(in, perMechanism);
+        restoreStats(in, perMechanism);
+        if (perMechanism) {
+            lastRfqTradeId = in.getLong();
+            lastRfqId = in.getLong();
+            lastRfqQuoteId = in.getLong();
+        }
+    }
+
+    /// The order join and the reports waiting for it, as [#saveState] wrote them.
+    private void restoreOrders(final StateCodec in, final int orderCount, final boolean perMechanism) {
         for (int i = 0; i < orderCount; i++) {
             orders.put(in.getLong(), in.getLong());
         }
@@ -306,6 +317,10 @@ public final class TradeStatsProjection implements StatefulProjection {
             pending.addLast(new Report(in.getLong(), in.getInt(), in.getLong(), in.getLong(), in.getLong(),
                     in.getLong(), in.getLong(), perMechanism ? in.getLong() : 0L));
         }
+    }
+
+    /// The fill history and its slots, as [#saveState] wrote them.
+    private void restoreRing(final StateCodec in, final boolean perMechanism) {
         int savedCapacity = in.getInt();
         int savedNext = in.getInt();
         if (savedCapacity != ringFillId.length) {
@@ -327,6 +342,10 @@ public final class TradeStatsProjection implements StatefulProjection {
         for (int i = 0; i < slotCount; i++) {
             fillSlots.put(in.getLong(), in.getLong());
         }
+    }
+
+    /// Each instrument's figures, as [#saveState] wrote them.
+    private void restoreStats(final StateCodec in, final boolean perMechanism) {
         int statCount = in.getInt();
         for (int i = 0; i < statCount; i++) {
             int instrumentId = in.getInt();
@@ -349,11 +368,6 @@ public final class TradeStatsProjection implements StatefulProjection {
             if (st.dirty) {
                 dirty.addInt(instrumentId);
             }
-        }
-        if (perMechanism) {
-            lastRfqTradeId = in.getLong();
-            lastRfqId = in.getLong();
-            lastRfqQuoteId = in.getLong();
         }
     }
 
@@ -487,24 +501,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         IntArrayList ids = new IntArrayList();
         stats.forEach((instrumentId, s) -> ids.addInt(instrumentId));
         for (int i = 0; i < ids.size(); i++) {
-            int instrumentId = ids.getInt(i);
-            Stats s = stats.get(instrumentId);
-            Part cleared = orderBook ? s.orderBook : s.rfq;
-            Part other = orderBook ? s.rfq : s.orderBook;
-            boolean had = cleared.present;
-            cleared.clear();
-            if (orderBook) {
-                s.lastFillId = 0L;
-                Arrays.fill(s.recent, 0L);
-                s.recentNext = 0;
-            }
-            if (!other.present) {
-                stats.remove(instrumentId);
-                sink.delete(ENTITY, Integer.toString(instrumentId));
-            } else if (had) {
-                s.lastEmitMillis = NEVER_EMITTED;
-                touch(instrumentId, s, s.srcSeq);
-            }
+            resetInstrumentPart(ids.getInt(i), orderBook, sink);
         }
         int kept = 0;
         for (int i = 0; i < dirty.size(); i++) {
@@ -515,6 +512,28 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
         while (dirty.size() > kept) {
             dirty.removeAt(dirty.size() - 1);
+        }
+    }
+
+    /// Clears one mechanism's part of one instrument: deletes its row when the other part is absent,
+    /// and emits it again when the cleared part held figures.
+    private void resetInstrumentPart(final int instrumentId, final boolean orderBook, final FeedSink sink) {
+        Stats s = stats.get(instrumentId);
+        Part cleared = orderBook ? s.orderBook : s.rfq;
+        Part other = orderBook ? s.rfq : s.orderBook;
+        boolean had = cleared.present;
+        cleared.clear();
+        if (orderBook) {
+            s.lastFillId = 0L;
+            Arrays.fill(s.recent, 0L);
+            s.recentNext = 0;
+        }
+        if (!other.present) {
+            stats.remove(instrumentId);
+            sink.delete(ENTITY, Integer.toString(instrumentId));
+        } else if (had) {
+            s.lastEmitMillis = NEVER_EMITTED;
+            touch(instrumentId, s, s.srcSeq);
         }
     }
 

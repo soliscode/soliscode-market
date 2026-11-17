@@ -65,10 +65,10 @@ public final class ChronicleTransportEventReader implements EventLogTailer {
     @Override
     public @Nullable MatchingEvent poll() {
         try (DocumentContext dc = tailer.readingDocument()) {
-            if (!dc.isPresent() || dc.wire() == null) {
+            Bytes<?> in = ChronicleReads.entry(dc);
+            if (in == null) {
                 return null;
             }
-            Bytes<?> in = dc.wire().bytes();
             int length = (int) Math.min(in.readRemaining(), bytes.length);
             if (length == 0) {
                 return null;

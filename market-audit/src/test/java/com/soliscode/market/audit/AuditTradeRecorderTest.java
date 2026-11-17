@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AuditTradeRecorderTest {
 
     /// A durable source over a list; positions are 1-based indexes.
-    private static final class ListSource implements AuditSource {
+    private static class ListSource implements AuditSource {
         final List<TradeRecord> records = new CopyOnWriteArrayList<>();
         volatile int read;
         volatile int begins;
@@ -146,6 +146,62 @@ class AuditTradeRecorderTest {
         recorder.pollOnce();
         recorder.pollOnce();
 
+        assertThat(store.positions).containsExactly("15@1");
+        assertThat(metrics.writeFailures()).isEqualTo(1L);
+    }
+
+    /// A source that cannot begin is not tried again until its back-off has passed; the others go on.
+    @Test
+    @DisplayName("a source that cannot begin waits for its back-off and the others go on")
+    void aSourceThatCannotBeginWaitsForItsBackOff() {
+        ListSource unready = new ListSource() {
+            @Override public void begin(final AuditStore store) {
+                begins++;
+                throw new IllegalStateException("queue missing");
+            }
+        };
+        unready.records.add(leg(1));
+        ListSource rfq = new ListSource();
+        rfq.records.add(leg(1));
+        Store store = new Store();
+        AuditMetrics metrics = new AuditMetrics();
+        AuditTradeRecorder recorder = new AuditTradeRecorder(List.of(unready, rfq), store, metrics, 64,
+                3_600_000_000_000L);
+
+        recorder.pollOnce();
+        rfq.records.add(leg(2));
+        recorder.pollOnce();
+
+        assertThat(unready.begins).as("not tried again within the back-off").isEqualTo(1);
+        assertThat(unready.read).isZero();
+        assertThat(metrics.writeFailures()).isEqualTo(1L);
+        assertThat(store.positions).containsExactly("15@1", "15@2");
+    }
+
+    /// What a batch read before a read failure is written on the next pass, with the position it reached.
+    @Test
+    @DisplayName("what a batch read before a read failure is written with the position it reached")
+    void whatABatchReadBeforeAReadFailureIsWritten() {
+        ListSource halfRead = new ListSource() {
+            @Override
+            public int poll(final List<AuditRecord> into, final int max) {
+                int n = super.poll(into, max);
+                if (n > 0) {
+                    throw new IllegalStateException("corrupt entry after " + n);
+                }
+                return n;
+            }
+        };
+        halfRead.records.add(leg(1));
+        Store store = new Store();
+        AuditMetrics metrics = new AuditMetrics();
+        AuditTradeRecorder recorder = new AuditTradeRecorder(List.of(halfRead), store, metrics, 64, 0L);
+
+        recorder.pollOnce();
+        assertThat(store.written).as("not in the failed pass").isEmpty();
+        recorder.pollOnce();
+
+        assertThat(AuditFixtures.trades(store.written)).extracting(TradeRecord::position).containsExactly(1L);
         assertThat(store.positions).containsExactly("15@1");
         assertThat(metrics.writeFailures()).isEqualTo(1L);
     }

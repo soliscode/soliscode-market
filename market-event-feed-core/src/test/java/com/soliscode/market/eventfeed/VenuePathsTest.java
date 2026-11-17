@@ -11,6 +11,8 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.eventfeed.market.TradeStatsProjection;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.source.VenueSources;
+import com.soliscode.market.eventfeed.venue.VenueFeed;
+import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.market.transport.chronicle.ChronicleRfqEventJournal;
 import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;

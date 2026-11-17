@@ -99,6 +99,22 @@ class InstrumentReferenceTest {
     }
 
     @Test
+    @DisplayName("a block is empty only with every field absent")
+    void aBlockIsEmptyOnlyWithEveryFieldAbsent() {
+        assertThat(new InstrumentReference(null, null, null, null, null, null, null).isEmpty()).isTrue();
+        assertThat(new InstrumentReference("T", null, null, null, null, null, null).isEmpty()).isFalse();
+        assertThat(new InstrumentReference(null, "X", null, null, null, null, null).isEmpty()).isFalse();
+        assertThat(new InstrumentReference(null, null, SecurityIdSource.RIC, null, null, null, null).isEmpty())
+                .isFalse();
+        assertThat(new InstrumentReference(null, null, null, BigDecimal.ONE, null, null, null).isEmpty()).isFalse();
+        assertThat(new InstrumentReference(null, null, null, null, LocalDate.of(2030, 1, 1), null, null).isEmpty())
+                .isFalse();
+        assertThat(new InstrumentReference(null, null, null, null, null, LocalDate.of(2020, 1, 1), null).isEmpty())
+                .isFalse();
+        assertThat(new InstrumentReference(null, null, null, null, null, null, "USD").isEmpty()).isFalse();
+    }
+
+    @Test
     @DisplayName("an instrument normalizes a missing reference")
     void anInstrumentNormalizesAMissingReference() {
         Instrument i = new Instrument(1, "UST10Y", PriceScale.UNIT, 0L, 0L, 1L, 0L, TradingMode.ORDER, 1L, 0L,

@@ -1,7 +1,9 @@
-package com.soliscode.market.eventfeed;
+package com.soliscode.market.eventfeed.venue;
 
 import java.nio.file.Path;
 
+import com.soliscode.market.eventfeed.FeedRuntime;
+import com.soliscode.market.eventfeed.VenuePaths;
 import com.soliscode.market.eventfeed.source.VenueSources;
 
 /// Assembles a [FeedRuntime] over a Topology B venue's queues (ADR-037 §1).

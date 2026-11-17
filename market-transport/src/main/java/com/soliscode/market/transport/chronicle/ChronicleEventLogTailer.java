@@ -77,10 +77,10 @@ public final class ChronicleEventLogTailer implements EventLogTailer {
     public @Nullable MatchingEvent poll() {
         while (true) {
             try (DocumentContext dc = tailer.readingDocument()) {
-                if (!dc.isPresent() || dc.wire() == null) {
+                Bytes<?> bytes = ChronicleReads.entry(dc);
+                if (bytes == null) {
                     return null;
                 }
-                Bytes<?> bytes = dc.wire().bytes();
                 long index = dc.index();
                 position = index;
                 if (EventLogRecordCodec.decode(bytes, reusableEvent)) {

@@ -121,6 +121,42 @@ class SequencerLogReplayerTest {
         assertThat(orderIds).containsExactly(12345L);
     }
 
+    @Test
+    @DisplayName("should pass over a payload larger than the replay buffer")
+    void shouldPassOverAPayloadLargerThanTheReplayBuffer() {
+        writeCommand(1L, 42, 100L);
+        byte[] oversized = new byte[4097];
+        writer.append(2L, new UnsafeBuffer(oversized), oversized.length);
+        writeCommand(3L, 42, 102L);
+        openReplayer();
+
+        List<Long> orderIds = new ArrayList<>();
+        long count = replayer.replay(1L, (seqNo, cmd) -> orderIds.add(cmd.orderId()));
+
+        assertThat(count).isEqualTo(2L);
+        assertThat(orderIds).containsExactly(100L, 102L);
+    }
+
+    @Test
+    @DisplayName("should replay raw frames from the start sequence number, passing over oversized ones")
+    void shouldReplayRawFramesFromTheStartSequenceNumber() {
+        writeCommand(1L, 42, 100L);
+        writeCommand(2L, 42, 101L);
+        byte[] oversized = new byte[4097];
+        writer.append(3L, new UnsafeBuffer(oversized), oversized.length);
+        writeCommand(4L, 42, 103L);
+        openReplayer();
+
+        List<String> frames = new ArrayList<>();
+        long count = replayer.replayRaw(2L, frame -> frames.add(frame.seqNo() + ":"
+                + frame.payload().getStringWithoutLengthAscii(0, frame.payloadLength())));
+
+        assertThat(count).isEqualTo(2L);
+        assertThat(frames).containsExactly("2:42|101", "4:42|103");
+        assertThat(replayer.replayRaw(5L, frame -> frames.add("unexpected"))).isZero();
+        assertThat(frames).hasSize(2);
+    }
+
     // -----------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------

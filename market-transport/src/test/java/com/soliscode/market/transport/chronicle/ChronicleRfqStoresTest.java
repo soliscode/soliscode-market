@@ -211,6 +211,33 @@ class ChronicleRfqStoresTest {
         }
     }
 
+    /// A scan visits the commands in order, with their numbers, until the visitor stops it.
+    @Test
+    @DisplayName("the command log scan visits each command in order until the visitor stops")
+    void theCommandLogScanVisitsEachCommandInOrderUntilTheVisitorStops() {
+        RfqCommandCodec.Logged command = new RfqCommandCodec.Logged(1, 3, 0, 0, 0xFF, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(dir.resolve("commands-scan"))) {
+            List<Long> empty = new ArrayList<>();
+            log.scan((seqNo, c) -> empty.add(seqNo));
+            assertThat(empty).isEmpty();
+
+            for (long seqNo = 1; seqNo <= 3; seqNo++) {
+                log.append(seqNo, 1_000L + seqNo, command);
+            }
+            List<Long> all = new ArrayList<>();
+            log.scan((seqNo, c) -> all.add(seqNo));
+            assertThat(all).containsExactly(1L, 2L, 3L);
+
+            List<Long> firstTwo = new ArrayList<>();
+            log.scan((seqNo, c) -> {
+                firstTwo.add(seqNo);
+                return seqNo < 2L;
+            });
+            assertThat(firstTwo).as("stopped after the visitor said so").containsExactly(1L, 2L);
+        }
+    }
+
     /// T-0309: the venue time of the last command logged, 0 for an empty log.
     @Test
     @DisplayName("the command log gives the time of its last command")

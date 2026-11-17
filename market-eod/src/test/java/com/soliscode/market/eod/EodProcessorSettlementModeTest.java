@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.BustEvent;
+import com.soliscode.market.api.CorrectionEvent;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.FillEvent;
 import com.soliscode.market.api.TradingCalendar;
@@ -89,6 +90,27 @@ class EodProcessorSettlementModeTest {
 
         assertThat(rows(MONDAY)).isEmpty();
         assertThat(rows(TUESDAY)).containsExactly("2025-01-21,7,2,MSFT,5,0,5,5,1,2025-01-21");
+    }
+
+    @Test
+    @DisplayName("a continuous fill corrected before it matures settles corrected; others' are not applied")
+    void aContinuousFillCorrectedBeforeItMaturesSettlesCorrected() throws IOException {
+        source.add(fill(1, 7, MSFT, 10));
+        source.add(fill(2, 7, AAPL, 100));
+        processor.run(0L, MONDAY);
+        source.add(new CorrectionEvent(3, 1, 7, MSFT, 0, 10_000L, 10, 10_000L, 6));
+        source.add(fill(4, 7, MSFT, 20));
+        source.add(new CorrectionEvent(5, 4, 7, MSFT, 0, 10_000L, 20, 10_000L, 15));
+        // A bust of Monday's AAPL fill, settled in Monday's file: not a fill of Tuesday, nor maturing.
+        source.add(new BustEvent(6, 2, 7, AAPL, 0, 10_000L, 100));
+        processor.run(0L, TUESDAY);
+        processor.run(0L, WEDNESDAY);
+
+        assertThat(rows(MONDAY)).containsExactly("2025-01-20,7,1,AAPL,100,0,100,100,1,2025-01-22");
+        assertThat(rows(TUESDAY)).as("Monday's MSFT fill, corrected")
+                .containsExactly("2025-01-21,7,2,MSFT,6,0,6,6,1,2025-01-21");
+        assertThat(rows(WEDNESDAY)).as("Tuesday's MSFT fill, corrected, and no AAPL bust")
+                .containsExactly("2025-01-22,7,2,MSFT,15,0,15,15,1,2025-01-22");
     }
 
     @Test

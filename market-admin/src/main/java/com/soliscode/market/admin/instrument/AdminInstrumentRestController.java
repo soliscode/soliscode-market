@@ -8,6 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.UnaryOperator;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -150,125 +151,112 @@ public class AdminInstrumentRestController {
         if (reason == null) {
             return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
         }
-        Integer id = body.hasNonNull("id") ? body.get("id").asInt() : null;
-        String symbol = body.hasNonNull("symbol") ? body.get("symbol").asString() : null;
-        if (id == null || symbol == null) {
-            return badRequest("MISSING_FIELD", "id and symbol are required");
-        }
-        String retired = retiredPriceField(body);
-        if (retired != null) {
-            return badRequest("INVALID", retired);
-        }
-        Long tickSize;
-        long minPrice;
-        long maxPrice;
+        NewInstrumentRequest req;
         try {
-            tickSize = optPrice(body, "tick");
-            Long lowest = optPrice(body, "lowestPrice");
-            Long highest = optPrice(body, "highestPrice");
-            minPrice = lowest != null ? lowest : 0L;
-            maxPrice = highest != null ? highest : 0L;
-        } catch (final IllegalArgumentException ex) {
-            return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid price");
+            req = newInstrumentRequest(body);
+        } catch (final Refusal refusal) {
+            return refusal.response();
         }
-        Long lotSize  = optLong(body, "lotSize");
+        CompletableFuture<Instrument> future =
+                instrumentService.createInstrument(req, principal, reason);
+        return awaitEntity(future, "instrument " + req.id());
+    }
+
+    /// Reads a create body into a request, refusing the first field that is missing or invalid.
+    private static NewInstrumentRequest newInstrumentRequest(final JsonNode body) {
+        Integer id = optInt(body, "id");
+        String symbol = optString(body, "symbol");
+        if (id == null || symbol == null) {
+            throw new Refusal("MISSING_FIELD", "id and symbol are required");
+        }
+        refuseRetiredPriceField(body);
+        Long tickSize = optPrice(body, "tick");
+        long minPrice = orZero(optPrice(body, "lowestPrice"));
+        long maxPrice = orZero(optPrice(body, "highestPrice"));
+        Long lotSize = optLong(body, "lotSize");
         if (tickSize == null || lotSize == null) {
-            return badRequest("MISSING_FIELD", "tick and lotSize are required");
+            throw new Refusal("MISSING_FIELD", "tick and lotSize are required");
         }
         String tradingModeStr = optString(body, "tradingMode");
         if (tradingModeStr == null) {
-            return badRequest("MISSING_FIELD", "tradingMode is required");
+            throw new Refusal("MISSING_FIELD", "tradingMode is required");
         }
-        TradingMode tradingMode;
-        try {
-            tradingMode = TradingMode.valueOf(tradingModeStr);
-        } catch (final IllegalArgumentException ex) {
-            return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
-        }
-        long maxOrderSize    = readLong(body, "maxOrderSize");
-        long minQty          = readLong(body, "minQty");
-        long maxQty          = readLong(body, "maxQty");
-        boolean priceBandEnabled = body.hasNonNull("priceBandEnabled")
-                && body.get("priceBandEnabled").asBoolean();
+        TradingMode tradingMode = parseEnum(TradingMode.class, tradingModeStr,
+                AdminInstrumentRestController::unknownTradingMode);
+        long maxOrderSize = readLong(body, "maxOrderSize");
+        long minQty = readLong(body, "minQty");
+        long maxQty = readLong(body, "maxQty");
+        boolean priceBandEnabled = Boolean.TRUE.equals(optBoolean(body, "priceBandEnabled"));
         String priceBandReference = optString(body, "priceBandReference");
-        int priceBandWidthBps = body.hasNonNull("priceBandWidthBps")
-                ? body.get("priceBandWidthBps").asInt() : 0;
-        long minDisplayQty   = readLong(body, "minDisplayQty");
-        String groupId       = optString(body, "groupId");
-        // T-0313: the RFQ disclosure model, absent or null for the group's.
-        RfqDisclosure disclosure = null;
-        String disclosureStr = optString(body, "rfqAnonymizationStrategy");
-        if (disclosureStr != null) {
-            try {
-                disclosure = RfqDisclosure.valueOf(disclosureStr);
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", unknownDisclosure(disclosureStr));
-            }
-        }
-        // T-0314: the RFQ dealer-feedback level, absent or null for the group's.
-        RfqDealerFeedback feedback = null;
-        String feedbackStr = optString(body, "rfqDealerFeedback");
-        if (feedbackStr != null) {
-            try {
-                feedback = RfqDealerFeedback.valueOf(feedbackStr);
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", unknownFeedback(feedbackStr));
-            }
-        }
-        // T-0312: whether the RFQ invitations carry the size, absent or null for the group's.
-        Boolean showSize = null;
-        if (body.hasNonNull("rfqShowSizeToDealers")) {
-            if (!body.get("rfqShowSizeToDealers").isBoolean()) {
-                return badRequest("INVALID", NOT_A_BOOLEAN_SHOW_SIZE);
-            }
-            showSize = body.get("rfqShowSizeToDealers").asBoolean();
-        }
-        // T-0358: the minimum quote size, absent or null for the group's.
-        Long minQuoteSize = null;
-        if (body.hasNonNull("rfqMinQuoteSize")) {
-            minQuoteSize = minQuoteSize(body.get("rfqMinQuoteSize"));
-            if (minQuoteSize == null) {
-                return badRequest("INVALID", NOT_A_MIN_QUOTE_SIZE);
-            }
-        }
-        // T-0361: the RFQ quote life, absent or null for the group's.
-        RfqQuoteLife quoteLife = null;
-        if (body.hasNonNull("rfqQuoteLife")) {
-            quoteLife = quoteLife(body.get("rfqQuoteLife"));
-            if (quoteLife == null) {
-                return badRequest("INVALID", unknownQuoteLife(body.get("rfqQuoteLife")));
-            }
-        }
-        NewInstrumentRequest req;
+        Integer bandWidth = optInt(body, "priceBandWidthBps");
+        int priceBandWidthBps = bandWidth != null ? bandWidth : 0;
+        long minDisplayQty = readLong(body, "minDisplayQty");
+        String groupId = optString(body, "groupId");
+        CreateRfqFields rfq = createRfqFields(body);
         try {
             // Feature 041: optional reference data.
             InstrumentReference reference = body.hasNonNull("reference")
                     ? InstrumentJson.parseReference(body.get("reference")) : null;
-            // T-0311: the RFQ dealers-per-request bounds, absent or null for the group's.
-            Integer perRequestMin = body.hasNonNull("rfqDealersPerRequestMin")
-                    ? body.get("rfqDealersPerRequestMin").asInt() : null;
-            Integer perRequestMax = body.hasNonNull("rfqDealersPerRequestMax")
-                    ? body.get("rfqDealersPerRequestMax").asInt() : null;
-            // T-0313: the RFQ anonymous minimum, absent or null for the group's.
-            Integer anonymousMin = body.hasNonNull("rfqAnonymizationMinDealers")
-                    ? body.get("rfqAnonymizationMinDealers").asInt() : null;
-            InstrumentConfigOverrides overrides = perRequestMin != null || perRequestMax != null
-                    || disclosure != null || anonymousMin != null || feedback != null || showSize != null
-                    || minQuoteSize != null || quoteLife != null
-                    ? new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
-                            perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize,
-                            quoteLife)
-                    : null;
-            req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
+            return new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
                     maxOrderSize, tradingMode, minQty, maxQty,
                     priceBandEnabled, priceBandReference, priceBandWidthBps, minDisplayQty,
-                    groupId, reference, overrides);
+                    groupId, reference, rfq.overrides(body));
         } catch (final IllegalArgumentException e) {
-            return badRequest("INVALID", e.getMessage() != null ? e.getMessage() : "invalid request");
+            throw new Refusal("INVALID", e.getMessage() != null ? e.getMessage() : "invalid request");
         }
-        CompletableFuture<Instrument> future =
-                instrumentService.createInstrument(req, principal, reason);
-        return awaitEntity(future, "instrument " + id);
+    }
+
+    /// Reads a create body's instrument-level RFQ fields, each absent or null for the group's
+    /// (T-0312, T-0313, T-0314, T-0358, T-0361), refusing the first that is invalid.
+    private static CreateRfqFields createRfqFields(final JsonNode body) {
+        RfqDisclosure disclosure = optEnum(body, "rfqAnonymizationStrategy", RfqDisclosure.class,
+                AdminInstrumentRestController::unknownDisclosure);
+        RfqDealerFeedback feedback = optEnum(body, "rfqDealerFeedback", RfqDealerFeedback.class,
+                AdminInstrumentRestController::unknownFeedback);
+        Boolean showSize = null;
+        if (body.hasNonNull("rfqShowSizeToDealers")) {
+            showSize = showSize(body.get("rfqShowSizeToDealers"));
+        }
+        Long minQuoteSize = null;
+        if (body.hasNonNull("rfqMinQuoteSize")) {
+            minQuoteSize = requiredMinQuoteSize(body.get("rfqMinQuoteSize"));
+        }
+        RfqQuoteLife quoteLife = null;
+        if (body.hasNonNull("rfqQuoteLife")) {
+            quoteLife = requiredQuoteLife(body.get("rfqQuoteLife"));
+        }
+        return new CreateRfqFields(disclosure, feedback, showSize, minQuoteSize, quoteLife);
+    }
+
+    /// The RFQ fields of a create body that are checked before the request is built.
+    ///
+    /// @param disclosure   the disclosure model, or `null` for the group's
+    /// @param feedback     the dealer-feedback level, or `null` for the group's
+    /// @param showSize     whether invitations carry the size, or `null` for the group's
+    /// @param minQuoteSize the minimum quote size, or `null` for the group's
+    /// @param quoteLife    the quote life, or `null` for the group's
+    private record CreateRfqFields(@Nullable RfqDisclosure disclosure, @Nullable RfqDealerFeedback feedback,
+                                   @Nullable Boolean showSize, @Nullable Long minQuoteSize,
+                                   @Nullable RfqQuoteLife quoteLife) {
+
+        /// The instrument's overrides, adding the dealers-per-request bounds (T-0311) and the
+        /// anonymous minimum (T-0313) from `body`, or `null` when none is given.
+        @Nullable InstrumentConfigOverrides overrides(final JsonNode body) {
+            Integer perRequestMin = optInt(body, "rfqDealersPerRequestMin");
+            Integer perRequestMax = optInt(body, "rfqDealersPerRequestMax");
+            Integer anonymousMin = optInt(body, "rfqAnonymizationMinDealers");
+            if (perRequestMin == null && perRequestMax == null && anonymousMin == null && isEmpty()) {
+                return null;
+            }
+            return new InstrumentConfigOverrides(null, null, null, null, null, null, null, null, null, null, null,
+                    perRequestMin, perRequestMax, disclosure, anonymousMin, feedback, showSize, minQuoteSize,
+                    quoteLife);
+        }
+
+        private boolean isEmpty() {
+            return disclosure == null && feedback == null && showSize == null && minQuoteSize == null
+                    && quoteLife == null;
+        }
     }
 
     /// Partial-update an instrument. All fields optional except `reason`.
@@ -286,39 +274,39 @@ public class AdminInstrumentRestController {
         if (reason == null) {
             return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
         }
-        String retired = retiredPriceField(body);
-        if (retired != null) {
-            return badRequest("INVALID", retired);
-        }
-        Long tickSize;
-        Long minPrice;
-        Long maxPrice;
+        InstrumentUpdate update;
         try {
-            tickSize = optPrice(body, "tick");
-            minPrice = optPrice(body, "lowestPrice");
-            maxPrice = optPrice(body, "highestPrice");
-        } catch (final IllegalArgumentException ex) {
-            return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid price");
+            update = instrumentUpdate(body);
+        } catch (final Refusal refusal) {
+            return refusal.response();
         }
+        if (update.isEmpty()) {
+            return badRequest("EMPTY_UPDATE",
+                    "update body must include at least one field to change");
+        }
+        CompletableFuture<Instrument> future =
+                instrumentService.updateInstrument(id, update, principal, reason);
+        return awaitEntity(future, "instrument " + id);
+    }
+
+    /// Reads a partial-update body, refusing the first field that is invalid. The fields are read
+    /// in the order they have always been checked, so a body with several bad fields is refused
+    /// for the same one.
+    private static InstrumentUpdate instrumentUpdate(final @Nullable JsonNode body) {
+        refuseRetiredPriceField(body);
+        Long tickSize = optPrice(body, "tick");
+        Long minPrice = optPrice(body, "lowestPrice");
+        Long maxPrice = optPrice(body, "highestPrice");
         Long lotSize         = optLong(body, "lotSize");
         Long maxOrderSize    = optLong(body, "maxOrderSize");
         Long minQty          = optLong(body, "minQty");
         Long maxQty          = optLong(body, "maxQty");
         Long minDisplayQty   = optLong(body, "minDisplayQty");
-        Boolean priceBandEnabled = (body != null && body.hasNonNull("priceBandEnabled"))
-                ? body.get("priceBandEnabled").asBoolean() : null;
+        Boolean priceBandEnabled = optBoolean(body, "priceBandEnabled");
         String priceBandReference = optString(body, "priceBandReference");
-        Integer priceBandWidthBps = body != null && body.hasNonNull("priceBandWidthBps")
-                ? body.get("priceBandWidthBps").asInt() : null;
-        TradingMode tradingMode = null;
-        String tradingModeStr = optString(body, "tradingMode");
-        if (tradingModeStr != null) {
-            try {
-                tradingMode = TradingMode.valueOf(tradingModeStr);
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
-            }
-        }
+        Integer priceBandWidthBps = optInt(body, "priceBandWidthBps");
+        TradingMode tradingMode = optEnum(body, "tradingMode", TradingMode.class,
+                AdminInstrumentRestController::unknownTradingMode);
         String groupId = optString(body, "groupId");
 
         // Per-instrument (Tier 1) effective-config overrides (Feature 033 /
@@ -337,167 +325,30 @@ public class AdminInstrumentRestController {
         FieldOverride<Integer> rfqAnonymizationMinDealers = intOverride(body, "rfqAnonymizationMinDealers");
         // T-0289: the notional basis. contractMultiplier is 1 or more (checked by the service).
         FieldOverride<Long> contractMultiplier = longOverride(body, "contractMultiplier");
-        FieldOverride<PriceBasis> priceBasis;
-        if (body == null || !body.has("priceBasis")) {
-            priceBasis = FieldOverride.keep();
-        } else if (body.get("priceBasis").isNull()) {
-            priceBasis = FieldOverride.clear();
-        } else {
-            String pb = body.get("priceBasis").asString();
-            try {
-                priceBasis = FieldOverride.set(PriceBasis.valueOf(pb));
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", "unknown priceBasis: " + pb + " (PER_UNIT or PERCENT_OF_PAR)");
-            }
-        }
-
-        FieldOverride<RfqWindowType> rfqQuoteWindowType;
-        if (body == null || !body.has("rfqQuoteWindowType")) {
-            rfqQuoteWindowType = FieldOverride.keep();
-        } else if (body.get("rfqQuoteWindowType").isNull()) {
-            rfqQuoteWindowType = FieldOverride.clear();
-        } else {
-            String wt = body.get("rfqQuoteWindowType").asString();
-            try {
-                rfqQuoteWindowType = FieldOverride.set(RfqWindowType.valueOf(wt));
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", "unknown rfqQuoteWindowType: " + wt);
-            }
-        }
-
+        FieldOverride<PriceBasis> priceBasis = enumOverride(body, "priceBasis", PriceBasis.class,
+                AdminInstrumentRestController::unknownPriceBasis);
+        FieldOverride<RfqWindowType> rfqQuoteWindowType = enumOverride(body, "rfqQuoteWindowType",
+                RfqWindowType.class, AdminInstrumentRestController::unknownWindowType);
         // T-0303: when the instrument's RFQ requesters are shown the quotes.
-        FieldOverride<QuotePresentation> rfqQuotePresentation;
-        if (body == null || !body.has("rfqQuotePresentation")) {
-            rfqQuotePresentation = FieldOverride.keep();
-        } else if (body.get("rfqQuotePresentation").isNull()) {
-            rfqQuotePresentation = FieldOverride.clear();
-        } else {
-            String qp = body.get("rfqQuotePresentation").asString();
-            try {
-                rfqQuotePresentation = FieldOverride.set(QuotePresentation.valueOf(qp));
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", "unknown rfqQuotePresentation: " + qp + " (LIVE or SEALED)");
-            }
-        }
-
+        FieldOverride<QuotePresentation> rfqQuotePresentation = enumOverride(body, "rfqQuotePresentation",
+                QuotePresentation.class, AdminInstrumentRestController::unknownQuotePresentation);
         // T-0313: the instrument's RFQ disclosure model.
-        FieldOverride<RfqDisclosure> rfqAnonymizationStrategy;
-        if (body == null || !body.has("rfqAnonymizationStrategy")) {
-            rfqAnonymizationStrategy = FieldOverride.keep();
-        } else if (body.get("rfqAnonymizationStrategy").isNull()) {
-            rfqAnonymizationStrategy = FieldOverride.clear();
-        } else {
-            String model = body.get("rfqAnonymizationStrategy").asString();
-            try {
-                rfqAnonymizationStrategy = FieldOverride.set(RfqDisclosure.valueOf(model));
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", unknownDisclosure(model));
-            }
-        }
-
+        FieldOverride<RfqDisclosure> rfqAnonymizationStrategy = enumOverride(body, "rfqAnonymizationStrategy",
+                RfqDisclosure.class, AdminInstrumentRestController::unknownDisclosure);
         // T-0314: what the instrument's RFQs' losing dealers learn.
-        FieldOverride<RfqDealerFeedback> rfqDealerFeedback;
-        if (body == null || !body.has("rfqDealerFeedback")) {
-            rfqDealerFeedback = FieldOverride.keep();
-        } else if (body.get("rfqDealerFeedback").isNull()) {
-            rfqDealerFeedback = FieldOverride.clear();
-        } else {
-            String level = body.get("rfqDealerFeedback").asString();
-            try {
-                rfqDealerFeedback = FieldOverride.set(RfqDealerFeedback.valueOf(level));
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", unknownFeedback(level));
-            }
-        }
-
+        FieldOverride<RfqDealerFeedback> rfqDealerFeedback = enumOverride(body, "rfqDealerFeedback",
+                RfqDealerFeedback.class, AdminInstrumentRestController::unknownFeedback);
         // T-0312: whether the instrument's RFQ invitations carry the size.
-        FieldOverride<Boolean> rfqShowSizeToDealers;
-        if (body == null || !body.has("rfqShowSizeToDealers")) {
-            rfqShowSizeToDealers = FieldOverride.keep();
-        } else if (body.get("rfqShowSizeToDealers").isNull()) {
-            rfqShowSizeToDealers = FieldOverride.clear();
-        } else if (body.get("rfqShowSizeToDealers").isBoolean()) {
-            rfqShowSizeToDealers = FieldOverride.set(body.get("rfqShowSizeToDealers").asBoolean());
-        } else {
-            return badRequest("INVALID", NOT_A_BOOLEAN_SHOW_SIZE);
-        }
-
+        FieldOverride<Boolean> rfqShowSizeToDealers = showSizeOverride(body);
         // T-0358: the smallest size a quote on the instrument may state and an acceptance take.
-        FieldOverride<Long> rfqMinQuoteSize;
-        if (body == null || !body.has("rfqMinQuoteSize")) {
-            rfqMinQuoteSize = FieldOverride.keep();
-        } else if (body.get("rfqMinQuoteSize").isNull()) {
-            rfqMinQuoteSize = FieldOverride.clear();
-        } else {
-            Long minimum = minQuoteSize(body.get("rfqMinQuoteSize"));
-            if (minimum == null) {
-                return badRequest("INVALID", NOT_A_MIN_QUOTE_SIZE);
-            }
-            rfqMinQuoteSize = FieldOverride.set(minimum);
-        }
-
+        FieldOverride<Long> rfqMinQuoteSize = minQuoteSizeOverride(body);
         // T-0361: whether a quote on the instrument may stay good after quoting closes.
-        FieldOverride<RfqQuoteLife> rfqQuoteLife;
-        if (body == null || !body.has("rfqQuoteLife")) {
-            rfqQuoteLife = FieldOverride.keep();
-        } else if (body.get("rfqQuoteLife").isNull()) {
-            rfqQuoteLife = FieldOverride.clear();
-        } else {
-            RfqQuoteLife life = quoteLife(body.get("rfqQuoteLife"));
-            if (life == null) {
-                return badRequest("INVALID", unknownQuoteLife(body.get("rfqQuoteLife")));
-            }
-            rfqQuoteLife = FieldOverride.set(life);
-        }
+        FieldOverride<RfqQuoteLife> rfqQuoteLife = quoteLifeOverride(body);
+        FieldOverride<Set<TradingMode>> sessionTypeEligibility = sessionTypeOverride(body);
+        FieldOverride<RiskLimitsConfig> riskLimits = riskLimitsOverride(body);
+        FieldOverride<InstrumentReference> reference = referenceOverride(body);
 
-        FieldOverride<Set<TradingMode>> sessionTypeEligibility;
-        if (body == null || !body.has("sessionTypeEligibility")) {
-            sessionTypeEligibility = FieldOverride.keep();
-        } else if (body.get("sessionTypeEligibility").isNull()) {
-            sessionTypeEligibility = FieldOverride.clear();
-        } else {
-            Set<TradingMode> modes = new LinkedHashSet<>();
-            for (final JsonNode e : body.get("sessionTypeEligibility")) {
-                if (e == null || e.isNull()) {
-                    continue;
-                }
-                try {
-                    modes.add(TradingMode.valueOf(e.asString()));
-                } catch (final IllegalArgumentException ex) {
-                    return badRequest("INVALID", "unknown sessionType: " + e.asString());
-                }
-            }
-            sessionTypeEligibility = FieldOverride.set(Set.copyOf(modes));
-        }
-
-        FieldOverride<RiskLimitsConfig> riskLimits;
-        if (body == null || !body.has("riskLimits")) {
-            riskLimits = FieldOverride.keep();
-        } else if (body.get("riskLimits").isNull()) {
-            riskLimits = FieldOverride.clear();
-        } else {
-            JsonNode r = body.get("riskLimits");
-            Long maxOrderNotional = r.hasNonNull("maxOrderNotional") ? r.get("maxOrderNotional").asLong() : null;
-            Long maxDailyNotional = r.hasNonNull("maxDailyNotional") ? r.get("maxDailyNotional").asLong() : null;
-            Integer maxOrderRate = r.hasNonNull("maxOrderRate") ? r.get("maxOrderRate").asInt() : null;
-            riskLimits = FieldOverride.set(new RiskLimitsConfig(maxOrderNotional, maxDailyNotional, maxOrderRate));
-        }
-
-        // Feature 041: `reference` absent keeps it, null clears it, an object replaces it.
-        FieldOverride<InstrumentReference> reference;
-        if (body == null || !body.has("reference")) {
-            reference = FieldOverride.keep();
-        } else if (body.get("reference").isNull()) {
-            reference = FieldOverride.set(InstrumentReference.NONE);
-        } else {
-            try {
-                reference = FieldOverride.set(InstrumentJson.parseReference(body.get("reference")));
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid reference");
-            }
-        }
-
-        InstrumentUpdate update = new InstrumentUpdate(
+        return new InstrumentUpdate(
                 tickSize, minPrice, maxPrice, lotSize, maxOrderSize, tradingMode,
                 minQty, maxQty, priceBandEnabled, priceBandReference, priceBandWidthBps,
                 minDisplayQty, groupId,
@@ -507,13 +358,170 @@ public class AdminInstrumentRestController {
                 rfqDealersPerRequestMin, rfqDealersPerRequestMax, rfqAnonymizationStrategy,
                 rfqAnonymizationMinDealers, rfqDealerFeedback, rfqShowSizeToDealers, rfqMinQuoteSize,
                 rfqQuoteLife);
-        if (update.isEmpty()) {
-            return badRequest("EMPTY_UPDATE",
-                    "update body must include at least one field to change");
+    }
+
+    /// A request refused with a 400: its code and reason. The body readers throw it at the first
+    /// field they refuse, and the endpoint answers with [#response()].
+    private static final class Refusal extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final String code;
+        private final String reason;
+
+        Refusal(final String codeArg, final String reasonArg) {
+            super(reasonArg, null, false, false);
+            this.code = codeArg;
+            this.reason = reasonArg;
         }
-        CompletableFuture<Instrument> future =
-                instrumentService.updateInstrument(id, update, principal, reason);
-        return awaitEntity(future, "instrument " + id);
+
+        ResponseEntity<?> response() {
+            return badRequest(code, reason);
+        }
+    }
+
+    /// Parses `value` as a constant of `type`, refusing it with `unknown`'s reason when it names none.
+    private static <E extends Enum<E>> E parseEnum(final Class<E> type, final String value,
+                                                   final UnaryOperator<String> unknown) {
+        try {
+            return Enum.valueOf(type, value);
+        } catch (final IllegalArgumentException ex) {
+            throw new Refusal("INVALID", unknown.apply(value));
+        }
+    }
+
+    /// An optional enum field: `null` when absent or JSON null, else the constant it names.
+    private static <E extends Enum<E>> @Nullable E optEnum(final @Nullable JsonNode body, final String field,
+                                                           final Class<E> type,
+                                                           final UnaryOperator<String> unknown) {
+        String value = optString(body, field);
+        return value == null ? null : parseEnum(type, value, unknown);
+    }
+
+    /// A three-state enum override: absent keeps, JSON null clears, a name sets the constant.
+    private static <E extends Enum<E>> FieldOverride<E> enumOverride(final @Nullable JsonNode body,
+                                                                     final String field, final Class<E> type,
+                                                                     final UnaryOperator<String> unknown) {
+        if (body == null || !body.has(field)) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get(field);
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(parseEnum(type, n.asString(), unknown));
+    }
+
+    /// T-0312: an `rfqShowSizeToDealers`, which must be a JSON boolean.
+    private static boolean showSize(final JsonNode node) {
+        if (!node.isBoolean()) {
+            throw new Refusal("INVALID", NOT_A_BOOLEAN_SHOW_SIZE);
+        }
+        return node.asBoolean();
+    }
+
+    private static FieldOverride<Boolean> showSizeOverride(final @Nullable JsonNode body) {
+        if (body == null || !body.has("rfqShowSizeToDealers")) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get("rfqShowSizeToDealers");
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(showSize(n));
+    }
+
+    /// T-0358: an `rfqMinQuoteSize`, which must be a whole number, 0 or more.
+    private static long requiredMinQuoteSize(final JsonNode node) {
+        Long minimum = minQuoteSize(node);
+        if (minimum == null) {
+            throw new Refusal("INVALID", NOT_A_MIN_QUOTE_SIZE);
+        }
+        return minimum;
+    }
+
+    private static FieldOverride<Long> minQuoteSizeOverride(final @Nullable JsonNode body) {
+        if (body == null || !body.has("rfqMinQuoteSize")) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get("rfqMinQuoteSize");
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(requiredMinQuoteSize(n));
+    }
+
+    /// T-0361: an `rfqQuoteLife`, which must name a quote life.
+    private static RfqQuoteLife requiredQuoteLife(final JsonNode node) {
+        RfqQuoteLife life = quoteLife(node);
+        if (life == null) {
+            throw new Refusal("INVALID", unknownQuoteLife(node));
+        }
+        return life;
+    }
+
+    private static FieldOverride<RfqQuoteLife> quoteLifeOverride(final @Nullable JsonNode body) {
+        if (body == null || !body.has("rfqQuoteLife")) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get("rfqQuoteLife");
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(requiredQuoteLife(n));
+    }
+
+    private static FieldOverride<Set<TradingMode>> sessionTypeOverride(final @Nullable JsonNode body) {
+        if (body == null || !body.has("sessionTypeEligibility")) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get("sessionTypeEligibility");
+        if (n.isNull()) {
+            return FieldOverride.clear();
+        }
+        Set<TradingMode> modes = new LinkedHashSet<>();
+        for (final JsonNode e : n) {
+            if (e != null && !e.isNull()) {
+                modes.add(parseEnum(TradingMode.class, e.asString(),
+                        AdminInstrumentRestController::unknownSessionType));
+            }
+        }
+        return FieldOverride.set(Set.copyOf(modes));
+    }
+
+    private static FieldOverride<RiskLimitsConfig> riskLimitsOverride(final @Nullable JsonNode body) {
+        if (body == null || !body.has("riskLimits")) {
+            return FieldOverride.keep();
+        }
+        JsonNode r = body.get("riskLimits");
+        if (r.isNull()) {
+            return FieldOverride.clear();
+        }
+        return FieldOverride.set(new RiskLimitsConfig(optLong(r, "maxOrderNotional"),
+                optLong(r, "maxDailyNotional"), optInt(r, "maxOrderRate")));
+    }
+
+    /// Feature 041: `reference` absent keeps it, null clears it, an object replaces it.
+    private static FieldOverride<InstrumentReference> referenceOverride(final @Nullable JsonNode body) {
+        if (body == null || !body.has("reference")) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get("reference");
+        if (n.isNull()) {
+            return FieldOverride.set(InstrumentReference.NONE);
+        }
+        try {
+            return FieldOverride.set(InstrumentJson.parseReference(n));
+        } catch (final IllegalArgumentException ex) {
+            throw new Refusal("INVALID", ex.getMessage() != null ? ex.getMessage() : "invalid reference");
+        }
+    }
+
+    private static String unknownTradingMode(final String value) {
+        return "unknown tradingMode: " + value;
+    }
+
+    private static String unknownSessionType(final String value) {
+        return "unknown sessionType: " + value;
+    }
+
+    private static String unknownPriceBasis(final String value) {
+        return "unknown priceBasis: " + value + " (PER_UNIT or PERCENT_OF_PAR)";
+    }
+
+    private static String unknownWindowType(final String value) {
+        return "unknown rfqQuoteWindowType: " + value;
+    }
+
+    private static String unknownQuotePresentation(final String value) {
+        return "unknown rfqQuotePresentation: " + value + " (LIVE or SEALED)";
     }
 
     private static String unknownFeedback(final String value) {
@@ -648,35 +656,35 @@ public class AdminInstrumentRestController {
         return reason.isBlank() ? null : reason;
     }
 
-    /// T-0290: a price field as a decimal string (ADR 046), or `null` when absent.
+    /// T-0290: a price field as a decimal string (ADR 046), or `null` when absent; refused when it
+    /// is not a decimal string.
     private static @Nullable Long optPrice(final @Nullable JsonNode body, final String field) {
         if (body == null || !body.hasNonNull(field)) {
             return null;
         }
         JsonNode n = body.get(field);
         if (!n.isString()) {
-            throw new IllegalArgumentException(field + " must be a decimal string, e.g. \"0.01\"");
+            throw new Refusal("INVALID", field + " must be a decimal string, e.g. \"0.01\"");
         }
         try {
             return PriceScale.parse(n.asString());
         } catch (final IllegalArgumentException ex) {
-            throw new IllegalArgumentException(field + " " + ex.getMessage(), ex);
+            throw new Refusal("INVALID", field + " " + ex.getMessage());
         }
     }
 
-    /// T-0290: the refusal of a retired raw-unit price field, or `null` when none is given.
-    private static @Nullable String retiredPriceField(final @Nullable JsonNode body) {
+    /// T-0290: refuses a retired raw-unit price field, when one is given.
+    private static void refuseRetiredPriceField(final @Nullable JsonNode body) {
         if (body == null) {
-            return null;
+            return;
         }
         String[][] renamed = {{"tickSize", "tick"}, {"minPrice", "lowestPrice"}, {"maxPrice", "highestPrice"}};
         for (final String[] r : renamed) {
             if (body.has(r[0])) {
-                return r[0] + " was retired by T-0290 (ADR 046): give " + r[1]
-                        + " as a decimal string instead, e.g. \"" + r[1] + "\": \"0.01\"";
+                throw new Refusal("INVALID", r[0] + " was retired by T-0290 (ADR 046): give " + r[1]
+                        + " as a decimal string instead, e.g. \"" + r[1] + "\": \"0.01\"");
             }
         }
-        return null;
     }
 
     private static @Nullable String optString(final @Nullable JsonNode body, final String field) {
@@ -685,6 +693,18 @@ public class AdminInstrumentRestController {
 
     private static @Nullable Long optLong(final @Nullable JsonNode body, final String field) {
         return body != null && body.hasNonNull(field) ? body.get(field).asLong() : null;
+    }
+
+    private static @Nullable Integer optInt(final @Nullable JsonNode body, final String field) {
+        return body != null && body.hasNonNull(field) ? body.get(field).asInt() : null;
+    }
+
+    private static @Nullable Boolean optBoolean(final @Nullable JsonNode body, final String field) {
+        return (body != null && body.hasNonNull(field)) ? body.get(field).asBoolean() : null;
+    }
+
+    private static long orZero(final @Nullable Long value) {
+        return value != null ? value : 0L;
     }
 
     /// Reads a three-state string override (Feature 033 / T-0162): field

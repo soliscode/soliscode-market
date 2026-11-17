@@ -1,13 +1,19 @@
 package com.soliscode.market.admin.fix;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.EnumSet;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.admin.AdminCommandRouter;
@@ -15,8 +21,17 @@ import com.soliscode.market.admin.AdminCorrelationIdGenerator;
 import com.soliscode.market.admin.AdminInstrumentResolver;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.admin.SimpleAdminResponse;
+import com.soliscode.market.admin.artiogen.builder.SecurityStatusEncoder;
+import com.soliscode.market.admin.artiogen.builder.UserResponseEncoder;
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.ConfigRole;
+import com.soliscode.market.api.Mutability;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TakesEffect;
+import com.soliscode.market.api.Validator;
 import com.soliscode.market.api.features.AuxChannelFeature;
 import com.soliscode.market.api.features.CrossMultilegFeature;
 import com.soliscode.market.api.features.ExecInstFeature;
@@ -31,6 +46,7 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.library.OnMessageInfo;
@@ -63,6 +79,20 @@ class ArtioAdminHandlerTest {
     private static final long MSG_TYPE_TRADING_SESSION_STATUS_REQ = 'g';
     private static final long MSG_TYPE_USER_REQUEST               = ('B' | ((long) 'E' << 8));
     private static final long MSG_TYPE_ORDER_MASS_ACTION_REQ      = ('C' | ((long) 'A' << 8));
+
+    // UserRequestType (924) values the translator maps to the typed config commands.
+    private static final int USER_REQUEST_UPDATE = 12;
+    private static final int USER_REQUEST_RESET = 13;
+
+    private static final ConfigKey<Long> LIVE_KEY = new ConfigKey<>(
+            "test.live.key", Long.class, 42L,
+            Mutability.LIVE, TakesEffect.IMMEDIATE,
+            ConfigRole.VENUE_OPERATOR, Validator.alwaysValid());
+
+    private static final ConfigKey<Long> IMMUTABLE_KEY = new ConfigKey<>(
+            "test.immutable.key", Long.class, 7L,
+            Mutability.IMMUTABLE, TakesEffect.IMMEDIATE,
+            ConfigRole.VENUE_OPERATOR, Validator.alwaysValid());
 
     @SuppressWarnings("NullAway")
     private AdminCommandRouter router;
@@ -433,6 +463,132 @@ class ArtioAdminHandlerTest {
                 EnumSet.noneOf(PreTradeFeature.class),
                 EnumSet.noneOf(SessionLayerFeature.class),
                 EnumSet.noneOf(AuxChannelFeature.class));
+    }
+
+    // ------------------------------------------------------------------
+    // 35=BE config commands with a SystemConfigService (Feature 031)
+    // ------------------------------------------------------------------
+
+    /// Sends a config 35=BE (924 = `userRequestType`) and returns the 35=BF status (926) it answers.
+    private int configRequest(final InMemorySystemConfigService config, final String fields) {
+        when(translator.fromUserRequestType(USER_REQUEST_UPDATE))
+                .thenReturn(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue());
+        when(translator.fromUserRequestType(USER_REQUEST_RESET))
+                .thenReturn(AdminCommandType.RESET_CONFIG_TYPED.wireValue());
+        when(translator.isConfigCommand(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue())).thenReturn(true);
+        when(translator.isConfigCommand(AdminCommandType.RESET_CONFIG_TYPED.wireValue())).thenReturn(true);
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, config);
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=40|35=BE|923=REQ-9|" + fields + "10=000|");
+        h.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(router, never()).route(any(), anyString());
+        ArgumentCaptor<uk.co.real_logic.artio.builder.Encoder> sent =
+                ArgumentCaptor.forClass(uk.co.real_logic.artio.builder.Encoder.class);
+        verify(session).trySend(sent.capture());
+        UserResponseEncoder response = (UserResponseEncoder) sent.getValue();
+        assertThat(response.userRequestIDAsString()).isEqualTo("REQ-9");
+        return response.userStatus();
+    }
+
+    private static InMemorySystemConfigService configService() {
+        Map<String, ConfigKey<?>> keys = Map.of(LIVE_KEY.name(), LIVE_KEY, IMMUTABLE_KEY.name(), IMMUTABLE_KEY);
+        return new InMemorySystemConfigService(null, new ConfigKeyCatalog() {
+            @Override public Optional<ConfigKey<?>> find(final String name) {
+                return Optional.ofNullable(keys.get(name));
+            }
+
+            @Override public Collection<ConfigKey<?>> all() {
+                return keys.values();
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("a config update sets the coerced value and answers logged-in")
+    void aConfigUpdateSetsTheCoercedValue() {
+        InMemorySystemConfigService config = configService();
+
+        int status = configRequest(config, "924=12|553=test.live.key|554=99|58=tune|");
+
+        assertThat(status).isEqualTo(1);
+        assertThat(config.get(LIVE_KEY)).isEqualTo(99L);
+    }
+
+    @Test
+    @DisplayName("a config reset restores the default and answers logged-in")
+    void aConfigResetRestoresTheDefault() {
+        InMemorySystemConfigService config = configService();
+        config.set(LIVE_KEY, 5L, new Principal("op", Set.of("VENUE_OPERATOR"), "test"), "seed").join();
+
+        int status = configRequest(config, "924=13|553=test.live.key|58=undo|");
+
+        assertThat(status).isEqualTo(1);
+        assertThat(config.get(LIVE_KEY)).isEqualTo(42L);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = ';', value = {
+        "no key;924=12|554=99|58=tune|",
+        "blank key;924=12|553= |554=99|58=tune|",
+        "no reason;924=12|553=test.live.key|554=99|",
+        "blank reason;924=12|553=test.live.key|554=99|58= |",
+        "unknown key;924=12|553=no.such.key|554=99|58=tune|",
+        "no value;924=12|553=test.live.key|58=tune|",
+        "refused by the service;924=12|553=test.immutable.key|554=99|58=tune|"
+    })
+    @DisplayName("a config request that is incomplete or refused changes nothing and answers other")
+    void aRefusedConfigRequestChangesNothing(final String why, final String fields) {
+        InMemorySystemConfigService config = configService();
+
+        int status = configRequest(config, fields);
+
+        assertThat(status).as(why).isEqualTo(7);
+        assertThat(config.get(LIVE_KEY)).isEqualTo(42L);
+        assertThat(config.get(IMMUTABLE_KEY)).isEqualTo(7L);
+    }
+
+    @Test
+    @DisplayName("a security status answer echoes the symbol and carries the route's text")
+    void aSecurityStatusAnswerCarriesTheRoutesText() {
+        when(translator.fromSecurityTradingStatus(anyInt(), anyInt()))
+                .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
+        when(router.route(any(), anyString()))
+                .thenReturn(new SimpleAdminResponse(0, 1L, 0L, "halted by operator"));
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=e|55=AAPL|263=1|326=2|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_SECURITY_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        SecurityStatusEncoder status = sentSecurityStatus();
+        assertThat(status.instrument().symbolAsString()).isEqualTo("AAPL");
+        assertThat(status.securityTradingStatus()).isEqualTo(2);
+        assertThat(status.textAsString()).isEqualTo("halted by operator");
+    }
+
+    @Test
+    @DisplayName("a security status answer with no symbol says UNKNOWN and no blank text")
+    void aSecurityStatusAnswerWithNoSymbolSaysUnknown() {
+        when(translator.fromSecurityTradingStatus(anyInt(), anyInt()))
+                .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
+        when(router.route(any(), anyString())).thenReturn(new SimpleAdminResponse(0, 1L, 0L, "  "));
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=e|263=1|326=2|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_SECURITY_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        SecurityStatusEncoder status = sentSecurityStatus();
+        assertThat(status.instrument().symbolAsString()).isEqualTo("UNKNOWN");
+        assertThat(status.hasText()).isFalse();
+    }
+
+    private SecurityStatusEncoder sentSecurityStatus() {
+        ArgumentCaptor<uk.co.real_logic.artio.builder.Encoder> sent =
+                ArgumentCaptor.forClass(uk.co.real_logic.artio.builder.Encoder.class);
+        verify(session).trySend(sent.capture());
+        return (SecurityStatusEncoder) sent.getValue();
     }
 
     private SimpleAdminCommand captureRoutedCommand() {

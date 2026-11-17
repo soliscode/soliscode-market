@@ -47,6 +47,26 @@ class AuditStoresTest {
     @Test
     @DisplayName("the jdbc store writes records and position in one transaction and a replay once")
     void theJdbcStoreWritesRecordsAndPositionInOneTransactionAndAReplayOnce() throws Exception {
+        JdbcDataSource ds = database();
+        JdbcAuditStore store = new JdbcAuditStore(ds);
+        assertThat(store.position(15)).isEqualTo(-1L);
+
+        store.write(List.of(rfq(4L), rfq(5L)), 15, 5L);
+        store.write(List.of(rfq(5L)), 15, 5L);
+
+        try (Connection c = ds.getConnection(); Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("SELECT COUNT(*), MIN(mechanism), MIN(account_id), MIN(trade_date)"
+                     + " FROM market_trade_records")) {
+            rs.next();
+            assertThat(rs.getInt(1)).isEqualTo(2);
+            assertThat(rs.getString(2)).isEqualTo("RFQ");
+            assertThat(rs.getInt(3)).isEqualTo(5);
+            assertThat(rs.getInt(4)).isEqualTo(20_251_103);
+        }
+        assertThat(store.position(15)).isEqualTo(5L);
+    }
+
+    private static JdbcDataSource database() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:audit-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
@@ -64,21 +84,26 @@ class AuditStoresTest {
                 }
             }
         }
-        JdbcAuditStore store = new JdbcAuditStore(ds);
-        assertThat(store.position(15)).isEqualTo(-1L);
+        return ds;
+    }
 
-        store.write(List.of(rfq(4L), rfq(5L)), 15, 5L);
-        store.write(List.of(rfq(5L)), 15, 5L);
+    @Test
+    @DisplayName("the jdbc store writes a fed record, which has no position, each time it is given")
+    void theJdbcStoreWritesAFedRecordEachTime() throws Exception {
+        JdbcDataSource ds = database();
+        JdbcAuditStore store = new JdbcAuditStore(ds);
+
+        store.write(List.of(rfq(0L)), -1, 0L);
+        store.write(List.of(rfq(0L)), -1, 0L);
 
         try (Connection c = ds.getConnection(); Statement s = c.createStatement();
-             ResultSet rs = s.executeQuery("SELECT COUNT(*), MIN(mechanism), MIN(account_id), MIN(trade_date)"
+             ResultSet rs = s.executeQuery("SELECT COUNT(*), COUNT(shard_id), COUNT(seq_no)"
                      + " FROM market_trade_records")) {
             rs.next();
-            assertThat(rs.getInt(1)).isEqualTo(2);
-            assertThat(rs.getString(2)).isEqualTo("RFQ");
-            assertThat(rs.getInt(3)).isEqualTo(5);
-            assertThat(rs.getInt(4)).isEqualTo(20_251_103);
+            assertThat(rs.getInt(1)).as("both written").isEqualTo(2);
+            assertThat(rs.getInt(2)).as("no source").isZero();
+            assertThat(rs.getInt(3)).as("no position").isZero();
         }
-        assertThat(store.position(15)).isEqualTo(5L);
+        assertThat(store.position(15)).as("no position kept").isEqualTo(-1L);
     }
 }

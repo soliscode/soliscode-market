@@ -274,22 +274,12 @@ public final class AdminBroadcastFrame {
             final List<String> principalRoles,
             final String reason,
             final List<Entry> entries) {
-        if (dst == null) {
-            throw new IllegalArgumentException("dst is required");
-        }
-        if (entries == null || entries.isEmpty()) {
-            throw new IllegalArgumentException("entries must not be empty");
-        }
-        if (entries.size() > 0xFFFF) {
-            throw new IllegalArgumentException("too many entries: " + entries.size());
-        }
+        checkEncodeArgs(dst, entries);
         String rolesJoined = String.join(",", principalRoles == null
                 ? Collections.emptyList() : principalRoles);
-        byte[] principalNameBytes = principalName == null
-                ? new byte[0] : principalName.getBytes(StandardCharsets.UTF_8);
+        byte[] principalNameBytes = utf8OrEmpty(principalName);
         byte[] rolesBytes = rolesJoined.getBytes(StandardCharsets.UTF_8);
-        byte[] reasonBytes = reason == null
-                ? new byte[0] : reason.getBytes(StandardCharsets.UTF_8);
+        byte[] reasonBytes = utf8OrEmpty(reason);
 
         ByteBuffer buf = ByteBuffer.wrap(dst).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(MAGIC);
@@ -303,16 +293,7 @@ public final class AdminBroadcastFrame {
         putVarStr(buf, reasonBytes);
         buf.putShort((short) entries.size());
         for (final Entry e : entries) {
-            byte[] keyBytes = e.keyName().getBytes(StandardCharsets.UTF_8);
-            putVarStr(buf, keyBytes);
-            buf.put(e.typeTag());
-            byte[] valBytes = e.valueBytes() != null ? e.valueBytes() : new byte[0];
-            if (valBytes.length > 0xFFFF) {
-                throw new IllegalArgumentException(
-                        "entry value too large: " + valBytes.length);
-            }
-            buf.putShort((short) valBytes.length);
-            buf.put(valBytes);
+            putEntry(buf, e);
         }
         int written = buf.position();
         if (written > MAX_RECORD_BYTES) {
@@ -320,6 +301,35 @@ public final class AdminBroadcastFrame {
                     "record too large: " + written + " > " + MAX_RECORD_BYTES);
         }
         return written;
+    }
+
+    private static void checkEncodeArgs(final byte[] dst, final List<Entry> entries) {
+        if (dst == null) {
+            throw new IllegalArgumentException("dst is required");
+        }
+        if (entries == null || entries.isEmpty()) {
+            throw new IllegalArgumentException("entries must not be empty");
+        }
+        if (entries.size() > 0xFFFF) {
+            throw new IllegalArgumentException("too many entries: " + entries.size());
+        }
+    }
+
+    private static byte[] utf8OrEmpty(final String s) {
+        return s == null ? new byte[0] : s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void putEntry(final ByteBuffer buf, final Entry e) {
+        byte[] keyBytes = e.keyName().getBytes(StandardCharsets.UTF_8);
+        putVarStr(buf, keyBytes);
+        buf.put(e.typeTag());
+        byte[] valBytes = e.valueBytes() != null ? e.valueBytes() : new byte[0];
+        if (valBytes.length > 0xFFFF) {
+            throw new IllegalArgumentException(
+                    "entry value too large: " + valBytes.length);
+        }
+        buf.putShort((short) valBytes.length);
+        buf.put(valBytes);
     }
 
     /// Decodes a record from the given buffer, validating magic + version.

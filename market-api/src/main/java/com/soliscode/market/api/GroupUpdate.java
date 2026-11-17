@@ -369,17 +369,23 @@ public record GroupUpdate(
     ///
     /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
-        return name == null
-                && tradingScheduleJson.isKeep()
-                && rfqQuoteWindow.isKeep()
-                && rfqDealers.isKeep()
+        return name == null && keepsTradingFields() && keepsRfqFields();
+    }
+
+    private boolean keepsTradingFields() {
+        return tradingScheduleJson.isKeep()
                 && priceBandJson.isKeep()
                 && riskLimits.isKeep()
                 && sessionTypeEligibility.isKeep()
+                && priceBasis.isKeep()
+                && contractMultiplier.isKeep();
+    }
+
+    private boolean keepsRfqFields() {
+        return rfqQuoteWindow.isKeep()
+                && rfqDealers.isKeep()
                 && rfqQuoteWindowType.isKeep()
                 && rfqMinDealers.isKeep()
-                && priceBasis.isKeep()
-                && contractMultiplier.isKeep()
                 && rfqQuotePresentation.isKeep()
                 && rfqDealersPerRequestMin.isKeep()
                 && rfqDealersPerRequestMax.isKeep()

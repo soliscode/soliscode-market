@@ -116,10 +116,10 @@ public final class ChronicleQueueTransport<C, E> implements Transport<C, E> {
             return null;
         }
         try (DocumentContext dc = eventsTailer.readingDocument()) {
-            if (!dc.isPresent() || dc.wire() == null) {
+            Bytes<?> bytes = ChronicleReads.entry(dc);
+            if (bytes == null) {
                 return null;
             }
-            Bytes<?> bytes = dc.wire().bytes();
             int len = (int) bytes.readRemaining();
             if (len == 0) {
                 return null;

@@ -650,22 +650,32 @@ public record InstrumentUpdate(
     ///
     /// @return `true` when no static field and no override field would change
     public boolean isEmpty() {
+        return keepsStaticFields() && keepsTradingOverrides() && keepsRfqOverrides();
+    }
+
+    private boolean keepsStaticFields() {
         return tickSize == null && minPrice == null && maxPrice == null
                 && lotSize == null && maxOrderSize == null && tradingMode == null
                 && minQty == null && maxQty == null && priceBandEnabled == null
                 && priceBandReference == null && priceBandWidthBps == null
-                && minDisplayQty == null && groupId == null
-                && tradingScheduleJson.isKeep()
-                && rfqQuoteWindow.isKeep()
-                && rfqDealers.isKeep()
+                && minDisplayQty == null && groupId == null;
+    }
+
+    private boolean keepsTradingOverrides() {
+        return tradingScheduleJson.isKeep()
                 && priceBandJson.isKeep()
                 && riskLimits.isKeep()
                 && sessionTypeEligibility.isKeep()
-                && rfqQuoteWindowType.isKeep()
-                && rfqMinDealers.isKeep()
                 && priceBasis.isKeep()
                 && contractMultiplier.isKeep()
-                && reference.isKeep()
+                && reference.isKeep();
+    }
+
+    private boolean keepsRfqOverrides() {
+        return rfqQuoteWindow.isKeep()
+                && rfqDealers.isKeep()
+                && rfqQuoteWindowType.isKeep()
+                && rfqMinDealers.isKeep()
                 && rfqQuotePresentation.isKeep()
                 && rfqDealersPerRequestMin.isKeep()
                 && rfqDealersPerRequestMax.isKeep()

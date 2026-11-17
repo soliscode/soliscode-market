@@ -60,6 +60,17 @@ final class AeronAdminBroadcast {
     private AeronAdminBroadcast() {
     }
 
+    /// Whether an offer's result ends the attempts to send a record: it was sent, or it never can be
+    /// (no reader connected, the publication closed or at its maximum position). Back-pressure and an
+    /// admin action are retried.
+    ///
+    /// @param offerResult what [Publication#offer] returned
+    /// @return `true` when the record is not offered again
+    static boolean settled(final long offerResult) {
+        return offerResult > 0 || offerResult == Publication.NOT_CONNECTED || offerResult == Publication.CLOSED
+                || offerResult == Publication.MAX_POSITION_EXCEEDED;
+    }
+
     /// The writer: the `admin-active` process.
     static final class Writer implements AdminBroadcastChannel.Backend {
 
@@ -111,19 +122,25 @@ final class AeronAdminBroadcast {
             out.putLong(Long.BYTES, index);
             out.putBytes(HEADER_BYTES, record);
             long deadline = System.nanoTime() + sendTimeoutNanos;
-            while (!closed) {
-                long result = broadcast.offer(out, 0, HEADER_BYTES + record.length);
-                if (result > 0 || result == Publication.NOT_CONNECTED || result == Publication.CLOSED
-                        || result == Publication.MAX_POSITION_EXCEEDED) {
-                    return;
-                }
-                if (System.nanoTime() - deadline > 0) {
-                    // A slow reader finds the gap and asks again.
-                    LOG.warn("Admin broadcast: record {} not sent within the send timeout (back-pressure)", index);
-                    return;
-                }
+            while (!closed && !offered(index, HEADER_BYTES + record.length, deadline)) {
                 LockSupport.parkNanos(BACK_OFF_NANOS);
             }
+        }
+
+        /// Offers the record in `out` once.
+        ///
+        /// @return `true` when this record is done with: sent, not sendable, or (back-pressure past
+        ///     the deadline) given up
+        private boolean offered(final long index, final int length, final long deadline) {
+            if (settled(broadcast.offer(out, 0, length))) {
+                return true;
+            }
+            if (System.nanoTime() - deadline > 0) {
+                // A slow reader finds the gap and asks again.
+                LOG.warn("Admin broadcast: record {} not sent within the send timeout (back-pressure)", index);
+                return true;
+            }
+            return false;
         }
 
         private void answerRequests() {
@@ -237,7 +254,8 @@ final class AeronAdminBroadcast {
             return lastApplied;
         }
 
-        private void onRecord(final DirectBuffer buffer, final int offset, final int length, final Header header) {
+        /// Applies one broadcast fragment `[epoch][index][record]`; package-private for tests.
+        void onRecord(final DirectBuffer buffer, final int offset, final int length, final Header header) {
             long recordEpoch = buffer.getLong(offset);
             long index = buffer.getLong(offset + Long.BYTES);
             if (recordEpoch != epoch) {

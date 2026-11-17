@@ -5,6 +5,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.ExcerptAppender;
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+import net.openhft.chronicle.wire.DocumentContext;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -12,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.soliscode.market.api.Codec;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Unit tests for [ChronicleQueueTransport] + [ChronicleQueueTransportMatchingSide].
 ///
@@ -178,6 +184,49 @@ class ChronicleQueueTransportTest {
         assertThat(matching.send(99L)).isFalse();
         assertThat(session.poll()).isNull();
         assertThat(matching.poll()).isNull();
+    }
+
+    @Test
+    @DisplayName("matching side drain hands over each command up to the limit and nothing after close")
+    void matchingSideDrainHandsOverEachCommandUpToTheLimit(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+            for (long i = 1; i <= 3; i++) {
+                session.send(i);
+            }
+            List<Long> received = new ArrayList<>();
+            assertThat(matching.drain(received::add, 2)).isEqualTo(2);
+            assertThat(received).containsExactly(1L, 2L);
+            assertThat(matching.drain(received::add, 10)).isEqualTo(1);
+            assertThat(received).containsExactly(1L, 2L, 3L);
+
+            session.send(4L);
+            matching.close();
+            assertThat(matching.drain(received::add, 10)).isZero();
+            assertThat(received).hasSize(3);
+        }
+    }
+
+    /// An entry larger than the decode buffer is refused, on both sides.
+    @Test
+    @DisplayName("an entry larger than the buffer is refused")
+    void anEntryLargerThanTheBufferIsRefused(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC, 8);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC, 8)) {
+            for (final String queue : new String[] {"events", "commands"}) {
+                try (ChronicleQueue raw = ChronicleQueue.singleBuilder(tmp.resolve(queue))
+                        .rollCycle(LegacyRollCycles.DAILY).build()) {
+                    ExcerptAppender appender = raw.createAppender();
+                    try (DocumentContext dc = appender.writingDocument()) {
+                        dc.wire().bytes().write(new byte[16]);
+                    }
+                }
+            }
+            assertThatThrownBy(session::poll).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Event larger than decode buffer: 16 > 8");
+            assertThatThrownBy(matching::poll).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Command larger than decode buffer: 16 > 8");
+        }
     }
 
     @Test

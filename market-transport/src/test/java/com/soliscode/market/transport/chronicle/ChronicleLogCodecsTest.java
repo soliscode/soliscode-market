@@ -137,6 +137,26 @@ class ChronicleLogCodecsTest {
         }
     }
 
+    @Test
+    @DisplayName("chronicle event log tailer without a shard gives its events no journal identity")
+    void chronicleEventLogTailerWithoutAShardGivesNoJournalIdentity() {
+        Path dir = tmp.resolve("events-skip");
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build()) {
+            ExcerptAppender appender = queue.createAppender();
+            try (DocumentContext dc = appender.writingDocument()) {
+                dc.wire().bytes().write(eventLogEntry(11L, ""));
+            }
+            long index = appender.lastIndexAppended();
+
+            ChronicleEventLogTailer tailer = new ChronicleEventLogTailer(queue.createTailer());
+            MatchingEvent event = tailer.poll();
+            assertThat(event).isNotNull();
+            assertThat(event.orderId()).isEqualTo(11L);
+            assertThat(event.streamEventId()).as("no journal identity without a shard").isZero();
+            assertThat(tailer.currentPosition()).isEqualTo(index);
+        }
+    }
+
     /// ADR 045: a reader of the events after a position; each carries its journal identity; the
     /// tail is the last entry's index, 0 for an empty log.
     @Test

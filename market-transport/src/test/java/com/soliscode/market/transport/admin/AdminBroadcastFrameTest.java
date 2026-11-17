@@ -164,6 +164,70 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
+    @DisplayName("encode writes a missing principal, roles, reason and value as empty")
+    void encodeWritesMissingTextAsEmpty() {
+        byte[] buf = new byte[256];
+        int len = AdminBroadcastFrame.encode(buf, UPDATE, 3L, 4L, null, null, null,
+                List.of(new AdminBroadcastFrame.Entry("k", AdminBroadcastFrame.TypeTag.ABSENT, null)));
+        AdminBroadcastFrame.Decoded d = AdminBroadcastFrame.decode(buf, 0, len);
+        assertThat(d.principalName()).isEmpty();
+        assertThat(d.principalRoles()).isEmpty();
+        assertThat(d.reason()).isEmpty();
+        assertThat(d.entries().get(0).valueBytes()).isEmpty();
+        assertThat(d.correlationId()).isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("encode refuses a missing buffer, missing entries and too many entries")
+    void encodeRefusesBadArguments() {
+        List<AdminBroadcastFrame.Entry> one = List.of(new AdminBroadcastFrame.Entry(
+                "k", AdminBroadcastFrame.TypeTag.LONG, AdminBroadcastFrame.encodeLong(1L)));
+        assertThatThrownBy(() -> AdminBroadcastFrame.encode(null, UPDATE, 0L, 0L, "x", List.of(), "r", one))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("dst is required");
+        assertThatThrownBy(() -> AdminBroadcastFrame.encode(new byte[16], UPDATE, 0L, 0L, "x", List.of(), "r",
+                null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("entries must not be empty");
+        List<AdminBroadcastFrame.Entry> many = java.util.Collections.nCopies(0x10000, one.get(0));
+        assertThatThrownBy(() -> AdminBroadcastFrame.encode(new byte[16], UPDATE, 0L, 0L, "x", List.of(), "r",
+                many))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("too many entries: 65536");
+    }
+
+    @Test
+    @DisplayName("encode refuses a value over 65535 bytes and a record over the maximum")
+    void encodeRefusesOversizedValueAndRecord() {
+        byte[] buf = new byte[3 * AdminBroadcastFrame.MAX_RECORD_BYTES];
+        List<AdminBroadcastFrame.Entry> huge = List.of(new AdminBroadcastFrame.Entry(
+                "k", AdminBroadcastFrame.TypeTag.STRING, new byte[0x10000]));
+        assertThatThrownBy(() -> AdminBroadcastFrame.encode(buf, UPDATE, 0L, 0L, "x", List.of(), "r", huge))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("entry value too large: 65536");
+        AdminBroadcastFrame.Entry big = new AdminBroadcastFrame.Entry(
+                "k", AdminBroadcastFrame.TypeTag.STRING, new byte[0xFFFF]);
+        assertThatThrownBy(() -> AdminBroadcastFrame.encode(buf, UPDATE, 0L, 0L, "x", List.of(), "r",
+                List.of(big, big)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("record too large: ");
+    }
+
+    @Test
+    @DisplayName("decode refuses a missing buffer, a wrong length and an unknown version")
+    void decodeRefusesStructuralViolations() {
+        assertThatThrownBy(() -> AdminBroadcastFrame.decode(null, 0, 26))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("src is required");
+        assertThatThrownBy(() -> AdminBroadcastFrame.decode(new byte[16], 0, AdminBroadcastFrame.MAX_RECORD_BYTES + 1))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("record too large: ");
+        assertThatThrownBy(() -> AdminBroadcastFrame.decode(new byte[16], 0, 25))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("record too small: 25");
+        byte[] buf = new byte[256];
+        int len = AdminBroadcastFrame.encode(buf, UPDATE, 0L, 0L, "x", List.of(), "r",
+                List.of(new AdminBroadcastFrame.Entry("k", AdminBroadcastFrame.TypeTag.LONG,
+                        AdminBroadcastFrame.encodeLong(1L))));
+        buf[4] = (byte) (AdminBroadcastFrame.VERSION + 1);
+        assertThatThrownBy(() -> AdminBroadcastFrame.decode(buf, 0, len))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("unsupported version: " + (AdminBroadcastFrame.VERSION + 1));
+    }
+
+    @Test
     @DisplayName("principal roles comma joined")
     void principalRolesCommaJoined() {
         byte[] buf = new byte[512];

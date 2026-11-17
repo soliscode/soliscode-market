@@ -417,46 +417,76 @@ public class AdminMembershipRestController {
             return badRequest("MISSING_REASON",
                     "reason is mandatory for membership mutations");
         }
-        String targetCompId = optString(body, "targetCompId");
-        if (targetCompId == null || targetCompId.isBlank()) {
-            return badRequest("MISSING_FIELD", "targetCompId is required");
+        NewSessionRequest req;
+        try {
+            req = newSessionRequest(firmId, body);
+        } catch (final Refusal refusal) {
+            return badRequest(refusal.code, refusal.reason);
         }
-        String senderCompId = optString(body, "senderCompId");
-        if (senderCompId == null || senderCompId.isBlank()) {
-            return badRequest("MISSING_FIELD", "senderCompId is required");
-        }
-        SessionType sessionType;
+        CompletableFuture<Session> future =
+                membershipService.addSession(req, principal, reason);
+        return awaitEntity(future, "session " + req.senderCompId() + "/" + req.targetCompId());
+    }
+
+    /// Reads an add-session body into a request, refusing the first field that is missing or invalid.
+    private static NewSessionRequest newSessionRequest(final int firmId, final JsonNode body) {
+        String targetCompId = requiredCompId(body, "targetCompId");
+        String senderCompId = requiredCompId(body, "senderCompId");
         String sessionTypeStr = optString(body, "sessionType");
+        SessionType sessionType;
         try {
             sessionType = SessionType.valueOf(
                     sessionTypeStr != null ? sessionTypeStr : "ORDER_ENTRY");
         } catch (final IllegalArgumentException ex) {
-            return badRequest("INVALID",
-                    "unknown sessionType: " + sessionTypeStr);
+            throw new Refusal("INVALID", "unknown sessionType: " + sessionTypeStr);
         }
-        boolean cancelOnDisconnect = body.hasNonNull("cancelOnDisconnect")
-                && body.get("cancelOnDisconnect").asBoolean();
+        boolean cancelOnDisconnect = Boolean.TRUE.equals(optBoolean(body, "cancelOnDisconnect"));
         String rfqRoleStr = optString(body, "rfqRole");
-        RfqRole rfqRole;
-        try {
-            rfqRole = rfqRoleStr != null ? RfqRole.valueOf(rfqRoleStr) : RfqRole.BOTH;
-        } catch (final IllegalArgumentException ex) {
-            return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
-                    + " (REQUESTER, DEALER or BOTH)");
-        }
+        RfqRole rfqRole = rfqRoleStr != null ? rfqRole(rfqRoleStr) : RfqRole.BOTH;
         // T-0303: whether the session's RFQ quotes are withdrawn when it disconnects (default true).
-        boolean rfqCancelOnDisconnect = !body.hasNonNull("rfqCancelOnDisconnect")
-                || body.get("rfqCancelOnDisconnect").asBoolean();
-        NewSessionRequest req;
+        boolean rfqCancelOnDisconnect = !Boolean.FALSE.equals(optBoolean(body, "rfqCancelOnDisconnect"));
         try {
-            req = new NewSessionRequest(targetCompId, senderCompId, firmId,
+            return new NewSessionRequest(targetCompId, senderCompId, firmId,
                     sessionType, Set.of(), cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect);
         } catch (final IllegalArgumentException ex) {
-            return badRequest("INVALID", String.valueOf(ex.getMessage()));
+            throw new Refusal("INVALID", String.valueOf(ex.getMessage()));
         }
-        CompletableFuture<Session> future =
-                membershipService.addSession(req, principal, reason);
-        return awaitEntity(future, "session " + senderCompId + "/" + targetCompId);
+    }
+
+    /// A CompID field, refused when absent, null or blank.
+    private static String requiredCompId(final JsonNode body, final String field) {
+        String compId = optString(body, field);
+        if (compId == null || compId.isBlank()) {
+            throw new Refusal("MISSING_FIELD", field + " is required");
+        }
+        return compId;
+    }
+
+    /// T-0301: an RFQ role by name, refused when it names none.
+    private static RfqRole rfqRole(final String name) {
+        try {
+            return RfqRole.valueOf(name);
+        } catch (final IllegalArgumentException ex) {
+            throw new Refusal("INVALID", "unknown rfqRole: " + name + " (REQUESTER, DEALER or BOTH)");
+        }
+    }
+
+    private static @Nullable Boolean optBoolean(final @Nullable JsonNode body, final String field) {
+        return (body != null && body.hasNonNull(field)) ? body.get(field).asBoolean() : null;
+    }
+
+    /// A request refused with a 400: its code and reason, thrown at the first field refused.
+    private static final class Refusal extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final String code;
+        private final String reason;
+
+        Refusal(final String codeArg, final String reasonArg) {
+            super(reasonArg, null, false, false);
+            this.code = codeArg;
+            this.reason = reasonArg;
+        }
     }
 
     /// Partial-update a session.
@@ -479,21 +509,16 @@ public class AdminMembershipRestController {
             return badRequest("MISSING_REASON",
                     "reason is mandatory for membership mutations");
         }
-        Boolean cancelOnDisconnect = (body != null && body.hasNonNull("cancelOnDisconnect"))
-                ? body.get("cancelOnDisconnect").asBoolean() : null;
+        Boolean cancelOnDisconnect = optBoolean(body, "cancelOnDisconnect");
         // T-0301: the session's RFQ role.
-        String rfqRoleStr = body != null ? optString(body, "rfqRole") : null;
-        RfqRole rfqRole = null;
-        if (rfqRoleStr != null) {
-            try {
-                rfqRole = RfqRole.valueOf(rfqRoleStr);
-            } catch (final IllegalArgumentException ex) {
-                return badRequest("INVALID", "unknown rfqRole: " + rfqRoleStr
-                        + " (REQUESTER, DEALER or BOTH)");
-            }
+        String rfqRoleStr = optString(body, "rfqRole");
+        RfqRole rfqRole;
+        try {
+            rfqRole = rfqRoleStr != null ? rfqRole(rfqRoleStr) : null;
+        } catch (final Refusal refusal) {
+            return badRequest(refusal.code, refusal.reason);
         }
-        Boolean rfqCancelOnDisconnect = (body != null && body.hasNonNull("rfqCancelOnDisconnect"))
-                ? body.get("rfqCancelOnDisconnect").asBoolean() : null;
+        Boolean rfqCancelOnDisconnect = optBoolean(body, "rfqCancelOnDisconnect");
         SessionUpdate update = new SessionUpdate(null, cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",

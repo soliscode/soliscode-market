@@ -12,7 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.eventfeed.FeedSink;
-import com.soliscode.market.eventfeed.VenueProjections;
+import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.webui.metadata.MetadataError;
 import com.soliscode.webui.metadata.MetadataValidator;
 

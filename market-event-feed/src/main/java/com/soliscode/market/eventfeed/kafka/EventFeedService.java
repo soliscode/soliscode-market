@@ -17,12 +17,12 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.eventfeed.FeedRuntime;
 import com.soliscode.market.eventfeed.FeedStatus;
-import com.soliscode.market.eventfeed.VenueFeed;
 import com.soliscode.market.eventfeed.VenuePaths;
-import com.soliscode.market.eventfeed.VenueProjections;
 import com.soliscode.market.eventfeed.checkpoint.FileCheckpointStore;
 import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
+import com.soliscode.market.eventfeed.venue.VenueFeed;
+import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.text.TextCodec;
 

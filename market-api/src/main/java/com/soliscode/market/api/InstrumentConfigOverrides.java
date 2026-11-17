@@ -352,16 +352,23 @@ public record InstrumentConfigOverrides(
     ///
     /// @return `true` when this carries no overrides
     public boolean isEmpty() {
+        return hasNoTradingOverrides() && hasNoRfqOverrides();
+    }
+
+    private boolean hasNoTradingOverrides() {
         return tradingScheduleJson == null
-                && rfqQuoteWindow == null
-                && rfqDealers == null
                 && priceBandJson == null
                 && riskLimits == null
                 && sessionTypeEligibility == null
+                && priceBasis == null
+                && contractMultiplier == null;
+    }
+
+    private boolean hasNoRfqOverrides() {
+        return rfqQuoteWindow == null
+                && rfqDealers == null
                 && rfqQuoteWindowType == null
                 && rfqMinDealers == null
-                && priceBasis == null
-                && contractMultiplier == null
                 && rfqQuotePresentation == null
                 && rfqDealersPerRequestMin == null
                 && rfqDealersPerRequestMax == null

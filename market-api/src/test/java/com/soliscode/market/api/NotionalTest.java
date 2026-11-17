@@ -94,6 +94,41 @@ class NotionalTest {
     }
 
     @Test
+    @DisplayName("a price with fewer decimals than the currency is scaled up")
+    void aPriceWithFewerDecimalsThanTheCurrencyIsScaledUp() {
+        // 3 at 1.50 (2 decimals) = 4.50.
+        assertThat(Notional.of(3, 150, 2, PriceBasis.PER_UNIT, 1)).isEqualTo(45_000L);
+        // 1,000 face at 99 (0 decimals) percent of par = 990.
+        assertThat(Notional.of(1_000, 99, 0, PriceBasis.PERCENT_OF_PAR, 1)).isEqualTo(990 * DOLLAR);
+        // At the currency's own 4 decimals nothing is divided: 2 at 1.2345 = 2.4690.
+        assertThat(Notional.of(2, 12_345, 4, PriceBasis.PER_UNIT, 1)).isEqualTo(24_690L);
+    }
+
+    @Test
+    @DisplayName("scaling up a product that does not fit is too large")
+    void scalingUpAProductThatDoesNotFitIsTooLarge() {
+        assertThat(Notional.of(Long.MAX_VALUE, Long.MAX_VALUE, 0, PriceBasis.PER_UNIT, 1))
+                .as("the product itself is over 64 bits").isEqualTo(Notional.TOO_LARGE);
+        assertThat(Notional.of(2, 1L << 62, 0, PriceBasis.PER_UNIT, 1))
+                .as("the product is over 63 bits").isEqualTo(Notional.TOO_LARGE);
+        assertThat(Notional.of(1, 1L << 62, 0, PriceBasis.PER_UNIT, 1))
+                .as("x 10,000 is over 64 bits").isEqualTo(Notional.TOO_LARGE);
+        assertThat(Notional.of(1, 1L << 60, 3, PriceBasis.PER_UNIT, 1))
+                .as("x 10 is over 63 bits").isEqualTo(Notional.TOO_LARGE);
+    }
+
+    @Test
+    @DisplayName("a basis takes its defaults for absent parts")
+    void aBasisTakesItsDefaultsForAbsentParts() {
+        assertThat(NotionalBasis.of(null, null)).isEqualTo(new NotionalBasis(PriceBasis.PER_UNIT, 1L));
+        assertThat(NotionalBasis.of(null, 100L)).isEqualTo(new NotionalBasis(PriceBasis.PER_UNIT, 100L));
+        assertThat(NotionalBasis.of(PriceBasis.PERCENT_OF_PAR, null))
+                .isEqualTo(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 1L));
+        assertThat(NotionalBasis.of(PriceBasis.PERCENT_OF_PAR, 10L))
+                .isEqualTo(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 10L));
+    }
+
+    @Test
     @DisplayName("a multiplier below one is refused")
     void aMultiplierBelowOneIsRefused() {
         assertThatThrownBy(() -> new NotionalBasis(PriceBasis.PER_UNIT, 0))

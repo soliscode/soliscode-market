@@ -352,42 +352,8 @@ public class EodProcessor {
         counted.clear();
         eventSource.seekTo(start);
         while (eventSource.hasNext(limit)) {
-            Object event = eventSource.next();
-            if (event instanceof FillEvent fill) {
-                if (continuous.test(fill.instrumentId())) {
-                    // Settled on the date it matures: the continuous pass below.
-                    continuousFills.add(fill.seqNo());
-                    continue;
-                }
-                accumulator.accumulateFill(fill);
-                counted.add(fill.seqNo());
-                metrics.incrementFillsAccumulated();
-            } else if (event instanceof BustEvent bust) {
-                if (counted.contains(bust.fillSeqNo())) {
-                    accumulator.applyBust(bust);
-                    metrics.incrementBustsApplied();
-                } else if (!continuousFills.contains(bust.fillSeqNo())) {
-                    LOG.warn("Bust of fill {} is not for a fill of {}: not applied to its settlement",
-                            bust.fillSeqNo(), businessDate);
-                }
-            } else if (event instanceof CorrectionEvent correction) {
-                if (counted.contains(correction.fillSeqNo())) {
-                    accumulator.applyCorrection(correction);
-                    metrics.incrementCorrectionsApplied();
-                } else if (!continuousFills.contains(correction.fillSeqNo())) {
-                    LOG.warn("Correction of fill {} is not for a fill of {}: not applied to its settlement",
-                            correction.fillSeqNo(), businessDate);
-                }
-            } else if (event instanceof EodCutEvent cut) {
-                // T-0247: given the cut's position (EodController), the date ends there: with several
-                // shards that is the last shard's marker, not the first. Without it, the first marker
-                // of this date or a later one ends it; one of an earlier date is one a run sent again
-                // after that date had been cut.
-                if (cutSeqNo <= 0 && cut.businessDateYYYYMMDD() >= yyyymmdd(businessDate)) {
-                    LOG.info("EOD_CUT marker reached: businessDate={} seqNo={}", cut.businessDateYYYYMMDD(),
-                            cut.seqNo());
-                    break;
-                }
+            if (onDateEvent(eventSource.next(), cutSeqNo, businessDate)) {
+                break;
             }
         }
         counted.clear();
@@ -400,6 +366,55 @@ public class EodProcessor {
             LOG.info("EOD_PROCESSOR_CUT: date={} events after position {} up to {}", businessDate, start, cut);
         }
         return cut;
+    }
+
+    /// One event of [#accumulateDate]; returns whether it is the cut that ends the date.
+    private boolean onDateEvent(final @Nullable Object event, final long cutSeqNo, final LocalDate businessDate) {
+        if (event instanceof FillEvent fill) {
+            if (continuous.test(fill.instrumentId())) {
+                // Settled on the date it matures: the continuous pass below.
+                continuousFills.add(fill.seqNo());
+                return false;
+            }
+            accumulator.accumulateFill(fill);
+            counted.add(fill.seqNo());
+            metrics.incrementFillsAccumulated();
+        } else if (event instanceof BustEvent bust) {
+            applyDateBust(bust, businessDate);
+        } else if (event instanceof CorrectionEvent correction) {
+            applyDateCorrection(correction, businessDate);
+        } else if (event instanceof EodCutEvent cut) {
+            // T-0247: given the cut's position (EodController), the date ends there: with several
+            // shards that is the last shard's marker, not the first. Without it, the first marker
+            // of this date or a later one ends it; one of an earlier date is one a run sent again
+            // after that date had been cut.
+            if (cutSeqNo <= 0 && cut.businessDateYYYYMMDD() >= yyyymmdd(businessDate)) {
+                LOG.info("EOD_CUT marker reached: businessDate={} seqNo={}", cut.businessDateYYYYMMDD(),
+                        cut.seqNo());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void applyDateBust(final BustEvent bust, final LocalDate businessDate) {
+        if (counted.contains(bust.fillSeqNo())) {
+            accumulator.applyBust(bust);
+            metrics.incrementBustsApplied();
+        } else if (!continuousFills.contains(bust.fillSeqNo())) {
+            LOG.warn("Bust of fill {} is not for a fill of {}: not applied to its settlement",
+                    bust.fillSeqNo(), businessDate);
+        }
+    }
+
+    private void applyDateCorrection(final CorrectionEvent correction, final LocalDate businessDate) {
+        if (counted.contains(correction.fillSeqNo())) {
+            accumulator.applyCorrection(correction);
+            metrics.incrementCorrectionsApplied();
+        } else if (!continuousFills.contains(correction.fillSeqNo())) {
+            LOG.warn("Correction of fill {} is not for a fill of {}: not applied to its settlement",
+                    correction.fillSeqNo(), businessDate);
+        }
     }
 
     /// T-0271: what the event source may let go of. After each run it is told the position at and

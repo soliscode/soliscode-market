@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AdminCommandType;
@@ -23,6 +24,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class ReferenceDataProjectionTest {
 
@@ -203,6 +205,62 @@ class ReferenceDataProjectionTest {
 
         assertThat(sink.rows(ReferenceEntities.FIRMS)).containsOnlyKeys("11");
         assertThat(sink.rows(ReferenceEntities.CONFIG)).isEmpty();
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("a config value of each type is a row with its type name, and an entity value is no config")
+    void aConfigValueOfEachTypeIsARowWithItsTypeName() {
+        ReferenceDataProjection broadcastOnly = new ReferenceDataProjection(null, clock::get);
+        broadcastOnly.onSourceReset(OpenResult.COLD_START, sink);
+        List<AdminBroadcastFrame.Entry> entries = List.of(
+                new AdminBroadcastFrame.Entry("a", AdminBroadcastFrame.TypeTag.INTEGER,
+                        AdminBroadcastFrame.encodeInteger(3)),
+                new AdminBroadcastFrame.Entry("b", AdminBroadcastFrame.TypeTag.DOUBLE,
+                        AdminBroadcastFrame.encodeDouble(0.5)),
+                new AdminBroadcastFrame.Entry("c", AdminBroadcastFrame.TypeTag.STRING,
+                        AdminBroadcastFrame.encodeString("x")),
+                new AdminBroadcastFrame.Entry("d", AdminBroadcastFrame.TypeTag.ENUM,
+                        AdminBroadcastFrame.encodeString("BUY")),
+                entity("e", "{\"id\":1}"));
+        for (final AdminBroadcastFrame.Entry entry : entries) {
+            broadcastOnly.onRecord(frame(AdminCommandType.UPDATE_CONFIG_TYPED, entry), 3L, sink);
+        }
+
+        Map<String, FeedRow> config = sink.rows(ReferenceEntities.CONFIG);
+        assertThat(config).containsOnlyKeys("a", "b", "c", "d");
+        assertThat(config.get("a").fields()).containsEntry("value", "3").containsEntry("type", "Integer");
+        assertThat(config.get("b").fields()).containsEntry("value", "0.5").containsEntry("type", "Double");
+        assertThat(config.get("c").fields()).containsEntry("value", "x").containsEntry("type", "String");
+        assertThat(config.get("d").fields()).containsEntry("value", "BUY").containsEntry("type", "Enum");
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("a config row from admin rest keeps the metadata it has, and a list value as json")
+    void aConfigRowFromAdminRestKeepsTheMetadataItHas() {
+        FeedRow listed = ReferenceDataProjection.configRowFromRest(JSON.readTree(
+                "{\"name\":\"k\",\"type\":\"List\",\"mutability\":null,\"currentValue\":[1,2]}"), 4L, 5L);
+        assertThat(listed.fields()).containsEntry("name", "k").containsEntry("type", "List")
+                .containsEntry("value", "[1,2]").doesNotContainKeys("mutability", "takesEffect");
+
+        FeedRow bare = ReferenceDataProjection.configRowFromRest(JSON.readTree("{\"name\":\"j\"}"), 4L, 5L);
+        assertThat(bare.fields()).containsEntry("name", "j").doesNotContainKeys("type", "value");
+    }
+
+    @Test
+    @Tag("unit")
+    @DisplayName("an instrument's prices are decimal strings only where set, a zero tick included")
+    void anInstrumentsPricesAreDecimalStringsOnlyWhereSet() {
+        FeedRow row = ReferenceDataProjection.entityRow(ReferenceEntities.INSTRUMENTS, JSON.readTree(
+                "{\"id\":1,\"tickSize\":0,\"minPrice\":0,\"maxPrice\":\"open\"}"), 1L, 2L);
+        assertThat(row.fields()).containsKey("tick").containsEntry("id", 1L)
+                .doesNotContainKeys("tickSize", "minPrice", "maxPrice", "lowestPrice", "highestPrice");
+
+        JsonNode notAnObject = JSON.readTree("\"UST10Y\"");
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> ReferenceDataProjection.entityRow(ReferenceEntities.INSTRUMENTS, notAnObject,
+                        1L, 2L));
     }
 
     private void apply(final AdminCommandType type, final String key, final String json, final long srcSeq) {

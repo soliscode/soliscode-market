@@ -94,6 +94,21 @@ public record InstrumentReference(
     /// @return the problems; empty when the block is valid
     public List<String> problems() {
         List<String> problems = new ArrayList<>();
+        addSecurityIdProblems(problems);
+        if (securityType != null && (securityType.isBlank() || securityType.length() > 32)) {
+            problems.add("security-type must be 1 to 32 characters");
+        }
+        if (currency != null && !currency.matches("[A-Z]{3}")) {
+            problems.add("currency " + currency + " is not three upper-case letters (ISO 4217)");
+        }
+        addCouponRateProblems(problems);
+        if (issueDate != null && maturityDate != null && issueDate.isAfter(maturityDate)) {
+            problems.add("issue-date " + issueDate + " is after maturity-date " + maturityDate);
+        }
+        return problems;
+    }
+
+    private void addSecurityIdProblems(final List<String> problems) {
         if ((securityId == null) != (securityIdSource == null)) {
             problems.add(securityId == null ? "security-id-source needs a security-id"
                     : "security-id needs a security-id-source");
@@ -104,22 +119,16 @@ public record InstrumentReference(
                 problems.add("security-id " + securityId + " " + why + " for " + securityIdSource);
             }
         }
-        if (securityType != null && (securityType.isBlank() || securityType.length() > 32)) {
-            problems.add("security-type must be 1 to 32 characters");
+    }
+
+    private void addCouponRateProblems(final List<String> problems) {
+        if (couponRate == null) {
+            return;
         }
-        if (currency != null && !currency.matches("[A-Z]{3}")) {
-            problems.add("currency " + currency + " is not three upper-case letters (ISO 4217)");
+        if (couponRate.signum() < 0 || couponRate.compareTo(BigDecimal.valueOf(100)) > 0) {
+            problems.add("coupon-rate " + couponRate.toPlainString() + " is not between 0 and 100");
+        } else if (couponRate.stripTrailingZeros().scale() > 9) {
+            problems.add("coupon-rate " + couponRate.toPlainString() + " has more than 9 decimals");
         }
-        if (couponRate != null) {
-            if (couponRate.signum() < 0 || couponRate.compareTo(BigDecimal.valueOf(100)) > 0) {
-                problems.add("coupon-rate " + couponRate.toPlainString() + " is not between 0 and 100");
-            } else if (couponRate.stripTrailingZeros().scale() > 9) {
-                problems.add("coupon-rate " + couponRate.toPlainString() + " has more than 9 decimals");
-            }
-        }
-        if (issueDate != null && maturityDate != null && issueDate.isAfter(maturityDate)) {
-            problems.add("issue-date " + issueDate + " is after maturity-date " + maturityDate);
-        }
-        return problems;
     }
 }

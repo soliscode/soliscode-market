@@ -13,12 +13,12 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.eventfeed.FeedRuntime;
-import com.soliscode.market.eventfeed.VenueFeed;
 import com.soliscode.market.eventfeed.VenuePaths;
-import com.soliscode.market.eventfeed.VenueProjections;
 import com.soliscode.market.eventfeed.checkpoint.NoCheckpointStore;
 import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
+import com.soliscode.market.eventfeed.venue.VenueFeed;
+import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;

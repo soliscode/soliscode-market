@@ -90,57 +90,74 @@ public final class EventLogRelayTransport implements EventLogTailer {
 
     @Override
     public @Nullable MatchingEvent poll() {
-        if (!connected) {
-            reconnect();
-            if (!connected) {
-                return null;
-            }
+        SocketChannel ch = connectedChannel();
+        if (ch == null) {
+            return null;
         }
         try {
-            SocketChannel ch = channel;
-            if (ch == null) {
-                connected = false;
-                return null;
-            }
-
-            // Read 4-byte length header
-            headerBuffer.clear();
-            int headerRead = readAvailable(ch, headerBuffer);
-            if (headerRead == 0) {
-                return null; // no data available
-            }
-            if (headerRead < 0) {
-                handleDisconnect("Server closed connection");
-                return null;
-            }
-            // Finish reading header if partial
-            if (headerBuffer.hasRemaining()) {
-                readFully(ch, headerBuffer);
-            }
-            headerBuffer.flip();
-            int payloadSize = headerBuffer.getInt();
-            if (payloadSize <= 0
-                    || payloadSize > MAX_PAYLOAD_SIZE) {
-                handleDisconnect(
-                        "Invalid payload size: " + payloadSize);
-                return null;
-            }
-
-            // Read payload
-            payloadBuffer.clear();
-            payloadBuffer.limit(payloadSize);
-            readFully(ch, payloadBuffer);
-            payloadBuffer.flip();
-
-            // Decode event from raw Chronicle Queue entry bytes
-            // (same format as EventLogWriter.append())
-            decodeEvent(payloadBuffer, reusableEvent);
-            currentPosition = reusableEvent.eventSeqNo();
-            return reusableEvent;
+            return readFrame(ch);
         } catch (final IOException e) {
             handleDisconnect(e.getMessage());
             return null;
         }
+    }
+
+    /// The channel to the relay server, connecting first if not connected.
+    ///
+    /// @return the channel, or `null` if not connected (interrupted while connecting)
+    private @Nullable SocketChannel connectedChannel() {
+        if (!connected) {
+            reconnect();
+        }
+        SocketChannel ch = channel;
+        if (!connected || ch == null) {
+            connected = false;
+            return null;
+        }
+        return ch;
+    }
+
+    /// Reads one length-prefixed frame and decodes its event.
+    ///
+    /// @param ch the connected channel
+    /// @return the event, or `null` if none was read (the connection is then dropped, except when
+    ///     no data was available)
+    /// @throws IOException if the channel fails or closes mid-frame
+    private @Nullable MatchingEvent readFrame(final SocketChannel ch) throws IOException {
+        // Read 4-byte length header
+        headerBuffer.clear();
+        int headerRead = readAvailable(ch, headerBuffer);
+        if (headerRead == 0) {
+            return null; // no data available
+        }
+        if (headerRead < 0) {
+            handleDisconnect("Server closed connection");
+            return null;
+        }
+        // Finish reading header if partial
+        if (headerBuffer.hasRemaining()) {
+            readFully(ch, headerBuffer);
+        }
+        headerBuffer.flip();
+        int payloadSize = headerBuffer.getInt();
+        if (payloadSize <= 0
+                || payloadSize > MAX_PAYLOAD_SIZE) {
+            handleDisconnect(
+                    "Invalid payload size: " + payloadSize);
+            return null;
+        }
+
+        // Read payload
+        payloadBuffer.clear();
+        payloadBuffer.limit(payloadSize);
+        readFully(ch, payloadBuffer);
+        payloadBuffer.flip();
+
+        // Decode event from raw Chronicle Queue entry bytes
+        // (same format as EventLogWriter.append())
+        decodeEvent(payloadBuffer, reusableEvent);
+        currentPosition = reusableEvent.eventSeqNo();
+        return reusableEvent;
     }
 
     @Override

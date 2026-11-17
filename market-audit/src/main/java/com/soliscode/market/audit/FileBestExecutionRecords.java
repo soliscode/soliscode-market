@@ -99,35 +99,58 @@ public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
             }
         });
         // Second pass: the page, each repeated line once.
-        Set<Key> seen = new HashSet<>();
-        List<RfqBestExecution> page = new ArrayList<>(Math.min(limit, 1024));
-        int[] kept = {0};
-        boolean[] more = {false};
-        readLines(file, line -> {
-            if (more[0]) {
+        PageCollector collector = new PageCollector(file, complete, offset, limit);
+        readLines(file, collector);
+        return new Page(collector.page, collector.more);
+    }
+
+    /// The second pass of [#forDate]: keeps the lines of the page, each repeated line once and an
+    /// incomplete record only when its RFQ has no complete one.
+    private static final class PageCollector implements Consumer<String> {
+
+        private final Path file;
+        private final Set<Long> complete;
+        private final int offset;
+        private final int limit;
+        private final Set<Key> seen = new HashSet<>();
+        private final List<RfqBestExecution> page;
+        private int kept;
+        private boolean more;
+
+        PageCollector(final Path fileArg, final Set<Long> completeArg, final int offsetArg, final int limitArg) {
+            this.file = fileArg;
+            this.complete = completeArg;
+            this.offset = offsetArg;
+            this.limit = limitArg;
+            this.page = new ArrayList<>(Math.min(limitArg, 1024));
+        }
+
+        @Override
+        public void accept(final String line) {
+            if (more) {
                 return;
             }
             BestExecutionRecord parsed = parse(file, line);
-            if (parsed == null) {
+            if (parsed == null || isRepeatOrSuperseded(parsed)) {
                 return;
             }
-            if (parsed.position() != 0L && !seen.add(new Key(parsed.source(), parsed.position()))) {
-                return;
-            }
-            if (parsed.record().incomplete() && complete.contains(parsed.record().rfqId())) {
-                return;
-            }
-            int index = kept[0]++;
+            int index = kept++;
             if (index < offset) {
                 return;
             }
             if (page.size() < limit) {
                 page.add(parsed.record());
             } else {
-                more[0] = true;
+                more = true;
             }
-        });
-        return new Page(page, more[0]);
+        }
+
+        private boolean isRepeatOrSuperseded(final BestExecutionRecord parsed) {
+            if (parsed.position() != 0L && !seen.add(new Key(parsed.source(), parsed.position()))) {
+                return true;
+            }
+            return parsed.record().incomplete() && complete.contains(parsed.record().rfqId());
+        }
     }
 
     private static void readLines(final Path file, final Consumer<String> each) {

@@ -165,33 +165,37 @@ public final class RfqCommandCodec {
         for (int i = 0; i < count; i++) {
             named[i] = dealers.next().dealerFirmId();
         }
-        List<Line> lines = List.of();
         // T-0355: the lines only where the entry goes on past the named dealers (version 12 writes
         // them only for a list; versions 10 and 11 never).
-        if (!version9 && decoder.limit() - offset < length) {
-            RfqCommandDecoder.LinesDecoder decoded = decoder.lines();
-            Line[] read = new Line[decoded.count()];
-            for (int i = 0; i < read.length; i++) {
-                RfqCommandDecoder.LinesDecoder line = decoded.next();
-                long rfqId = line.lineRfqId();
-                long quantity = line.lineQuantity();
-                long expireTimeMs = line.lineExpireTimeMs();
-                int instrumentId = line.lineInstrumentId();
-                int lineAccount = line.lineAccountId();
-                int side = line.lineSide();
-                int quoteType = line.lineQuoteType();
-                int number = line.lineNumber();
-                RfqCommandDecoder.LinesDecoder.LineDealersDecoder lineDealers = line.lineDealers();
-                Integer[] lineNamed = new Integer[lineDealers.count()];
-                for (int d = 0; d < lineNamed.length; d++) {
-                    lineNamed[d] = lineDealers.next().lineDealerFirmId();
-                }
-                read[i] = new Line(rfqId, instrumentId, side, quantity, expireTimeMs, quoteType, lineAccount,
-                        List.of(lineNamed), number == 0 ? i + 1 : number);
-            }
-            lines = List.of(read);
-        }
+        List<Line> lines = !version9 && decoder.limit() - offset < length ? decodeLines() : List.of();
         return count == 0 && lines.isEmpty() ? block : block.with(List.of(named), lines);
+    }
+
+    /// T-0355: reads the lines group of the wrapped entry, after its named dealers.
+    ///
+    /// @return the lines, in order
+    private List<Line> decodeLines() {
+        RfqCommandDecoder.LinesDecoder decoded = decoder.lines();
+        Line[] read = new Line[decoded.count()];
+        for (int i = 0; i < read.length; i++) {
+            RfqCommandDecoder.LinesDecoder line = decoded.next();
+            long rfqId = line.lineRfqId();
+            long quantity = line.lineQuantity();
+            long expireTimeMs = line.lineExpireTimeMs();
+            int instrumentId = line.lineInstrumentId();
+            int lineAccount = line.lineAccountId();
+            int side = line.lineSide();
+            int quoteType = line.lineQuoteType();
+            int number = line.lineNumber();
+            RfqCommandDecoder.LinesDecoder.LineDealersDecoder lineDealers = line.lineDealers();
+            Integer[] lineNamed = new Integer[lineDealers.count()];
+            for (int d = 0; d < lineNamed.length; d++) {
+                lineNamed[d] = lineDealers.next().lineDealerFirmId();
+            }
+            read[i] = new Line(rfqId, instrumentId, side, quantity, expireTimeMs, quoteType, lineAccount,
+                    List.of(lineNamed), number == 0 ? i + 1 : number);
+        }
+        return List.of(read);
     }
 
     /// T-0355: a line of an RFQ list as the command log keeps it.

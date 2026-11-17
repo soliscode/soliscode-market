@@ -134,6 +134,55 @@ class AeronAdminBroadcastTest {
         }
     }
 
+    @Test
+    @DisplayName("an offer is retried only on back-pressure or an admin action")
+    void anOfferIsRetriedOnlyOnBackPressureOrAnAdminAction() {
+        assertThat(AeronAdminBroadcast.settled(1L)).isTrue();
+        assertThat(AeronAdminBroadcast.settled(io.aeron.Publication.NOT_CONNECTED)).isTrue();
+        assertThat(AeronAdminBroadcast.settled(io.aeron.Publication.CLOSED)).isTrue();
+        assertThat(AeronAdminBroadcast.settled(io.aeron.Publication.MAX_POSITION_EXCEEDED)).isTrue();
+        assertThat(AeronAdminBroadcast.settled(io.aeron.Publication.BACK_PRESSURED)).isFalse();
+        assertThat(AeronAdminBroadcast.settled(io.aeron.Publication.ADMIN_ACTION)).isFalse();
+    }
+
+    /// A reader applies the next record of an epoch only, drops one it has, does not apply one past a
+    /// gap, and starts again from 1 on a new epoch.
+    @Test
+    @DisplayName("a reader applies records in order and none past a gap")
+    void aReaderAppliesRecordsInOrderAndNonePastAGap() {
+        AeronAdminBroadcast.Reader reader = new AeronAdminBroadcast.Reader(aeron(), readerEndpoints.get(0),
+                BROADCAST_STREAM, requests, REQUEST_STREAM);
+        try {
+            io.aeron.logbuffer.Header header = new io.aeron.logbuffer.Header(0, 0);
+            org.agrona.concurrent.UnsafeBuffer frame =
+                    new org.agrona.concurrent.UnsafeBuffer(new byte[AdminBroadcastFrame.MAX_RECORD_BYTES]);
+
+            reader.onRecord(frame, 0, frame(frame, 7L, 1L), header);
+            assertThat(reader.lastApplied()).isEqualTo(1L);
+            reader.onRecord(frame, 0, frame(frame, 7L, 1L), header);
+            assertThat(reader.lastApplied()).as("a record already applied is dropped").isEqualTo(1L);
+
+            reader.onRecord(frame, 0, frame(frame, 7L, 3L), header);
+            reader.onRecord(frame, 0, frame(frame, 7L, 4L), header);
+            assertThat(reader.lastApplied()).as("a record past a gap is not applied").isEqualTo(1L);
+
+            reader.onRecord(frame, 0, frame(frame, 8L, 1L), header);
+            assertThat(reader.lastApplied()).as("a new writer epoch starts from 1").isEqualTo(1L);
+            reader.onRecord(frame, 0, frame(frame, 8L, 2L), header);
+            assertThat(reader.lastApplied()).isEqualTo(2L);
+        } finally {
+            reader.close();
+        }
+    }
+
+    private static int frame(final org.agrona.concurrent.UnsafeBuffer frame, final long epoch, final long index) {
+        frame.putLong(0, epoch);
+        frame.putLong(Long.BYTES, index);
+        byte[] r = record("k" + index, index);
+        frame.putBytes(2 * Long.BYTES, r);
+        return 2 * Long.BYTES + r.length;
+    }
+
     /// The writer sends to every reader's own endpoint (a manual multi-destination channel); the
     /// readers' endpoints are decided before the writer is opened, as the orchestrator does.
     private AdminBroadcastChannel writer() {

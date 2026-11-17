@@ -54,22 +54,27 @@ public final class Notional {
         // (hi, lo): the unsigned 128-bit product quantity × |price|.
         long lo = quantity * magnitude;
         long hi = Math.unsignedMultiplyHigh(quantity, magnitude);
-        // × multiplier, still 128 bits.
-        if (multiplier != 1) {
-            if (Math.unsignedMultiplyHigh(hi, multiplier) != 0L) {
-                return TOO_LARGE;
-            }
-            long hiTimes = hi * multiplier;
-            long carry = Math.unsignedMultiplyHigh(lo, multiplier);
-            long newHi = hiTimes + carry;
-            if (Long.compareUnsigned(newHi, hiTimes) < 0) {
-                return TOO_LARGE;
-            }
-            lo = lo * multiplier;
-            hi = newHi;
-        }
         // ÷ 100 for a percent of par, then from the price scale to the currency scale.
         int down = priceDecimals - CURRENCY_DECIMALS + (basis == PriceBasis.PERCENT_OF_PAR ? 2 : 0);
+        return multiplier == 1 ? scale(hi, lo, down) : multiplyAndScale(hi, lo, multiplier, down);
+    }
+
+    /// The unsigned 128-bit (hi, lo) × `multiplier`, still 128 bits, then [#scale]d.
+    private static long multiplyAndScale(final long hi, final long lo, final long multiplier, final int down) {
+        if (Math.unsignedMultiplyHigh(hi, multiplier) != 0L) {
+            return TOO_LARGE;
+        }
+        long hiTimes = hi * multiplier;
+        long carry = Math.unsignedMultiplyHigh(lo, multiplier);
+        long newHi = hiTimes + carry;
+        if (Long.compareUnsigned(newHi, hiTimes) < 0) {
+            return TOO_LARGE;
+        }
+        return scale(newHi, lo * multiplier, down);
+    }
+
+    /// The unsigned 128-bit (hi, lo) ÷ 10^`down` (× 10^-`down` when `down` is negative), or [#TOO_LARGE].
+    private static long scale(final long hi, final long lo, final int down) {
         if (down < 0) {
             if (-down > MAX_POW10 || hi != 0L) {
                 return TOO_LARGE;
@@ -80,8 +85,7 @@ public final class Notional {
             }
             return scaled;
         }
-        long quotient = down == 0 ? requireFits(hi, lo) : divide(hi, lo, down);
-        return quotient;
+        return down == 0 ? requireFits(hi, lo) : divide(hi, lo, down);
     }
 
     /// The notional of `quantity` at `price` on the venue's price scale ([PriceScale], ADR 046).

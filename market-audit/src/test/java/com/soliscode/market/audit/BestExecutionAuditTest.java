@@ -106,6 +106,44 @@ class BestExecutionAuditTest {
     }
 
     @Test
+    @DisplayName("the journal source reads nothing before it begins, then trades and records in batches")
+    void theJournalSourceReadsTradesAndRecordsInBatches() {
+        RfqEvent[] events = {AuditFixtures.leg(70L, 12L, 9, 1, 100L, 5L), typed(RfqEvent.QUOTE_STATUS),
+            typed(RfqEvent.BEST_EXECUTION), new RfqBestExecutionEvent(record(1L, 12L, false, 3_000L), 11)};
+        RfqJournalSource source = new RfqJournalSource(journalOf(events), DATE);
+        List<AuditRecord> into = new ArrayList<>();
+        assertThat(source.poll(into, 10)).as("not begun").isZero();
+
+        source.begin(new MemoryStore(0L));
+        assertThat(source.poll(into, 2)).as("at most the batch").isEqualTo(2);
+        assertThat(source.position()).isEqualTo(2L);
+        assertThat(into).singleElement().isInstanceOfSatisfying(TradeRecord.class, t -> {
+            assertThat(t.tradeId()).isEqualTo(70L);
+            assertThat(t.position()).isEqualTo(1L);
+        });
+
+        assertThat(source.poll(into, 10)).as("a record with no view is read and skipped").isEqualTo(2);
+        assertThat(into).hasSize(2);
+        assertThat(into.get(1)).isInstanceOfSatisfying(BestExecutionRecord.class,
+                b -> assertThat(b.position()).isEqualTo(4L));
+        assertThat(source.poll(into, 10)).isZero();
+    }
+
+    private static RfqEvent typed(final int type) {
+        return new RfqEvent() {
+            @Override public int eventType() { return type; }
+            @Override public int targetSessionId() { return 1; }
+            @Override public int status() { return 0; }
+            @Override public long rfqId() { return 12L; }
+            @Override public long quoteId() { return 9L; }
+            @Override public int instrumentId() { return 7; }
+            @Override public int side() { return 1; }
+            @Override public long price() { return 0L; }
+            @Override public long quantity() { return 0L; }
+        };
+    }
+
+    @Test
     @DisplayName("the feed drops and counts when full and its records have position 0")
     void theFeedDropsAndCountsWhenFullAndItsRecordsHavePosition0() {
         BestExecutionFeed feed = new BestExecutionFeed(256, DATE, IDS);

@@ -87,6 +87,19 @@ class WideSumTest {
     }
 
     @Test
+    @DisplayName("a quotient at the largest long fits, and rounding it up does not")
+    void aQuotientAtTheLargestLongFitsAndRoundingItUpDoesNot() {
+        // (2^64 - 4) / 2 = 2^63 - 2, exact.
+        assertThat(WideSum.divideRoundHalfUp(0, -4L, 2)).isEqualTo(Long.MAX_VALUE - 1);
+        // (2^64 - 2) / 2 = 2^63 - 1, exact: the largest long itself.
+        assertThat(WideSum.divideRoundHalfUp(0, -2L, 2)).isEqualTo(Long.MAX_VALUE);
+        // (2^64 - 1) / 2 = 2^63 - 0.5, which rounds up to 2^63 and does not fit.
+        assertThat(WideSum.divideRoundHalfUp(0, -1L, 2)).isEqualTo(Long.MAX_VALUE);
+        // (2^64 - 3) / 2 = 2^63 - 1.5, which rounds up to 2^63 - 1.
+        assertThat(WideSum.divideRoundHalfUp(0, -3L, 2)).isEqualTo(Long.MAX_VALUE);
+    }
+
+    @Test
     @DisplayName("a negative sum or divisor is refused")
     void aNegativeSumOrDivisorIsRefused() {
         assertThatThrownBy(() -> WideSum.divideRoundHalfUp(-1, 0, 5)).isInstanceOf(IllegalArgumentException.class);

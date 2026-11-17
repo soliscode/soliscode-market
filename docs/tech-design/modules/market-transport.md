@@ -373,6 +373,9 @@ public class SocketTransportServer {
      */
     public void onConnection(Consumer<SocketTransport<C, E>> handler);
 
+    /** The port bound (the one chosen for port 0), -1 before start; throws once closed. */
+    public int localPort() throws IOException;
+
     /** Stops accepting new connections and closes all active connections. */
     public void close();
 }

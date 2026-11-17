@@ -1,4 +1,4 @@
-package com.soliscode.market.eventfeed;
+package com.soliscode.market.eventfeed.venue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +10,8 @@ import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.eventfeed.Projection;
+import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.audit.AdminAuditProjection;
 import com.soliscode.market.eventfeed.market.BookProjection;
 import com.soliscode.market.eventfeed.market.TradeStatsProjection;

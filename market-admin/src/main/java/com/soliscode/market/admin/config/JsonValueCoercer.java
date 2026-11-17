@@ -31,52 +31,13 @@ public final class JsonValueCoercer {
                     "value must not be null for type " + type.getSimpleName());
         }
         if (type == Long.class || type == long.class) {
-            if (node.canConvertToLong()) {
-                return node.asLong();
-            }
-            if (node.isString()) {
-                try {
-                    return Long.parseLong(node.asString());
-                } catch (final NumberFormatException e) {
-                    throw new IllegalArgumentException(
-                            "expected long, got text '" + node.asString() + "'");
-                }
-            }
-            throw new IllegalArgumentException(
-                    "expected long, got JSON node of type " + node.getNodeType());
+            return toLong(node);
         }
         if (type == Integer.class || type == int.class) {
-            if (node.canConvertToInt()) {
-                return node.asInt();
-            }
-            if (node.isString()) {
-                try {
-                    return Integer.parseInt(node.asString());
-                } catch (final NumberFormatException e) {
-                    throw new IllegalArgumentException(
-                            "expected int, got text '" + node.asString() + "'");
-                }
-            }
-            throw new IllegalArgumentException(
-                    "expected int, got JSON node of type " + node.getNodeType());
+            return toInt(node);
         }
         if (type == Boolean.class || type == boolean.class) {
-            if (node.isBoolean()) {
-                return node.asBoolean();
-            }
-            if (node.isString()) {
-                String text = node.asString();
-                if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
-                    return true;
-                }
-                if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
-                    return false;
-                }
-                throw new IllegalArgumentException(
-                        "expected boolean, got text '" + text + "'");
-            }
-            throw new IllegalArgumentException(
-                    "expected boolean, got JSON node of type " + node.getNodeType());
+            return toBoolean(node);
         }
         if (type == String.class) {
             if (node.isString()) {
@@ -86,22 +47,77 @@ public final class JsonValueCoercer {
                     "expected string, got JSON node of type " + node.getNodeType());
         }
         if (Enum.class.isAssignableFrom(type)) {
-            if (!node.isString()) {
-                throw new IllegalArgumentException(
-                        "expected enum-string, got JSON node of type "
-                                + node.getNodeType());
-            }
-            try {
-                return Enum.valueOf((Class<Enum>) type.asSubclass(Enum.class),
-                        node.asString());
-            } catch (final IllegalArgumentException e) {
-                throw new IllegalArgumentException(
-                        "unknown enum constant '" + node.asString()
-                                + "' for type " + type.getSimpleName());
-            }
+            return toEnum((Class<Enum>) type.asSubclass(Enum.class), node);
         }
         throw new IllegalArgumentException(
                 "unsupported ConfigKey type: " + type.getName());
+    }
+
+    private static long toLong(final JsonNode node) {
+        if (node.canConvertToLong()) {
+            return node.asLong();
+        }
+        if (node.isString()) {
+            try {
+                return Long.parseLong(node.asString());
+            } catch (final NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "expected long, got text '" + node.asString() + "'");
+            }
+        }
+        throw new IllegalArgumentException(
+                "expected long, got JSON node of type " + node.getNodeType());
+    }
+
+    private static int toInt(final JsonNode node) {
+        if (node.canConvertToInt()) {
+            return node.asInt();
+        }
+        if (node.isString()) {
+            try {
+                return Integer.parseInt(node.asString());
+            } catch (final NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "expected int, got text '" + node.asString() + "'");
+            }
+        }
+        throw new IllegalArgumentException(
+                "expected int, got JSON node of type " + node.getNodeType());
+    }
+
+    private static boolean toBoolean(final JsonNode node) {
+        if (node.isBoolean()) {
+            return node.asBoolean();
+        }
+        if (!node.isString()) {
+            throw new IllegalArgumentException(
+                    "expected boolean, got JSON node of type " + node.getNodeType());
+        }
+        String text = node.asString();
+        if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+            return false;
+        }
+        throw new IllegalArgumentException(
+                "expected boolean, got text '" + text + "'");
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object toEnum(final Class<Enum> type, final JsonNode node) {
+        if (!node.isString()) {
+            throw new IllegalArgumentException(
+                    "expected enum-string, got JSON node of type "
+                            + node.getNodeType());
+        }
+        try {
+            return Enum.valueOf(type, node.asString());
+        } catch (final IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "unknown enum constant '" + node.asString()
+                            + "' for type " + type.getSimpleName());
+        }
     }
 
     /// Parses a plain string (from FIX or other non-JSON sources) into a value
