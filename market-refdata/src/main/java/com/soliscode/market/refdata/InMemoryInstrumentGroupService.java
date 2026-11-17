@@ -336,27 +336,9 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException(
                     "FORBIDDEN: principal lacks VENUE_OPERATOR role");
         }
-        // Group-record validation runs in the compact constructor on build;
-        // we still pre-check the obvious cases for friendlier error codes.
-        if (request.groupId() == null || request.groupId().isBlank()) {
-            return new IllegalArgumentException("INVALID_REQUEST: groupId must not be blank");
-        }
-        if (request.name() == null || request.name().isBlank()) {
-            return new IllegalArgumentException("INVALID_REQUEST: name must not be blank");
-        }
-        if (request.contractMultiplier() != null && request.contractMultiplier() < 1) {
-            return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
-                    + request.contractMultiplier());
-        }
-        // T-0358: an RFQ minimum quote size is 0 or more.
-        if (request.rfqMinQuoteSize() != null && request.rfqMinQuoteSize() < 0) {
-            return new IllegalArgumentException("INVALID_REQUEST: RFQ minimum quote size must be 0 or more; got "
-                    + request.rfqMinQuoteSize());
-        }
-        Throwable bounds = perRequestProblem(request.rfqDealersPerRequestMin(), request.rfqDealersPerRequestMax(),
-                request.rfqAnonymousMinDealers());
-        if (bounds != null) {
-            return bounds;
+        Throwable fields = requestFieldProblem(request);
+        if (fields != null) {
+            return fields;
         }
         // T-0311: instruments may already name the group before it is created.
         InstrumentGroup post;
@@ -390,23 +372,16 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return new IllegalArgumentException(
                     "FORBIDDEN: principal lacks required role for these fields");
         }
-        Long multiplier = update.contractMultiplier().isSet() ? update.contractMultiplier().value() : null;
-        if (multiplier != null && multiplier < 1) {
-            return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
-                    + multiplier);
+        Throwable values = updateValueProblem(update);
+        if (values != null) {
+            return values;
         }
-        Long minQuoteSize = update.rfqMinQuoteSize().isSet() ? update.rfqMinQuoteSize().value() : null;
-        if (minQuoteSize != null && minQuoteSize < 0) {
-            return new IllegalArgumentException("INVALID_REQUEST: RFQ minimum quote size must be 0 or more; got "
-                    + minQuoteSize);
-        }
-        Throwable bounds = perRequestProblem(
-                update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
-                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null,
-                update.rfqAnonymousMinDealers().isSet() ? update.rfqAnonymousMinDealers().value() : null);
-        if (bounds != null) {
-            return bounds;
-        }
+        return postUpdateProblem(groupId, update);
+    }
+
+    /// T-0311: the problem the group would have once updated: an invalid group, or an instrument
+    /// of the group outside its RFQ dealers-per-request bounds. None for an unknown group.
+    private @Nullable Throwable postUpdateProblem(final String groupId, final GroupUpdate update) {
         InstrumentGroup existing = groupId != null ? byId.get(groupId) : null;
         if (existing == null) {
             return null;
@@ -439,6 +414,50 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
         }
         // T-0311: the group's instruments would fall through to the venue tier.
         return dealerBoundsProblem(groupId, null);
+    }
+
+    /// The first problem with a create request's fields.
+    private static @Nullable Throwable requestFieldProblem(final NewGroupRequest request) {
+        // Group-record validation runs in the compact constructor on build;
+        // we still pre-check the obvious cases for friendlier error codes.
+        if (request.groupId() == null || request.groupId().isBlank()) {
+            return new IllegalArgumentException("INVALID_REQUEST: groupId must not be blank");
+        }
+        if (request.name() == null || request.name().isBlank()) {
+            return new IllegalArgumentException("INVALID_REQUEST: name must not be blank");
+        }
+        if (request.contractMultiplier() != null && request.contractMultiplier() < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
+                    + request.contractMultiplier());
+        }
+        // T-0358: an RFQ minimum quote size is 0 or more.
+        if (request.rfqMinQuoteSize() != null && request.rfqMinQuoteSize() < 0) {
+            return new IllegalArgumentException("INVALID_REQUEST: RFQ minimum quote size must be 0 or more; got "
+                    + request.rfqMinQuoteSize());
+        }
+        return perRequestProblem(request.rfqDealersPerRequestMin(), request.rfqDealersPerRequestMax(),
+                request.rfqAnonymousMinDealers());
+    }
+
+    /// The first problem with the values an update sets.
+    private static @Nullable Throwable updateValueProblem(final GroupUpdate update) {
+        Long multiplier = setValue(update.contractMultiplier());
+        if (multiplier != null && multiplier < 1) {
+            return new IllegalArgumentException("INVALID_REQUEST: contract multiplier must be 1 or more; got "
+                    + multiplier);
+        }
+        Long minQuoteSize = setValue(update.rfqMinQuoteSize());
+        if (minQuoteSize != null && minQuoteSize < 0) {
+            return new IllegalArgumentException("INVALID_REQUEST: RFQ minimum quote size must be 0 or more; got "
+                    + minQuoteSize);
+        }
+        return perRequestProblem(setValue(update.rfqDealersPerRequestMin()),
+                setValue(update.rfqDealersPerRequestMax()), setValue(update.rfqAnonymousMinDealers()));
+    }
+
+    /// The value an update sets the field to, or null when it keeps or clears it.
+    private static <T> @Nullable T setValue(final FieldOverride<T> override) {
+        return override.isSet() ? override.value() : null;
     }
 
     /// T-0311: a dealers-per-request override below 1.
@@ -574,27 +593,27 @@ public class InMemoryInstrumentGroupService implements VenueClockAware, Instrume
             return true;
         }
         // RISK_ADMIN may update only risk-limit fields.
-        boolean risksOnly = update.name() == null
-                && update.tradingScheduleJson().isKeep()
-                && update.rfqQuoteWindow().isKeep()
-                && update.rfqDealers().isKeep()
-                && update.priceBandJson().isKeep()
-                && update.sessionTypeEligibility().isKeep()
-                && update.rfqQuoteWindowType().isKeep()
-                && update.rfqMinDealers().isKeep()
-                && update.priceBasis().isKeep()
-                && update.contractMultiplier().isKeep()
-                && update.rfqQuotePresentation().isKeep()
-                && update.rfqDealersPerRequestMin().isKeep()
-                && update.rfqDealersPerRequestMax().isKeep()
-                && update.rfqDisclosure().isKeep()
-                && update.rfqAnonymousMinDealers().isKeep()
-                && update.rfqDealerFeedback().isKeep()
-                && update.rfqShowSizeToDealers().isKeep()
-                && update.rfqMinQuoteSize().isKeep()
-                && update.rfqQuoteLife().isKeep()
-                && !update.riskLimits().isKeep();
-        return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
+        return changesOnlyRiskLimits(update) && who.hasRole(ConfigRole.RISK_ADMIN.name());
+    }
+
+    /// Whether the update sets or clears the risk limits and leaves every other field as it is.
+    private static boolean changesOnlyRiskLimits(final GroupUpdate update) {
+        if (update.name() != null || update.riskLimits().isKeep()) {
+            return false;
+        }
+        List<FieldOverride<?>> others = List.of(
+                update.tradingScheduleJson(), update.rfqQuoteWindow(), update.rfqDealers(),
+                update.priceBandJson(), update.sessionTypeEligibility(), update.rfqQuoteWindowType(),
+                update.rfqMinDealers(), update.priceBasis(), update.contractMultiplier(),
+                update.rfqQuotePresentation(), update.rfqDealersPerRequestMin(), update.rfqDealersPerRequestMax(),
+                update.rfqDisclosure(), update.rfqAnonymousMinDealers(), update.rfqDealerFeedback(),
+                update.rfqShowSizeToDealers(), update.rfqMinQuoteSize(), update.rfqQuoteLife());
+        for (final FieldOverride<?> other : others) {
+            if (!other.isKeep()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private long now() {

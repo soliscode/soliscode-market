@@ -149,19 +149,7 @@ class SbeMdScalingIT {
         for (int i = 0; i < k; i++) {
             subscriptions.add(aeronClient.addSubscription(IPC_CHANNEL, STREAM_ID));
         }
-
-        // Wait for every subscription to be connected to the publication
-        // so the first published event is delivered to all of them.
-        long connectDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!allConnected(subscriptions) && System.nanoTime() < connectDeadline) {
-            Thread.onSpinWait();
-        }
-        assertThat(allConnected(subscriptions))
-                .as("all %d subscriptions must be connected before publish", k)
-                .isTrue();
-        assertThat(publication.isConnected())
-                .as("publication must be connected before publish")
-                .isTrue();
+        awaitAllConnected(subscriptions, k);
 
         // One virtual-thread poller per subscription. Each accumulates
         // the seqNums it observes and signals completion when it has
@@ -175,59 +163,16 @@ class SbeMdScalingIT {
         CountDownLatch allReceived = new CountDownLatch(k);
         List<Thread> pollers = new ArrayList<>(k);
         for (int i = 0; i < k; i++) {
-            final int pollerIdx = i;
             final Subscription sub = subscriptions.get(i);
             final long[] observedSlot = observed[i];
             final AtomicInteger count = receivedCounts[i];
-            Thread t = Thread.ofVirtual()
-                    .name("sbe-md-scaling-poller-" + pollerIdx)
-                    .start(() -> {
-                        MessageHeaderDecoder hdr = new MessageHeaderDecoder();
-                        SnapshotFullRefreshDecoder dec = new SnapshotFullRefreshDecoder();
-                        while (!stop.get() && count.get() < n) {
-                            sub.poll((buffer, offset, length, header) -> {
-                                UnsafeBuffer wrap = new UnsafeBuffer(new byte[length]);
-                                buffer.getBytes(offset, wrap, 0, length);
-                                hdr.wrap(wrap, 0);
-                                if (hdr.templateId() != SnapshotFullRefreshDecoder.TEMPLATE_ID) {
-                                    return;
-                                }
-                                dec.wrap(wrap, MessageHeaderDecoder.ENCODED_LENGTH,
-                                        hdr.blockLength(), 1);
-                                int idx = count.getAndIncrement();
-                                if (idx < n) {
-                                    observedSlot[idx] = dec.seqNum();
-                                }
-                                if (idx + 1 == n) {
-                                    allReceived.countDown();
-                                }
-                            }, 64);
-                            Thread.onSpinWait();
-                        }
-                    });
-            pollers.add(t);
+            pollers.add(Thread.ofVirtual()
+                    .name("sbe-md-scaling-poller-" + i)
+                    .start(() -> pollUntilReceived(sub, n, observedSlot, count, stop, allReceived)));
         }
 
-        // Publish N events at a paced rate. The binding drops on
-        // `BACK_PRESSURED` per Rule XPT-2 — there's no "re-publish this
-        // seqNum" path, so a single drop creates an unrecoverable gap
-        // in the subscriber's seqNum sequence. We therefore (a) pace at
-        // a rate the IPC log buffer + K pollers can sustain, and
-        // (b) assert that back-pressure never fired during the run.
-        // (Production subscribers recover from BACK_PRESSURED drops via
-        // snapshot / TCP retransmission — covered by N4 + N5 + N6.)
-        long intervalNs = TimeUnit.MICROSECONDS.toNanos(
-                Integer.getInteger("market.scaling.interval-us", 100));
         long publishStartNs = System.nanoTime();
-        long nextSendNs = publishStartNs;
-        for (int i = 0; i < n; i++) {
-            long now = System.nanoTime();
-            if (now < nextSendNs) {
-                LockSupport.parkNanos(nextSendNs - now);
-            }
-            nextSendNs += intervalNs;
-            plugin.onBookChanged(new EmptyBookChanged(1, i + 1));
-        }
+        publishPaced(n);
         long publishEndNs = System.nanoTime();
 
         // Wait for every subscriber to drain N events.
@@ -239,15 +184,7 @@ class SbeMdScalingIT {
         }
 
         if (!drained) {
-            // Build a per-subscriber count summary to make a fan-out
-            // regression diagnosable from the test log.
-            int[] counts = new int[k];
-            for (int i = 0; i < k; i++) {
-                counts[i] = receivedCounts[i].get();
-            }
-            LOG.error("PERF md-sbe.fanout K={} n={} not all subscribers drained; "
-                    + "min={} max={}",
-                    k, n, min(counts), max(counts));
+            logUndrained(k, n, receivedCounts);
         }
         assertThat(drained)
                 .as("all %d subscribers should receive all %d events within %ds",
@@ -265,7 +202,100 @@ class SbeMdScalingIT {
                         + "raise market.scaling.interval-us if this fires")
                 .isZero();
 
-        // Verify every subscriber saw the same seqNum sequence [1..n].
+        assertDenseSequences(observed, k, n);
+
+        long publishMs = TimeUnit.NANOSECONDS.toMillis(publishEndNs - publishStartNs);
+        long drainMs = TimeUnit.NANOSECONDS.toMillis(drainEndNs - publishStartNs);
+        long aggregate = (long) k * n;
+        LOG.info("PERF md-sbe.fanout K={} n={} publish_ms={} drain_ms={} "
+                + "aggregate_msgs={} backpressure={} closed={}",
+                k, n, publishMs, drainMs, aggregate,
+                binding.backPressureCount(), binding.closedCount());
+
+        for (final Subscription sub : subscriptions) {
+            sub.close();
+        }
+    }
+
+    /// Waits for every subscription to be connected to the publication
+    /// so the first published event is delivered to all of them.
+    private void awaitAllConnected(final List<Subscription> subscriptions, final int k) {
+        long connectDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!allConnected(subscriptions) && System.nanoTime() < connectDeadline) {
+            Thread.onSpinWait();
+        }
+        assertThat(allConnected(subscriptions))
+                .as("all %d subscriptions must be connected before publish", k)
+                .isTrue();
+        assertThat(publication.isConnected())
+                .as("publication must be connected before publish")
+                .isTrue();
+    }
+
+    /// One poller's loop: records each snapshot's seqNum until it has seen `n`.
+    private static void pollUntilReceived(final Subscription sub, final int n, final long[] observedSlot,
+                                          final AtomicInteger count, final AtomicBoolean stop,
+                                          final CountDownLatch allReceived) {
+        MessageHeaderDecoder hdr = new MessageHeaderDecoder();
+        SnapshotFullRefreshDecoder dec = new SnapshotFullRefreshDecoder();
+        while (!stop.get() && count.get() < n) {
+            sub.poll((buffer, offset, length, header) -> {
+                UnsafeBuffer wrap = new UnsafeBuffer(new byte[length]);
+                buffer.getBytes(offset, wrap, 0, length);
+                hdr.wrap(wrap, 0);
+                if (hdr.templateId() != SnapshotFullRefreshDecoder.TEMPLATE_ID) {
+                    return;
+                }
+                dec.wrap(wrap, MessageHeaderDecoder.ENCODED_LENGTH,
+                        hdr.blockLength(), 1);
+                int idx = count.getAndIncrement();
+                if (idx < n) {
+                    observedSlot[idx] = dec.seqNum();
+                }
+                if (idx + 1 == n) {
+                    allReceived.countDown();
+                }
+            }, 64);
+            Thread.onSpinWait();
+        }
+    }
+
+    /// Publishes N events at a paced rate. The binding drops on
+    /// `BACK_PRESSURED` per Rule XPT-2 — there's no "re-publish this
+    /// seqNum" path, so a single drop creates an unrecoverable gap
+    /// in the subscriber's seqNum sequence. We therefore (a) pace at
+    /// a rate the IPC log buffer + K pollers can sustain, and
+    /// (b) assert that back-pressure never fired during the run.
+    /// (Production subscribers recover from BACK_PRESSURED drops via
+    /// snapshot / TCP retransmission — covered by N4 + N5 + N6.)
+    private void publishPaced(final int n) {
+        long intervalNs = TimeUnit.MICROSECONDS.toNanos(
+                Integer.getInteger("market.scaling.interval-us", 100));
+        long nextSendNs = System.nanoTime();
+        for (int i = 0; i < n; i++) {
+            long now = System.nanoTime();
+            if (now < nextSendNs) {
+                LockSupport.parkNanos(nextSendNs - now);
+            }
+            nextSendNs += intervalNs;
+            plugin.onBookChanged(new EmptyBookChanged(1, i + 1));
+        }
+    }
+
+    /// Builds a per-subscriber count summary to make a fan-out
+    /// regression diagnosable from the test log.
+    private static void logUndrained(final int k, final int n, final AtomicInteger[] receivedCounts) {
+        int[] counts = new int[k];
+        for (int i = 0; i < k; i++) {
+            counts[i] = receivedCounts[i].get();
+        }
+        LOG.error("PERF md-sbe.fanout K={} n={} not all subscribers drained; "
+                + "min={} max={}",
+                k, n, min(counts), max(counts));
+    }
+
+    /// Verifies every subscriber saw the same seqNum sequence [1..n].
+    private static void assertDenseSequences(final long[][] observed, final int k, final int n) {
         for (int i = 0; i < k; i++) {
             assertThat(observed[i])
                     .as("subscriber #%d seqNum sequence", i)
@@ -280,18 +310,6 @@ class SbeMdScalingIT {
                             i, j, j + 1, observed[i][j]));
                 }
             }
-        }
-
-        long publishMs = TimeUnit.NANOSECONDS.toMillis(publishEndNs - publishStartNs);
-        long drainMs = TimeUnit.NANOSECONDS.toMillis(drainEndNs - publishStartNs);
-        long aggregate = (long) k * n;
-        LOG.info("PERF md-sbe.fanout K={} n={} publish_ms={} drain_ms={} "
-                + "aggregate_msgs={} backpressure={} closed={}",
-                k, n, publishMs, drainMs, aggregate,
-                binding.backPressureCount(), binding.closedCount());
-
-        for (final Subscription sub : subscriptions) {
-            sub.close();
         }
     }
 

@@ -5,6 +5,9 @@ import org.agrona.MutableDirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
@@ -194,6 +197,37 @@ class SbeDefaultPluginTest {
         assertThat(dec.instrumentId()).isEqualTo(42);
         assertThat(dec.state()).isEqualTo(SecurityState.HALTED);
         assertThat(dec.reasonCode()).isEqualTo(7);
+    }
+
+    @ParameterizedTest
+    @EnumSource(MdSbeSecurityState.class)
+    @DisplayName("every security state goes on the wire as the schema value of the same name")
+    void everySecurityStateGoesOnTheWireAsTheSchemaValueOfTheSameName(final MdSbeSecurityState state) {
+        plugin.onSecurityState(new MdSbeSecurityStateEvent(42, state, 0, 1L));
+
+        DecodedHeader hdr = decodeHeader();
+        SecurityStatusDecoder dec = new SecurityStatusDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH, hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.state()).isEqualTo(SecurityState.valueOf(state.name()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "1, SESSION_START",
+        "2, SESSION_END",
+        "3, MARKET_OPEN",
+        "4, MARKET_CLOSE",
+        "5, MARKET_STATE_CHANGE",
+        "99, SESSION_START"
+    })
+    @DisplayName("each system event code goes on the wire as its schema value and an unknown one as session start")
+    void eachSystemEventCodeGoesOnTheWireAsItsSchemaValue(final int code, final SystemEventCode expected) {
+        plugin.onSystemEvent(new MdSbeSystemEvent(code, 1L));
+
+        DecodedHeader hdr = decodeHeader();
+        SystemEventDecoder dec = new SystemEventDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH, hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.eventCode()).isEqualTo(expected);
     }
 
     @Test

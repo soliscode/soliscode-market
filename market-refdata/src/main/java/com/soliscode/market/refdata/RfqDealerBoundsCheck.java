@@ -138,6 +138,13 @@ public final class RfqDealerBoundsCheck {
         int min = ec.rfqDealersPerRequestMin();
         int max = ec.rfqDealersPerRequestMax();
         String who = "Instrument " + instrument.id() + " (" + instrument.symbol() + "): ";
+        String perRequest = perRequestProblem(who, min, max, ec.rfqQuoteWindowType(), maxDealers);
+        return perRequest != null ? perRequest : anonymousProblem(who, ec, maxDealers);
+    }
+
+    /// The problem with an instrument's resolved dealers-per-request bounds, or null.
+    private static @Nullable String perRequestProblem(final String who, final int min, final int max,
+                                                      final RfqWindowType windowType, final int maxDealers) {
         if (min < 1) {
             return who + "rfq dealers-per-request min must be 1 or more: " + min;
         }
@@ -151,10 +158,16 @@ public final class RfqDealerBoundsCheck {
             return who + "rfq dealers-per-request max " + max + " is above market.rfq.max-dealers ("
                     + maxDealers + ")";
         }
-        if (ec.rfqQuoteWindowType() == RfqWindowType.FIRST_RESPONSE && min > 1) {
+        if (windowType == RfqWindowType.FIRST_RESPONSE && min > 1) {
             return who + "rfq dealers-per-request min " + min
                     + " with a FIRST_RESPONSE window: Rule W-4 allows one dealer";
         }
+        return null;
+    }
+
+    /// The problem with an instrument's resolved anonymization minimum, or null.
+    private static @Nullable String anonymousProblem(final String who, final InstrumentEffectiveConfig ec,
+                                                     final int maxDealers) {
         int anonymousMin = ec.rfqAnonymousMinDealers();
         if (anonymousMin < 1) {
             return who + "rfq anonymization min-dealers must be 1 or more: " + anonymousMin;

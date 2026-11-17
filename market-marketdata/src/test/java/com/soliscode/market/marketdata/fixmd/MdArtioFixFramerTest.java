@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0034 / ADR-034 — unit tests for [MdArtioFixFramer]'s dialect-aware
 /// framing: the FIXT.1.1 header (`8=FIXT.1.1` + `1128=<applVerId>`) and the
@@ -82,6 +83,69 @@ final class MdArtioFixFramerTest {
                 /*seqNum=*/ 1, /*sendingTimeEpochMillis=*/ 1_700_000_000_000L);
 
         assertThat(wire(len)).doesNotContain("1128=");
+    }
+
+    @Test
+    void aFourDigitBodyLengthIsFramedWithAValidHeaderAndChecksum() {
+        final MdArtioFixFramer large = new MdArtioFixFramer(4096);
+        final byte[] body = ascii("35=W" + SOH_CH + "58=" + "X".repeat(1200) + SOH_CH);
+        final byte[] sender = ascii("MARKET");
+        final byte[] target = ascii("CLIENT-A");
+
+        final int len = large.frame(
+                body, 0, body.length,
+                MdArtioFramerConstants.EMPTY, 0, 0, /*spliceOffset=*/ -1,
+                sender, 0, sender.length,
+                target, 0, target.length,
+                /*seqNum=*/ 12_345, /*sendingTimeEpochMillis=*/ 1_700_000_000_000L);
+
+        final byte[] out = new byte[len];
+        large.buffer().getBytes(large.frameOffset(), out);
+        final String wire = new String(out, StandardCharsets.US_ASCII);
+        final int bodyLength = Integer.parseInt(wire.substring(wire.indexOf("9=") + 2,
+                wire.indexOf(SOH_CH, wire.indexOf("9="))));
+        assertThat(bodyLength).isBetween(1000, 9999);
+        assertThat(wire).contains(SOH_CH + "34=12345" + SOH_CH);
+        assertValidBodyLengthAndChecksum(wire);
+    }
+
+    @Test
+    void aBeginStringTooLongForTheHeaderReserveIsRefused() {
+        final byte[] body = ascii("35=W" + SOH_CH + "268=0" + SOH_CH);
+        final byte[] beginString = ascii("8=FIXT.1.1.WITH.A.LONG.SUFFIX");
+        final byte[] sender = ascii("MARKET");
+        final byte[] target = ascii("CLIENT-A");
+
+        assertThatThrownBy(() -> framer.frame(
+                body, 0, body.length,
+                MdArtioFramerConstants.EMPTY, 0, 0, /*spliceOffset=*/ -1,
+                sender, 0, sender.length,
+                target, 0, target.length,
+                beginString, MdArtioFramerConstants.EMPTY, 0, 0,
+                /*seqNum=*/ 1, /*sendingTimeEpochMillis=*/ 1_700_000_000_000L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HEADER_RESERVE too small");
+    }
+
+    @Test
+    void aBodyThatLeavesNoRoomForTheTrailerIsRefused() {
+        final byte[] sender = ascii("M");
+        final byte[] target = ascii("C");
+        final byte[] probeBody = ascii("35=W" + SOH_CH);
+        // Measure the frame of a minimal body, then size the buffer so the body fits and the
+        // 7-byte `10=nnn<SOH>` trailer does not.
+        final MdArtioFixFramer probe = new MdArtioFixFramer(1024);
+        final int probeLen = probe.frame(probeBody, 0, probeBody.length,
+                MdArtioFramerConstants.EMPTY, 0, 0, -1,
+                sender, 0, sender.length, target, 0, target.length, 1, 1_700_000_000_000L);
+        final int probeEnd = probe.frameOffset() + probeLen;
+        final MdArtioFixFramer tight = new MdArtioFixFramer(probeEnd - 1);
+
+        assertThatThrownBy(() -> tight.frame(probeBody, 0, probeBody.length,
+                MdArtioFramerConstants.EMPTY, 0, 0, -1,
+                sender, 0, sender.length, target, 0, target.length, 1, 1_700_000_000_000L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("frame buffer overflow");
     }
 
     private String wire(final int len) {

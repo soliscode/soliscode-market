@@ -44,7 +44,7 @@ import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor;
 import com.soliscode.market.matching.CollarKeys;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.session.ArtioExecutionReportBuilder;

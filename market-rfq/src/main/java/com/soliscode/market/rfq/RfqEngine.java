@@ -438,49 +438,7 @@ public class RfqEngine {
                 lone = null;
             }
             previous = reader.position();
-            long rfqId = event.rfqId();
-            switch (event.eventType()) {
-                case RfqEvent.REQUEST_ACCEPTED -> {
-                    latestRfqId = Math.max(latestRfqId, rfqId);
-                    openAtRestart.put(rfqId, new OpenAtRestart(rfqId, event.instrumentId(), event.participantId(),
-                        event.transactTimeMs()));
-                }
-                case RfqEvent.REQUEST_REJECTED -> latestRfqId = Math.max(latestRfqId, rfqId);
-                case RfqEvent.INVITATION -> {
-                    OpenAtRestart open = openAtRestart.get(rfqId);
-                    if (open != null) {
-                        if (open.dealers.isEmpty()) {
-                            open.side = event.side();
-                            open.quantity = event.quantity();
-                            open.quoteType = event.quoteType();
-                        }
-                        if (event.participantId() != 0) {
-                            open.dealers.add(event.participantId());
-                        }
-                    }
-                }
-                case RfqEvent.RFQ_ENDED, RfqEvent.TRADE_EXECUTED -> {
-                    // The RFQ's first end is its requester's: the requester is told before any dealer.
-                    OpenAtRestart open = openAtRestart.remove(rfqId);
-                    if (open != null && event.schemaVersion() >= BEST_EXECUTION_SCHEMA_VERSION) {
-                        unrecorded.put(rfqId, unrecordedOf(open, event));
-                    }
-                }
-                case RfqEvent.BEST_EXECUTION -> unrecorded.remove(rfqId);
-                case RfqEvent.ENDED_RECORD -> {
-                    ArrayDeque<Ended> ended = endedOf(event.participantId());
-                    if (ended != null) {
-                        // T-0358: each side's size; an entry before T-0358 has its one size in quantity.
-                        boolean perSide = event.bidSize() > 0 || event.offerSize() > 0;
-                        ended.addLast(new Ended(rfqId, event.quoteId(), event.instrumentId(), event.side() == 1,
-                            event.price(), event.offerPrice(), perSide ? event.bidSize() : event.quantity(),
-                            perSide ? event.offerSize() : event.quantity(), event.text()));
-                    }
-                }
-                default -> {
-                    // nothing to recover
-                }
-            }
+            recoverEvent(event);
         }
         // Remembered ones only (ADR 044), as at a disconnect.
         endedByParticipant.values().forEach(d -> d.removeIf(e -> e.rfqId() <= latestRfqId - rememberedRfqs));
@@ -496,6 +454,59 @@ public class RfqEngine {
         }
         journalUnrecorded();
         return start;
+    }
+
+    /// ADR 048: what one journaled event tells [#recover].
+    private void recoverEvent(final RfqEvent event) {
+        long rfqId = event.rfqId();
+        switch (event.eventType()) {
+            case RfqEvent.REQUEST_ACCEPTED -> {
+                latestRfqId = Math.max(latestRfqId, rfqId);
+                openAtRestart.put(rfqId, new OpenAtRestart(rfqId, event.instrumentId(), event.participantId(),
+                    event.transactTimeMs()));
+            }
+            case RfqEvent.REQUEST_REJECTED -> latestRfqId = Math.max(latestRfqId, rfqId);
+            case RfqEvent.INVITATION -> recoverInvitation(event);
+            case RfqEvent.RFQ_ENDED, RfqEvent.TRADE_EXECUTED -> {
+                // The RFQ's first end is its requester's: the requester is told before any dealer.
+                OpenAtRestart open = openAtRestart.remove(rfqId);
+                if (open != null && event.schemaVersion() >= BEST_EXECUTION_SCHEMA_VERSION) {
+                    unrecorded.put(rfqId, unrecordedOf(open, event));
+                }
+            }
+            case RfqEvent.BEST_EXECUTION -> unrecorded.remove(rfqId);
+            case RfqEvent.ENDED_RECORD -> recoverEnded(event);
+            default -> {
+                // nothing to recover
+            }
+        }
+    }
+
+    /// T-0363: an invitation of an RFQ open at the restart: its terms from the first, its dealers.
+    private void recoverInvitation(final RfqEvent event) {
+        OpenAtRestart open = openAtRestart.get(event.rfqId());
+        if (open != null) {
+            if (open.dealers.isEmpty()) {
+                open.side = event.side();
+                open.quantity = event.quantity();
+                open.quoteType = event.quoteType();
+            }
+            if (event.participantId() != 0) {
+                open.dealers.add(event.participantId());
+            }
+        }
+    }
+
+    /// T-0363: an RFQ or quote a disconnect or restart ended, remembered for its participant.
+    private void recoverEnded(final RfqEvent event) {
+        ArrayDeque<Ended> ended = endedOf(event.participantId());
+        if (ended != null) {
+            // T-0358: each side's size; an entry before T-0358 has its one size in quantity.
+            boolean perSide = event.bidSize() > 0 || event.offerSize() > 0;
+            ended.addLast(new Ended(event.rfqId(), event.quoteId(), event.instrumentId(), event.side() == 1,
+                event.price(), event.offerPrice(), perSide ? event.bidSize() : event.quantity(),
+                perSide ? event.offerSize() : event.quantity(), event.text()));
+        }
     }
 
     /// T-0309: what an RFQ's end gives its partial record.
@@ -807,6 +818,12 @@ public class RfqEngine {
             refuseList(command, lines, firstListFailure);
             return;
         }
+        openList(command, lines);
+    }
+
+    /// T-0355: a list [#onQuoteList] did not refuse as a whole: each line that passed opens and each
+    /// that did not is refused, in line order, then the invitations under `invitation: WHOLE_LIST`.
+    private void openList(final RfqCommand command, final int lines) {
         boolean inviteNow = !listSettings.wholeListInvitation();
         for (int i = 0; i < lines; i++) {
             RfqProcessor processor = listProcessors[i];
@@ -1350,27 +1367,41 @@ public class RfqEngine {
                     command.requestRef(), eventPublisher);
             }
         });
-        ArrayDeque<Ended> ended = endedByParticipant.containsKey(command.participantId())
-            ? endedOf(command.participantId()) : null;
-        if (ended != null) {
-            int asDealer = command.dealerId() != 0 ? command.dealerId() : command.sessionId();
-            for (final Ended e : ended) {
-                if ((instrument == 0 || e.instrumentId() == instrument)
-                        && (rfq == 0 || e.rfqId() == rfq || isLineOf(command, e.rfqId()))
-                        && (quote == 0 || e.quoteId() == quote)) {
-                    eventPublisher.publishStatusReport(e.dealer() ? asDealer : command.sessionId(), e.rfqId(),
-                        e.quoteId(), e.instrumentId(), RfqEventPublisher.QS_REMOVED_FROM_MARKET, e.bid(), e.offer(),
-                        e.bidSize(), e.offerSize(), 0L, e.text(), command.requestRef(), 0, 0L, 0);
-                    reports[0]++;
-                }
-            }
-        }
+        reports[0] += reportEnded(command);
         // Not the RFQ's id: a session with no part in it must learn nothing of it (its instrument
         // among them). The session layer echoes the QuoteID the request named.
         if (reports[0] == 0) {
             eventPublisher.publishStatusReport(command.sessionId(), 0, 0, instrument,
                 RfqEventPublisher.QS_QUOTE_NOT_FOUND, 0, 0, 0, command.requestRef());
         }
+    }
+
+    /// T-0363: [#onStatusRequest]'s reports (QuoteStatus 6) of the participant's RFQs and quotes a
+    /// disconnect ended, narrowed as the request is.
+    ///
+    /// @return how many reports were sent
+    private int reportEnded(final RfqCommand command) {
+        ArrayDeque<Ended> ended = endedByParticipant.containsKey(command.participantId())
+            ? endedOf(command.participantId()) : null;
+        if (ended == null) {
+            return 0;
+        }
+        int instrument = command.instrumentId();
+        long rfq = command.rfqId();
+        long quote = command.quoteId();
+        int reports = 0;
+        int asDealer = command.dealerId() != 0 ? command.dealerId() : command.sessionId();
+        for (final Ended e : ended) {
+            if ((instrument == 0 || e.instrumentId() == instrument)
+                    && (rfq == 0 || e.rfqId() == rfq || isLineOf(command, e.rfqId()))
+                    && (quote == 0 || e.quoteId() == quote)) {
+                eventPublisher.publishStatusReport(e.dealer() ? asDealer : command.sessionId(), e.rfqId(),
+                    e.quoteId(), e.instrumentId(), RfqEventPublisher.QS_REMOVED_FROM_MARKET, e.bid(), e.offer(),
+                    e.bidSize(), e.offerSize(), 0L, e.text(), command.requestRef(), 0, 0L, 0);
+                reports++;
+            }
+        }
+        return reports;
     }
 
     /// T-0355: whether `rfqId` is one of the lines a command naming a list carries.

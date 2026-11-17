@@ -11,7 +11,6 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.PollIdle;
-import com.soliscode.market.api.TradingState;
 
 /// Single-threaded MD event pump (ADR-033 / T-0143) — the
 /// [MatchingEventBroker]'s **sole driver** in primary roles.
@@ -166,29 +165,18 @@ public final class MdEventPump {
         }
     }
 
+    // The channel sets a book envelope's buffer and a state envelope's state whenever it sets
+    // the type (MdEventChannel); both are cleared only on release, after dispatch.
     private void dispatch(final MdEvent event) {
         switch (event.type()) {
-            case MdEvent.TYPE_BOOK_CHANGED -> {
-                final Object ref = event.ref();
-                if (ref != null) {
-                    broker.onBookChanged(event.instrumentId(), (BookChanged) ref);
-                }
-            }
-            case MdEvent.TYPE_BOOK_DELTA -> {
-                final Object ref = event.ref();
-                if (ref != null) {
-                    broker.onBookDelta(event.instrumentId(), (BookDelta) ref);
-                }
-            }
+            case MdEvent.TYPE_BOOK_CHANGED -> broker.onBookChanged(event.instrumentId(),
+                    (BookChanged) Objects.requireNonNull(event.ref(), "book buffer"));
+            case MdEvent.TYPE_BOOK_DELTA -> broker.onBookDelta(event.instrumentId(),
+                    (BookDelta) Objects.requireNonNull(event.ref(), "delta buffer"));
             case MdEvent.TYPE_TRADE -> broker.onTrade(event.instrumentId(),
                     event.v1(), event.v2(), event.v3(), event.flag(), event.v4());
-            case MdEvent.TYPE_SECURITY_STATE -> {
-                final TradingState state = event.state();
-                if (state != null) {
-                    broker.onSecurityState(event.instrumentId(), state,
-                            event.i1(), event.v2());
-                }
-            }
+            case MdEvent.TYPE_SECURITY_STATE -> broker.onSecurityState(event.instrumentId(),
+                    Objects.requireNonNull(event.state(), "trading state"), event.i1(), event.v2());
             case MdEvent.TYPE_SYSTEM_EVENT ->
                     broker.onSystemEvent(event.i1(), event.v2());
             default -> LOG.warn("Unknown MD event type {}", event.type());

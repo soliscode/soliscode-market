@@ -4,8 +4,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 
+import net.openhft.chronicle.bytes.Bytes;
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.ExcerptAppender;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+import net.openhft.chronicle.wire.DocumentContext;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,9 +30,11 @@ class ChronicleRelayChannelTest {
     private static final int MAX_BODY = 4096;
 
     private ChronicleRelayChannel channel;
+    private Path queueDir;
 
     @BeforeEach
-    void setUp(final @TempDir Path queueDir) {
+    void setUp(final @TempDir Path queueDirArg) {
+        queueDir = queueDirArg;
         // tailFromStart=true so frames written in the test surface on poll;
         // the default constructor positions the tailer at the end.
         channel = new ChronicleRelayChannel(queueDir, LegacyRollCycles.HOURLY,
@@ -164,9 +171,58 @@ class ChronicleRelayChannelTest {
         assertThat(captured.get(0)).containsExactly(9, 8, 7);
     }
 
+    @Test
+    @DisplayName("a document shorter than the frame header is skipped")
+    void aDocumentShorterThanTheFrameHeaderIsSkipped() {
+        writeRaw(bytes -> bytes.writeByte((byte) 0x02).writeInt(7));
+        channel.publishFrame(RelayFrameType.MATCHING_EVENT.value(), 5, 6L, new byte[]{1}, 0, 1);
+
+        CapturingHandler handler = new CapturingHandler();
+        assertThat(channel.pollFrame(handler)).as("the short document is consumed, not delivered").isFalse();
+        assertThat(handler.frames).isEmpty();
+        assertThat(channel.pollFrame(handler)).isTrue();
+        assertThat(handler.frames).hasSize(1);
+        assertThat(handler.frames.get(0).instrumentId).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("a body longer than the reader's buffer is refused")
+    void aBodyLongerThanTheReadersBufferIsRefused() {
+        channel.publishFrame(RelayFrameType.MATCHING_EVENT.value(), 5, 6L, new byte[16], 0, 16);
+        ChronicleRelayChannel smallReader = new ChronicleRelayChannel(queueDir, LegacyRollCycles.HOURLY,
+                /*sourceId=*/1, /*maxBodyBytes=*/ 8, /*tailFromStart=*/true);
+        try {
+            assertThatThrownBy(() -> smallReader.pollFrame(new CapturingHandler()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("exceeds scratch buffer capacity 8");
+        } finally {
+            smallReader.close();
+        }
+    }
+
+    @Test
+    @DisplayName("a negative body length is refused")
+    void aNegativeBodyLengthIsRefused() {
+        writeRaw(bytes -> bytes.writeByte((byte) 0x02).writeInt(7).writeLong(1L).writeInt(-1));
+
+        assertThatThrownBy(() -> channel.pollFrame(new CapturingHandler()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("frame body length -1");
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
+
+    /// Appends one document of raw bytes to the channel's queue, bypassing the frame encoder.
+    private void writeRaw(final Consumer<Bytes<?>> writer) {
+        try (ChronicleQueue raw = ChronicleQueue.singleBuilder(queueDir).rollCycle(LegacyRollCycles.HOURLY)
+                .sourceId(1).build();
+             ExcerptAppender appender = raw.createAppender();
+             DocumentContext dc = appender.writingDocument()) {
+            writer.accept(dc.wire().bytes());
+        }
+    }
 
     private static final class CapturedFrame {
         final byte frameType;

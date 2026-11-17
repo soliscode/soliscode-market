@@ -675,6 +675,45 @@ class RfqLifecycleTest {
     }
 
     @Test
+    @DisplayName("what a disconnect ended is reported only to a status request naming its instrument rfq or quote")
+    void whatADisconnectEndedIsReportedOnlyToAStatusRequestNamingItsInstrumentRfqOrQuote() {
+        open(1, 0);
+        quote(1, DEALER, 11, 100_000L, 0);
+        sessionDown(70, DEALER, true, 600);
+        publisher.events().clear();
+
+        // A new logon of the dealer's participant, not yet naming itself as the dealer: only what the
+        // disconnect ended is its own.
+        TestRfqCommand otherInstrument = statusRequest(77, 0, 600, 1);
+        otherInstrument.instrumentId = INSTRUMENT + 1;
+        engine.onCommand(otherInstrument);
+        TestRfqCommand otherRfq = statusRequest(77, 0, 600, 2);
+        otherRfq.rfqId = 2;
+        engine.onCommand(otherRfq);
+        TestRfqCommand otherQuote = statusRequest(77, 0, 600, 3);
+        otherQuote.quoteId = 12;
+        engine.onCommand(otherQuote);
+        TestRfqCommand named = statusRequest(77, 0, 600, 4);
+        named.instrumentId = INSTRUMENT;
+        named.rfqId = 1;
+        named.quoteId = 11;
+        engine.onCommand(named);
+        // T-0355: a list's id names its lines, carried on the command.
+        TestRfqCommand byList = statusRequest(77, 0, 600, 5);
+        byList.rfqId = 50;
+        byList.line(1, INSTRUMENT, 0, 100L);
+        engine.onCommand(byList);
+
+        assertThat(publisher.eventsByMethod("StatusReport")).extracting(CapturedEvent::targetSessionId,
+                CapturedEvent::rfqId, CapturedEvent::quoteId, CapturedEvent::status, CapturedEvent::text)
+                .containsExactly(Tuple.tuple(77, 0L, 0L, 9, "ref=1"),
+                        Tuple.tuple(77, 0L, 0L, 9, "ref=2"),
+                        Tuple.tuple(77, 0L, 0L, 9, "ref=3"),
+                        Tuple.tuple(77, 1L, 11L, 6, "ref=4 " + RfqEngine.DEALER_DISCONNECTED),
+                        Tuple.tuple(77, 1L, 11L, 6, "ref=5 " + RfqEngine.DEALER_DISCONNECTED));
+    }
+
+    @Test
     @DisplayName("with cancel on disconnect off a dealers quote is reported live after a reconnect")
     void withCancelOnDisconnectOffADealersQuoteIsReportedLiveAfterAReconnect() {
         open(1, 0);

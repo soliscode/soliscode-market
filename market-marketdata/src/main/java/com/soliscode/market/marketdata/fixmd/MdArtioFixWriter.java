@@ -301,19 +301,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
         final long position = sender.sendNextInSequence(session, sequencedFrame, artioMessageType);
 
         if (position < 0L) {
-            // BACK_PRESSURED / ADMIN_ACTION / NOT_CONNECTED — telemetry hook
-            // for the missed-frames counter.
-            if (position == Publication.BACK_PRESSURED
-                    || position == Publication.ADMIN_ACTION) {
-                missedFramesCounter.increment();
-            }
-            THROUGHPUT_SEND_BACKPRESSURED.incrementAndGet();
-            log.debug("md-artio-fix-writer-{}: trySend failed position={} session={}",
-                    writerIndex, position, session.id());
-            subscriber.pendingFrames().decrementAndGet();
-            // T-0216: the frame is lost for this subscriber; the dispatcher's slow-consumer
-            // policy acts on the marker (resync snapshot, disconnect, or nothing).
-            subscriber.recordDroppedFrame(msgType);
+            onSendFailed(subscriber, session, position, msgType);
             return;
         }
         THROUGHPUT_SEND_OK.incrementAndGet();
@@ -322,6 +310,25 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
             subscriber.stateHolder().setState(SessionState.ACTIVE);
         }
         subscriber.pendingFrames().decrementAndGet();
+    }
+
+    /// Accounts for a frame Artio refused (`position < 0`): the frame is lost for this
+    /// subscriber.
+    private void onSendFailed(final SubscriberSnapshot subscriber, final Session session, final long position,
+                              final byte msgType) {
+        // BACK_PRESSURED / ADMIN_ACTION / NOT_CONNECTED — telemetry hook
+        // for the missed-frames counter.
+        if (position == Publication.BACK_PRESSURED
+                || position == Publication.ADMIN_ACTION) {
+            missedFramesCounter.increment();
+        }
+        THROUGHPUT_SEND_BACKPRESSURED.incrementAndGet();
+        log.debug("md-artio-fix-writer-{}: trySend failed position={} session={}",
+                writerIndex, position, session.id());
+        subscriber.pendingFrames().decrementAndGet();
+        // T-0216: the frame is lost for this subscriber; the dispatcher's slow-consumer
+        // policy acts on the marker (resync snapshot, disconnect, or nothing).
+        subscriber.recordDroppedFrame(msgType);
     }
 
     /// T-0125 — resets both throughput counters to zero. Called by

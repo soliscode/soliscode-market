@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;

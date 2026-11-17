@@ -492,9 +492,9 @@ public abstract class TopologyCRelaySystemTest {
         // is reset indirectly via the post-RESET BookChanged frame the
         // primary's BookChangeConsumer emits; we add a defensive direct
         // reset here too in case the timing window slips.
-        com.soliscode.market.marketdata.MarketDataArtioAcceptor relayMdAcceptor =
+        com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor relayMdAcceptor =
                 relayContext().getBeanProvider(
-                        com.soliscode.market.marketdata.MarketDataArtioAcceptor.class)
+                        com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor.class)
                         .getIfAvailable();
         if (relayMdAcceptor != null) {
             // T-0121 Wave 4: per-session subscription state lives in the
@@ -648,9 +648,9 @@ public abstract class TopologyCRelaySystemTest {
         Duration timeout = Duration.ofSeconds(15);
         Instant deadline = Instant.now().plus(timeout);
         while (Instant.now().isBefore(deadline)) {
-            com.soliscode.market.marketdata.MarketDataArtioAcceptor acceptor =
+            com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor acceptor =
                     relayContext.getBeanProvider(
-                            com.soliscode.market.marketdata.MarketDataArtioAcceptor.class)
+                            com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor.class)
                             .getIfAvailable();
             if (acceptor != null) {
                 return;

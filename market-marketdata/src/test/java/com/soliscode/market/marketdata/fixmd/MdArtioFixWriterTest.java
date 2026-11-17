@@ -174,6 +174,104 @@ final class MdArtioFixWriterTest {
     }
 
     @Test
+    void adminActionCountsAsAMissedFrameAndMarksTheFrameDropped() {
+        when(artioSession.trySend(any(DirectBuffer.class), anyInt(), anyInt(),
+                anyInt(), anyLong())).thenReturn(Publication.ADMIN_ACTION);
+        final SubscriberSnapshot subscription = newSubscription();
+        final FrameSlot slot = incrementalSlot(subscription);
+
+        writer.processSlot(slot);
+
+        assertThat(meters.counter("md.artio.missed-frames").count()).isEqualTo(1.0d);
+        assertThat(subscription.hasDroppedFrames()).isTrue();
+        assertThat(subscription.pendingFrames().get()).isEqualTo(-1);
+    }
+
+    @Test
+    void aSendToADisconnectedSessionMarksTheFrameDroppedWithoutCountingAMissedFrame() {
+        when(artioSession.trySend(any(DirectBuffer.class), anyInt(), anyInt(),
+                anyInt(), anyLong())).thenReturn(Publication.NOT_CONNECTED);
+        final SubscriberSnapshot subscription = newSubscription();
+        final FrameSlot slot = incrementalSlot(subscription);
+
+        writer.processSlot(slot);
+
+        assertThat(meters.counter("md.artio.missed-frames").count())
+                .as("only BACK_PRESSURED and ADMIN_ACTION are missed frames").isZero();
+        assertThat(subscription.hasDroppedFrames()).isTrue();
+    }
+
+    @Test
+    void aSubscriberWithNoSessionHasItsFrameDropped() {
+        final MdArtioFixWriter unresolved = new MdArtioFixWriter(
+                0, 8, slotPool, s -> null,
+                meters.counter("md.artio.missed-frames"),
+                /*frameBufferCapacity=*/ 1024, TestArtioFrameSenders.UNSERIALISED);
+        final SubscriberSnapshot subscription = newSubscription();
+        subscription.pendingFrames().incrementAndGet();
+
+        unresolved.processSlot(incrementalSlot(subscription));
+
+        verifyNoInteractions(artioSession);
+        assertThat(subscription.pendingFrames().get()).isZero();
+        assertThat(subscription.hasDroppedFrames()).as("not a slow consumer").isFalse();
+    }
+
+    @Test
+    void applicationMessageReportIsSentAsMsgTypeByWithoutAnMdReqId() {
+        final SubscriberSnapshot subscription = newSubscription();
+        final byte[] body = ascii("35=BY" + (char) SOH + "1347=1" + (char) SOH);
+        final FrameSlot slot = acquireSlot();
+        slot.populate(subscription, body, 0, body.length, false, 0,
+                /*spliceOffset=*/ -1, FrameSlot.MSG_TYPE_APPL_MSG_REPORT, 0L);
+
+        writer.processSlot(slot);
+
+        final ArgumentCaptor<DirectBuffer> bufCap = ArgumentCaptor.forClass(DirectBuffer.class);
+        final ArgumentCaptor<Long> typeCap = ArgumentCaptor.forClass(Long.class);
+        verify(artioSession).trySend(bufCap.capture(), anyInt(), anyInt(), anyInt(), typeCap.capture());
+        assertThat(typeCap.getValue()).as("'B' | ('Y' << 8)").isEqualTo((long) ('B' | ('Y' << 8)));
+        final String wire = bufToString(bufCap.getValue());
+        assertThat(wire).contains((char) SOH + "35=BY" + (char) SOH);
+        assertThat(wire).doesNotContain("262=");
+    }
+
+    @Test
+    void aSlotOfAnUnknownMsgTypeIsDroppedUnsent() {
+        final SubscriberSnapshot subscription = newSubscription();
+        final byte[] body = ascii("35=Z" + (char) SOH + "55=INST" + (char) SOH);
+        final FrameSlot slot = acquireSlot();
+        slot.populate(subscription, body, 0, body.length, false, 0, -1, (byte) 'Z', 0L);
+        subscription.pendingFrames().incrementAndGet();
+
+        writer.processSlot(slot);
+
+        verify(artioSession, times(0)).trySend(any(DirectBuffer.class),
+                anyInt(), anyInt(), anyInt(), anyLong());
+        assertThat(subscription.pendingFrames().get()).isZero();
+    }
+
+    @Test
+    void anEmptyBodyIsNotSent() {
+        final SubscriberSnapshot subscription = newSubscription();
+        final FrameSlot slot = acquireSlot();
+        slot.populate(subscription, new byte[0], 0, 0, false, 0, -1, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, 0L);
+
+        writer.processSlot(slot);
+
+        verifyNoInteractions(artioSession);
+        assertThat(subscription.pendingFrames().get()).isZero();
+    }
+
+    private FrameSlot incrementalSlot(final SubscriberSnapshot subscription) {
+        final byte[] body = ascii("35=X" + (char) SOH + "55=INST" + (char) SOH + "268=0" + (char) SOH);
+        final FrameSlot slot = acquireSlot();
+        slot.populate(subscription, body, 0, body.length, false, 0,
+                /*spliceOffset=*/ 5, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, 1L);
+        return slot;
+    }
+
+    @Test
     void nullSubscriberDoesNotInvokeSession() {
         final FrameSlot slot = acquireSlot();
         // No populate — subscriber is null.

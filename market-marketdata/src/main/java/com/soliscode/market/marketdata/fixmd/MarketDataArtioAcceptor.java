@@ -1,4 +1,4 @@
-package com.soliscode.market.marketdata;
+package com.soliscode.market.marketdata.fixmd;
 
 import java.util.Objects;
 import java.util.concurrent.locks.LockSupport;
@@ -7,8 +7,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
-import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 
 /// T-0121 — Artio-backed market-data acceptor.
 ///
@@ -27,7 +26,7 @@ import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 ///     the QFJ acceptor's T-0113 wake-on-pending behaviour).
 ///
 /// **Threading (T-0143 / ADR-033)** — in primary roles the
-/// [MdEventPump] owns both the broker fan-out and the initial-snapshot
+/// [com.soliscode.market.marketdata.MdEventPump] owns both the broker fan-out and the initial-snapshot
 /// drain on one thread; wiring calls [#setExternalSnapshotDrain] before
 /// [#start()] so this acceptor skips its own drain thread and forwards
 /// the bridge's wake callback to the pump. In relay/standby processes

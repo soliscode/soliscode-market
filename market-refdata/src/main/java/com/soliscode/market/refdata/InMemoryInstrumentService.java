@@ -355,20 +355,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         if (request == null) {
             return new IllegalArgumentException("request must not be null");
         }
-        if (request.id() <= 0) {
-            return new IllegalArgumentException("instrument id must be positive: " + request.id());
-        }
-        if (request.symbol() == null || request.symbol().isBlank()) {
-            return new IllegalArgumentException("instrument symbol must not be blank");
-        }
-        if (request.tickSize() <= 0) {
-            return new IllegalArgumentException("tickSize must be positive: " + request.tickSize());
-        }
-        if (request.lotSize() <= 0) {
-            return new IllegalArgumentException("lotSize must be positive: " + request.lotSize());
-        }
-        if (request.tradingMode() == null) {
-            return new IllegalArgumentException("tradingMode must not be null");
+        Throwable fields = requestFieldProblem(request);
+        if (fields != null) {
+            return fields;
         }
         if (reason == null || reason.isBlank()) {
             return new IllegalArgumentException("reason must not be blank");
@@ -380,19 +369,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
             return new IllegalArgumentException(
                     "instrument symbol already exists: " + request.symbol());
         }
-        InstrumentConfigOverrides overrides = request.configOverridesOrNone();
-        // T-0358: an RFQ minimum quote size is 0 or more.
-        if (overrides.rfqMinQuoteSize() != null && overrides.rfqMinQuoteSize() < 0) {
-            return new IllegalArgumentException("rfqMinQuoteSize must be 0 or more: " + overrides.rfqMinQuoteSize());
-        }
-        Throwable bounds = perRequestProblem(overrides.rfqDealersPerRequestMin(),
-                overrides.rfqDealersPerRequestMax(), overrides.rfqAnonymousMinDealers());
-        if (bounds != null) {
-            return bounds;
-        }
-        Throwable reference = referenceProblem(request.id(), request.referenceOrNone());
-        if (reference != null) {
-            return reference;
+        Throwable overrides = requestOverridesProblem(request);
+        if (overrides != null) {
+            return overrides;
         }
         return dealerBoundsProblem(buildInstrument(request, 0L));
     }
@@ -418,31 +397,9 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         if (!byId.containsKey(instrumentId)) {
             return new IllegalArgumentException("unknown instrument: " + instrumentId);
         }
-        if (update.tickSize() != null && update.tickSize() <= 0) {
-            return new IllegalArgumentException("tickSize must be positive: " + update.tickSize());
-        }
-        if (update.lotSize() != null && update.lotSize() <= 0) {
-            return new IllegalArgumentException("lotSize must be positive: " + update.lotSize());
-        }
-        Integer minDealers = update.rfqMinDealers().value();
-        if (update.rfqMinDealers().isSet() && minDealers != null && minDealers <= 0) {
-            return new IllegalArgumentException("rfqMinDealers must be positive: " + minDealers);
-        }
-        // T-0289: a contract multiplier is 1 or more.
-        Long multiplier = update.contractMultiplier().value();
-        if (update.contractMultiplier().isSet() && multiplier != null && multiplier < 1) {
-            return new IllegalArgumentException("contractMultiplier must be 1 or more: " + multiplier);
-        }
-        Long minQuoteSize = update.rfqMinQuoteSize().value();
-        if (update.rfqMinQuoteSize().isSet() && minQuoteSize != null && minQuoteSize < 0) {
-            return new IllegalArgumentException("rfqMinQuoteSize must be 0 or more: " + minQuoteSize);
-        }
-        Throwable bounds = perRequestProblem(
-                update.rfqDealersPerRequestMin().isSet() ? update.rfqDealersPerRequestMin().value() : null,
-                update.rfqDealersPerRequestMax().isSet() ? update.rfqDealersPerRequestMax().value() : null,
-                update.rfqAnonymousMinDealers().isSet() ? update.rfqAnonymousMinDealers().value() : null);
-        if (bounds != null) {
-            return bounds;
+        Throwable fields = updateFieldProblem(update);
+        if (fields != null) {
+            return fields;
         }
         InstrumentReference reference = update.reference().value();
         if (update.reference().isSet() && reference != null) {
@@ -455,6 +412,71 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
         // overrides, its group, its trading mode).
         Instrument existing = byId.get(instrumentId);
         return existing != null ? dealerBoundsProblem(applyUpdate(existing, update, 0L)) : null;
+    }
+
+    /// The first problem with a create request's own fields, before the reason and the duplicates are checked.
+    private static @Nullable Throwable requestFieldProblem(final NewInstrumentRequest request) {
+        if (request.id() <= 0) {
+            return new IllegalArgumentException("instrument id must be positive: " + request.id());
+        }
+        if (request.symbol() == null || request.symbol().isBlank()) {
+            return new IllegalArgumentException("instrument symbol must not be blank");
+        }
+        if (request.tickSize() <= 0) {
+            return new IllegalArgumentException("tickSize must be positive: " + request.tickSize());
+        }
+        if (request.lotSize() <= 0) {
+            return new IllegalArgumentException("lotSize must be positive: " + request.lotSize());
+        }
+        if (request.tradingMode() == null) {
+            return new IllegalArgumentException("tradingMode must not be null");
+        }
+        return null;
+    }
+
+    /// The first problem with a create request's configuration overrides and reference data.
+    private @Nullable Throwable requestOverridesProblem(final NewInstrumentRequest request) {
+        InstrumentConfigOverrides overrides = request.configOverridesOrNone();
+        // T-0358: an RFQ minimum quote size is 0 or more.
+        if (overrides.rfqMinQuoteSize() != null && overrides.rfqMinQuoteSize() < 0) {
+            return new IllegalArgumentException("rfqMinQuoteSize must be 0 or more: " + overrides.rfqMinQuoteSize());
+        }
+        Throwable bounds = perRequestProblem(overrides.rfqDealersPerRequestMin(),
+                overrides.rfqDealersPerRequestMax(), overrides.rfqAnonymousMinDealers());
+        if (bounds != null) {
+            return bounds;
+        }
+        return referenceProblem(request.id(), request.referenceOrNone());
+    }
+
+    /// The first problem with the values an update sets.
+    private static @Nullable Throwable updateFieldProblem(final InstrumentUpdate update) {
+        if (update.tickSize() != null && update.tickSize() <= 0) {
+            return new IllegalArgumentException("tickSize must be positive: " + update.tickSize());
+        }
+        if (update.lotSize() != null && update.lotSize() <= 0) {
+            return new IllegalArgumentException("lotSize must be positive: " + update.lotSize());
+        }
+        Integer minDealers = setValue(update.rfqMinDealers());
+        if (minDealers != null && minDealers <= 0) {
+            return new IllegalArgumentException("rfqMinDealers must be positive: " + minDealers);
+        }
+        // T-0289: a contract multiplier is 1 or more.
+        Long multiplier = setValue(update.contractMultiplier());
+        if (multiplier != null && multiplier < 1) {
+            return new IllegalArgumentException("contractMultiplier must be 1 or more: " + multiplier);
+        }
+        Long minQuoteSize = setValue(update.rfqMinQuoteSize());
+        if (minQuoteSize != null && minQuoteSize < 0) {
+            return new IllegalArgumentException("rfqMinQuoteSize must be 0 or more: " + minQuoteSize);
+        }
+        return perRequestProblem(setValue(update.rfqDealersPerRequestMin()),
+                setValue(update.rfqDealersPerRequestMax()), setValue(update.rfqAnonymousMinDealers()));
+    }
+
+    /// The value an update sets the field to, or null when it keeps or clears it.
+    private static <T> @Nullable T setValue(final FieldOverride<T> override) {
+        return override.isSet() ? override.value() : null;
     }
 
     /// T-0311: a dealers-per-request override below 1; T-0313: an anonymous-minimum override below 1.
@@ -576,24 +598,20 @@ public class InMemoryInstrumentService implements VenueClockAware, InstrumentSer
     /// @return the post-update entity
     public static Instrument applyUpdate(final Instrument existing, final InstrumentUpdate update,
                                          final long nowNanos) {
-        long tickSize         = update.tickSize()         != null ? update.tickSize()         : existing.tickSize();
-        long minPrice         = update.minPrice()         != null ? update.minPrice()         : existing.minPrice();
-        long maxPrice         = update.maxPrice()         != null ? update.maxPrice()         : existing.maxPrice();
-        long lotSize          = update.lotSize()          != null ? update.lotSize()          : existing.lotSize();
-        long maxOrderSize     = update.maxOrderSize()     != null ? update.maxOrderSize()     : existing.maxOrderSize();
-        TradingMode mode      = update.tradingMode()      != null ? update.tradingMode()      : existing.tradingMode();
-        long minQty           = update.minQty()           != null ? update.minQty()           : existing.minQty();
-        long maxQty           = update.maxQty()           != null ? update.maxQty()           : existing.maxQty();
-        boolean bandEnabled = update.priceBandEnabled() != null
-                ? update.priceBandEnabled() : existing.priceBandEnabled();
+        long tickSize = Objects.requireNonNullElse(update.tickSize(), existing.tickSize());
+        long minPrice = Objects.requireNonNullElse(update.minPrice(), existing.minPrice());
+        long maxPrice = Objects.requireNonNullElse(update.maxPrice(), existing.maxPrice());
+        long lotSize = Objects.requireNonNullElse(update.lotSize(), existing.lotSize());
+        long maxOrderSize = Objects.requireNonNullElse(update.maxOrderSize(), existing.maxOrderSize());
+        TradingMode mode = Objects.requireNonNullElse(update.tradingMode(), existing.tradingMode());
+        long minQty = Objects.requireNonNullElse(update.minQty(), existing.minQty());
+        long maxQty = Objects.requireNonNullElse(update.maxQty(), existing.maxQty());
+        boolean bandEnabled = Objects.requireNonNullElse(update.priceBandEnabled(), existing.priceBandEnabled());
         String bandRef = update.priceBandReference() != null
                 ? update.priceBandReference() : existing.priceBandReference();
-        int bandWidthBps = update.priceBandWidthBps() != null
-                ? update.priceBandWidthBps() : existing.priceBandWidthBps();
-        long minDisplayQty = update.minDisplayQty() != null
-                ? update.minDisplayQty() : existing.minDisplayQty();
-        String groupId = update.groupId() != null
-                ? update.groupId() : existing.groupId();
+        int bandWidthBps = Objects.requireNonNullElse(update.priceBandWidthBps(), existing.priceBandWidthBps());
+        long minDisplayQty = Objects.requireNonNullElse(update.minDisplayQty(), existing.minDisplayQty());
+        String groupId = Objects.requireNonNullElse(update.groupId(), existing.groupId());
 
         InstrumentConfigOverrides ex = existing.configOverrides();
         InstrumentConfigOverrides overrides = new InstrumentConfigOverrides(

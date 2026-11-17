@@ -115,33 +115,38 @@ public final class ChronicleRelayChannel implements RelayChannel {
     @Override
     public boolean pollFrame(final RelayFrameHandler handler) {
         try (DocumentContext dc = tailer.readingDocument()) {
-            if (!dc.isPresent()) {
-                return false;
-            }
-            Wire wire = dc.wire();
-            if (wire == null) {
-                return false;
-            }
-            Bytes<?> bytes = wire.bytes();
-            if (bytes.readRemaining() < FRAME_HEADER_BYTES) {
-                return false;
-            }
-            byte frameType = bytes.readByte();
-            int instrumentId = bytes.readInt();
-            long seq = bytes.readLong();
-            int length = bytes.readInt();
-            if (length < 0 || length > readBuffer.length) {
-                throw new IllegalStateException(
-                        "frame body length " + length
-                        + " exceeds scratch buffer capacity "
-                        + readBuffer.length);
-            }
-            if (length > 0) {
-                bytes.read(readBuffer, 0, length);
-            }
-            handler.onFrame(frameType, instrumentId, seq, readBuffer, 0, length);
-            return true;
+            return deliver(dc, handler);
         }
+    }
+
+    /// Decodes the frame in the document being read, if there is one, and hands it to `handler`.
+    private boolean deliver(final DocumentContext dc, final RelayFrameHandler handler) {
+        if (!dc.isPresent()) {
+            return false;
+        }
+        Wire wire = dc.wire();
+        if (wire == null) {
+            return false;
+        }
+        Bytes<?> bytes = wire.bytes();
+        if (bytes.readRemaining() < FRAME_HEADER_BYTES) {
+            return false;
+        }
+        byte frameType = bytes.readByte();
+        int instrumentId = bytes.readInt();
+        long seq = bytes.readLong();
+        int length = bytes.readInt();
+        if (length < 0 || length > readBuffer.length) {
+            throw new IllegalStateException(
+                    "frame body length " + length
+                    + " exceeds scratch buffer capacity "
+                    + readBuffer.length);
+        }
+        if (length > 0) {
+            bytes.read(readBuffer, 0, length);
+        }
+        handler.onFrame(frameType, instrumentId, seq, readBuffer, 0, length);
+        return true;
     }
 
     /// Back-compat `publish` — routes through `publishFrame` as a

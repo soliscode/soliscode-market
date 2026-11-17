@@ -3,9 +3,11 @@ package com.soliscode.market.marketdata.spi;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
@@ -215,15 +217,12 @@ public final class MdSbePluginRegistry {
             final List<MdSbeControlPlane> explicits) {
         List<MdSbeControlPlane> merged = new ArrayList<>(discovered.size() + explicits.size());
         merged.addAll(discovered);
+        Set<String> discoveredNames = new HashSet<>();
+        for (final MdSbeControlPlane d : discovered) {
+            discoveredNames.add(d.name());
+        }
         for (final MdSbeControlPlane extra : explicits) {
-            boolean already = false;
-            for (final MdSbeControlPlane d : discovered) {
-                if (d.name().equals(extra.name())) {
-                    already = true;
-                    break;
-                }
-            }
-            if (!already) {
+            if (!discoveredNames.contains(extra.name())) {
                 merged.add(extra);
             }
         }

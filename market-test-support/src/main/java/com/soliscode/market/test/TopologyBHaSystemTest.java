@@ -18,8 +18,8 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.MarketDataRelayApplication;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor;
 import com.soliscode.market.test.fix.FixTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 

@@ -190,13 +190,7 @@ class DepthCacheSnapshotProviderTest {
                 if (snap == null) {
                     continue;
                 }
-                long seq = snap.sequenceNumber();
-                long expectedBid0 = (seq == 1L) ? 10000L : 20000L;
-                long expectedAsk3 = (seq == 1L) ? 10040L : 20040L;
-                long expectedBidQty3 = (seq == 1L) ? 4L : 14L;
-                if (snap.bidPrice(0) != expectedBid0
-                        || snap.askPrice(3) != expectedAsk3
-                        || snap.bidQuantity(3) != expectedBidQty3) {
+                if (!matchesItsPattern(snap)) {
                     tornObserved.set(true);
                     return;
                 }
@@ -218,6 +212,18 @@ class DepthCacheSnapshotProviderTest {
                 .as("reader should have made at least one successful seq-lock read "
                         + "(if 0, the writer is outpacing the reader past the retry cap)")
                 .isGreaterThan(0L);
+    }
+
+    /// Whether a snapshot read during the concurrent test is wholly pattern A (sequence 1) or
+    /// wholly pattern B (sequence 2), never a mix of the two.
+    private static boolean matchesItsPattern(final BookChanged snap) {
+        long seq = snap.sequenceNumber();
+        long expectedBid0 = (seq == 1L) ? 10000L : 20000L;
+        long expectedAsk3 = (seq == 1L) ? 10040L : 20040L;
+        long expectedBidQty3 = (seq == 1L) ? 4L : 14L;
+        return snap.bidPrice(0) == expectedBid0
+                && snap.askPrice(3) == expectedAsk3
+                && snap.bidQuantity(3) == expectedBidQty3;
     }
 
     private static void awaitStart(final CountDownLatch ready) {

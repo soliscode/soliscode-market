@@ -8,10 +8,10 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.AccountUpdate;
@@ -52,7 +52,7 @@ import com.soliscode.market.api.VenueClockAware;
 /// `MembershipBroadcastTailer`, and (c) YAML startup seeding.
 public class InMemoryMembershipService implements VenueClockAware, MembershipStore {
 
-    private static final Logger LOG = Logger.getLogger(InMemoryMembershipService.class.getName());
+    private static final Logger LOG = LoggerFactory.getLogger(InMemoryMembershipService.class);
 
     private final ConcurrentHashMap<Integer, Firm> firms = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Account> accounts = new ConcurrentHashMap<>();
@@ -709,12 +709,19 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
             return forbidden("update risk fields on account " + accountId
                     + " (requires RISK_ADMIN)");
         }
-        if (update.name() != null && !update.name().equals(existing.name())) {
-            Integer collidingOwner = accountIdByName.get(update.name());
-            if (collidingOwner != null && collidingOwner != accountId) {
-                return new IllegalStateException(
-                        "account name already in use: " + update.name());
-            }
+        return accountNameProblem(accountId, update, existing);
+    }
+
+    /// The problem with an account update's new name: another account already has it.
+    private @Nullable Throwable accountNameProblem(final int accountId, final AccountUpdate update,
+                                                   final Account existing) {
+        String name = update.name();
+        if (name == null || name.equals(existing.name())) {
+            return null;
+        }
+        Integer collidingOwner = accountIdByName.get(name);
+        if (collidingOwner != null && collidingOwner != accountId) {
+            return new IllegalStateException("account name already in use: " + name);
         }
         return null;
     }
@@ -785,11 +792,9 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
         if (base != null) {
             return base;
         }
-        if (senderCompId == null || senderCompId.isBlank()) {
-            return new IllegalArgumentException("senderCompId is required");
-        }
-        if (targetCompId == null || targetCompId.isBlank()) {
-            return new IllegalArgumentException("targetCompId is required");
+        Throwable ids = compIdProblem(senderCompId, targetCompId);
+        if (ids != null) {
+            return ids;
         }
         if (update == null || update.isEmpty()) {
             return new IllegalArgumentException("update has no fields set");
@@ -822,11 +827,9 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
         if (base != null) {
             return base;
         }
-        if (senderCompId == null || senderCompId.isBlank()) {
-            return new IllegalArgumentException("senderCompId is required");
-        }
-        if (targetCompId == null || targetCompId.isBlank()) {
-            return new IllegalArgumentException("targetCompId is required");
+        Throwable ids = compIdProblem(senderCompId, targetCompId);
+        if (ids != null) {
+            return ids;
         }
         String key = sessionKey(senderCompId, targetCompId);
         Session existing = sessions.get(key);
@@ -966,6 +969,16 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
         return null;
     }
 
+    private static @Nullable Throwable compIdProblem(final String senderCompId, final String targetCompId) {
+        if (senderCompId == null || senderCompId.isBlank()) {
+            return new IllegalArgumentException("senderCompId is required");
+        }
+        if (targetCompId == null || targetCompId.isBlank()) {
+            return new IllegalArgumentException("targetCompId is required");
+        }
+        return null;
+    }
+
     private static IllegalStateException forbidden(final String operation) {
         return new IllegalStateException(
                 "principal lacks required role to " + operation);
@@ -979,7 +992,7 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
         try {
             notify.run();
         } catch (final Throwable t) {
-            LOG.log(Level.WARNING, "membership.listener.error", t);
+            LOG.warn("membership.listener.error", t);
         }
     }
 }

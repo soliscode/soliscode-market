@@ -98,6 +98,8 @@ public class RfqProcessor {
     /// reply window (a counter was taken), by the engine after the command.
     private boolean selectionDue;
     private boolean replyWindowDue;
+    /// T-0308 (Rule RK-7): what the last AUTO_BEST search ([#findBest]) found besides its quote.
+    private final AutoBestSearch search = new AutoBestSearch();
 
     /// T-0303: quotes are shown to the requester when quoting closes (`SEALED`), not as they
     /// arrive (`LIVE`). Unconfigured processors present sealed, as before T-0303.
@@ -316,6 +318,32 @@ public class RfqProcessor {
     /// @return `true` if the RFQ may open
     public boolean prepare(final RfqCommand command, final DealerRouter dealerRouter, final IntPredicate online,
                            final int[] everyDealer, final DealerPolicy policy) {
+        capture(command, policy);
+        // T-0312: under AUTO_BEST nothing can choose a two-way request's side; the line's own refusal.
+        if (side == 2 && autoBest) {
+            return fail(RfqEventPublisher.REJECT_OTHER, TWO_WAY_AUTO_BEST_REFUSED);
+        }
+        int[] resolved = dealerRouter.resolveEligibleDealers(instrumentId);
+        if (DealerRouter.isNoDealerList(resolved)) {
+            // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
+            return fail(RfqEventPublisher.REJECT_NO_MARKET, "No dealer list for this instrument");
+        }
+        boolean listed = !DealerRouter.isEveryDealer(resolved);
+        int[] dealers = listed ? resolved : everyDealer;
+        int requesterFirm = command.firmId();
+        // T-0379 (design "Lists", "Named dealers on a list"): on a line of a list naming dealers, a
+        // refusal that follows from the named firms alone is the list's, checked first; one that
+        // depends on the instrument's list or on who is logged on is the line's.
+        if (command.namedDealerCount() > 0 && !namedDealersPass(command, requesterFirm, listed, dealers, policy)) {
+            return false;
+        }
+        int candidateCount = collectCandidates(command, dealers, requesterFirm, online, policy);
+        return invitedPass(invite(candidateCount), policy);
+    }
+
+    /// T-0355: the request's terms and the instrument's policy, kept for the RFQ's life; the refusal
+    /// and the invitations cleared.
+    private void capture(final RfqCommand command, final DealerPolicy policy) {
         this.rfqId = command.rfqId();
         this.requesterSessionId = command.sessionId();
         this.requesterAccountId = command.accountId();
@@ -337,60 +365,52 @@ public class RfqProcessor {
         this.refusalIsTheLists = false;
         invitedCount = 0;
         invitedFirmCount = 0;
-        // T-0312: under AUTO_BEST nothing can choose a two-way request's side; the line's own refusal.
-        if (side == 2 && autoBest) {
-            return fail(RfqEventPublisher.REJECT_OTHER, TWO_WAY_AUTO_BEST_REFUSED);
-        }
-        int[] resolved = dealerRouter.resolveEligibleDealers(instrumentId);
-        if (DealerRouter.isNoDealerList(resolved)) {
-            // T-0352: with market.rfq.no-dealer-list REJECT, an instrument naming no list is refused.
-            return fail(RfqEventPublisher.REJECT_NO_MARKET, "No dealer list for this instrument");
-        }
-        boolean listed = !DealerRouter.isEveryDealer(resolved);
-        int[] dealers = listed ? resolved : everyDealer;
-        int requesterFirm = command.firmId();
+    }
+
+    /// T-0379: the checks of a request naming dealers: the list's refusals (from the named firms alone)
+    /// first, then the line's (a named firm with no dealer on the instrument's list).
+    private boolean namedDealersPass(final RfqCommand command, final int requesterFirm, final boolean listed,
+                                     final int[] dealers, final DealerPolicy policy) {
         int named = command.namedDealerCount();
-        // T-0379 (design "Lists", "Named dealers on a list"): on a line of a list naming dealers, a
-        // refusal that follows from the named firms alone is the list's, checked first; one that
-        // depends on the instrument's list or on who is logged on is the line's.
-        boolean names = named > 0;
-        if (names) {
-            int max = policy.maxDealers(instrumentId);
-            if (named > max) {
-                return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
-                    "More dealers named (" + named + ") than this instrument's maximum (" + max + ")");
-            }
-            for (int i = 0; i < named; i++) {
-                int firm = command.namedDealer(i);
-                if (!DealerChoice.mayAsk(firm, requesterFirm, policy)) {
-                    return failForTheList(RfqEventPublisher.REJECT_NOT_AUTHORIZED,
-                        "Dealer firm " + firm + " may not be asked");
-                }
-            }
-            int namedMin = policy.minDealers(instrumentId);
-            if (named < namedMin) {
-                return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
-                    "Fewer dealers than this instrument's minimum (" + namedMin + "): " + named + " can be asked");
-            }
-            // T-0313 (Feature 011 design "Disclosure models"): an anonymous request names enough firms.
-            int anonymousMin = policy.anonymousMinDealers(instrumentId);
-            if (disclosure == RfqDisclosure.ANONYMOUS && named < anonymousMin) {
-                return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
-                    DealerChoice.tooFewForAnonymity(named, anonymousMin));
-            }
-            if (named > 1 && policy.singleDealerWindow(instrumentId)) {
-                return failForTheList(RfqEventPublisher.REJECT_OTHER,
-                    "FIRST_RESPONSE window type requires a single-dealer RFQ");
-            }
-            for (int i = 0; i < named; i++) {
-                int firm = command.namedDealer(i);
-                if (listed && !DealerChoice.hasListedDealer(firm, dealers, policy)) {
-                    return fail(RfqEventPublisher.REJECT_NOT_AUTHORIZED, "Dealer firm " + firm + " may not be asked");
-                }
+        int max = policy.maxDealers(instrumentId);
+        if (named > max) {
+            return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
+                "More dealers named (" + named + ") than this instrument's maximum (" + max + ")");
+        }
+        for (int i = 0; i < named; i++) {
+            int firm = command.namedDealer(i);
+            if (!DealerChoice.mayAsk(firm, requesterFirm, policy)) {
+                return failForTheList(RfqEventPublisher.REJECT_NOT_AUTHORIZED,
+                    "Dealer firm " + firm + " may not be asked");
             }
         }
-        int candidateCount = collectCandidates(command, dealers, requesterFirm, online, policy);
-        int firms = invite(candidateCount);
+        int namedMin = policy.minDealers(instrumentId);
+        if (named < namedMin) {
+            return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
+                "Fewer dealers than this instrument's minimum (" + namedMin + "): " + named + " can be asked");
+        }
+        // T-0313 (Feature 011 design "Disclosure models"): an anonymous request names enough firms.
+        int anonymousMin = policy.anonymousMinDealers(instrumentId);
+        if (disclosure == RfqDisclosure.ANONYMOUS && named < anonymousMin) {
+            return failForTheList(RfqEventPublisher.REJECT_NO_MARKET,
+                DealerChoice.tooFewForAnonymity(named, anonymousMin));
+        }
+        if (named > 1 && policy.singleDealerWindow(instrumentId)) {
+            return failForTheList(RfqEventPublisher.REJECT_OTHER,
+                "FIRST_RESPONSE window type requires a single-dealer RFQ");
+        }
+        for (int i = 0; i < named; i++) {
+            int firm = command.namedDealer(i);
+            if (listed && !DealerChoice.hasListedDealer(firm, dealers, policy)) {
+                return fail(RfqEventPublisher.REJECT_NOT_AUTHORIZED, "Dealer firm " + firm + " may not be asked");
+            }
+        }
+        return true;
+    }
+
+    /// The checks on the dealers invited, of `firms` firms: the line's refusals, since who is logged
+    /// on decides them. An RFQ that passes keeps each invited dealer's firm.
+    private boolean invitedPass(final int firms, final DealerPolicy policy) {
         // T-0302 (Feature 011 Rule RF-7): an RFQ no dealer may answer is refused, not opened.
         if (invitedCount == 0) {
             return fail(RfqEventPublisher.REJECT_NO_MARKET, "No eligible dealers for this instrument");
@@ -781,59 +801,31 @@ public class RfqProcessor {
         }
 
         int quoteType = quoteTypeEnforcer.enforceQuoteType(command);
-        if (quoteType < 0) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId,
-                command.quoteId(), 5 /* Rejected */, "QuoteType required");
+        String refusal = RfqRefusals.quoteType(quoteType, answer, requestedQuoteType);
+        if (refusal == null) {
+            refusal = RfqRefusals.quoteTerms(command, quantityMatchingPolicy, showSize, side, requestedQuantity,
+                minQuoteSize);
+        }
+        if (refusal != null) {
+            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */, refusal);
             return false;
         }
-        // T-0357: QuoteType 3 (Counter) is FIX 4.4's for a quote answering a counter, and only that; a
-        // counter is answered by a firm quote.
-        if (quoteType == QUOTE_TYPE_COUNTER && !answer) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */,
-                COUNTER_TYPE_REFUSED);
-            return false;
-        }
-        if (answer && quoteType == 0) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */,
-                INDICATIVE_ANSWER_REFUSED);
-            return false;
-        }
-        // T-0342: a request for tradeable quotes takes no indicative one.
-        if (quoteType == 0 && requestedQuoteType != 0) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */,
-                INDICATIVE_REFUSED);
-            return false;
-        }
+        return takeQuote(command, slot, quoteType, answer, windowManager, publisher, allowDealerQuoteUpdate);
+    }
 
-        // T-0312 (Rule TE-4 under hidden size): a dealer not told the size states none under EXACT; any
-        // size stated is refused alike, so no size can be found by trying.
+    /// Takes a quote that passed [#onQuote]'s checks, unless the collector refuses it.
+    private boolean takeQuote(final RfqCommand command, final int slot, final int quoteType, final boolean answer,
+                              final QuoteWindowManager windowManager, final RfqEventPublisher publisher,
+                              final boolean allowDealerQuoteUpdate) {
+        int dealer = command.sessionId();
         long orderQty = command.quantity();
-        long bidSent = command.bidQuantity();
-        long offerSent = command.askQuantity();
-        if (!showSize && quantityMatchingPolicy == QuoteSizes.EXACT && (orderQty > 0 || bidSent > 0 || offerSent > 0)) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */, SIZE_NOT_SHOWN);
-            return false;
-        }
-        String sizeProblem = QuoteSizes.quoteRefusal(quantityMatchingPolicy, side, requestedQuantity,
-            QuoteSizes.quoteFloor(minQuoteSize, requestedQuantity, showSize), orderQty, bidSent, offerSent);
-        if (sizeProblem != null) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId, command.quoteId(), 5 /* Rejected */, sizeProblem);
-            return false;
-        }
         // T-0312: a side without a size is for the requested size (api-contracts, Quote: "Absent: the
         // requested quantity"); T-0358: each side on its own, and the quote ranked by the requester's side.
-        long statedBid = QuoteSizes.stated(bidSent, orderQty);
-        long statedOffer = QuoteSizes.stated(offerSent, orderQty);
+        long statedBid = QuoteSizes.stated(command.bidQuantity(), orderQty);
+        long statedOffer = QuoteSizes.stated(command.askQuantity(), orderQty);
         long bidSize = QuoteSizes.taken(statedBid, requestedQuantity);
         long offerSize = QuoteSizes.taken(statedOffer, requestedQuantity);
         long size = side == 0 ? offerSize : side == 1 ? bidSize : Math.max(bidSize, offerSize);
-        // T-0302: the side the requester can trade on must be quoted, at a price above 0.
-        String sideProblem = sideProblem(command.bidPrice(), command.askPrice());
-        if (sideProblem != null) {
-            publisher.publishQuoteStatusUpdate(dealer, rfqId,
-                command.quoteId(), 5 /* Rejected */, sideProblem);
-            return false;
-        }
 
         QuoteEntry previous = quoteCollector.liveQuoteOf(dealer);
         long previousId = previous != null ? previous.quoteId() : 0L;
@@ -870,20 +862,27 @@ public class RfqProcessor {
         // T-0303: under LIVE, and once quoting has closed, the requester sees each quote as it
         // arrives; a revision replaces the quote it was shown.
         if (quotesVisibleToRequester()) {
-            if (previousId != 0L && previousId != command.quoteId()) {
-                publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, previousId,
-                    RfqEventPublisher.QS_REMOVED_FROM_MARKET, "Quote revised by the dealer");
-            }
-            QuoteEntry shown = quoteCollector.getByQuoteId(command.quoteId());
-            if (shown != null) {
-                present(shown, publisher, answered);
-            }
+            showTaken(previousId, command.quoteId(), answered, publisher);
         }
 
         if (quotingOpen && windowManager.onQuoteReceived(rfqId, quoteCollector.tradeableQuoteCount())) {
             closeWindow(publisher);
         }
         return true;
+    }
+
+    /// T-0303: shows the requester a quote just taken, replacing the dealer's previous one when the
+    /// quote revised it; `answered` is the counter's reference when the quote answers one, else 0.
+    private void showTaken(final long previousId, final long quoteId, final long answered,
+                           final RfqEventPublisher publisher) {
+        if (previousId != 0L && previousId != quoteId) {
+            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId, previousId,
+                RfqEventPublisher.QS_REMOVED_FROM_MARKET, "Quote revised by the dealer");
+        }
+        QuoteEntry shown = quoteCollector.getByQuoteId(quoteId);
+        if (shown != null) {
+            present(shown, publisher, answered);
+        }
     }
 
     /// Closes the quote window. Transitions to QUOTES_PRESENTED or EXPIRED.
@@ -944,21 +943,9 @@ public class RfqProcessor {
         // T-0312: the side the requester takes; a refusal names the side the hit named.
         int tradeSide = tradeSideOf(responseSide);
         int refusalSide = tradeSide >= 0 ? tradeSide : side;
-        if (autoBest) {
-            refuseAcceptance(quoteId, responseRef, "The venue executes against the best quote (AUTO_BEST)",
-                refusalSide, publisher);
-            return;
-        }
-        if (tradeSide < 0) {
-            refuseAcceptance(quoteId, responseRef, SIDE_REQUIRED, refusalSide, publisher);
-            return;
-        }
-        boolean liveAcceptance = state == RfqSessionState.OPEN && !sealed;
-        if (state != RfqSessionState.QUOTES_PRESENTED
-                && state != RfqSessionState.NEGOTIATING && !liveAcceptance) {
-            refuseAcceptance(quoteId, responseRef,
-                state == RfqSessionState.OPEN ? "Quotes are shown when quoting closes" : "RFQ not in executable state",
-                refusalSide, publisher);
+        String refusal = RfqRefusals.acceptance(autoBest, tradeSide, state, sealed);
+        if (refusal != null) {
+            refuseAcceptance(quoteId, responseRef, refusal, refusalSide, publisher);
             return;
         }
 
@@ -967,7 +954,7 @@ public class RfqProcessor {
             refuseAcceptance(quoteId, responseRef, "Quote no longer active", refusalSide, publisher);
             return;
         }
-        if (nowMs > 0 && quote.validUntilTime() > 0 && nowMs >= quote.validUntilTime()) {
+        if (RfqRefusals.expiredAt(quote, nowMs)) {
             refuseAcceptance(quoteId, responseRef, "Quote no longer active: its ValidUntilTime has passed",
                 refusalSide, publisher);
             onQuoteExpired(quoteId, publisher);
@@ -978,7 +965,16 @@ public class RfqProcessor {
             refuseAcceptance(quoteId, responseRef, COUNTERED_HIT_REFUSED, refusalSide, publisher);
             return;
         }
+        hitQuote(quote, tradeSide, quantity, publisher, reporter, responseRef, risk);
+    }
 
+    /// [#onHitLift] on a live, tradeable quote not under counter: its price, the size, both sides'
+    /// risk, then the trade. `tradeSide` is the side the requester takes, so also the refusal's side.
+    private void hitQuote(final QuoteEntry quote, final int tradeSide, final long quantity,
+                          final RfqEventPublisher publisher, final RfqTradeReporter reporter,
+                          final long responseRef, final RfqRisk risk) {
+        long quoteId = quote.quoteId();
+        int refusalSide = tradeSide;
         long execPrice = resolveExecPrice(quote, tradeSide);
         // T-0302: nothing executes at price 0, nor on a side the quote does not offer.
         if (execPrice <= 0) {
@@ -998,17 +994,25 @@ public class RfqProcessor {
             tradeSide, quote.dealerSessionId(), quote.accountId(), execPrice, execQty);
         if (verdict != RfqRiskCheck.PASS) {
             refuseAcceptance(quoteId, responseRef, risk.check().refusal(), refusalSide, publisher);
-            if (verdict == RfqRiskCheck.DEALER_BLOCKED
-                    || (verdict == RfqRiskCheck.DEALER_LIMIT && risk.withdrawOnDealerLimit())) {
-                if (verdict == RfqRiskCheck.DEALER_BLOCKED) {
-                    risk.blocked().add(quote.dealerSessionId(), quote.accountId());
-                }
-                withdrawByVenue(quote, publisher);
-                afterQuoteGone(publisher, "No tradeable quotes remaining");
-            }
+            withdrawOnDealerRefusal(verdict, quote.dealerSessionId(), quote, risk, publisher);
             return;
         }
         execute(quote, execPrice, execQty, publisher, reporter, responseRef, 0L, risk, tradeSide);
+    }
+
+    /// T-0308 (Rule RK-6): after a trade the risk check refused with `verdict`, a quote whose dealer
+    /// can't trade (or, under `WITHDRAW_QUOTE`, whose trade the dealer's limits refused) is withdrawn by
+    /// the venue, a blocked dealer's account remembered, and the RFQ settled.
+    private void withdrawOnDealerRefusal(final int verdict, final int dealer, final QuoteEntry quote,
+                                         final RfqRisk risk, final RfqEventPublisher publisher) {
+        if (verdict == RfqRiskCheck.DEALER_BLOCKED
+                || (verdict == RfqRiskCheck.DEALER_LIMIT && risk.withdrawOnDealerLimit())) {
+            if (verdict == RfqRiskCheck.DEALER_BLOCKED) {
+                risk.blocked().add(dealer, quote.accountId());
+            }
+            withdrawByVenue(quote, publisher);
+            afterQuoteGone(publisher, "No tradeable quotes remaining");
+        }
     }
 
     /// Handles COUNTER from the requester (single-round negotiation).
@@ -1037,18 +1041,9 @@ public class RfqProcessor {
     public void onCounter(final RfqCommand command, final RfqEventPublisher publisher,
                           final boolean allowNegotiation, final long nowMs) {
         long ref = command.requestRef();
-        if (!allowNegotiation || autoBest) {
-            refuseCounter(ref, "Negotiation not enabled", publisher);
-            return;
-        }
-        if (state == RfqSessionState.NEGOTIATING) {
-            refuseCounter(ref, "Counter already outstanding", publisher);
-            return;
-        }
-        boolean shown = state == RfqSessionState.QUOTES_PRESENTED || (state == RfqSessionState.OPEN && !sealed);
-        if (!shown) {
-            refuseCounter(ref, state == RfqSessionState.OPEN ? "Quotes are shown when quoting closes"
-                : "RFQ not in presentable state", publisher);
+        String refusal = RfqRefusals.counter(allowNegotiation, autoBest, state, sealed);
+        if (refusal != null) {
+            refuseCounter(ref, refusal, publisher);
             return;
         }
         long targetQuoteId = command.quoteId();
@@ -1061,7 +1056,7 @@ public class RfqProcessor {
             refuseCounter(ref, "Cannot counter an indicative quote", publisher);
             return;
         }
-        if (nowMs > 0 && quote.validUntilTime() > 0 && nowMs >= quote.validUntilTime()) {
+        if (RfqRefusals.expiredAt(quote, nowMs)) {
             refuseCounter(ref, "Quote no longer active: its ValidUntilTime has passed", publisher);
             onQuoteExpired(targetQuoteId, publisher);
             return;
@@ -1070,6 +1065,14 @@ public class RfqProcessor {
             refuseCounter(ref, "A dealer is countered once per RFQ", publisher);
             return;
         }
+        counterQuote(command, quote, publisher);
+    }
+
+    /// [#onCounter] on a live, tradeable quote whose dealer was not countered yet: the side, the price and
+    /// the size checked, then the counter passed on and the RFQ negotiating.
+    private void counterQuote(final RfqCommand command, final QuoteEntry quote, final RfqEventPublisher publisher) {
+        long ref = command.requestRef();
+        long targetQuoteId = command.quoteId();
         // T-0312: on a two-way request the counter names the side it trades; its price is that side's.
         int tradeSide = tradeSideOf(command.responseSide());
         if (tradeSide < 0) {
@@ -1135,7 +1138,7 @@ public class RfqProcessor {
             refuseDealerAnswer(dealer, quoteId, NO_COUNTER_OUTSTANDING, publisher);
             return;
         }
-        if (nowMs > 0 && quote.validUntilTime() > 0 && nowMs >= quote.validUntilTime()) {
+        if (RfqRefusals.expiredAt(quote, nowMs)) {
             refuseDealerAnswer(dealer, quoteId, "Quote no longer active: its ValidUntilTime has passed", publisher);
             onQuoteExpired(quoteId, publisher);
             return;
@@ -1150,14 +1153,7 @@ public class RfqProcessor {
             // After Rule RK-4: neither side is told the other's reason.
             refuseDealerAnswer(dealer, quoteId, dealerSide ? refusal : COUNTER_NOT_TRADED, publisher);
             endCounter(publisher, "Counter ended: " + (dealerSide ? COUNTER_NOT_TRADED_LOWER : refusal));
-            if (verdict == RfqRiskCheck.DEALER_BLOCKED
-                    || (verdict == RfqRiskCheck.DEALER_LIMIT && risk.withdrawOnDealerLimit())) {
-                if (verdict == RfqRiskCheck.DEALER_BLOCKED) {
-                    risk.blocked().add(dealer, quote.accountId());
-                }
-                withdrawByVenue(quote, publisher);
-                afterQuoteGone(publisher, "No tradeable quotes remaining");
-            }
+            withdrawOnDealerRefusal(verdict, dealer, quote, risk, publisher);
             return;
         }
         long ref = counterRef;
@@ -1450,15 +1446,24 @@ public class RfqProcessor {
                 return; // the last tradeable quote expired: the RFQ has ended
             }
         }
-        // QuoteSelector returns a ranked list; the first entry is the best.
-        QuoteEntry best = null;
-        boolean anyTradeable = false;
-        // T-0308 (Rule RK-7): the requester's own first refusal; with none, the dealer's text.
-        String requesterRefusal = null;
-        int requesterVerdict = RfqRiskCheck.PASS;
-        boolean dealerRefused = false;
+        QuoteEntry best = findBest(selector, risk, publisher);
+        if (best == null) {
+            endWithNoTrade(publisher);
+            return;
+        }
+        execute(best, resolveExecPrice(best, side), resolveExecQuantity(best, side), publisher, reporter, 0L, 0L, risk,
+            side);
+    }
+
+    /// T-0308 (Rule RK-7): the best ranked tradeable quote whose trade both sides' risk passes, or
+    /// `null`; a quote whose dealer can't trade is withdrawn by the venue on the way, and a blocked
+    /// requester stops the search. What else it found is left in [#search].
+    private @Nullable QuoteEntry findBest(final QuoteSelector selector, final RfqRisk risk,
+                                          final RfqEventPublisher publisher) {
+        search.start();
         // T-0304: under MINIMUM a quote's size counts as at most the requested quantity.
         long sizeCap = quantityPolicy == 2 /* MINIMUM */ ? requestedQuantity : Long.MAX_VALUE;
+        // QuoteSelector returns a ranked list; the first entry is the best.
         for (final Quote candidate : selector.selectAndRank(quoteCollector, side, sizeCap)) {
             if (!(candidate instanceof QuoteEntry entry) || !entry.isTradeable()) {
                 continue;
@@ -1468,26 +1473,19 @@ public class RfqProcessor {
             if (price <= 0) {
                 continue;
             }
-            anyTradeable = true;
+            search.tradeable();
             int verdict = risk.check().check(instrumentId, requesterSessionId, requesterFirmId, requesterAccountId,
                 side, entry.dealerSessionId(), entry.accountId(), price, resolveExecQuantity(entry, side));
             if (verdict == RfqRiskCheck.PASS) {
-                best = entry;
-                break;
+                return entry;
             }
             if (verdict == RfqRiskCheck.REQUESTER_BLOCKED || verdict == RfqRiskCheck.REQUESTER_LIMIT) {
-                // A kill switch or suspension before a limit; otherwise the first refusal.
-                if (requesterRefusal == null || (verdict == RfqRiskCheck.REQUESTER_BLOCKED
-                        && requesterVerdict != RfqRiskCheck.REQUESTER_BLOCKED)) {
-                    requesterRefusal = risk.check().refusal();
-                    requesterVerdict = verdict;
-                }
-                if (verdict == RfqRiskCheck.REQUESTER_BLOCKED) {
-                    break;
+                if (search.requesterRefused(verdict, risk.check())) {
+                    return null;
                 }
                 continue;
             }
-            dealerRefused = true;
+            search.dealerRefused();
             if (verdict == RfqRiskCheck.DEALER_BLOCKED) {
                 risk.blocked().add(entry.dealerSessionId(), entry.accountId());
                 withdrawByVenue(entry, publisher);
@@ -1495,24 +1493,23 @@ public class RfqProcessor {
                 withdrawByVenue(entry, publisher);
             }
         }
-        if (best == null) {
-            if (!anyTradeable) {
-                endRfq(RfqSessionState.EXPIRED, RfqEventPublisher.QS_EXPIRED, "No tradeable quotes received",
-                    publisher);
-                noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
-                "No tradeable quotes received");
-                return;
-            }
-            String why = requesterRefusal != null ? requesterRefusal
-                : dealerRefused ? RfqRiskCheck.DEALER_LIMIT_TEXT : "";
-            endRfq(RfqSessionState.EXPIRED, RfqEventPublisher.QS_EXPIRED, NO_QUOTE_WITHIN_LIMITS + ": " + why,
+        return null;
+    }
+
+    /// T-0308 (Rule RK-7): the AUTO_BEST RFQ ends with no trade: no tradeable quote, or none within
+    /// limits, with the requester's refusal or else the dealer's text, from the last [#findBest].
+    private void endWithNoTrade(final RfqEventPublisher publisher) {
+        if (!search.foundTradeable()) {
+            endRfq(RfqSessionState.EXPIRED, RfqEventPublisher.QS_EXPIRED, "No tradeable quotes received",
                 publisher);
             noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
-                NO_QUOTE_WITHIN_LIMITS);
+            "No tradeable quotes received");
             return;
         }
-        execute(best, resolveExecPrice(best, side), resolveExecQuantity(best, side), publisher, reporter, 0L, 0L, risk,
-            side);
+        endRfq(RfqSessionState.EXPIRED, RfqEventPublisher.QS_EXPIRED, NO_QUOTE_WITHIN_LIMITS + ": " + search.why(),
+            publisher);
+        noticeToEveryDealer(publisher, RfqEventPublisher.RESP_EXPIRED, RfqEventPublisher.QS_EXPIRED,
+            NO_QUOTE_WITHIN_LIMITS);
     }
 
     /// T-0308 (Rule RK-5): withdraws by the venue each live quote of this RFQ whose dealer the risk
@@ -1577,45 +1574,60 @@ public class RfqProcessor {
         if (isTerminal()) {
             return 0;
         }
-        int reports = 0;
         long closes = quotingOpen ? windowCloseTimeEpochMs : 0L;
-        if (requester == requesterSessionId) {
-            if (quoteId == 0) {
-                publisher.publishStatusReport(requesterSessionId, rfqId, 0, instrumentId,
-                    RfqEventPublisher.QS_ACCEPTED, 0, 0, 0, closes, "", requestRef);
-                reports++;
-            }
-            if (quotesVisibleToRequester()) {
-                for (final Quote q : quoteCollector.collectAllActiveQuotes()) {
-                    if (quoteId == 0 || q.quoteId() == quoteId) {
-                        QuoteEntry e = (QuoteEntry) q;
-                        publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
-                            RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), e.statedBidQuantity(),
-                            e.statedOfferQuantity(), 0L, countered(q.quoteId()) ? COUNTER_OUTSTANDING : "",
-                            requestRef, dealerWhileQuoting(q.dealerSessionId(), publisher), 0L, 0);
-                        reports++;
-                    }
+        int reports = requester == requesterSessionId ? reportToRequester(quoteId, requestRef, closes, publisher) : 0;
+        int slot = dealer != 0 ? indexOf(dealer) : -1;
+        if (slot >= 0) {
+            reports += reportToDealer(dealer, slot, quoteId, requestRef, closes, publisher);
+        }
+        return reports;
+    }
+
+    /// T-0363: [#reportStatus] to the requester: its RFQ open unless one quote is asked about, and the
+    /// quotes it has been shown (the one asked about, or all).
+    private int reportToRequester(final long quoteId, final long requestRef, final long closes,
+                                  final RfqEventPublisher publisher) {
+        int reports = 0;
+        if (quoteId == 0) {
+            publisher.publishStatusReport(requesterSessionId, rfqId, 0, instrumentId,
+                RfqEventPublisher.QS_ACCEPTED, 0, 0, 0, closes, "", requestRef);
+            reports++;
+        }
+        if (quotesVisibleToRequester()) {
+            for (final Quote q : quoteCollector.collectAllActiveQuotes()) {
+                if (quoteId == 0 || q.quoteId() == quoteId) {
+                    QuoteEntry e = (QuoteEntry) q;
+                    publisher.publishStatusReport(requesterSessionId, rfqId, q.quoteId(), instrumentId,
+                        RfqEventPublisher.QS_ACCEPTED, q.bidPrice(), q.askPrice(), e.statedBidQuantity(),
+                        e.statedOfferQuantity(), 0L, countered(q.quoteId()) ? COUNTER_OUTSTANDING : "",
+                        requestRef, dealerWhileQuoting(q.dealerSessionId(), publisher), 0L, 0);
+                    reports++;
                 }
             }
         }
-        int slot = dealer != 0 ? indexOf(dealer) : -1;
-        if (slot >= 0) {
-            if (quoteId == 0) {
-                publisher.publishStatusReport(dealer, rfqId, 0, instrumentId,
-                    dealerPassed[slot] ? RfqEventPublisher.QS_PASS : RfqEventPublisher.QS_ACCEPTED, 0, 0, 0,
-                    dealerPassed[slot] ? 0L : closes, "", requestRef, requesterWhileQuoting());
-                reports++;
-            }
-            QuoteEntry own = quoteCollector.liveQuoteOf(dealer);
-            if (own != null && (quoteId == 0 || own.quoteId() == quoteId)) {
-                // T-0357: a countered quote's answer says so, with the counter's price (Price, 44).
-                boolean countered = countered(own.quoteId());
-                publisher.publishStatusReport(dealer, rfqId, own.quoteId(), instrumentId,
-                    RfqEventPublisher.QS_ACCEPTED, own.bidPrice(), own.askPrice(), own.statedBidQuantity(),
-                    own.statedOfferQuantity(), 0L, countered ? COUNTER_OUTSTANDING : "", requestRef, 0,
-                    countered ? counterPrice : 0L, countered ? counterSide : 0);
-                reports++;
-            }
+        return reports;
+    }
+
+    /// T-0363: [#reportStatus] to an invited dealer (at `slot`): its invitation open or passed on unless
+    /// one quote is asked about, and its own live quote (when it is the one asked about, or all).
+    private int reportToDealer(final int dealer, final int slot, final long quoteId, final long requestRef,
+                               final long closes, final RfqEventPublisher publisher) {
+        int reports = 0;
+        if (quoteId == 0) {
+            publisher.publishStatusReport(dealer, rfqId, 0, instrumentId,
+                dealerPassed[slot] ? RfqEventPublisher.QS_PASS : RfqEventPublisher.QS_ACCEPTED, 0, 0, 0,
+                dealerPassed[slot] ? 0L : closes, "", requestRef, requesterWhileQuoting());
+            reports++;
+        }
+        QuoteEntry own = quoteCollector.liveQuoteOf(dealer);
+        if (own != null && (quoteId == 0 || own.quoteId() == quoteId)) {
+            // T-0357: a countered quote's answer says so, with the counter's price (Price, 44).
+            boolean countered = countered(own.quoteId());
+            publisher.publishStatusReport(dealer, rfqId, own.quoteId(), instrumentId,
+                RfqEventPublisher.QS_ACCEPTED, own.bidPrice(), own.askPrice(), own.statedBidQuantity(),
+                own.statedOfferQuantity(), 0L, countered ? COUNTER_OUTSTANDING : "", requestRef, 0,
+                countered ? counterPrice : 0L, countered ? counterSide : 0);
+            reports++;
         }
         return reports;
     }
@@ -1951,18 +1963,6 @@ public class RfqProcessor {
                     RfqEventPublisher.RESP_DONE_AWAY, price, 0, "Done away", tradeSide);
             }
         }
-    }
-
-    /// T-0302: why a quote cannot be taken, or `null`. A buyer needs an offer, a seller a bid, a
-    /// two-way request both, each above 0.
-    private @Nullable String sideProblem(final long bid, final long offer) {
-        if (side != 1 && offer <= 0) {
-            return side == 0 ? "OfferPx is required: the requester buys" : "Both BidPx and OfferPx are required";
-        }
-        if (side != 0 && bid <= 0) {
-            return side == 1 ? "BidPx is required: the requester sells" : "Both BidPx and OfferPx are required";
-        }
-        return null;
     }
 
     /// T-0312: the quote's price on the side the requester takes: its offer for a buy, its bid for a sell.

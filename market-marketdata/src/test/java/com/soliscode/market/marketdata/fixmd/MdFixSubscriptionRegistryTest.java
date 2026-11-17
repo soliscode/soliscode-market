@@ -87,6 +87,46 @@ final class MdFixSubscriptionRegistryTest {
     }
 
     @Test
+    void unsubscribeFromAnInstrumentWithNoSubscribersChangesNothing() {
+        registry.subscribe(42, newSnapshot("CLIENT-A", 0, null));
+        final Int2ObjectHashMap<SubscriberSnapshot[]> before = registry.snapshot();
+
+        registry.unsubscribe(7, newSession("CLIENT-A"));
+
+        assertThat(registry.snapshot()).isSameAs(before);
+        assertThat(registry.subscribersFor(42)).hasSize(1);
+    }
+
+    @Test
+    void unsubscribeOfASessionNotSubscribedToTheInstrumentChangesNothing() {
+        registry.subscribe(42, newSnapshot("CLIENT-A", 0, null));
+        final Int2ObjectHashMap<SubscriberSnapshot[]> before = registry.snapshot();
+
+        registry.unsubscribe(42, newSession("CLIENT-B"));
+
+        assertThat(registry.snapshot()).isSameAs(before);
+        assertThat(registry.subscribersFor(42)[0].session().targetCompId()).isEqualTo("CLIENT-A");
+    }
+
+    @Test
+    void aSessionStillSubscribedElsewhereStaysInTheUniqueSessionView() {
+        final Session sessionA = newSession("CLIENT-A");
+        registry.subscribe(1, snapshotForSession(sessionA, 0, null));
+        registry.subscribe(2, snapshotForSession(sessionA, 0, null));
+
+        registry.unsubscribe(1, sessionA);
+
+        assertThat(registry.subscribersFor(1)).isEmpty();
+        assertThat(registry.uniqueSessionSubscribers())
+                .extracting(s -> s.session().targetCompId())
+                .containsExactly("CLIENT-A");
+
+        registry.unsubscribe(2, sessionA);
+
+        assertThat(registry.uniqueSessionSubscribers()).isEmpty();
+    }
+
+    @Test
     void removeSessionSweepsAllInstruments() {
         final Session sessionA = newSession("CLIENT-A");
         registry.subscribe(1, snapshotForSession(sessionA, 0, null));

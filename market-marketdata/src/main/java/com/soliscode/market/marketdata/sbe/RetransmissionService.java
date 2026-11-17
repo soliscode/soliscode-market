@@ -102,7 +102,7 @@ public final class RetransmissionService {
         ServerSocket ss = new ServerSocket(listenPort);
         ss.setReuseAddress(true);
         this.serverSocket = ss;
-        Thread t = new Thread(this::acceptLoop, "md-sbe-retransmission-acceptor");
+        Thread t = new Thread(() -> acceptLoop(ss), "md-sbe-retransmission-acceptor");
         t.setDaemon(true);
         this.acceptorThread = t;
         t.start();
@@ -176,11 +176,7 @@ public final class RetransmissionService {
 
     // ---- internals -----------------------------------------------------
 
-    private void acceptLoop() {
-        ServerSocket ss = serverSocket;
-        if (ss == null) {
-            return;
-        }
+    private void acceptLoop(final ServerSocket ss) {
         while (running.get() && !Thread.currentThread().isInterrupted()) {
             try {
                 Socket conn = ss.accept();
@@ -244,17 +240,53 @@ public final class RetransmissionService {
 
     private void serveRequest(final Request req, final DataOutputStream out)
             throws IOException {
+        RingBufferRetransmissionStore store = routeFor(req);
+        validateRange(req, store);
+        // Pre-flight pass: detect any AgedOut before sending any DATA.
+        // Bulk-fail semantics — subscribers recover the entire range
+        // via snapshot rather than mixing DATA with gaps.
+        UnsafeBuffer scratch = new UnsafeBuffer(new byte[MAX_PAYLOAD_BYTES]);
+        preflight(req, store, scratch);
+        // All-or-nothing pre-flight succeeded — emit DATA per seq.
+        for (long seq = req.fromSeq; seq <= req.toSeq; seq++) {
+            RingBufferRetransmissionStore.ReadResult r = store.read(seq, scratch);
+            if (!(r instanceof RingBufferRetransmissionStore.Ok ok)) {
+                // Race: a seq that was Ok in the pre-flight pass aged
+                // out before we got here. Abort cleanly.
+                throw new RequestRejected(ERR_GAP_TOO_OLD,
+                        "seqNum " + seq + " aged out during reply");
+            }
+            writeData(out, seq, scratch, ok.length());
+        }
+        writeEnd(out);
+    }
+
+    /// The store serving the request's `(formatId, channel)`, or a rejection naming which of the
+    /// two is unknown.
+    private RingBufferRetransmissionStore routeFor(final Request req) {
         RingBufferRetransmissionStore store = routes.get(
                 new RouteKey(req.formatId, req.channelName));
         if (store == null) {
-            throw new RequestRejected(req.formatId == null || req.formatId.isEmpty()
-                    ? ERR_UNKNOWN_FORMAT
-                    : (routes.keySet().stream().anyMatch(k -> k.formatId().equals(req.formatId))
-                        ? ERR_UNKNOWN_CHANNEL
-                        : ERR_UNKNOWN_FORMAT),
+            throw new RequestRejected(unknownRouteCode(req.formatId),
                     "no route for formatId=" + req.formatId
                     + " channel=" + req.channelName);
         }
+        return store;
+    }
+
+    private short unknownRouteCode(final String formatId) {
+        if (formatId == null || formatId.isEmpty()) {
+            return ERR_UNKNOWN_FORMAT;
+        }
+        for (final RouteKey k : routes.keySet()) {
+            if (k.formatId().equals(formatId)) {
+                return ERR_UNKNOWN_CHANNEL;
+            }
+        }
+        return ERR_UNKNOWN_FORMAT;
+    }
+
+    private static void validateRange(final Request req, final RingBufferRetransmissionStore store) {
         if (req.fromSeq < 1 || req.toSeq < req.fromSeq) {
             throw new RequestRejected(ERR_INVALID_RANGE,
                     "invalid range [" + req.fromSeq + ", " + req.toSeq + "]");
@@ -268,10 +300,10 @@ public final class RetransmissionService {
             throw new RequestRejected(ERR_FUTURE,
                     "fromSeq " + req.fromSeq + " > writeHead " + store.writeHead());
         }
-        // Pre-flight pass: detect any AgedOut before sending any DATA.
-        // Bulk-fail semantics — subscribers recover the entire range
-        // via snapshot rather than mixing DATA with gaps.
-        UnsafeBuffer scratch = new UnsafeBuffer(new byte[MAX_PAYLOAD_BYTES]);
+    }
+
+    private static void preflight(final Request req, final RingBufferRetransmissionStore store,
+                                  final UnsafeBuffer scratch) {
         for (long seq = req.fromSeq; seq <= req.toSeq; seq++) {
             RingBufferRetransmissionStore.ReadResult r = store.read(seq, scratch);
             if (r instanceof RingBufferRetransmissionStore.AgedOut) {
@@ -284,18 +316,6 @@ public final class RetransmissionService {
                         + store.writeHead() + ")");
             }
         }
-        // All-or-nothing pre-flight succeeded — emit DATA per seq.
-        for (long seq = req.fromSeq; seq <= req.toSeq; seq++) {
-            RingBufferRetransmissionStore.ReadResult r = store.read(seq, scratch);
-            if (!(r instanceof RingBufferRetransmissionStore.Ok ok)) {
-                // Race: a seq that was Ok in the pre-flight pass aged
-                // out before we got here. Abort cleanly.
-                throw new RequestRejected(ERR_GAP_TOO_OLD,
-                        "seqNum " + seq + " aged out during reply");
-            }
-            writeData(out, seq, scratch, ok.length());
-        }
-        writeEnd(out);
     }
 
     private static void writeData(final DataOutputStream out, final long seq,

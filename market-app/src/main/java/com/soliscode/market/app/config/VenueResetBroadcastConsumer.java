@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
 /// Non-primary-process handler for the `RESET_VENUE_STATE` admin broadcast

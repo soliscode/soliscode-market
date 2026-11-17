@@ -1,11 +1,10 @@
-package com.soliscode.market.marketdata;
+package com.soliscode.market.marketdata.fixmd;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
-import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;

@@ -309,25 +309,14 @@ public final class MdFixEventDispatcher {
         for (final SubscriberSnapshot sub : subs) {
             // T-0259: a conflated subscriber gets the latest book at its interval
             // ([#flushConflated]), not each change.
-            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT || !sub.wantsBook() || sub.conflated()) {
+            if (!bookChangeTarget(sub)) {
                 continue;
             }
             if (sub.hasDroppedFrames() && handleDroppedFrames(sub, instrumentId, null)) {
                 continue;
             }
-            final int pluginIdx = sub.pluginIndex();
             if (sub.incremental()) {
-                if (!encoded[pluginIdx]) {
-                    if (!encodeIncrementalBody(pluginIdx, event)) {
-                        continue;
-                    }
-                    // T-0169: retain the freshly-encoded body for REPLAY recovery
-                    // (once per plugin per dispatch — guarded by the encode-once
-                    // flag above). Captured before offer so a frame dropped on
-                    // overflow is still replayable.
-                    captureForReplay(instrumentId, pluginIdx, event.rptSeq());
-                }
-                offerSlot(sub, pluginIdx, false, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, event.rptSeq());
+                offerIncremental(sub, instrumentId, event);
                 continue;
             }
             // Full refresh: the book as it stands after this change.
@@ -339,6 +328,30 @@ public final class MdFixEventDispatcher {
                 offerSnapshot(sub, book, false);
             }
         }
+    }
+
+    /// Whether the event-driven fan-out of a book change serves `sub`: an active subscriber that
+    /// asked for the book and is not conflated.
+    private static boolean bookChangeTarget(final SubscriberSnapshot sub) {
+        return sub.stateHolder().state() != SessionState.PENDING_SNAPSHOT && sub.wantsBook() && !sub.conflated();
+    }
+
+    /// Offers a book delta to one incremental subscriber as a `35=X`, encoding the body for its
+    /// plugin if this dispatch has not yet done so.
+    private void offerIncremental(final SubscriberSnapshot sub, final int instrumentId,
+                                  final IncrementalRefreshEvent event) {
+        final int pluginIdx = sub.pluginIndex();
+        if (!encoded[pluginIdx]) {
+            if (!encodeIncrementalBody(pluginIdx, event)) {
+                return;
+            }
+            // T-0169: retain the freshly-encoded body for REPLAY recovery
+            // (once per plugin per dispatch — guarded by the encode-once
+            // flag above). Captured before offer so a frame dropped on
+            // overflow is still replayable.
+            captureForReplay(instrumentId, pluginIdx, event.rptSeq());
+        }
+        offerSlot(sub, pluginIdx, false, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, event.rptSeq());
     }
 
     /// Fans out a full-book event as a `MarketDataSnapshotFullRefresh` (`35=W`). The matching
@@ -832,40 +845,52 @@ public final class MdFixEventDispatcher {
         int offered = 0;
         for (final int instrumentId : snap.keySet()) {
             final SubscriberSnapshot[] subs = snap.get(instrumentId);
-            if (subs == null || subs.length == 0) {
-                continue;
-            }
-            boolean reset = false;
-            @Nullable SnapshotEvent event = null;
-            boolean resolved = false;
-            for (final SubscriberSnapshot sub : subs) {
-                if (!sub.conflated() || !sub.wantsBook()
-                        || sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT
-                        || nowNanos - sub.nextConflatedFlushNanos() < 0L) {
-                    continue;
-                }
-                sub.nextConflatedFlushNanos(nowNanos + sub.conflationIntervalNanos());
-                if (!resolved) {
-                    event = source.snapshotFor(instrumentId);
-                    resolved = true;
-                }
-                if (event == null) {
-                    break;
-                }
-                if (event.rptSeq() <= sub.lastSnapshotSeq().get() && !sub.hasDroppedFrames()) {
-                    continue;
-                }
-                if (!reset) {
-                    resetEncoded();
-                    reset = true;
-                }
-                sub.clearDroppedFrames();
-                if (offerSnapshot(sub, event, false)) {
-                    offered++;
-                }
+            if (subs != null && subs.length > 0) {
+                offered += flushConflated(source, nowNanos, instrumentId, subs);
             }
         }
         return offered;
+    }
+
+    /// [#flushConflated(SnapshotEventSource, long)] for one instrument's subscribers.
+    private int flushConflated(final SnapshotEventSource source, final long nowNanos, final int instrumentId,
+                               final SubscriberSnapshot[] subs) {
+        int offered = 0;
+        boolean reset = false;
+        @Nullable SnapshotEvent event = null;
+        boolean resolved = false;
+        for (final SubscriberSnapshot sub : subs) {
+            if (!conflatedFlushDue(sub, nowNanos)) {
+                continue;
+            }
+            sub.nextConflatedFlushNanos(nowNanos + sub.conflationIntervalNanos());
+            if (!resolved) {
+                event = source.snapshotFor(instrumentId);
+                resolved = true;
+            }
+            if (event == null) {
+                break;
+            }
+            if (event.rptSeq() <= sub.lastSnapshotSeq().get() && !sub.hasDroppedFrames()) {
+                continue;
+            }
+            if (!reset) {
+                resetEncoded();
+                reset = true;
+            }
+            sub.clearDroppedFrames();
+            if (offerSnapshot(sub, event, false)) {
+                offered++;
+            }
+        }
+        return offered;
+    }
+
+    /// Whether `sub` is an active conflated book subscriber whose interval has elapsed.
+    private static boolean conflatedFlushDue(final SubscriberSnapshot sub, final long nowNanos) {
+        return sub.conflated() && sub.wantsBook()
+                && sub.stateHolder().state() != SessionState.PENDING_SNAPSHOT
+                && nowNanos - sub.nextConflatedFlushNanos() >= 0L;
     }
 
     private int periodicSnapshotPass(final SnapshotEventSource source, final boolean onlyLaggards) {
@@ -876,37 +901,50 @@ public final class MdFixEventDispatcher {
         int offered = 0;
         for (final int instrumentId : snap.keySet()) {
             final SubscriberSnapshot[] subs = snap.get(instrumentId);
-            if (subs == null || subs.length == 0) {
-                continue;
-            }
-            resetEncoded();
-            @Nullable SnapshotEvent event = null;
-            boolean resolved = false;
-            for (final SubscriberSnapshot sub : subs) {
-                // T-0259: a conflated subscriber is sent the book at its own interval only.
-                if (sub.incremental() || sub.conflated()
-                        || sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT
-                        || (onlyLaggards && !sub.wantsBook())) {
-                    continue;
-                }
-                if (!resolved) {
-                    event = source.snapshotFor(instrumentId);
-                    resolved = true;
-                }
-                if (event == null) {
-                    break;
-                }
-                // Laggard pass (convergence): skip a subscriber already at the
-                // committed seq. Full-broadcast pass (PERIODIC_FULL): always send.
-                if (onlyLaggards && event.rptSeq() <= sub.lastSnapshotSeq().get()) {
-                    continue;
-                }
-                if (offerSnapshot(sub, event, false)) {
-                    offered++;
-                }
+            if (subs != null && subs.length > 0) {
+                offered += periodicSnapshotPass(source, onlyLaggards, instrumentId, subs);
             }
         }
         return offered;
+    }
+
+    /// [#periodicSnapshotPass(SnapshotEventSource, boolean)] for one instrument's subscribers.
+    private int periodicSnapshotPass(final SnapshotEventSource source, final boolean onlyLaggards,
+                                     final int instrumentId, final SubscriberSnapshot[] subs) {
+        resetEncoded();
+        int offered = 0;
+        @Nullable SnapshotEvent event = null;
+        boolean resolved = false;
+        for (final SubscriberSnapshot sub : subs) {
+            // T-0259: a conflated subscriber is sent the book at its own interval only.
+            if (!periodicSnapshotTarget(sub, onlyLaggards)) {
+                continue;
+            }
+            if (!resolved) {
+                event = source.snapshotFor(instrumentId);
+                resolved = true;
+            }
+            if (event == null) {
+                break;
+            }
+            // Laggard pass (convergence): skip a subscriber already at the
+            // committed seq. Full-broadcast pass (PERIODIC_FULL): always send.
+            if (onlyLaggards && event.rptSeq() <= sub.lastSnapshotSeq().get()) {
+                continue;
+            }
+            if (offerSnapshot(sub, event, false)) {
+                offered++;
+            }
+        }
+        return offered;
+    }
+
+    /// Whether a periodic snapshot pass serves `sub`: an active, non-conflated full-refresh
+    /// subscriber (one that asked for the book, on the laggard pass).
+    private static boolean periodicSnapshotTarget(final SubscriberSnapshot sub, final boolean onlyLaggards) {
+        return !sub.incremental() && !sub.conflated()
+                && sub.stateHolder().state() != SessionState.PENDING_SNAPSHOT
+                && (!onlyLaggards || sub.wantsBook());
     }
 
     /// Returns the per-plugin body-encode buffer. Single-writer (matching dispatch

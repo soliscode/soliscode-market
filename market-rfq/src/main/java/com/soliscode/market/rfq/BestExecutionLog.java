@@ -393,6 +393,21 @@ final class BestExecutionLog implements RfqBestExecutionView {
             endTimeMs = endArg;
             endKnown = true;
         }
+        int standingCount = collectStanding(collector, participantOf);
+        rankOffers(standingCount);
+        rankBids(standingCount);
+        // T-0312: an RFQ that traded ranks on the side traded (a two-way request's chosen side), else its own.
+        int rankSide = tradeSide == TRADE_SIDE_BUY ? 0 : tradeSide == TRADE_SIDE_SELL ? 1 : sideWire;
+        rankByStrategy(collector, selector, rankSide, sizeCap, standingCount);
+        // T-0314: the cover was worked out at the trade ([#executed]) and is kept.
+        countDealers(participantOf);
+    }
+
+    /// [#finish]'s first pass over the quotes: ranks cleared, participants set, a live quote past its
+    /// ValidUntilTime ended [#END_EXPIRED]; the standing ones (tradeable and live, or executed) listed.
+    ///
+    /// @return how many quotes are standing
+    private int collectStanding(final QuoteCollector collector, final IntUnaryOperator participantOf) {
         int standingCount = 0;
         for (int k = 0; k < used; k++) {
             int s = order[k];
@@ -421,13 +436,11 @@ final class BestExecutionLog implements RfqBestExecutionView {
                 standing[standingCount++] = s;
             }
         }
-        rankOffers(standingCount);
-        rankBids(standingCount);
-        // T-0312: an RFQ that traded ranks on the side traded (a two-way request's chosen side), else its own.
-        int rankSide = tradeSide == TRADE_SIDE_BUY ? 0 : tradeSide == TRADE_SIDE_SELL ? 1 : sideWire;
-        rankByStrategy(collector, selector, rankSide, sizeCap, standingCount);
-        // T-0314: the cover was worked out at the trade ([#executed]) and is kept.
+        return standingCount;
+    }
 
+    /// [#finish]'s dealer counts, and each dealer's participant id.
+    private void countDealers(final IntUnaryOperator participantOf) {
         dealersQuoting = 0;
         dealersPassing = 0;
         dealersAnswering = 0;

@@ -1,5 +1,7 @@
 package com.soliscode.market.marketdata;
 
+import java.util.Arrays;
+
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.Tag;
@@ -168,6 +170,114 @@ final class AeronRelayChannelTest {
         assertThat(capturedSeq[0]).isEqualTo(777L);
         assertThat(capturedBody[0]).containsExactly(5, 6, 7);
         verify(sub).poll(any(), eq(1));
+    }
+
+    @Test
+    void aFragmentShorterThanTheHeaderIsIgnored() {
+        final UnsafeBuffer wire = new UnsafeBuffer(new byte[AeronRelayChannel.FRAME_HEADER_BYTES - 1]);
+        final AeronRelayChannel channel = relayChannel(subscriptionDelivering(wire));
+        final int[] frames = new int[1];
+
+        assertThat(channel.pollFrame((t, i, s, b, o, l) -> frames[0]++)).isTrue();
+
+        assertThat(frames[0]).isZero();
+    }
+
+    @Test
+    void aFrameWithAnEmptyBodyIsDeliveredWithLengthZero() {
+        final UnsafeBuffer wire = frame((byte) 0x03, 9, 1L, 0, AeronRelayChannel.FRAME_HEADER_BYTES);
+        final AeronRelayChannel channel = relayChannel(subscriptionDelivering(wire));
+        final int[] lengths = {-1};
+        final int[] instruments = new int[1];
+
+        channel.pollFrame((t, i, s, b, o, l) -> {
+            lengths[0] = l;
+            instruments[0] = i;
+        });
+
+        assertThat(lengths[0]).isZero();
+        assertThat(instruments[0]).isEqualTo(9);
+    }
+
+    @Test
+    void aBodyLengthBeyondTheScratchBufferOrNegativeIsRefused() {
+        final int headerOnly = AeronRelayChannel.FRAME_HEADER_BYTES;
+        final AeronRelayChannel tooLong = relayChannel(
+                subscriptionDelivering(frame((byte) 0x02, 1, 1L, MAX_BODY + 1, headerOnly)));
+        assertThatThrownBy(() -> tooLong.pollFrame((t, i, s, b, o, l) -> { }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("exceeds scratch buffer capacity");
+
+        final AeronRelayChannel negative = relayChannel(
+                subscriptionDelivering(frame((byte) 0x02, 1, 1L, -1, headerOnly)));
+        assertThatThrownBy(() -> negative.pollFrame((t, i, s, b, o, l) -> { }))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void aFragmentDeliveredOutsideAPollReachesNoHandler() {
+        final byte[] body = {1};
+        final UnsafeBuffer wire = frame((byte) 0x02, 1, 1L, body.length,
+                AeronRelayChannel.FRAME_HEADER_BYTES + body.length);
+        final FragmentHandler[] dispatcher = new FragmentHandler[1];
+        final Subscription sub = mock(Subscription.class);
+        when(sub.poll(any(), anyInt())).thenAnswer(inv -> {
+            dispatcher[0] = inv.getArgument(0);
+            return 0;
+        });
+        final AeronRelayChannel channel = relayChannel(sub);
+        final int[] frames = new int[1];
+
+        assertThat(channel.pollFrame((t, i, s, b, o, l) -> frames[0]++)).as("nothing consumed").isFalse();
+        dispatcher[0].onFragment(wire, 0, wire.capacity(), mock(Header.class));
+
+        assertThat(frames[0]).isZero();
+    }
+
+    @Test
+    void theMessagePollPassesTheInstrumentAndBodyOn() {
+        final byte[] body = {4, 2};
+        final UnsafeBuffer wire = frame((byte) 0x02, 77, 5L, body.length,
+                AeronRelayChannel.FRAME_HEADER_BYTES + body.length);
+        wire.putBytes(AeronRelayChannel.FRAME_HEADER_BYTES, body);
+        final AeronRelayChannel channel = relayChannel(subscriptionDelivering(wire));
+        final int[] instrument = new int[1];
+        final byte[][] received = new byte[1][];
+
+        assertThat(channel.poll((instrumentId, b, off, len) -> {
+            instrument[0] = instrumentId;
+            received[0] = Arrays.copyOfRange(b, off, off + len);
+        })).isTrue();
+
+        assertThat(instrument[0]).isEqualTo(77);
+        assertThat(received[0]).containsExactly(4, 2);
+    }
+
+    @Test
+    void closeOfARelayChannelClosesItsSubscription() {
+        final Subscription sub = mock(Subscription.class);
+        relayChannel(sub).close();
+        verify(sub).close();
+    }
+
+    private static UnsafeBuffer frame(final byte type, final int instrumentId, final long seq,
+                                      final int bodyLength, final int capacity) {
+        final UnsafeBuffer wire = new UnsafeBuffer(new byte[capacity]);
+        wire.putByte(0, type);
+        wire.putInt(1, instrumentId);
+        wire.putLong(5, seq);
+        wire.putInt(13, bodyLength);
+        return wire;
+    }
+
+    private static Subscription subscriptionDelivering(final UnsafeBuffer wire) {
+        final Subscription sub = mock(Subscription.class);
+        when(sub.poll(any(), anyInt())).thenAnswer(inv -> {
+            final FragmentHandler h = inv.getArgument(0);
+            h.onFragment(wire, 0, wire.capacity(), mock(Header.class));
+            return 1;
+        });
+        return sub;
     }
 
     @Test

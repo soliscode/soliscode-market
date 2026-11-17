@@ -127,18 +127,9 @@ public class InMemorySystemConfigService implements SystemConfigService {
             return CompletableFuture.failedFuture(new IllegalArgumentException(
                     "reason is mandatory for configuration changes"));
         }
-        if (key.mutability() == Mutability.IMMUTABLE) {
-            return CompletableFuture.failedFuture(new ConfigValidationException(
-                    key.name(),
-                    ValidationResult.reject("IMMUTABLE",
-                            "key " + key.name() + " is IMMUTABLE — restart required")));
-        }
-        if (!key.requiredRole().isSatisfiedBy(principal)) {
-            return CompletableFuture.failedFuture(new ConfigValidationException(
-                    key.name(),
-                    ValidationResult.reject("FORBIDDEN",
-                            "principal lacks required role " + key.requiredRole()
-                                    + " for key " + key.name())));
+        Throwable gate = mutabilityOrRoleProblem(key, principal);
+        if (gate != null) {
+            return CompletableFuture.failedFuture(gate);
         }
         T oldValue = get(key);
         overlay.remove(key);
@@ -256,18 +247,9 @@ public class InMemorySystemConfigService implements SystemConfigService {
             return new IllegalArgumentException(
                     "reason is mandatory for configuration changes");
         }
-        if (key.mutability() == Mutability.IMMUTABLE) {
-            return new ConfigValidationException(
-                    key.name(),
-                    ValidationResult.reject("IMMUTABLE",
-                            "key " + key.name() + " is IMMUTABLE — restart required"));
-        }
-        if (!key.requiredRole().isSatisfiedBy(principal)) {
-            return new ConfigValidationException(
-                    key.name(),
-                    ValidationResult.reject("FORBIDDEN",
-                            "principal lacks required role " + key.requiredRole()
-                                    + " for key " + key.name()));
+        Throwable gate = mutabilityOrRoleProblem(key, principal);
+        if (gate != null) {
+            return gate;
         }
         ValidationResult vr = key.validator().validate(value, snapshot());
         if (!vr.valid()) {
@@ -281,6 +263,19 @@ public class InMemorySystemConfigService implements SystemConfigService {
                                                        final ConfigSnapshot post) {
         ConfigKey<T> key = update.key();
         T value = update.value();
+        Throwable gate = mutabilityOrRoleProblem(key, principal);
+        if (gate != null) {
+            return gate;
+        }
+        ValidationResult vr = key.validator().validate(value, post);
+        if (!vr.valid()) {
+            return new ConfigValidationException(key.name(), vr);
+        }
+        return null;
+    }
+
+    /// The problem with changing the key at all: it is immutable, or the principal lacks its role.
+    private static @Nullable Throwable mutabilityOrRoleProblem(final ConfigKey<?> key, final Principal principal) {
         if (key.mutability() == Mutability.IMMUTABLE) {
             return new ConfigValidationException(
                     key.name(),
@@ -293,10 +288,6 @@ public class InMemorySystemConfigService implements SystemConfigService {
                     ValidationResult.reject("FORBIDDEN",
                             "principal lacks required role " + key.requiredRole()
                                     + " for key " + key.name()));
-        }
-        ValidationResult vr = key.validator().validate(value, post);
-        if (!vr.valid()) {
-            return new ConfigValidationException(key.name(), vr);
         }
         return null;
     }

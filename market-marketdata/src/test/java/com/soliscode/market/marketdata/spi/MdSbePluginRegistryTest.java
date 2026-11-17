@@ -100,7 +100,39 @@ class MdSbePluginRegistryTest {
         assertThat(p.stopCount.get()).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("explicit control planes are registered in order and started and stopped")
+    void explicitControlPlanesAreRegisteredInOrderAndStartedAndStopped() {
+        StubControlPlane first = new StubControlPlane("cp.first");
+        StubControlPlane second = new StubControlPlane("cp.second");
+        MdSbePluginRegistry r = new MdSbePluginRegistry(List.of(), List.of(first, second));
+
+        assertThat(r.controlPlanes()).containsExactly(first, second);
+        r.start();
+        assertThat(first.started.get()).isTrue();
+        assertThat(second.started.get()).isTrue();
+        r.stop();
+        assertThat(first.stopped.get()).isTrue();
+        assertThat(second.stopped.get()).isTrue();
+    }
+
     // --- test stubs ----------------------------------------------------
+
+    private static final class StubControlPlane implements MdSbeControlPlane {
+        final AtomicBoolean started = new AtomicBoolean(false);
+        final AtomicBoolean stopped = new AtomicBoolean(false);
+        private final String name;
+
+        StubControlPlane(final String nameArg) {
+            this.name = nameArg;
+        }
+
+        @Override public String name() { return name; }
+        @Override public void start() { started.set(true); }
+        @Override public void stop() { stopped.set(true); }
+        @Override public List<MdSbeChannelAccess> channelsFor(final String sessionId) { return List.of(); }
+        @Override public void deliverSnapshot(final String sessionId, final int instrumentId) { /* no-op */ }
+    }
 
     private static class StubPlugin implements MdSbeFormatPlugin {
         final String formatId;

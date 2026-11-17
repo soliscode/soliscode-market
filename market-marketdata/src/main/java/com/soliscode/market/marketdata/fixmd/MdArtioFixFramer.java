@@ -351,21 +351,10 @@ public final class MdArtioFixFramer {
     }
 
     private static int digitCount(final int n) {
-        if (n < 10) {
-            return 1;
+        int digits = 1;
+        for (int v = n; v >= 10; v /= 10) {
+            digits++;
         }
-        if (n < 100) {
-            return 2;
-        }
-        if (n < 1000) {
-            return 3;
-        }
-        if (n < 10_000) {
-            return 4;
-        }
-        if (n < 100_000) {
-            return 5;
-        }
-        return 6;
+        return digits;
     }
 }

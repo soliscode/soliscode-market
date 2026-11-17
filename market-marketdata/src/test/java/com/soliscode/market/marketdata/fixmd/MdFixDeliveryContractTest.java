@@ -359,6 +359,315 @@ final class MdFixDeliveryContractTest {
         assertThat(dispatcher.resyncSnapshotCount()).isZero();
     }
 
+    @Test
+    @DisplayName("disconnect policy with no disconnector wired sends nothing and counts no disconnect")
+    void disconnectPolicyWithNoDisconnectorWiredSendsNothingAndCountsNoDisconnect() {
+        dispatcher.setSlowConsumerPolicy(MarketDataProfile.SlowConsumerPolicy.DISCONNECT);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        sub.recordDroppedFrame(FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH);
+
+        dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 7L));
+        drainWriters();
+
+        assertThat(capture.messages).isEmpty();
+        assertThat(sub.hasDroppedFrames()).isFalse();
+        assertThat(dispatcher.slowConsumerDisconnectCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("a dropped subscriber with no book to resync from stays owed a resync")
+    void aDroppedSubscriberWithNoBookToResyncFromStaysOwedAResync() {
+        dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        final SubscriberSnapshot unknown = addSubscription(43, "CLIENT-B", "MD-B", true, BOOK);
+        sub.recordDroppedFrame(FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH);
+        unknown.recordDroppedFrame(FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH);
+
+        assertThat(dispatcher.serviceDroppedFrames()).as("no snapshot source yet").isZero();
+        assertThat(sub.hasDroppedFrames()).isTrue();
+
+        dispatcher.setSnapshotEventSource(snapshotSource);
+        assertThat(dispatcher.serviceDroppedFrames()).as("instrument 43 has no book").isEqualTo(1);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(messageFor("MD-A")).contains("35=W").contains("83=200");
+        assertThat(sub.hasDroppedFrames()).isFalse();
+        assertThat(unknown.hasDroppedFrames()).isTrue();
+    }
+
+    @Test
+    @DisplayName("the service pass resyncs every dropped subscriber of an instrument and none on an empty registry")
+    void theServicePassResyncsEveryDroppedSubscriberOfAnInstrumentAndNoneOnAnEmptyRegistry() {
+        dispatcher.setSnapshotEventSource(snapshotSource);
+        assertThat(dispatcher.serviceDroppedFrames()).as("no subscriptions").isZero();
+        final SubscriberSnapshot a = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        final SubscriberSnapshot b = addSubscription(42, "CLIENT-B", "MD-B", false, BOOK);
+        addSubscription(42, "CLIENT-C", "MD-C", true, BOOK);
+        a.recordDroppedFrame(FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH);
+        b.recordDroppedFrame(FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH);
+
+        assertThat(dispatcher.serviceDroppedFrames()).isEqualTo(2);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2).allMatch(m -> m.contains("35=W") && m.contains("83=200"));
+        assertThat(capture.messages).noneMatch(m -> m.contains("262=MD-C"));
+        assertThat(dispatcher.resyncSnapshotCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("a full book event is itself the resync of a dropped subscriber")
+    void aFullBookEventIsItselfTheResyncOfADroppedSubscriber() {
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        sub.recordDroppedFrame(FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH);
+        final SnapshotEvent full = snapshotSource.event(42, "INST-42", 300L);
+
+        dispatcher.dispatchSnapshotFullRefresh(42, full);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W").contains("83=300");
+        assertThat(snapshotSource.callCount.get()).as("the current book was not read again").isZero();
+        assertThat(dispatcher.resyncSnapshotCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a resync that cannot be queued keeps the lost status owed")
+    void aResyncThatCannotBeQueuedKeepsTheLostStatusOwed() {
+        useWriterQueueOf(2);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        long seq = 1L;
+        while (!sub.hasDroppedFrames() && seq < 64L) {
+            dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", seq++));
+        }
+        assertThat(sub.hasDroppedFrames()).as("the writer queue is full").isTrue();
+        sub.clearDroppedFrames();
+        sub.recordDroppedFrame(FrameSlot.MSG_TYPE_SECURITY_STATUS);
+
+        assertThat(dispatcher.serviceDroppedFrames()).isEqualTo(1);
+
+        assertThat(sub.statusFrameDropped()).as("the status is still owed").isTrue();
+        assertThat(dispatcher.resyncSnapshotCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("a pending subscribers resync is its initial snapshot followed by its status")
+    void aPendingSubscribersResyncIsItsInitialSnapshotFollowedByItsStatus() {
+        dispatcher.setSnapshotEventSource(snapshotSource);
+        dispatcher.setInitialStatusSource(instrumentId -> statusEvent(instrumentId, "INST-42", 2));
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK,
+                SessionState.PENDING_SNAPSHOT);
+        sub.recordDroppedFrame(FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH);
+
+        assertThat(dispatcher.serviceDroppedFrames()).isEqualTo(1);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2);
+        assertThat(capture.messages.get(0)).contains("35=W").contains("83=200");
+        assertThat(capture.messages.get(1)).contains("35=f").contains("326=2");
+        assertThat(sub.stateHolder().state()).isEqualTo(SessionState.ACTIVE);
+    }
+
+    // ---------------------------------------------------------------- replay (T-0169)
+
+    @Test
+    @DisplayName("replay re-sends the retained incrementals of the range in order")
+    void replayReSendsTheRetainedIncrementalsOfTheRangeInOrder() {
+        dispatcher.setReplayRecovery(true, 8);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        publishDeltas(42, 1L, 3L);
+
+        assertThat(dispatcher.replayRange(sub, 42, 2L, 3L, snapshotSource)).isEqualTo(2);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2);
+        assertThat(capture.messages.get(0)).contains("35=X").contains("83=2").contains("262=MD-A");
+        assertThat(capture.messages.get(1)).contains("35=X").contains("83=3");
+    }
+
+    @Test
+    @DisplayName("replay of a range that is not wholly retained falls back to a snapshot")
+    void replayOfARangeThatIsNotWhollyRetainedFallsBackToASnapshot() {
+        dispatcher.setReplayRecovery(true, 4);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        publishDeltas(42, 1L, 6L);
+
+        assertThat(dispatcher.replayRange(sub, 42, 1L, 2L, snapshotSource)).as("aged out").isEqualTo(-1);
+        assertThat(dispatcher.replayRange(sub, 42, 0L, 3L, snapshotSource)).as("no RptSeq 0").isEqualTo(-1);
+        assertThat(dispatcher.replayRange(sub, 42, 5L, 4L, snapshotSource)).as("reversed").isEqualTo(-1);
+        assertThat(dispatcher.replayRange(sub, 42, 1L, 6L, snapshotSource)).as("wider than the ring")
+                .isEqualTo(-1);
+        drainWriters();
+
+        assertThat(capture.messages).as("a fresh snapshot for each fallback, no incremental")
+                .hasSize(4).allMatch(m -> m.contains("35=W") && m.contains("83=200"));
+    }
+
+    @Test
+    @DisplayName("replay on an instrument with nothing retained sends a snapshot if there is a book")
+    void replayOnAnInstrumentWithNothingRetainedSendsASnapshotIfThereIsABook() {
+        dispatcher.setReplayRecovery(true, 4);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+
+        assertThat(dispatcher.replayRange(sub, 43, 1L, 1L, snapshotSource)).isEqualTo(-1);
+        drainWriters();
+        assertThat(capture.messages).as("no book for instrument 43").isEmpty();
+
+        assertThat(dispatcher.replayRange(sub, 42, 1L, 1L, snapshotSource)).isEqualTo(-1);
+        drainWriters();
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W");
+    }
+
+    @Test
+    @DisplayName("replay counts only the incrementals the writer queue took")
+    void replayCountsOnlyTheIncrementalsTheWriterQueueTook() {
+        useWriterQueueOf(2);
+        dispatcher.setReplayRecovery(true, 64);
+        final SubscriberSnapshot sub = addSubscription(42, "CLIENT-A", "MD-A", true, BOOK);
+        for (long s = 1L; s <= 60L; s++) {
+            dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", s));
+            drainWriters();
+        }
+        capture.messages.clear();
+
+        final int replayed = dispatcher.replayRange(sub, 42, 1L, 60L, snapshotSource);
+        drainWriters();
+
+        assertThat(replayed).as("the small writer queue cannot take all 60").isBetween(1, 59);
+        assertThat(capture.messages).hasSize(replayed);
+        assertThat(capture.messages.get(replayed - 1)).contains("83=" + replayed);
+    }
+
+    // ---------------------------------------------------------------- trades, more
+
+    @Test
+    @DisplayName("a trade with no subscribers is sent to nobody")
+    void aTradeWithNoSubscribersIsSentToNobody() {
+        dispatcher.dispatchTradePrint(42, tradeEvent(42, "INST-42", 777L));
+        drainWriters();
+
+        assertThat(capture.messages).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a trade print is encoded once for every active print subscriber and none pending")
+    void aTradePrintIsEncodedOnceForEveryActivePrintSubscriberAndNonePending() {
+        addSubscription(42, "CLIENT-A", "MD-A", true, PRINTS);
+        addSubscription(42, "CLIENT-B", "MD-B", true, BOOK | PRINTS);
+        addSubscription(42, "CLIENT-P", "MD-P", true, PRINTS, SessionState.PENDING_SNAPSHOT);
+
+        dispatcher.dispatchTradePrint(42, tradeEvent(42, "INST-42", 777L));
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2).allMatch(m -> m.contains("35=X") && m.contains("278=777"));
+        assertThat(capture.messages).anyMatch(m -> m.contains("262=MD-A"))
+                .anyMatch(m -> m.contains("262=MD-B"))
+                .noneMatch(m -> m.contains("262=MD-P"));
+    }
+
+    @Test
+    @DisplayName("an rfq trade sends a book and trade full refresh subscriber a snapshot carrying the trade")
+    void anRfqTradeSendsABookAndTradeFullRefreshSubscriberASnapshotCarryingTheTrade() {
+        dispatcher.setSnapshotEventSource(snapshotSource);
+        snapshotSource.lastTrade(777L, 100_500_000_000L, 10L);
+        addSubscription(42, "CLIENT-C", "MD-C", false, BOOK | TRADE_IN_SNAPSHOT);
+        addSubscription(42, "CLIENT-D", "MD-D", false, BOOK | TRADE_IN_SNAPSHOT);
+
+        dispatcher.dispatchTradePrint(42, tradeEvent(42, "INST-42", 777L), /*bookChangeFollows=*/ false);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2).allMatch(m -> m.contains("35=W") && m.contains("269=2"));
+        assertThat(snapshotSource.callCount.get()).as("book read once for both").isEqualTo(1);
+
+        capture.messages.clear();
+        dispatcher.dispatchTradePrint(42, tradeEvent(42, "INST-42", 778L), /*bookChangeFollows=*/ true);
+        drainWriters();
+        assertThat(capture.messages).as("an order-book trade waits for its book change").isEmpty();
+    }
+
+    @Test
+    @DisplayName("a trades only subscriber gets no snapshot when there is no book to send")
+    void aTradesOnlySubscriberGetsNoSnapshotWhenThereIsNoBookToSend() {
+        dispatcher.setSnapshotEventSource(snapshotSource);
+        addSubscription(43, "CLIENT-T", "MD-T", false, TRADE_IN_SNAPSHOT);
+
+        dispatcher.dispatchTradePrint(43, tradeEvent(43, "INST-43", 777L));
+        drainWriters();
+        assertThat(capture.messages).as("the source has no book for 43").isEmpty();
+
+        dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
+        dispatcher.dispatchTradePrint(43, tradeEvent(43, "INST-43", 778L));
+        drainWriters();
+        assertThat(capture.messages).as("no snapshot source").isEmpty();
+    }
+
+    // ---------------------------------------------------------------- conflation (T-0259)
+
+    @Test
+    @DisplayName("a conflated flush sends every due subscriber the book and resends to one that dropped a frame")
+    void aConflatedFlushSendsEveryDueSubscriberTheBookAndResendsToOneThatDroppedAFrame() {
+        final SubscriberSnapshot a = conflatedSubscription(42, "CLIENT-A", "MD-A");
+        final SubscriberSnapshot b = conflatedSubscription(42, "CLIENT-B", "MD-B");
+        conflatedSubscription(42, "CLIENT-P", "MD-P").stateHolder().setState(SessionState.PENDING_SNAPSHOT);
+        final long now = 5_000_000_000L;
+
+        assertThat(dispatcher.flushConflated(snapshotSource, now)).isEqualTo(2);
+        drainWriters();
+        assertThat(capture.messages).hasSize(2).allMatch(m -> m.contains("35=W") && m.contains("83=200"));
+
+        capture.messages.clear();
+        b.recordDroppedFrame(FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH);
+        assertThat(dispatcher.flushConflated(snapshotSource, now + 2_000_000_000L))
+                .as("the book has not moved: only the subscriber that lost a frame").isEqualTo(1);
+        drainWriters();
+        assertThat(messageFor("MD-B")).contains("35=W");
+        assertThat(b.hasDroppedFrames()).isFalse();
+        assertThat(a.hasDroppedFrames()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a conflated flush with no book sends nothing")
+    void aConflatedFlushWithNoBookSendsNothing() {
+        conflatedSubscription(43, "CLIENT-A", "MD-A");
+        conflatedSubscription(43, "CLIENT-B", "MD-B");
+
+        assertThat(dispatcher.flushConflated(snapshotSource, 5_000_000_000L)).isZero();
+        assertThat(snapshotSource.callCount.get()).as("read once, then the pass stops").isEqualTo(1);
+        drainWriters();
+        assertThat(capture.messages).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a conflated snapshot the writer queue cannot take is not counted")
+    void aConflatedSnapshotTheWriterQueueCannotTakeIsNotCounted() {
+        useWriterQueueOf(2);
+        final SubscriberSnapshot sub = conflatedSubscription(42, "CLIENT-A", "MD-A");
+        final SubscriberSnapshot filler = addSubscription(42, "CLIENT-F", "MD-F", true, BOOK);
+        long seq = 1L;
+        while (!filler.hasDroppedFrames() && seq < 64L) {
+            dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", seq++));
+        }
+
+        assertThat(dispatcher.flushConflated(snapshotSource, 5_000_000_000L)).isZero();
+        assertThat(sub.hasDroppedFrames()).isTrue();
+    }
+
+    private SubscriberSnapshot conflatedSubscription(final int instrumentId, final String targetCompId,
+                                                     final String mdReqId) {
+        final SubscriberSnapshot sub = addSubscription(instrumentId, targetCompId, mdReqId, false, BOOK);
+        sub.conflationIntervalNanos(1_000_000_000L);
+        return sub;
+    }
+
+    private void publishDeltas(final int instrumentId, final long fromSeq, final long toSeq) {
+        for (long s = fromSeq; s <= toSeq; s++) {
+            dispatcher.dispatchIncrementalRefresh(instrumentId, deltaEvent(instrumentId, "INST-42", s));
+        }
+        drainWriters();
+        capture.messages.clear();
+    }
+
     private String messageFor(final String mdReqId) {
         return capture.messages.stream().filter(m -> m.contains("262=" + mdReqId)).findFirst().orElseThrow();
     }
@@ -376,11 +685,17 @@ final class MdFixDeliveryContractTest {
     private SubscriberSnapshot addSubscription(
             final int instrumentId, final String targetCompId, final String mdReqId,
             final boolean incremental, final int content) {
+        return addSubscription(instrumentId, targetCompId, mdReqId, incremental, content, SessionState.ACTIVE);
+    }
+
+    private SubscriberSnapshot addSubscription(
+            final int instrumentId, final String targetCompId, final String mdReqId,
+            final boolean incremental, final int content, final SessionState state) {
         final Session session = new Session(targetCompId, "MARKET", 1,
                 SessionType.MARKET_DATA, Set.of(), false, false, 0L, 0L);
         final SubscriberSnapshot sub = new SubscriberSnapshot(
                 session, 0,
-                new SessionStateHolder(SessionState.ACTIVE),
+                new SessionStateHolder(state),
                 null, mdReqId.getBytes(StandardCharsets.US_ASCII),
                 subscriptions.nextEpoch(), incremental,
                 "8=FIX.4.4".getBytes(StandardCharsets.US_ASCII), new byte[0], content);

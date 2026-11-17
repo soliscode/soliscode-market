@@ -301,6 +301,37 @@ class RfqProcessorRiskTest {
     }
 
     @Test
+    @DisplayName("auto best under withdraw quote withdraws a quote over the dealers limit and trades the next")
+    void autoBestUnderWithdrawQuoteWithdrawsAQuoteOverTheDealersLimitAndTradesTheNext() {
+        engine = engine(true, true);
+        open(1, REQUESTER);
+        quote(1, DEALER_A, 11, OFFER_A);
+        quote(1, DEALER_B, 12, OFFER_B);
+        risk.verdictByDealer.put(DEALER_A, RfqRiskCheck.DEALER_LIMIT);
+
+        closeQuoting();
+
+        assertThat(withdrawalsTo(DEALER_A, 1)).hasSize(1);
+        assertThat(fills()).extracting(CapturedEvent::targetSessionId).containsExactlyInAnyOrder(REQUESTER, DEALER_B);
+        assertThat(fills()).allSatisfy(e -> assertThat(e.price()).isEqualTo(OFFER_B));
+    }
+
+    @Test
+    @DisplayName("auto best under keep quote leaves a quote over the dealers limit live and trades the next")
+    void autoBestUnderKeepQuoteLeavesAQuoteOverTheDealersLimitLiveAndTradesTheNext() {
+        engine = engine(true, false);
+        open(1, REQUESTER);
+        quote(1, DEALER_A, 11, OFFER_A);
+        quote(1, DEALER_B, 12, OFFER_B);
+        risk.verdictByDealer.put(DEALER_A, RfqRiskCheck.DEALER_LIMIT);
+
+        closeQuoting();
+
+        assertThat(withdrawalsTo(DEALER_A, 1)).isEmpty();
+        assertThat(fills()).allSatisfy(e -> assertThat(e.price()).isEqualTo(OFFER_B));
+    }
+
+    @Test
     @DisplayName("auto best passes over the requesters limit on the best quote for the next")
     void autoBestPassesOverTheRequestersLimitOnTheBestQuoteForTheNext() {
         engine = engine(true, false);

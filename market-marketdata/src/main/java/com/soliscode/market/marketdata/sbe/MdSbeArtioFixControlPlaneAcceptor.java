@@ -343,15 +343,9 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                     "Unsupported SubscriptionRequestType");
             return;
         }
-        final LinkedHashMap<String, Integer> instruments = new LinkedHashMap<>();
-        for (final String symbol : symbols) {
-            final int instrumentId = resolveInstrumentId(symbol);
-            if (instrumentId < 0) {
-                LOG.info("SBE control plane reject (unknown symbol): session={} symbol={}", session.id(), symbol);
-                sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
-                return;
-            }
-            instruments.put(symbol, instrumentId);
+        final Map<String, Integer> instruments = resolveSymbols(session, symbols, mdReqId, mdReqIdLen);
+        if (instruments == null) {
+            return;
         }
         final String sessionKey = sessionKey(session);
         if (subType == (byte) '2') {
@@ -362,6 +356,31 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
             sendUnsubscribeAck(session, mdReqId, mdReqIdLen);
             return;
         }
+        subscribeAll(session, sessionKey, instruments, mdReqId, mdReqIdLen);
+    }
+
+    /// Resolves every symbol of a multi-symbol request to its instrument, in request order, or
+    /// rejects the request whole on the first unknown symbol and returns `null`.
+    private @Nullable Map<String, Integer> resolveSymbols(final Session session, final String[] symbols,
+                                                          final byte[] mdReqId, final int mdReqIdLen) {
+        final Map<String, Integer> instruments = new LinkedHashMap<>();
+        for (final String symbol : symbols) {
+            final int instrumentId = resolveInstrumentId(symbol);
+            if (instrumentId < 0) {
+                LOG.info("SBE control plane reject (unknown symbol): session={} symbol={}", session.id(), symbol);
+                sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
+                return null;
+            }
+            instruments.put(symbol, instrumentId);
+        }
+        return instruments;
+    }
+
+    /// Subscribes every instrument of a multi-symbol request, or none: the first refusal
+    /// rejects the request whole.
+    private void subscribeAll(final Session session, final String sessionKey,
+                              final Map<String, Integer> instruments,
+                              final byte[] mdReqId, final int mdReqIdLen) {
         for (final Map.Entry<String, Integer> instrument : instruments.entrySet()) {
             final FixControlPlane.SubscribeRejection rejection =
                     controlPlane.checkSubscribe(sessionKey, instrument.getValue());
@@ -600,34 +619,11 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         if (value < 0) {
             return 1 + intWidth(-value);
         }
-        if (value < 10) {
-            return 1;
+        int width = 1;
+        for (int v = value; v >= 10; v /= 10) {
+            width++;
         }
-        if (value < 100) {
-            return 2;
-        }
-        if (value < 1000) {
-            return 3;
-        }
-        if (value < 10_000) {
-            return 4;
-        }
-        if (value < 100_000) {
-            return 5;
-        }
-        if (value < 1_000_000) {
-            return 6;
-        }
-        if (value < 10_000_000) {
-            return 7;
-        }
-        if (value < 100_000_000) {
-            return 8;
-        }
-        if (value < 1_000_000_000) {
-            return 9;
-        }
-        return 10;
+        return width;
     }
 
     /// Frames the assembled body and sends it through the [ArtioFrameSender].

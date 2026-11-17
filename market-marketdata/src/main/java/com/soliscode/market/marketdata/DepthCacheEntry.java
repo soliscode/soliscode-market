@@ -170,33 +170,10 @@ public class DepthCacheEntry {
         int[]  ords   = (side == 0) ? bidOrderCounts : askOrderCounts;
         int    count  = (side == 0) ? bidCount  : askCount;
 
-        int lo = 0;
-        int hi = count;
-        while (lo < hi) {
-            int mid = (lo + hi) >>> 1;
-            boolean before = (side == 0) ? (prices[mid] < price) : (prices[mid] > price);
-            if (before) {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        int insertAt = lo;
+        int insertAt = insertionPoint(side == 0, prices, count, price);
 
         if (count < depth) {
-            int tail = count - insertAt;
-            if (tail > 0) {
-                System.arraycopy(prices, insertAt, prices, insertAt + 1, tail);
-                System.arraycopy(qtys,   insertAt, qtys,   insertAt + 1, tail);
-                if (ords != null) {
-                    System.arraycopy(ords, insertAt, ords, insertAt + 1, tail);
-                }
-            }
-            prices[insertAt] = price;
-            qtys[insertAt] = qty;
-            if (ords != null) {
-                ords[insertAt] = ordCnt;
-            }
+            insertLevel(prices, qtys, ords, insertAt, count - insertAt, price, qty, ordCnt);
             if (side == 0) {
                 bidCount++;
             } else {
@@ -204,22 +181,45 @@ public class DepthCacheEntry {
             }
         } else if (insertAt < depth) {
             // Displace the worst level off the bottom of the window.
-            int tail = depth - insertAt - 1;
-            if (tail > 0) {
-                System.arraycopy(prices, insertAt, prices, insertAt + 1, tail);
-                System.arraycopy(qtys,   insertAt, qtys,   insertAt + 1, tail);
-                if (ords != null) {
-                    System.arraycopy(ords, insertAt, ords, insertAt + 1, tail);
-                }
-            }
-            prices[insertAt] = price;
-            qtys[insertAt] = qty;
-            if (ords != null) {
-                ords[insertAt] = ordCnt;
-            }
+            insertLevel(prices, qtys, ords, insertAt, depth - insertAt - 1, price, qty, ordCnt);
         }
         // else: insertAt == depth && count == depth → level is outside
         // published window; silently ignore, consistent with truncation.
+    }
+
+    /// Binary-searches a sorted side for the index a new level at `price` goes
+    /// in: bids are held descending, asks ascending.
+    private static int insertionPoint(final boolean bid, final long[] prices, final int count, final long price) {
+        int lo = 0;
+        int hi = count;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            boolean before = bid ? (prices[mid] < price) : (prices[mid] > price);
+            if (before) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return lo;
+    }
+
+    /// Shifts `tail` levels starting at `insertAt` down one slot and writes the
+    /// new level at `insertAt`.
+    private static void insertLevel(final long[] prices, final long[] qtys, final int @Nullable [] ords,
+            final int insertAt, final int tail, final long price, final long qty, final int ordCnt) {
+        if (tail > 0) {
+            System.arraycopy(prices, insertAt, prices, insertAt + 1, tail);
+            System.arraycopy(qtys,   insertAt, qtys,   insertAt + 1, tail);
+            if (ords != null) {
+                System.arraycopy(ords, insertAt, ords, insertAt + 1, tail);
+            }
+        }
+        prices[insertAt] = price;
+        qtys[insertAt] = qty;
+        if (ords != null) {
+            ords[insertAt] = ordCnt;
+        }
     }
 
     private void applyModify(final int side, final long price, final long qty, final int ordCnt) {

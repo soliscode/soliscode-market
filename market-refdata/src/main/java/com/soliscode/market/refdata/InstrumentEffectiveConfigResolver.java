@@ -774,114 +774,64 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         // GroupableField is a typed sentinel class (not an enum) so we
         // use a small HashMap; built on rebuild only, never on the hot path.
         Map<GroupableField<?>, ResolutionTier> tier = new HashMap<>();
+        Tiers t = new Tiers(overrides, group, tier);
 
-        String schedule = pickString(
-                overrides != null ? overrides.tradingScheduleJson() : null,
-                group != null ? group.tradingScheduleJson() : null,
-                venueDefaults.tradingScheduleJson(),
-                GroupableField.TRADING_SCHEDULE_JSON, tier);
-        Duration window = pickNonNull(
-                overrides != null ? overrides.rfqQuoteWindow() : null,
-                group != null ? group.rfqQuoteWindow() : null,
-                venueDefaults.rfqQuoteWindow(),
-                GroupableField.RFQ_QUOTE_WINDOW, tier);
+        @Nullable String schedule = t.pickNullable(InstrumentOverrides::tradingScheduleJson,
+                InstrumentGroup::tradingScheduleJson,
+                venueDefaults.tradingScheduleJson(), GroupableField.TRADING_SCHEDULE_JSON);
+        Duration window = t.pick(InstrumentOverrides::rfqQuoteWindow, InstrumentGroup::rfqQuoteWindow,
+                venueDefaults.rfqQuoteWindow(), GroupableField.RFQ_QUOTE_WINDOW);
         // T-0304: an empty dealer list counts as none, so it does not hide the next tier's.
-        Set<String> dealers = pickNonNull(
-                overrides != null ? nonEmpty(overrides.rfqDealers()) : null,
-                group != null ? nonEmpty(group.rfqDealers()) : null,
-                venueDefaults.rfqDealers(),
-                GroupableField.RFQ_DEALERS, tier);
-        String band = pickString(
-                overrides != null ? overrides.priceBandJson() : null,
-                group != null ? group.priceBandJson() : null,
-                venueDefaults.priceBandJson(),
-                GroupableField.PRICE_BAND_JSON, tier);
-        RiskLimitsConfig risk = pickNonNull(
-                overrides != null ? overrides.riskLimits() : null,
-                group != null ? group.riskLimits() : null,
-                venueDefaults.riskLimits(),
-                GroupableField.RISK_LIMITS, tier);
-        Set<TradingMode> eligibility = pickNonNull(
-                overrides != null ? overrides.sessionTypeEligibility() : null,
-                group != null ? group.sessionTypeEligibility() : null,
-                venueDefaults.sessionTypeEligibility(),
-                GroupableField.SESSION_TYPE_ELIGIBILITY, tier);
+        Set<String> dealers = t.pick(o -> nonEmpty(o.rfqDealers()), g -> nonEmpty(g.rfqDealers()),
+                venueDefaults.rfqDealers(), GroupableField.RFQ_DEALERS);
+        @Nullable String band = t.pickNullable(InstrumentOverrides::priceBandJson, InstrumentGroup::priceBandJson,
+                venueDefaults.priceBandJson(), GroupableField.PRICE_BAND_JSON);
+        RiskLimitsConfig risk = t.pick(InstrumentOverrides::riskLimits, InstrumentGroup::riskLimits,
+                venueDefaults.riskLimits(), GroupableField.RISK_LIMITS);
+        Set<TradingMode> eligibility = t.pick(InstrumentOverrides::sessionTypeEligibility,
+                InstrumentGroup::sessionTypeEligibility,
+                venueDefaults.sessionTypeEligibility(), GroupableField.SESSION_TYPE_ELIGIBILITY);
         // RFQ window-type + min-dealers. Per-instrument (tier 1) sourced from
         // the instrument's overrides (T-0162); resolution is instrument →
         // group → venue, consistent with the other group-able fields.
-        RfqWindowType windowType = pickNonNull(
-                overrides != null ? overrides.rfqQuoteWindowType() : null,
-                group != null ? group.rfqQuoteWindowType() : null,
-                venueDefaults.rfqQuoteWindowType(),
-                GroupableField.RFQ_QUOTE_WINDOW_TYPE, tier);
-        Integer minDealers = pickNonNull(
-                overrides != null ? overrides.rfqMinDealers() : null,
-                group != null ? group.rfqMinDealers() : null,
-                venueDefaults.rfqMinDealers(),
-                GroupableField.RFQ_MIN_DEALERS, tier);
+        RfqWindowType windowType = t.pick(InstrumentOverrides::rfqQuoteWindowType, InstrumentGroup::rfqQuoteWindowType,
+                venueDefaults.rfqQuoteWindowType(), GroupableField.RFQ_QUOTE_WINDOW_TYPE);
+        Integer minDealers = t.pick(InstrumentOverrides::rfqMinDealers, InstrumentGroup::rfqMinDealers,
+                venueDefaults.rfqMinDealers(), GroupableField.RFQ_MIN_DEALERS);
         // T-0289: the notional basis, instrument → group → venue.
-        PriceBasis priceBasis = pickNonNull(
-                overrides != null ? overrides.priceBasis() : null,
-                group != null ? group.priceBasis() : null,
-                venueDefaults.priceBasis(),
-                GroupableField.PRICE_BASIS, tier);
-        Long multiplier = pickNonNull(
-                overrides != null ? overrides.contractMultiplier() : null,
-                group != null ? group.contractMultiplier() : null,
-                venueDefaults.contractMultiplier(),
-                GroupableField.CONTRACT_MULTIPLIER, tier);
+        PriceBasis priceBasis = t.pick(InstrumentOverrides::priceBasis, InstrumentGroup::priceBasis,
+                venueDefaults.priceBasis(), GroupableField.PRICE_BASIS);
+        Long multiplier = t.pick(InstrumentOverrides::contractMultiplier, InstrumentGroup::contractMultiplier,
+                venueDefaults.contractMultiplier(), GroupableField.CONTRACT_MULTIPLIER);
         // T-0303: when the requester is shown the quotes, instrument → group → venue.
-        QuotePresentation presentation = pickNonNull(
-                overrides != null ? overrides.rfqQuotePresentation() : null,
-                group != null ? group.rfqQuotePresentation() : null,
-                venueDefaults.rfqQuotePresentation(),
-                GroupableField.RFQ_QUOTE_PRESENTATION, tier);
+        QuotePresentation presentation = t.pick(InstrumentOverrides::rfqQuotePresentation,
+                InstrumentGroup::rfqQuotePresentation,
+                venueDefaults.rfqQuotePresentation(), GroupableField.RFQ_QUOTE_PRESENTATION);
         // T-0311: the dealers-per-request bounds, each instrument → group → venue on its own.
-        Integer perRequestMin = pickNonNull(
-                overrides != null ? overrides.rfqDealersPerRequestMin() : null,
-                group != null ? group.rfqDealersPerRequestMin() : null,
-                venueDefaults.rfqDealersPerRequestMin(),
-                GroupableField.RFQ_DEALERS_PER_REQUEST_MIN, tier);
-        Integer perRequestMax = pickNonNull(
-                overrides != null ? overrides.rfqDealersPerRequestMax() : null,
-                group != null ? group.rfqDealersPerRequestMax() : null,
-                venueDefaults.rfqDealersPerRequestMax(),
-                GroupableField.RFQ_DEALERS_PER_REQUEST_MAX, tier);
+        Integer perRequestMin = t.pick(InstrumentOverrides::rfqDealersPerRequestMin,
+                InstrumentGroup::rfqDealersPerRequestMin,
+                venueDefaults.rfqDealersPerRequestMin(), GroupableField.RFQ_DEALERS_PER_REQUEST_MIN);
+        Integer perRequestMax = t.pick(InstrumentOverrides::rfqDealersPerRequestMax,
+                InstrumentGroup::rfqDealersPerRequestMax,
+                venueDefaults.rfqDealersPerRequestMax(), GroupableField.RFQ_DEALERS_PER_REQUEST_MAX);
         // T-0313: the disclosure model and the anonymous minimum, each instrument → group → venue.
-        RfqDisclosure disclosure = pickNonNull(
-                overrides != null ? overrides.rfqDisclosure() : null,
-                group != null ? group.rfqDisclosure() : null,
-                venueDefaults.rfqDisclosure(),
-                GroupableField.RFQ_DISCLOSURE, tier);
-        Integer anonymousMin = pickNonNull(
-                overrides != null ? overrides.rfqAnonymousMinDealers() : null,
-                group != null ? group.rfqAnonymousMinDealers() : null,
-                venueDefaults.rfqAnonymousMinDealers(),
-                GroupableField.RFQ_ANONYMOUS_MIN_DEALERS, tier);
+        RfqDisclosure disclosure = t.pick(InstrumentOverrides::rfqDisclosure, InstrumentGroup::rfqDisclosure,
+                venueDefaults.rfqDisclosure(), GroupableField.RFQ_DISCLOSURE);
+        Integer anonymousMin = t.pick(InstrumentOverrides::rfqAnonymousMinDealers,
+                InstrumentGroup::rfqAnonymousMinDealers,
+                venueDefaults.rfqAnonymousMinDealers(), GroupableField.RFQ_ANONYMOUS_MIN_DEALERS);
         // T-0314: the dealer-feedback level, instrument → group → venue.
-        RfqDealerFeedback feedback = pickNonNull(
-                overrides != null ? overrides.rfqDealerFeedback() : null,
-                group != null ? group.rfqDealerFeedback() : null,
-                venueDefaults.rfqDealerFeedback(),
-                GroupableField.RFQ_DEALER_FEEDBACK, tier);
+        RfqDealerFeedback feedback = t.pick(InstrumentOverrides::rfqDealerFeedback, InstrumentGroup::rfqDealerFeedback,
+                venueDefaults.rfqDealerFeedback(), GroupableField.RFQ_DEALER_FEEDBACK);
         // T-0312: size disclosure, instrument → group → venue.
-        Boolean showSize = pickNonNull(
-                overrides != null ? overrides.rfqShowSizeToDealers() : null,
-                group != null ? group.rfqShowSizeToDealers() : null,
-                venueDefaults.rfqShowSizeToDealers(),
-                GroupableField.RFQ_SHOW_SIZE_TO_DEALERS, tier);
+        Boolean showSize = t.pick(InstrumentOverrides::rfqShowSizeToDealers, InstrumentGroup::rfqShowSizeToDealers,
+                venueDefaults.rfqShowSizeToDealers(), GroupableField.RFQ_SHOW_SIZE_TO_DEALERS);
         // T-0358: the minimum quote size, instrument → group → venue.
-        Long minQuoteSize = pickNonNull(
-                overrides != null ? overrides.rfqMinQuoteSize() : null,
-                group != null ? group.rfqMinQuoteSize() : null,
-                venueDefaults.rfqMinQuoteSize(),
-                GroupableField.RFQ_MIN_QUOTE_SIZE, tier);
+        Long minQuoteSize = t.pick(InstrumentOverrides::rfqMinQuoteSize, InstrumentGroup::rfqMinQuoteSize,
+                venueDefaults.rfqMinQuoteSize(), GroupableField.RFQ_MIN_QUOTE_SIZE);
         // T-0361: the quote life, instrument → group → venue.
-        RfqQuoteLife quoteLife = pickNonNull(
-                overrides != null ? overrides.rfqQuoteLife() : null,
-                group != null ? group.rfqQuoteLife() : null,
-                venueDefaults.rfqQuoteLife(),
-                GroupableField.RFQ_QUOTE_LIFE, tier);
+        RfqQuoteLife quoteLife = t.pick(InstrumentOverrides::rfqQuoteLife, InstrumentGroup::rfqQuoteLife,
+                venueDefaults.rfqQuoteLife(), GroupableField.RFQ_QUOTE_LIFE);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
@@ -895,23 +845,46 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         return dealers == null || dealers.isEmpty() ? null : dealers;
     }
 
-    private static <T> @Nullable T pickString(final @Nullable T inst, final @Nullable T grp,
-                                              final @Nullable T venue,
-                                              final GroupableField<?> field,
-                                              final Map<GroupableField<?>, ResolutionTier> tier) {
-        if (inst != null) { tier.put(field, ResolutionTier.INSTRUMENT); return inst; }
-        if (grp  != null) { tier.put(field, ResolutionTier.GROUP);      return grp;  }
-        tier.put(field, ResolutionTier.VENUE);
-        return venue;
+    /// Reads one field from a tier's source, which is not null.
+    ///
+    /// @param <S> the tier's source type
+    /// @param <T> the field's type
+    @FunctionalInterface
+    private interface TierField<S, T> {
+        @Nullable T get(S source);
     }
 
-    private static <T> T pickNonNull(final @Nullable T inst, final @Nullable T grp, final T venue,
-                                      final GroupableField<?> field,
-                                      final Map<GroupableField<?>, ResolutionTier> tier) {
-        if (inst != null) { tier.put(field, ResolutionTier.INSTRUMENT); return inst; }
-        if (grp  != null) { tier.put(field, ResolutionTier.GROUP);      return grp;  }
-        tier.put(field, ResolutionTier.VENUE);
-        return venue;
+    /// The instrument and group tiers of one resolution, and the tier each field resolved from.
+    ///
+    /// @param overrides the instrument tier, or null for none
+    /// @param group     the group tier, or null for none
+    /// @param tier      the tier each field resolved from, filled as fields are picked
+    private record Tiers(@Nullable InstrumentOverrides overrides, @Nullable InstrumentGroup group,
+                         Map<GroupableField<?>, ResolutionTier> tier) {
+
+        /// The first of instrument, group and venue that has the field set; the venue's may be null.
+        <T> @Nullable T pickNullable(final TierField<InstrumentOverrides, T> inst,
+                                     final TierField<InstrumentGroup, T> grp,
+                                     final @Nullable T venue, final GroupableField<?> field) {
+            T fromInstrument = overrides != null ? inst.get(overrides) : null;
+            if (fromInstrument != null) {
+                tier.put(field, ResolutionTier.INSTRUMENT);
+                return fromInstrument;
+            }
+            T fromGroup = group != null ? grp.get(group) : null;
+            if (fromGroup != null) {
+                tier.put(field, ResolutionTier.GROUP);
+                return fromGroup;
+            }
+            tier.put(field, ResolutionTier.VENUE);
+            return venue;
+        }
+
+        /// The first of instrument, group and venue that has the field set; the venue always has it.
+        <T> T pick(final TierField<InstrumentOverrides, T> inst, final TierField<InstrumentGroup, T> grp,
+                   final T venue, final GroupableField<?> field) {
+            return Objects.requireNonNullElse(pickNullable(inst, grp, venue, field), venue);
+        }
     }
 
     private void fireFieldDiffs(final int instrumentId,

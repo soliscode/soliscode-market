@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -33,6 +34,9 @@ import com.soliscode.market.marketdata.spi.MdSbeSystemEvent;
 import com.soliscode.market.marketdata.spi.MdSbeTrade;
 import com.soliscode.market.marketdata.spi.MdSbeTransportKind;
 
+import io.aeron.Publication;
+import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
 
@@ -427,6 +431,191 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
                 }
             };
         }
+    }
+
+    /// A plugin whose one channel is neither `live*` nor `snapshot`.
+    private static final class OtherChannelPlugin implements MdSbeFormatPlugin {
+        @Override public String formatId() {
+            return "other.v1";
+        }
+
+        @Override public int schemaVersion() {
+            return 1;
+        }
+
+        @Override public List<MdSbeChannelBinding> channels() {
+            return List.of(VenueShapedPlugin.channel("other", List.of()));
+        }
+
+        @Override public MdSbeInstrumentRouter router() {
+            return id -> "other";
+        }
+
+        @Override public void start() { /* no-op */ }
+
+        @Override public void stop() { /* no-op */ }
+
+        @Override public void onBookChanged(final BookChanged e) { /* no-op */ }
+
+        @Override public void onBookDelta(final BookDelta e) { /* no-op */ }
+
+        @Override public void onTrade(final MdSbeTrade t) { /* no-op */ }
+
+        @Override public void onSecurityState(final MdSbeSecurityStateEvent e) { /* no-op */ }
+
+        @Override public void onSystemEvent(final MdSbeSystemEvent e) { /* no-op */ }
+    }
+
+    @Test
+    @DisplayName("an accept names only the channels the instrument has and no port when none is set")
+    void anAcceptNamesOnlyTheChannelsTheInstrumentHasAndNoPortWhenNoneIsSet() {
+        controlPlane.stop();
+        controlPlane = new FixControlPlane(
+                new MdSbePluginRegistry(List.of(new OtherChannelPlugin()), List.of()),
+                FixControlPlane.Entitlements.ALLOW_ALL, new SnapshotProviderStub());
+        controlPlane.start();
+        acceptor = new CapturingAcceptor(controlPlane, depthCacheStore, /*retransmissionPort=*/ 0);
+
+        acceptor.handleMarketDataRequest(session, ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-O"), "REQ-O".length(), (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Map<Integer, String> fields = acceptor.captured.get(0).fields();
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND, "AERON_IPC")
+                .doesNotContainKeys(MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_A,
+                        MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_B,
+                        MdSbeArtioFixControlPlaneAcceptor.TAG_SNAPSHOT,
+                        MdSbeArtioFixControlPlaneAcceptor.TAG_RETRANSMISSION_PORT, 281);
+    }
+
+    @Test
+    @DisplayName("a message other than a market data request is passed over")
+    void aMessageOtherThanAMarketDataRequestIsPassedOver() {
+        final byte[] frame = fixFrame("35=0|34=2|49=FIRMA|56=VENUE|52=20260105-12:00:00.000|");
+
+        final Action action = acceptor.onMessage(new UnsafeBuffer(frame), 0, frame.length, 1, session, 0,
+                '0', 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(action).isEqualTo(Action.CONTINUE);
+        assertThat(acceptor.captured).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a request on the wire naming one symbol is served for it")
+    void aRequestOnTheWireNamingOneSymbolIsServedForIt() {
+        final byte[] frame = fixFrame(requestFields("REQ-1W", 1) + "55=" + SYMBOL + "|");
+
+        final Action action = acceptor.onMessage(new UnsafeBuffer(frame), 0, frame.length, 1, session, 0,
+                'V', 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(action).isEqualTo(Action.CONTINUE);
+        assertThat(acceptor.captured).hasSize(1);
+        assertThat(acceptor.captured.get(0).mdReqId()).isEqualTo("REQ-1W");
+        assertThat(acceptor.captured.get(0).fields())
+                .containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND,
+                        MdSbeTransportKind.AERON_MULTICAST.name())
+                .doesNotContainKey(55);
+    }
+
+    @Test
+    @DisplayName("a request on the wire naming more symbols than are read is rejected")
+    void aRequestOnTheWireNamingMoreSymbolsThanAreReadIsRejected() {
+        final int count = 257;
+        final StringBuilder symbols = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            symbols.append("55=S").append(i).append('|');
+        }
+        final byte[] frame = fixFrame(requestFields("REQ-MANY", count) + symbols);
+
+        acceptor.onMessage(new UnsafeBuffer(frame), 0, frame.length, 1, session, 0,
+                'V', 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(acceptor.captured).hasSize(1);
+        assertThat(acceptor.captured.get(0).fields()).containsEntry(281, "2");
+    }
+
+    @Test
+    @DisplayName("a reply that fails to send is logged and the session handler carries on")
+    void aReplyThatFailsToSendIsLoggedAndTheSessionHandlerCarriesOn() {
+        when(session.isActive()).thenReturn(true);
+        // Constructed without a sender: every send throws.
+        final MdSbeArtioFixControlPlaneAcceptor unwired =
+                new MdSbeArtioFixControlPlaneAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT);
+        final byte[] frame = fixFrame(requestFields("REQ-X", 1) + "55=" + SYMBOL + "|");
+
+        final Action action = unwired.onMessage(new UnsafeBuffer(frame), 0, frame.length, 1, session, 0,
+                'V', 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(action).isEqualTo(Action.CONTINUE);
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY))
+                .as("the subscription was made before the reply").containsExactly(INSTRUMENT_ID);
+    }
+
+    @Test
+    @DisplayName("a reply is framed with the request id and sent as a market data request reject")
+    void aReplyIsFramedWithTheRequestIdAndSentAsAMarketDataRequestReject() {
+        when(session.isActive()).thenReturn(true);
+        final List<String> wires = new ArrayList<>();
+        final List<Long> types = new ArrayList<>();
+        final MdSbeArtioFixControlPlaneAcceptor real = new MdSbeArtioFixControlPlaneAcceptor(
+                controlPlane, depthCacheStore, RETRANSMISSION_PORT, (s, frame, messageType) -> {
+                    frame.frame(9);
+                    final byte[] bytes = new byte[frame.length()];
+                    frame.buffer().getBytes(frame.offset(), bytes);
+                    wires.add(new String(bytes, StandardCharsets.US_ASCII).replace((char) SOH, '|'));
+                    types.add(messageType);
+                    return 64L;
+                });
+
+        real.handleMarketDataRequest(session, ascii("NOPE"), "NOPE".length(),
+                ascii("REQ-F"), "REQ-F".length(), (byte) '1');
+
+        assertThat(wires).hasSize(1);
+        assertThat(wires.get(0)).startsWith("8=FIX.4.4|").contains("|35=Y|").contains("|34=9|")
+                .contains("|49=" + SENDER + "|").contains("|56=" + TARGET + "|").contains("|262=REQ-F|")
+                .contains("|281=0|");
+        assertThat(types).containsExactly((long) 'Y');
+    }
+
+    @Test
+    @DisplayName("a reply to an inactive session is not sent and a refused send is only logged")
+    void aReplyToAnInactiveSessionIsNotSentAndARefusedSendIsOnlyLogged() {
+        final AtomicInteger sends = new AtomicInteger();
+        final long[] position = {Publication.BACK_PRESSURED};
+        final MdSbeArtioFixControlPlaneAcceptor real = new MdSbeArtioFixControlPlaneAcceptor(
+                controlPlane, depthCacheStore, RETRANSMISSION_PORT, (s, frame, messageType) -> {
+                    sends.incrementAndGet();
+                    return position[0];
+                });
+
+        when(session.isActive()).thenReturn(false);
+        real.handleMarketDataRequest(session, ascii("NOPE"), 4, ascii("REQ-I"), 5, (byte) '1');
+        assertThat(sends.get()).as("inactive: not sent").isZero();
+
+        when(session.isActive()).thenReturn(true);
+        real.handleMarketDataRequest(session, ascii("NOPE"), 4, ascii("REQ-B"), 5, (byte) '1');
+        position[0] = Publication.NOT_CONNECTED;
+        real.handleMarketDataRequest(session, ascii("NOPE"), 4, ascii("REQ-N"), 5, (byte) '1');
+        assertThat(sends.get()).as("each refusal is a single attempt").isEqualTo(2);
+    }
+
+    /// The header and `MarketDataRequest` fields of a request for `symbolCount` symbols, ahead of
+    /// its `Symbol (55)` entries.
+    private static String requestFields(final String mdReqId, final int symbolCount) {
+        return "35=V|34=2|49=FIRMA|56=VENUE|52=20260105-12:00:00.000|262=" + mdReqId
+                + "|263=1|264=0|146=" + symbolCount + "|";
+    }
+
+    /// A whole FIX 4.4 message (`|` for SOH in `fields`) with its BodyLength and CheckSum.
+    private static byte[] fixFrame(final String fields) {
+        final char soh = (char) SOH;
+        final String body = fields.replace('|', soh);
+        final String unchecked = "8=FIX.4.4" + soh + "9=" + body.length() + soh + body;
+        int sum = 0;
+        for (final byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
+            sum += b & 0xFF;
+        }
+        return (unchecked + "10=" + String.format("%03d", sum & 0xFF) + soh).getBytes(StandardCharsets.US_ASCII);
     }
 
     // ------------------------------------------------------------------
