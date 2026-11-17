@@ -1,7 +1,6 @@
 package com.soliscode.market.test.marketdata;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -30,6 +29,7 @@ import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.ResendRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.SequenceResetEncoder;
 import com.soliscode.market.test.fix.ArtioFixView;
+import com.soliscode.market.test.fix.FixFraming;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 
@@ -51,7 +51,6 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 public final class ResumingMarketDataClient implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ResumingMarketDataClient.class);
-    private static final byte SOH = 0x01;
     private static final int MSG_SEQ_NUM = 34;
     private static final int BEGIN_SEQ_NO = 7;
     private static final int NEW_SEQ_NO = 36;
@@ -238,24 +237,7 @@ public final class ResumingMarketDataClient implements AutoCloseable {
 
     private void read(final Socket s) {
         try {
-            InputStream in = s.getInputStream();
-            byte[] buffer = new byte[256 * 1024];
-            int filled = 0;
-            while (true) {
-                int read = in.read(buffer, filled, buffer.length - filled);
-                if (read < 0) {
-                    break;
-                }
-                filled += read;
-                int consumed = 0;
-                int end;
-                while ((end = messageEnd(buffer, consumed, filled)) >= 0) {
-                    onMessage(buffer, consumed, end - consumed);
-                    consumed = end;
-                }
-                System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
-                filled -= consumed;
-            }
+            FixFraming.read(s.getInputStream(), 256 * 1024, () -> true, this::onMessage);
         } catch (final IOException | RuntimeException e) {
             if (connected) {
                 LOG.info("ResumingMarketDataClient {}: connection lost ({})", senderCompId, e.toString());
@@ -275,22 +257,47 @@ public final class ResumingMarketDataClient implements AutoCloseable {
             return;
         }
         String type = view.msgType();
-        if (type == null) {
-            return;
-        }
         int seq = view.isSetField(MSG_SEQ_NUM) ? view.getInt(MSG_SEQ_NUM) : 0;
-        boolean possDup = view.isSetField(POSS_DUP_FLAG) && view.getChar(POSS_DUP_FLAG) == 'Y';
         if ("4".equals(type)) {
-            // SequenceReset: the gap it fills is skipped.
-            boolean gapFill = view.isSetField(GAP_FILL_FLAG) && view.getChar(GAP_FILL_FLAG) == 'Y';
-            if (gapFill) {
-                gapFills.incrementAndGet();
-            }
-            LOG.info("ResumingMarketDataClient {}: SequenceReset {} at {}: next {}", senderCompId,
-                    gapFill ? "GapFill" : "Reset", seq, view.getInt(NEW_SEQ_NO));
-            expectedInbound.accumulateAndGet(view.getInt(NEW_SEQ_NO), Math::max);
+            onSequenceReset(view, seq);
             return;
         }
+        boolean possDup = view.isSetField(POSS_DUP_FLAG) && view.getChar(POSS_DUP_FLAG) == 'Y';
+        if (!followSequence(type, seq, possDup)) {
+            return;
+        }
+        switch (type) {
+            case "A" -> {
+                lastLogonSeqNum = seq;
+                logons.incrementAndGet();
+                logon.countDown();
+            }
+            case "1" -> answerTestRequest(view);
+            // A resend request of the venue: nothing worth resending; fill the gap.
+            case "2" -> ResendRequestFill.fill(this, view.getInt(BEGIN_SEQ_NO));
+            case "W" -> onSnapshot(view, seq);
+            default -> {
+                // heartbeats, logouts, rejects
+            }
+        }
+    }
+
+    /// A SequenceReset: the gap it fills is skipped.
+    private void onSequenceReset(final FixView view, final int seq) {
+        boolean gapFill = view.isSetField(GAP_FILL_FLAG) && view.getChar(GAP_FILL_FLAG) == 'Y';
+        if (gapFill) {
+            gapFills.incrementAndGet();
+        }
+        LOG.info("ResumingMarketDataClient {}: SequenceReset {} at {}: next {}", senderCompId,
+                gapFill ? "GapFill" : "Reset", seq, view.getInt(NEW_SEQ_NO));
+        expectedInbound.accumulateAndGet(view.getInt(NEW_SEQ_NO), Math::max);
+    }
+
+    /// Follows the venue's numbers: asks for a gap before a message beyond the next expected one,
+    /// and counts a message below it, not a resent duplicate, as a sequence error.
+    ///
+    /// @return whether to act on the message (not for one below the expected number)
+    private boolean followSequence(final String type, final int seq, final boolean possDup) {
         int expected = expectedInbound.get();
         if (seq > expected) {
             resendRequests.incrementAndGet();
@@ -302,46 +309,37 @@ public final class ResumingMarketDataClient implements AutoCloseable {
             send(resend);
             // The gap is filled by the venue's answer; this message counts as received.
             expectedInbound.set(seq + 1);
-        } else if (seq < expected) {
+            return true;
+        }
+        if (seq < expected) {
             if (!possDup) {
                 sequenceErrors.incrementAndGet();
                 LOG.warn("ResumingMarketDataClient {}: {} with MsgSeqNum {} below the expected {}", senderCompId,
                         type, seq, expected);
             }
-            return;
-        } else {
-            expectedInbound.set(seq + 1);
+            return false;
         }
-        switch (type) {
-            case "A" -> {
-                lastLogonSeqNum = seq;
-                logons.incrementAndGet();
-                logon.countDown();
-            }
-            case "1" -> {
-                HeartbeatEncoder heartbeat = new HeartbeatEncoder();
-                if (view.isSetField(TEST_REQ_ID)) {
-                    heartbeat.testReqID(view.getString(TEST_REQ_ID));
-                }
-                send(heartbeat);
-            }
-            case "2" -> {
-                // A resend request of the venue: nothing worth resending; fill the gap.
-                ResendRequestFill.fill(this, view.getInt(BEGIN_SEQ_NO));
-            }
-            case "W" -> {
-                LOG.info("ResumingMarketDataClient {}: snapshot {} at {}: {} entries, first {}", senderCompId,
-                        view.isSetField(FixTags.SYMBOL) ? view.getString(FixTags.SYMBOL) : "?", seq,
-                        view.isSetField(FixTags.NO_MD_ENTRIES) ? view.getInt(FixTags.NO_MD_ENTRIES) : 0,
-                        view.isSetField(FixTags.MD_ENTRY_PX) ? view.getString(FixTags.MD_ENTRY_PX) : "-");
-                if (view.isSetField(FixTags.SYMBOL)) {
-                    snapshots.computeIfAbsent(view.getString(FixTags.SYMBOL), k -> new LinkedBlockingQueue<>())
-                            .offer(view);
-                }
-            }
-            default -> {
-                // heartbeats, logouts, rejects
-            }
+        expectedInbound.set(seq + 1);
+        return true;
+    }
+
+    private void answerTestRequest(final FixView view) {
+        HeartbeatEncoder heartbeat = new HeartbeatEncoder();
+        if (view.isSetField(TEST_REQ_ID)) {
+            heartbeat.testReqID(view.getString(TEST_REQ_ID));
+        }
+        send(heartbeat);
+    }
+
+    private void onSnapshot(final FixView view, final int seq) {
+        boolean hasSymbol = view.isSetField(FixTags.SYMBOL);
+        LOG.info("ResumingMarketDataClient {}: snapshot {} at {}: {} entries, first {}", senderCompId,
+                hasSymbol ? view.getString(FixTags.SYMBOL) : "?", seq,
+                view.isSetField(FixTags.NO_MD_ENTRIES) ? view.getInt(FixTags.NO_MD_ENTRIES) : 0,
+                view.isSetField(FixTags.MD_ENTRY_PX) ? view.getString(FixTags.MD_ENTRY_PX) : "-");
+        if (hasSymbol) {
+            snapshots.computeIfAbsent(view.getString(FixTags.SYMBOL), k -> new LinkedBlockingQueue<>())
+                    .offer(view);
         }
     }
 
@@ -389,20 +387,6 @@ public final class ResumingMarketDataClient implements AutoCloseable {
         } catch (final IOException e) {
             LOG.info("ResumingMarketDataClient {}: send failed ({})", senderCompId, e.toString());
         }
-    }
-
-    private static int messageEnd(final byte[] buffer, final int from, final int to) {
-        for (int i = from; i + 4 < to; i++) {
-            if (buffer[i] == SOH && buffer[i + 1] == '1' && buffer[i + 2] == '0' && buffer[i + 3] == '=') {
-                for (int j = i + 4; j < to; j++) {
-                    if (buffer[j] == SOH) {
-                        return j + 1;
-                    }
-                }
-                return -1;
-            }
-        }
-        return -1;
     }
 
     private static void closeQuietly(final Socket s) {

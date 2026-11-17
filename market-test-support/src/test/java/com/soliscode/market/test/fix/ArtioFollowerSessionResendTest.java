@@ -177,7 +177,11 @@ final class ArtioFollowerSessionResendTest {
             resumed.close();
         } finally {
             client.close();
-            library.close();
+            // Under the send lock the poller holds while it polls: Artio refuses a close in the middle of a poll.
+            SessionOutboundWriter.locked(library, () -> {
+                library.close();
+                return 0;
+            });
             engine.close();
             archive.close();
             driver.close();

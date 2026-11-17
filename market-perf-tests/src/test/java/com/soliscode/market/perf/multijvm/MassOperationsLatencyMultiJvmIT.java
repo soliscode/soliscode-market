@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.perf.MassCancelReports;
 import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderMassStatusRequestEncoder;
@@ -110,16 +111,7 @@ class MassOperationsLatencyMultiJvmIT extends TopologyBMultiJvmPerfBase {
             orderEntryClient.awaitExecReport(orderIds[BATCH_SIZE - 1], AWAIT_TIMEOUT);
             // Verify all N orders were actually accepted (not throttle-rejected).
             // Count ER=0 NEW reports for the iteration's prefix in capturedMessages.
-            int acceptedCount = 0;
-            for (final FixView m : orderEntryClient.capturedMessages()) {
-                String mt = m.msgType();
-                if ("8".equals(mt) && m.isSetField(FixTags.EXEC_TYPE)
-                        && m.getChar(FixTags.EXEC_TYPE) == '0'
-                        && m.isSetField(FixTags.CL_ORD_ID)
-                        && m.getString(FixTags.CL_ORD_ID).startsWith(orderIdPrefix)) {
-                    acceptedCount++;
-                }
-            }
+            int acceptedCount = MassCancelReports.countAcceptedNew(orderEntryClient, orderIdPrefix);
             assertThat(acceptedCount).as("ER=0 NEW count for prefix %s in iter %d",
                     orderIdPrefix, iter).isEqualTo(BATCH_SIZE);
             // Crucial: clear arrival times AND captured before the measured
@@ -149,35 +141,10 @@ class MassOperationsLatencyMultiJvmIT extends TopologyBMultiJvmPerfBase {
             // Filter by ClOrdID prefix so we don't count stragglers from a
             // prior iteration. In DISPATCHED mode (default) `35=r` may arrive
             // before some ER=4s land at the client.
-            long tailDeadline = System.nanoTime() + AWAIT_TIMEOUT.toNanos();
-            long lastEr4ArrivalNs = 0;
-            int er4Count = 0;
-            while (er4Count < BATCH_SIZE && System.nanoTime() < tailDeadline) {
-                er4Count = 0;
-                lastEr4ArrivalNs = 0;
-                List<FixView> captured = orderEntryClient.capturedMessages();
-                for (final FixView m : captured) {
-                    String msgType = m.msgType();
-                    if ("8".equals(msgType)
-                            && m.isSetField(FixTags.EXEC_TYPE)
-                            && m.getChar(FixTags.EXEC_TYPE) == '4'
-                            && m.isSetField(FixTags.CL_ORD_ID)) {
-                        String clOrdId = m.getString(FixTags.CL_ORD_ID);
-                        if (!clOrdId.startsWith(orderIdPrefix)) {
-                            continue;
-                        }
-                        er4Count++;
-                        Long arrNs = orderEntryClient.arrivalTimeNs(clOrdId);
-                        if (arrNs != null && arrNs > lastEr4ArrivalNs) {
-                            lastEr4ArrivalNs = arrNs;
-                        }
-                    }
-                }
-                if (er4Count < BATCH_SIZE) {
-                    java.util.concurrent.locks.LockSupport.parkNanos(
-                        java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(2));
-                }
-            }
+            MassCancelReports.Tail tail =
+                    MassCancelReports.awaitCancels(orderEntryClient, orderIdPrefix, BATCH_SIZE, AWAIT_TIMEOUT);
+            int er4Count = tail.count();
+            long lastEr4ArrivalNs = tail.lastArrivalNs();
             // T-0096 multi-JVM observation: across two JVMs the mass-cancel
             // dispatcher occasionally enumerates an OrderContextStore that
             // lags the per-order ER=0 stream (the session-active JVM writes

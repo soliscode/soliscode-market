@@ -58,10 +58,8 @@ public abstract class IncrementalTopologyASystemTest {
     /// `ARTIOMDICLIENT1/IMARKET`.
     protected ArtioMarketDataTestClient artioMarketDataClient;
 
-    @Autowired(required = false)
     private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
 
-    @Autowired(required = false)
     private @Nullable MediaDriver autowiredMediaDriver;
 
     /// T-0208: the venue's context, for [ArtioVenueSessions] waits on freshly started clients.
@@ -97,6 +95,24 @@ public abstract class IncrementalTopologyASystemTest {
         }
     }
 
+    /// Receives the venue's `ArtioMarketAcceptor` (method injection: the test instance is autowired by Spring's
+    /// test context, and a field is never injected).
+    ///
+    /// @param bean the venue's bean
+    @Autowired(required = false)
+    void injectArtioMarketAcceptor(final ArtioMarketAcceptor bean) {
+        this.artioMarketAcceptor = bean;
+    }
+
+    /// Receives the venue's `MediaDriver` (method injection: the test instance is autowired by Spring's
+    /// test context, and a field is never injected).
+    ///
+    /// @param bean the venue's bean
+    @Autowired(required = false)
+    void injectAutowiredMediaDriver(final MediaDriver bean) {
+        this.autowiredMediaDriver = bean;
+    }
+
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
@@ -116,53 +132,18 @@ public abstract class IncrementalTopologyASystemTest {
         @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env, final MediaDriver mediaDriver,
                 final org.springframework.context.ConfigurableApplicationContext ctx) {
-            if (initialized && boundEnv == env) {
-                // T-0157 interim mitigation: the shared session can die
-                // mid-fork with heartbeats still flowing (the moving-wedge
-                // failure mode). Canary the business path on every lease;
-                // on failure fall through to a full bundle rebuild instead
-                // of letting every subsequent class in this fork inherit a
-                // dead session (52-flake blast radius observed 2026-06-06).
-                ArtioFixTestClient oe = artioOrderEntryClient;
-                if (oe == null || oe.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
-                    return;
-                }
+            // T-0157 interim mitigation: the shared session can die mid-fork with heartbeats still
+            // flowing (the moving-wedge failure mode). Canary the business path on every lease; on
+            // failure fall through to a full bundle rebuild instead of letting every subsequent class
+            // in this fork inherit a dead session (52-flake blast radius observed 2026-06-06).
+            if (SharedResources.reusable(initialized, boundEnv, env, artioOrderEntryClient,
+                    oe -> oe.probeBusinessPath(java.time.Duration.ofSeconds(3)))) {
+                return;
             }
             if (initialized) {
                 // T-0155: context rebuilt — stop the stale clients bound to the
                 // closed engine and fall through to a fresh bundle.
-                if (orderEntryClient != null) {
-                try {
-                    orderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                orderEntryClient = null;
-                }
-                if (marketDataClient != null) {
-                try {
-                    marketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                marketDataClient = null;
-                }
-                if (artioOrderEntryClient != null) {
-                try {
-                    artioOrderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                artioOrderEntryClient = null;
-                }
-                if (artioMarketDataClient != null) {
-                try {
-                    artioMarketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                artioMarketDataClient = null;
-                }
+                stopClients();
                 initialized = false;
             }
 
@@ -190,6 +171,15 @@ public abstract class IncrementalTopologyASystemTest {
 
             boundEnv = env;
             initialized = true;
+        }
+
+        /// Stops every shared client, best effort: the engine behind it may already be gone.
+        private static void stopClients() {
+            orderEntryClient = SharedResources.stopQuietly(orderEntryClient, FixTestClient::stop);
+            marketDataClient = SharedResources.stopQuietly(marketDataClient, MarketDataTestClient::stop);
+            artioOrderEntryClient = SharedResources.stopQuietly(artioOrderEntryClient, ArtioFixTestClient::stop);
+            artioMarketDataClient = SharedResources.stopQuietly(artioMarketDataClient,
+                    ArtioMarketDataTestClient::stop);
         }
     }
 
@@ -336,21 +326,6 @@ public abstract class IncrementalTopologyASystemTest {
     }
 
     private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
-        if (artioMarketAcceptor == null) {
-            return;
-        }
-        Duration timeout = Duration.ofSeconds(5);
-        long deadline = System.nanoTime() + timeout.toNanos();
-        while (System.nanoTime() < deadline) {
-            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
-                return;
-            }
-            try {
-                Thread.sleep(5L);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
+        ArtioVenueSessions.awaitRegistered(artioMarketAcceptor, senderCompId, targetCompId, Duration.ofSeconds(5));
     }
 }

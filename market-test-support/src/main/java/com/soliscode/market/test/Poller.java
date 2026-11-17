@@ -1,5 +1,6 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
@@ -62,6 +63,25 @@ public final class Poller {
             LockSupport.parkNanos(50_000_000L); // 50 ms
         }
         return condition.getAsBoolean();
+    }
+
+    /// Polls `condition` every `interval` until it holds, the timeout passes or the thread is
+    /// interrupted (the interrupt is kept).
+    ///
+    /// @param condition the condition
+    /// @param timeout how long to wait
+    /// @param interval how long to park between checks
+    /// @return whether the condition held
+    public static boolean awaitUntil(final BooleanSupplier condition, final Duration timeout,
+            final Duration interval) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() - deadline > 0 || Thread.currentThread().isInterrupted()) {
+                return false;
+            }
+            LockSupport.parkNanos(interval.toNanos());
+        }
+        return true;
     }
 
     /// Parks the calling thread for the given number of milliseconds.

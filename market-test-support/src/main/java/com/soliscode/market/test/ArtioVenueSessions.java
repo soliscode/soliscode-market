@@ -1,8 +1,8 @@
 package com.soliscode.market.test;
 
 import java.time.Duration;
-import java.util.concurrent.locks.LockSupport;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.config.MdArtioSessions;
@@ -19,7 +19,7 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 /// on the venue's session state).
 public final class ArtioVenueSessions {
 
-    private static final long POLL_NANOS = 5_000_000L;
+    private static final Duration POLL = Duration.ofMillis(5);
 
     private ArtioVenueSessions() {
     }
@@ -39,13 +39,25 @@ public final class ArtioVenueSessions {
         if (acceptor == null) {
             throw new IllegalStateException("No ArtioMarketAcceptor in the venue context");
         }
-        long deadline = System.nanoTime() + timeout.toNanos();
-        while (!acceptor.isSessionRegistered(acceptorCompId, clientCompId)) {
-            if (System.nanoTime() - deadline > 0) {
-                throw new IllegalStateException("Venue did not acquire session " + acceptorCompId + "->"
-                        + clientCompId + " within " + timeout);
-            }
-            LockSupport.parkNanos(POLL_NANOS);
+        if (!Poller.awaitUntil(() -> acceptor.isSessionRegistered(acceptorCompId, clientCompId), timeout, POLL)) {
+            throw new IllegalStateException("Venue did not acquire session " + acceptorCompId + "->"
+                    + clientCompId + waitEnd(timeout));
+        }
+    }
+
+    /// Waits, at most `timeout` and without failing, for the venue's order-entry acceptor to
+    /// register the session `senderCompId` → `targetCompId`; returns at once if there is no
+    /// acceptor. Where the wait runs out, the acceptor's lazy registration on the first inbound
+    /// message is the safety net.
+    ///
+    /// @param acceptor the venue's acceptor, if it has one
+    /// @param senderCompId the acceptor's side of the session, as the acceptor keys it
+    /// @param targetCompId the client's side
+    /// @param timeout how long to wait
+    public static void awaitRegistered(final @Nullable ArtioMarketAcceptor acceptor, final String senderCompId,
+            final String targetCompId, final Duration timeout) {
+        if (acceptor != null) {
+            Poller.awaitUntil(() -> acceptor.isSessionRegistered(senderCompId, targetCompId), timeout, POLL);
         }
     }
 
@@ -66,14 +78,15 @@ public final class ArtioVenueSessions {
         if (sessions == null) {
             throw new IllegalStateException("No MD Artio library (MdArtioSessions) in the venue context");
         }
-        long deadline = System.nanoTime() + timeout.toNanos();
-        while (!sessions.isAcquired(acceptorCompId, clientCompId)) {
-            if (System.nanoTime() - deadline > 0) {
-                throw new IllegalStateException("Venue did not acquire market-data session " + acceptorCompId
-                        + "->" + clientCompId + " within " + timeout);
-            }
-            LockSupport.parkNanos(POLL_NANOS);
+        if (!Poller.awaitUntil(() -> sessions.isAcquired(acceptorCompId, clientCompId), timeout, POLL)) {
+            throw new IllegalStateException("Venue did not acquire market-data session " + acceptorCompId
+                    + "->" + clientCompId + waitEnd(timeout));
         }
+    }
+
+    /// How a wait that did not succeed ended: interrupted, or out of time.
+    private static String waitEnd(final Duration timeout) {
+        return Thread.currentThread().isInterrupted() ? " (interrupted while waiting)" : " within " + timeout;
     }
 
     /// T-0228: has the venue in `venueContext` log out and disconnect the market-data session

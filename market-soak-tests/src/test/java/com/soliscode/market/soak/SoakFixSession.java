@@ -175,35 +175,11 @@ final class SoakFixSession implements AutoCloseable {
     }
 
     private void onMessage(final byte[] buffer, final int from, final int to) {
-        char msgType = 0;
-        char execType = 0;
-        String testReqId = null;
-        int i = from;
-        while (i < to) {
-            int eq = i;
-            while (eq < to && buffer[eq] != '=') {
-                eq++;
-            }
-            int soh = eq;
-            while (soh < to && buffer[soh] != SOH) {
-                soh++;
-            }
-            int tag = 0;
-            for (int k = i; k < eq; k++) {
-                tag = tag * 10 + (buffer[k] - '0');
-            }
-            if (tag == 35 && soh - eq == 2) {
-                msgType = (char) buffer[eq + 1];
-            } else if (tag == 150 && soh - eq == 2) {
-                execType = (char) buffer[eq + 1];
-            } else if (tag == 112) {
-                testReqId = new String(buffer, eq + 1, soh - eq - 1, StandardCharsets.US_ASCII);
-            }
-            i = soh + 1;
-        }
-        switch (msgType) {
+        Inbound in = Inbound.parse(buffer, from, to);
+        String testReqId = in.testReqId();
+        switch (in.msgType()) {
             case 'A' -> logon.countDown();
-            case '8' -> reportsByExecType[execType & 0x7F].incrementAndGet();
+            case '8' -> reportsByExecType[in.execType() & 0x7F].incrementAndGet();
             case '9' -> cancelRejects.incrementAndGet();
             case '3' -> sessionRejects.incrementAndGet();
             case 'j' -> businessRejects.incrementAndGet();
@@ -212,6 +188,52 @@ final class SoakFixSession implements AutoCloseable {
             default -> {
                 // heartbeats
             }
+        }
+    }
+
+    /// The fields of an inbound message the session acts on.
+    ///
+    /// @param msgType MsgType (35), when one character, or 0
+    /// @param execType ExecType (150), when one character, or 0
+    /// @param testReqId TestReqID (112), if present
+    private record Inbound(char msgType, char execType, @Nullable String testReqId) {
+
+        static Inbound parse(final byte[] buffer, final int from, final int to) {
+            char msgType = 0;
+            char execType = 0;
+            String testReqId = null;
+            int i = from;
+            while (i < to) {
+                int eq = indexOf(buffer, i, to, (byte) '=');
+                int soh = indexOf(buffer, eq, to, SOH);
+                int tag = tagNumber(buffer, i, eq);
+                boolean oneChar = soh - eq == 2;
+                if (tag == 35 && oneChar) {
+                    msgType = (char) buffer[eq + 1];
+                } else if (tag == 150 && oneChar) {
+                    execType = (char) buffer[eq + 1];
+                } else if (tag == 112) {
+                    testReqId = new String(buffer, eq + 1, soh - eq - 1, StandardCharsets.US_ASCII);
+                }
+                i = soh + 1;
+            }
+            return new Inbound(msgType, execType, testReqId);
+        }
+
+        private static int indexOf(final byte[] buffer, final int from, final int to, final byte b) {
+            int i = from;
+            while (i < to && buffer[i] != b) {
+                i++;
+            }
+            return i;
+        }
+
+        private static int tagNumber(final byte[] buffer, final int from, final int to) {
+            int tag = 0;
+            for (int k = from; k < to; k++) {
+                tag = tag * 10 + (buffer[k] - '0');
+            }
+            return tag;
         }
     }
 

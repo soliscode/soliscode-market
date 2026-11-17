@@ -1,4 +1,4 @@
-package com.soliscode.market.test;
+package com.soliscode.market.test.work;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

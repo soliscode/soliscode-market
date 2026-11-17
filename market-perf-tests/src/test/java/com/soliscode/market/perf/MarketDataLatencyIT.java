@@ -403,26 +403,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
 
             // Submit PUSH_ORDERS to AAPL — all three subscribers receive
             // each 35=X in parallel via the per-subscriber PendingSlot.
-            long intervalNs = TimeUnit.SECONDS.toNanos(1) / PUSH_ORDERS_PER_SECOND;
-            long nextSendNs = System.nanoTime();
-            for (int i = 0; i < PUSH_ORDERS; i++) {
-                long now = System.nanoTime();
-                if (now < nextSendNs) {
-                    LockSupport.parkNanos(nextSendNs - now);
-                }
-                nextSendNs += intervalNs;
-                char side = (i % 2 == 0) ? '1' : '2';
-                BigDecimal price = (i % 2 == 0)
-                        ? new BigDecimal("90.00")
-                        : new BigDecimal("110.00");
-                NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
-                        .clOrdId("MD-PUSHK-" + i)
-                        .symbol(SYMBOL).side(side)
-                        .orderType('2').quantity(new BigDecimal("1"))
-                        .price(price)
-                        .build();
-                orderEntryClient.send(nos);
-            }
+            sendPacedPushOrders("MD-PUSHK-");
             orderEntryClient.awaitExecReport("MD-PUSHK-" + (PUSH_ORDERS - 1),
                     Duration.ofSeconds(30));
             LockSupport.parkNanos(Duration.ofMillis(400).toNanos());
@@ -430,28 +411,10 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
             List<Long> lat1 = new ArrayList<>(PUSH_ORDERS);
             List<Long> lat2 = new ArrayList<>(PUSH_ORDERS);
             List<Long> lat3 = new ArrayList<>(PUSH_ORDERS);
-            int paired = 0;
-            for (long seq = 1; seq < 100_000L; seq++) {
-                Long emitNs = LatencyTaps.bookChangedNanos(1, seq);
-                if (emitNs == null) {
-                    continue;
-                }
-                Long a1 = sub1.incrementalArrivalNanos(r1, seq);
-                Long a2 = sub2.incrementalArrivalNanos(r2, seq);
-                Long a3 = sub3.incrementalArrivalNanos(r3, seq);
-                if (a1 != null) {
-                    lat1.add(a1 - emitNs);
-                }
-                if (a2 != null) {
-                    lat2.add(a2 - emitNs);
-                }
-                if (a3 != null) {
-                    lat3.add(a3 - emitNs);
-                }
-                if (a1 != null && a2 != null && a3 != null) {
-                    paired++;
-                }
-            }
+            int paired = collectPushLatencies(
+                    new MarketDataTestClient[] {sub1, sub2, sub3},
+                    new String[] {r1, r2, r3},
+                    List.of(lat1, lat2, lat3));
 
             assertThat(paired)
                     .as("seqNos where all 3 subscribers received the 35=X")
@@ -480,6 +443,55 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
             sub2.stop();
             sub3.stop();
         }
+    }
+
+    /// Sends [#PUSH_ORDERS] one-lot limit orders on [#SYMBOL] at [#PUSH_ORDERS_PER_SECOND],
+    /// alternating a buy at 90.00 and a sell at 110.00, so none crosses.
+    private void sendPacedPushOrders(final String clOrdIdPrefix) {
+        long intervalNs = TimeUnit.SECONDS.toNanos(1) / PUSH_ORDERS_PER_SECOND;
+        long nextSendNs = System.nanoTime();
+        for (int i = 0; i < PUSH_ORDERS; i++) {
+            long now = System.nanoTime();
+            if (now < nextSendNs) {
+                LockSupport.parkNanos(nextSendNs - now);
+            }
+            nextSendNs += intervalNs;
+            boolean buy = i % 2 == 0;
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(clOrdIdPrefix + i)
+                    .symbol(SYMBOL).side(buy ? '1' : '2')
+                    .orderType('2').quantity(new BigDecimal("1"))
+                    .price(buy ? new BigDecimal("90.00") : new BigDecimal("110.00"))
+                    .build();
+            orderEntryClient.send(nos);
+        }
+    }
+
+    /// For each book change the latency taps recorded, adds each subscriber's push latency
+    /// (its 35=X arrival less the emit time) to its list.
+    ///
+    /// @return how many book changes every subscriber received
+    private static int collectPushLatencies(final MarketDataTestClient[] subs, final String[] reqIds,
+            final List<List<Long>> latencies) {
+        int paired = 0;
+        for (long seq = 1; seq < 100_000L; seq++) {
+            Long emitNs = LatencyTaps.bookChangedNanos(1, seq);
+            if (emitNs == null) {
+                continue;
+            }
+            int received = 0;
+            for (int k = 0; k < subs.length; k++) {
+                Long arrivalNs = subs[k].incrementalArrivalNanos(reqIds[k], seq);
+                if (arrivalNs != null) {
+                    latencies.get(k).add(arrivalNs - emitNs);
+                    received++;
+                }
+            }
+            if (received == subs.length) {
+                paired++;
+            }
+        }
+        return paired;
     }
 
     private static long[] toArr(final List<Long> list) {

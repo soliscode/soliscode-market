@@ -133,28 +133,13 @@ public abstract class IncrementalTopologyBSystemTest {
         // session belongs to this context.
         @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env) {
-            if (initialized && boundEnv == env) {
+            if (SharedResources.reusable(initialized, boundEnv, env, null, none -> true)) {
                 return;
             }
             if (initialized) {
                 // T-0155: context rebuilt — stop the stale clients bound to the
                 // closed engine and fall through to a fresh bundle.
-                if (orderEntryClient != null) {
-                try {
-                    orderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                orderEntryClient = null;
-                }
-                if (marketDataClient != null) {
-                try {
-                    marketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                marketDataClient = null;
-                }
+                stopClients();
                 initialized = false;
             }
 
@@ -170,6 +155,12 @@ public abstract class IncrementalTopologyBSystemTest {
 
             boundEnv = env;
             initialized = true;
+        }
+
+        /// Stops every shared client, best effort: the engine behind it may already be gone.
+        private static void stopClients() {
+            orderEntryClient = SharedResources.stopQuietly(orderEntryClient, FixTestClient::stop);
+            marketDataClient = SharedResources.stopQuietly(marketDataClient, MarketDataTestClient::stop);
         }
     }
 

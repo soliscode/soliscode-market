@@ -260,12 +260,31 @@ public final class ArtioNewOrderSingleBuilder {
         nos.orderQtyData().orderQty(quantity.unscaledValue().longValueExact(), quantity.scale());
         nos.timeInForce(timeInForce);
 
+        setPrices(nos);
+        setInstructions(nos);
+        setExpiry(nos);
+
+        final LocalDateTime tt = transactTime != null
+                ? transactTime
+                : LocalDateTime.now(ZoneOffset.UTC);
+        nos.transactTime(UTC_TIMESTAMP.format(tt).getBytes(StandardCharsets.US_ASCII));
+
+        return nos;
+    }
+
+    private void setPrices(final NewOrderSingleEncoder nos) {
         if (price != null) {
             nos.price(price.unscaledValue().longValueExact(), price.scale());
         }
         if (stopPx != null) {
             nos.stopPx(stopPx.unscaledValue().longValueExact(), stopPx.scale());
         }
+        if (pegPriceType >= 0) {
+            nos.pegPriceType(pegPriceType);
+        }
+    }
+
+    private void setInstructions(final NewOrderSingleEncoder nos) {
         if (execInst != null) {
             nos.execInst(execInst);
         }
@@ -281,21 +300,14 @@ public final class ArtioNewOrderSingleBuilder {
         if (maxFloor >= 0) {
             nos.maxFloor(maxFloor, 0);
         }
-        if (pegPriceType >= 0) {
-            nos.pegPriceType(pegPriceType);
-        }
+    }
+
+    private void setExpiry(final NewOrderSingleEncoder nos) {
         if (expireDate != null) {
             nos.expireDate(expireDate.getBytes(StandardCharsets.US_ASCII));
         }
         if (expireTime != null) {
             nos.expireTime(expireTime.getBytes(StandardCharsets.US_ASCII));
         }
-
-        final LocalDateTime tt = transactTime != null
-                ? transactTime
-                : LocalDateTime.now(ZoneOffset.UTC);
-        nos.transactTime(UTC_TIMESTAMP.format(tt).getBytes(StandardCharsets.US_ASCII));
-
-        return nos;
     }
 }

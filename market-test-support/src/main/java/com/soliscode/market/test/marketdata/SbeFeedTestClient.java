@@ -3,6 +3,7 @@ package com.soliscode.market.test.marketdata;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -25,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.marketdata.sbe.v1.generated.MessageHeaderDecoder;
 import com.soliscode.market.marketdata.sbe.v1.generated.SnapshotFullRefreshDecoder;
 import com.soliscode.market.marketdata.sbe.v1.generated.TradeReportDecoder;
+import com.soliscode.market.test.fix.FixFraming;
 
 import io.aeron.Aeron;
 import io.aeron.Subscription;
@@ -125,8 +127,15 @@ public final class SbeFeedTestClient implements AutoCloseable {
     public void start() throws IOException {
         running = true;
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDirectory));
+        startControl(new Socket(host, controlPort));
+    }
 
-        Socket control = new Socket(host, controlPort);
+    /// Starts the control-plane session on a connected socket: reads it, and logs on.
+    ///
+    /// @param control the connection
+    /// @throws IOException if the Logon cannot be sent
+    void startControl(final Socket control) throws IOException {
+        running = true;
         socket = control;
         out = control.getOutputStream();
         InputStream in = control.getInputStream();
@@ -291,36 +300,26 @@ public final class SbeFeedTestClient implements AutoCloseable {
     }
 
     private void readControl(final InputStream in) {
-        StringBuilder pending = new StringBuilder();
-        byte[] chunk = new byte[4096];
         try {
-            int read;
-            while (running && (read = in.read(chunk)) >= 0) {
-                pending.append(new String(chunk, 0, read, StandardCharsets.US_ASCII));
-                int end;
-                while ((end = endOfMessage(pending)) > 0) {
-                    onControlMessage(pending.substring(0, end));
-                    pending.delete(0, end);
+            FixFraming.read(in, 64 * 1024, () -> running, (bytes, offset, length) -> {
+                try {
+                    onControlMessage(new String(bytes, offset, length, StandardCharsets.US_ASCII));
+                } catch (final IOException e) {
+                    throw new UncheckedIOException(e);
                 }
-            }
-        } catch (final IOException e) {
+            });
+        } catch (final IOException | UncheckedIOException e) {
             if (running) {
                 LOG.warn("control-plane read failed: {}", e.toString());
             }
         }
     }
 
-    /// The index just past the first complete FIX message in `pending`, or -1.
-    private static int endOfMessage(final StringBuilder pending) {
-        int checksum = pending.indexOf(SOH + "10=");
-        if (checksum < 0) {
-            return -1;
-        }
-        int end = pending.indexOf(String.valueOf(SOH), checksum + 1);
-        return end < 0 ? -1 : end + 1;
-    }
-
-    private void onControlMessage(final String message) throws IOException {
+    /// A control-plane message's fields, tag → value, in message order.
+    ///
+    /// @param message the message
+    /// @return its fields
+    static Map<Integer, String> fields(final String message) {
         Map<Integer, String> fields = new LinkedHashMap<>();
         for (final String field : message.split(String.valueOf(SOH), -1)) {
             int eq = field.indexOf('=');
@@ -328,6 +327,11 @@ public final class SbeFeedTestClient implements AutoCloseable {
                 fields.put(Integer.parseInt(field.substring(0, eq)), field.substring(eq + 1));
             }
         }
+        return fields;
+    }
+
+    private void onControlMessage(final String message) throws IOException {
+        Map<Integer, String> fields = fields(message);
         String msgType = fields.get(35);
         if ("Y".equals(msgType)) {
             replies.add(new Reply(fields));

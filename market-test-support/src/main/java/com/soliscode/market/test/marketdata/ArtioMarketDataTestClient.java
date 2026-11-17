@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.agrona.DirectBuffer;
-import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,10 +23,11 @@ import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.TestRequestEncoder;
-import com.soliscode.market.test.TestWorkFiles;
 import com.soliscode.market.test.fix.ArtioFixView;
+import com.soliscode.market.test.fix.ArtioLibraries;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.work.TestWorkFiles;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
@@ -84,8 +84,6 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(ArtioMarketDataTestClient.class);
     /// T-0207: bound on an [#awaitVenueProcessed] barrier.
     private static final Duration BARRIER_TIMEOUT = Duration.ofSeconds(10);
-
-    private static final int POLL_FRAGMENT_LIMIT = 10;
 
     /// FIX field separator (`SOH`), used when hand-building the `35=BW` body.
     private static final char SOH_CHAR = (char) 0x01;
@@ -247,7 +245,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             } catch (final IllegalStateException e) {
                 last = e;
                 cleanupAfterFailedStart();
-                if (!isTransientLogonFailure(e) || attempt == maxAttempts) {
+                if (!retryable(e, attempt, maxAttempts)) {
                     throw e;
                 }
                 LOG.warn("ArtioMarketDataTestClient logon attempt {}/{} failed transiently"
@@ -260,50 +258,19 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     private void startOnce() {
-        final String fixtApplVerId = fixtDefaultApplVerId;
-
-        LibraryConfiguration cfg = new LibraryConfiguration();
-        cfg.libraryAeronChannels(List.of("aeron:ipc"));
         // T-0262: removed when the client stops (Artio's default is never removed).
         final Path monitoring = TestWorkFiles.newMonitoringFile("artio-test-md-client");
         monitoringFile = monitoring;
-        cfg.monitoringFile(monitoring.toString());
-        cfg.sessionAcquireHandler((acquiredSession, info) -> this);
-        if (aeronDirectory != null) {
-            cfg.aeronContext().aeronDirectoryName(aeronDirectory);
-        }
-        if (inboundLibraryStream != -1) {
-            cfg.inboundLibraryStream(inboundLibraryStream);
-        }
-        if (outboundLibraryStream != -1) {
-            cfg.outboundLibraryStream(outboundLibraryStream);
-        }
-        // T-0034 / ADR-034: stamp DefaultApplVerID (1137) on the FIXT.1.1 Logon.
-        if (fixtApplVerId != null) {
-            cfg.sessionCustomisationStrategy(new Fixt11LogonCustomisation(fixtApplVerId));
-        }
-
-        FixLibrary lib = FixLibrary.connect(cfg);
+        FixLibrary lib = FixLibrary.connect(libraryConfiguration(monitoring));
         this.library = lib;
         startPollThread(lib);
 
         // The library handshakes with the MD engine on the poll thread.
-        awaitLibraryConnected(lib, Duration.ofSeconds(10));
-
-        SessionConfiguration.Builder sessionBuilder = SessionConfiguration.builder()
-                .address(host, port)
-                .senderCompId(senderCompId)
-                .targetCompId(targetCompId);
-        if (fixtApplVerId != null) {
-            // Select the FIXT.1.1 session dictionary so the initiator frames
-            // BeginString=FIXT.1.1 and uses the FIXT LogonEncoder.
-            sessionBuilder.fixDictionary(FixDictionaryImpl.class);
-        }
-        SessionConfiguration sessionCfg = sessionBuilder.build();
+        ArtioLibraries.awaitConnected(lib, Duration.ofSeconds(10), "MD FixLibrary");
 
         // T-0255: under the library's send lock; the poll thread writes through the same publication.
-        Reply<Session> reply = SessionOutboundWriter.initiate(lib, sessionCfg);
-        awaitReply(reply, Duration.ofSeconds(20));
+        Reply<Session> reply = SessionOutboundWriter.initiate(lib, sessionConfiguration());
+        ArtioLibraries.awaitReply(reply, Duration.ofSeconds(20), "Artio MD Reply");
         Session newSession = reply.resultIfPresent();
         if (newSession == null) {
             throw new IllegalStateException(
@@ -312,6 +279,46 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         this.session = newSession;
         logonLatch.countDown();
         LOG.info("ArtioMarketDataTestClient logon complete: sender={}", senderCompId);
+    }
+
+    /// The library's configuration (T-0034 / ADR-034: on a FIXT.1.1 session, stamping
+    /// DefaultApplVerID (1137) on the Logon).
+    ///
+    /// @param monitoring the library's monitoring file
+    /// @return the configuration
+    LibraryConfiguration libraryConfiguration(final Path monitoring) {
+        LibraryConfiguration cfg = ArtioLibraries.configuration(this, monitoring, aeronDirectory,
+                inboundLibraryStream, outboundLibraryStream);
+        String fixtApplVerId = fixtDefaultApplVerId;
+        if (fixtApplVerId != null) {
+            cfg.sessionCustomisationStrategy(new Fixt11LogonCustomisation(fixtApplVerId));
+        }
+        return cfg;
+    }
+
+    /// The session to initiate; on a FIXT.1.1 session with the FIXT.1.1 dictionary, so the
+    /// initiator frames BeginString=FIXT.1.1 and uses the FIXT LogonEncoder.
+    ///
+    /// @return the session's configuration
+    SessionConfiguration sessionConfiguration() {
+        SessionConfiguration.Builder sessionBuilder = SessionConfiguration.builder()
+                .address(host, port)
+                .senderCompId(senderCompId)
+                .targetCompId(targetCompId);
+        if (fixtDefaultApplVerId != null) {
+            sessionBuilder.fixDictionary(FixDictionaryImpl.class);
+        }
+        return sessionBuilder.build();
+    }
+
+    /// Whether a failed logon attempt is tried again: a transient failure with attempts left.
+    ///
+    /// @param e the failure
+    /// @param attempt the attempt that failed, from 1
+    /// @param maxAttempts the attempts allowed
+    /// @return whether to try again
+    static boolean retryable(final IllegalStateException e, final int attempt, final int maxAttempts) {
+        return attempt < maxAttempts && isTransientLogonFailure(e);
     }
 
     /// True for logon errors that resolve once the engine reaps a stale session
@@ -353,7 +360,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             // to the engine, so it releases this CompID's session before the next
             // (bucket-transition) client logs on — otherwise the re-logon races the
             // stale session and the engine answers DUPLICATE_SESSION.
-            awaitDisconnected(s, Duration.ofSeconds(5));
+            ArtioLibraries.awaitDisconnected(s, Duration.ofSeconds(5), () -> running);
         }
         stopPollThread();
         FixLibrary lib = library;
@@ -665,7 +672,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted awaiting 35=BX", e);
+            throw new IllegalStateException("Interrupted awaiting 35=BX", e);
         }
     }
 
@@ -684,7 +691,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted awaiting 35=BY", e);
+            throw new IllegalStateException("Interrupted awaiting 35=BY", e);
         }
     }
 
@@ -786,7 +793,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while awaiting snapshot for " + symbol, e);
+            throw new IllegalStateException("Interrupted while awaiting snapshot for " + symbol, e);
         }
     }
 
@@ -804,62 +811,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                                       final int askLevels, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
-        long start = System.currentTimeMillis();
-        long deadline = start + timeout.toMillis();
-        FixView lastMatch = null;
-        // T-0139 diagnostic: record every snapshot observed during the wait so a
-        // timeout can distinguish "nothing delivered" (MD pipeline starved) from
-        // "delivered but wrong book shape" (order never rested) from a late arrival.
-        int observed = 0;
-        long firstSeenMs = -1L;
-        long lastSeenMs = -1L;
-        final StringBuilder shapes = new StringBuilder();
-
-        while (System.currentTimeMillis() < deadline) {
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0) {
-                break;
-            }
-            long pollMs = lastMatch != null ? Math.min(remaining, 20L) : remaining;
-            try {
-                FixView msg = queue.poll(pollMs, TimeUnit.MILLISECONDS);
-                if (msg == null) {
-                    if (lastMatch != null) {
-                        return lastMatch;
-                    }
-                    continue;
-                }
-                int bids = countEntries(msg, '0');
-                int asks = countEntries(msg, '1');
-                long sinceStart = System.currentTimeMillis() - start;
-                observed++;
-                if (firstSeenMs < 0L) {
-                    firstSeenMs = sinceStart;
-                }
-                lastSeenMs = sinceStart;
-                if (shapes.length() < 400) {
-                    shapes.append(bids).append('/').append(asks)
-                          .append('@').append(sinceStart).append("ms ");
-                }
-                if (bids == bidLevels && asks == askLevels) {
-                    lastMatch = msg;
-                }
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-
-        if (lastMatch != null) {
-            return lastMatch;
-        }
-        throw new AssertionError("No snapshot with " + bidLevels + " bids and "
-                + askLevels + " asks for symbol=" + symbol + " within " + timeout
-                + " [T-0139 diag: observed=" + observed + " snapshots"
-                + (observed == 0 ? " (NONE delivered — MD pipeline starved or not subscribed)"
-                        : " firstSeen=" + firstSeenMs + "ms lastSeen=" + lastSeenMs
-                          + "ms shapes(bids/asks@ms)=[" + shapes.toString().trim() + "]")
-                + "]");
+        return SnapshotShapeWait.await(queue, symbol, bidLevels, askLevels, timeout);
     }
 
     /// Next `MarketDataIncrementalRefresh (35=X)` for the symbol.
@@ -880,7 +832,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while awaiting 35=X for " + symbol, e);
+            throw new IllegalStateException("Interrupted while awaiting 35=X for " + symbol, e);
         }
     }
 
@@ -902,7 +854,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while awaiting 35=f for " + symbol, e);
+            throw new IllegalStateException("Interrupted while awaiting 35=f for " + symbol, e);
         }
     }
 
@@ -920,7 +872,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted awaiting reject", e);
+            throw new IllegalStateException("Interrupted awaiting reject", e);
         }
     }
 
@@ -943,7 +895,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted", e);
+            throw new IllegalStateException("Interrupted", e);
         }
     }
 
@@ -964,7 +916,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted", e);
+            throw new IllegalStateException("Interrupted", e);
         }
     }
 
@@ -1183,74 +1135,80 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                              final OnMessageInfo messageInfo) {
         byte[] bytes = new byte[length];
         buffer.getBytes(offset, bytes);
-        FixView view = new ArtioFixView(bytes);
-        String msgType = view.msgType();
-        final long arrivalNs = System.nanoTime();
+        capture(new ArtioFixView(bytes), System.nanoTime());
+        return Action.CONTINUE;
+    }
 
-        if ("W".equals(msgType)) {
-            allMessages.add(view);
-            if (view.isSetField(FixTags.MD_REQ_ID)) {
-                firstSnapshotArrivalNanos.putIfAbsent(view.getString(FixTags.MD_REQ_ID), arrivalNs);
-            }
-            if (view.isSetField(FixTags.SYMBOL)) {
-                String symbol = view.getString(FixTags.SYMBOL);
-                BlockingQueue<FixView> queue = snapshotQueues.get(symbol);
-                if (queue != null) {
-                    queue.offer(view);
-                }
-            }
-        } else if ("X".equals(msgType)) {
-            allMessages.add(view);
-            if (view.isSetField(FixTags.RPT_SEQ)) {
-                long rptSeq = view.getLong(FixTags.RPT_SEQ);
-                incrementalArrivalNanos.putIfAbsent(rptSeq, arrivalNs);
-                if (view.isSetField(FixTags.MD_REQ_ID)) {
-                    String reqId = view.getString(FixTags.MD_REQ_ID);
-                    incrementalArrivalByReqId.putIfAbsent(reqId + ":" + rptSeq, arrivalNs);
-                }
-            }
-            if (view.isSetField(FixTags.MD_REQ_ID)) {
-                String reqId = view.getString(FixTags.MD_REQ_ID);
-                String symbol = incrementalReqIdToSymbol.get(reqId);
-                if (symbol != null) {
-                    BlockingQueue<FixView> q = incrementalQueues.get(symbol);
-                    if (q != null) {
-                        q.offer(view);
-                    }
-                }
-            }
-        } else if ("f".equals(msgType)) {
+    private void capture(final FixView view, final long arrivalNs) {
+        switch (view.msgType()) {
+            case "W" -> captureSnapshot(view, arrivalNs);
+            case "X" -> captureIncremental(view, arrivalNs);
             // T-0215: SecurityStatus — sent on a state change and after a joiner's first snapshot.
-            allMessages.add(view);
-            if (view.isSetField(FixTags.SYMBOL)) {
-                securityStatusQueues.computeIfAbsent(view.getString(FixTags.SYMBOL),
-                        k -> new LinkedBlockingQueue<>()).offer(view);
-            }
-        } else if ("0".equals(msgType)) {
+            case "f" -> captureSecurityStatus(view);
             // T-0207: a heartbeat answering an awaitVenueProcessed barrier.
-            if (view.isSetField(FixTags.TEST_REQ_ID)) {
-                final CountDownLatch waiter = heartbeatWaiters.get(view.getString(FixTags.TEST_REQ_ID));
-                if (waiter != null) {
-                    waiter.countDown();
-                }
-            }
-        } else if ("Y".equals(msgType)) {
-            allMessages.add(view);
-            rejectQueue.offer(view);
-        } else if ("BX".equals(msgType)) {
+            case "0" -> releaseBarrier(view);
+            case "Y" -> captureInto(rejectQueue, view);
             // T-0175: ApplicationMessageRequestAck for a 35=BW REPLAY request.
-            allMessages.add(view);
-            applicationMessageAckQueue.offer(view);
-        } else if ("BY".equals(msgType)) {
+            case "BX" -> captureInto(applicationMessageAckQueue, view);
             // T-0177: ApplicationMessageReport — retransmission complete.
-            allMessages.add(view);
-            applicationMessageReportQueue.offer(view);
-        } else if ("y".equals(msgType) || "d".equals(msgType) || "j".equals(msgType)) {
+            case "BY" -> captureInto(applicationMessageReportQueue, view);
             // Feature 041: SecurityList, SecurityDefinition, and the BusinessMessageReject that
             // refuses a disabled one; read through capturedMessages().
-            allMessages.add(view);
+            case "y", "d", "j" -> allMessages.add(view);
+            default -> {
+                // session-level messages
+            }
         }
-        return Action.CONTINUE;
+    }
+
+    private void captureSnapshot(final FixView view, final long arrivalNs) {
+        allMessages.add(view);
+        if (view.isSetField(FixTags.MD_REQ_ID)) {
+            firstSnapshotArrivalNanos.putIfAbsent(view.getString(FixTags.MD_REQ_ID), arrivalNs);
+        }
+        BlockingQueue<FixView> queue = view.isSetField(FixTags.SYMBOL)
+                ? snapshotQueues.get(view.getString(FixTags.SYMBOL)) : null;
+        if (queue != null) {
+            queue.offer(view);
+        }
+    }
+
+    private void captureIncremental(final FixView view, final long arrivalNs) {
+        allMessages.add(view);
+        String reqId = view.isSetField(FixTags.MD_REQ_ID) ? view.getString(FixTags.MD_REQ_ID) : null;
+        if (view.isSetField(FixTags.RPT_SEQ)) {
+            long rptSeq = view.getLong(FixTags.RPT_SEQ);
+            incrementalArrivalNanos.putIfAbsent(rptSeq, arrivalNs);
+            if (reqId != null) {
+                incrementalArrivalByReqId.putIfAbsent(reqId + ":" + rptSeq, arrivalNs);
+            }
+        }
+        String symbol = reqId == null ? null : incrementalReqIdToSymbol.get(reqId);
+        BlockingQueue<FixView> queue = symbol == null ? null : incrementalQueues.get(symbol);
+        if (queue != null) {
+            queue.offer(view);
+        }
+    }
+
+    private void captureSecurityStatus(final FixView view) {
+        allMessages.add(view);
+        if (view.isSetField(FixTags.SYMBOL)) {
+            securityStatusQueues.computeIfAbsent(view.getString(FixTags.SYMBOL),
+                    k -> new LinkedBlockingQueue<>()).offer(view);
+        }
+    }
+
+    private void releaseBarrier(final FixView view) {
+        CountDownLatch waiter = view.isSetField(FixTags.TEST_REQ_ID)
+                ? heartbeatWaiters.get(view.getString(FixTags.TEST_REQ_ID)) : null;
+        if (waiter != null) {
+            waiter.countDown();
+        }
+    }
+
+    private void captureInto(final BlockingQueue<FixView> queue, final FixView view) {
+        allMessages.add(view);
+        queue.offer(view);
     }
 
     @Override
@@ -1277,6 +1235,13 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     // --- Internals ---
 
+    /// Test-only: the session, as [#start] would set it.
+    ///
+    /// @param sessionArg the session
+    void setSessionForTest(final Session sessionArg) {
+        this.session = sessionArg;
+    }
+
     private Session sessionOrThrow() {
         Session s = session;
         if (s == null) {
@@ -1287,17 +1252,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     private void startPollThread(final FixLibrary lib) {
         running = true;
-        Thread t = new Thread(() -> {
-            while (running && !lib.isClosed()) {
-                int work = SessionOutboundWriter.poll(lib, POLL_FRAGMENT_LIMIT);
-                if (work == 0) {
-                    LockSupport.parkNanos(1_000_000L);
-                }
-            }
-        }, "artio-md-test-client-poll-" + senderCompId);
-        t.setDaemon(true);
-        t.start();
-        this.pollThread = t;
+        this.pollThread = ArtioLibraries.startPolling(lib, () -> running, "artio-md-test-client-poll-" + senderCompId);
     }
 
     private void stopPollThread() {
@@ -1326,88 +1281,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         if (s == null) {
             return true;
         }
-        awaitDisconnected(s, timeout);
+        ArtioLibraries.awaitDisconnected(s, timeout, () -> running);
         return s.state() == SessionState.DISCONNECTED;
     }
 
-    private void awaitDisconnected(final Session s, final Duration timeout) {
-        long deadlineNs = System.nanoTime() + timeout.toNanos();
-        while (running && s.state() != SessionState.DISCONNECTED
-                && System.nanoTime() < deadlineNs) {
-            LockSupport.parkNanos(1_000_000L);
-        }
-    }
-
-    private static void awaitLibraryConnected(final FixLibrary lib, final Duration timeout) {
-        long deadlineNs = System.nanoTime() + timeout.toNanos();
-        while (!lib.isConnected() && System.nanoTime() < deadlineNs) {
-            LockSupport.parkNanos(1_000_000L);
-        }
-        if (!lib.isConnected()) {
-            throw new IllegalStateException(
-                    "MD FixLibrary did not connect to the engine within " + timeout);
-        }
-    }
-
-    private static void awaitReply(final Reply<?> reply, final Duration timeout) {
-        long deadlineNs = System.nanoTime() + timeout.toNanos();
-        while (reply.isExecuting() && System.nanoTime() < deadlineNs) {
-            LockSupport.parkNanos(1_000_000L);
-        }
-        if (!reply.hasCompleted()) {
-            throw new IllegalStateException(
-                    "Artio MD Reply did not complete within " + timeout
-                            + "; state=" + reply.state()
-                            + (reply.hasErrored() ? " error=" + reply.error() : ""));
-        }
-    }
-
-    /// Counts repeating `NoMDEntries` group entries whose `MDEntryType`
-    /// equals `targetType` ('0' = bid, '1' = ask). Walks the captured
-    /// bytes via [ArtioFixView]'s underlying buffer with a one-shot
-    /// `OtfParser` pass.
-    private static int countEntries(final FixView view, final char targetType) {
-        if (!(view instanceof ArtioFixView artio)) {
-            // Defensive: fall back to top-level lookup (returns the LAST
-            // group occurrence) — only meaningful when the snapshot has
-            // exactly one entry.
-            if (view.isSetField(FixTags.MD_ENTRY_TYPE)
-                    && view.getChar(FixTags.MD_ENTRY_TYPE) == targetType) {
-                return 1;
-            }
-            return 0;
-        }
-        byte[] bytes = artio.bytes();
-        // Scan for tag-269 (MDEntryType) occurrences in the byte stream.
-        // FIX SOH-delimited fields encode tag as ASCII digits followed by '=',
-        // value bytes, then SOH (0x01). We look for "269=<c>" patterns.
-        int count = 0;
-        // Look for "269=" preceded by SOH or at start
-        byte[] pattern = "269=".getBytes(StandardCharsets.US_ASCII);
-        for (int i = 0; i <= bytes.length - pattern.length - 1; i++) {
-            boolean prevDelim = (i == 0) || bytes[i - 1] == 0x01;
-            if (!prevDelim) {
-                continue;
-            }
-            boolean match = true;
-            for (int j = 0; j < pattern.length; j++) {
-                if (bytes[i + j] != pattern[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match && i + pattern.length < bytes.length
-                    && bytes[i + pattern.length] == (byte) targetType) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    // --- Internal helper: build an UnsafeBuffer from a byte[] (testing) ---
-
-    @SuppressWarnings("unused")
-    private static UnsafeBuffer wrap(final byte[] bytes) {
-        return new UnsafeBuffer(bytes);
-    }
 }

@@ -4,7 +4,6 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -306,33 +305,7 @@ public abstract class TopologyCRelaySystemTest {
         // long the driver waits before unblocking a publication whose
         // publisher crashed mid-frame — irrelevant for clean test
         // shutdown, so a high value is safe.
-        if (mediaDriver == null) {
-            mediaDriver = MediaDriver.launchEmbedded(
-                    new io.aeron.driver.MediaDriver.Context()
-                            .clientLivenessTimeoutNs(java.util.concurrent.TimeUnit.MINUTES.toNanos(5))
-                            .publicationUnblockTimeoutNs(java.util.concurrent.TimeUnit.MINUTES.toNanos(10))
-                            .timerIntervalNs(java.util.concurrent.TimeUnit.SECONDS.toNanos(1))
-                            .dirDeleteOnStart(true)
-                            .dirDeleteOnShutdown(true));
-            // T-0262: the driver is shared by every bundle in the fork and never closed between
-            // them (T-0053); close it when the fork exits, after the last bundle, so that its
-            // directory (`aeron-<user>-<uuid>`) is removed. It was left behind by every fork.
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                synchronized (TopologyCRelaySystemTest.class) {
-                    try {
-                        tearDownCurrentBundle();
-                    } catch (final RuntimeException e) {
-                        // shutting down
-                    }
-                    MediaDriver driver = mediaDriver;
-                    if (driver != null) {
-                        driver.close();
-                        mediaDriver = null;
-                    }
-                }
-            }, "topology-c-media-driver-close"));
-        }
-        String aeronDir = mediaDriver.aeronDirectoryName();
+        String aeronDir = sharedMediaDriver().aeronDirectoryName();
 
         Path adminBroadcastDir = Path.of(ADMIN_BROADCAST_DIR_BASE);
         Files.createDirectories(adminBroadcastDir);
@@ -371,6 +344,37 @@ public abstract class TopologyCRelaySystemTest {
         currentBundleKey = myKey;
     }
 
+    /// The fork's one media driver (T-0053), launched the first time.
+    private static MediaDriver sharedMediaDriver() {
+        if (mediaDriver == null) {
+            mediaDriver = MediaDriver.launchEmbedded(
+                    new io.aeron.driver.MediaDriver.Context()
+                            .clientLivenessTimeoutNs(java.util.concurrent.TimeUnit.MINUTES.toNanos(5))
+                            .publicationUnblockTimeoutNs(java.util.concurrent.TimeUnit.MINUTES.toNanos(10))
+                            .timerIntervalNs(java.util.concurrent.TimeUnit.SECONDS.toNanos(1))
+                            .dirDeleteOnStart(true)
+                            .dirDeleteOnShutdown(true));
+            // T-0262: the driver is shared by every bundle in the fork and never closed between
+            // them (T-0053); close it when the fork exits, after the last bundle, so that its
+            // directory (`aeron-<user>-<uuid>`) is removed. It was left behind by every fork.
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                synchronized (TopologyCRelaySystemTest.class) {
+                    try {
+                        tearDownCurrentBundle();
+                    } catch (final RuntimeException e) {
+                        // shutting down
+                    }
+                    MediaDriver driver = mediaDriver;
+                    if (driver != null) {
+                        driver.close();
+                        mediaDriver = null;
+                    }
+                }
+            }, "topology-c-media-driver-close"));
+        }
+        return Objects.requireNonNull(mediaDriver);
+    }
+
     /// T-0047: no-op. The surviving bundle is reclaimed at JVM exit.
     /// Tearing down here would cost a re-boot for every same-bucket
     /// successor class (the very overhead this task removes).
@@ -383,39 +387,17 @@ public abstract class TopologyCRelaySystemTest {
     /// so its ports and QFJ sessions are freed before a different-bucket
     /// class boots. Mirrors the pre-T-0047 `closeContexts()` body.
     private static void tearDownCurrentBundle() {
-        for (final FixTestClient c : ADDITIONAL_CLIENT_CACHE.values()) {
-            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
-        }
-        ADDITIONAL_CLIENT_CACHE.clear();
+        SharedResources.stopAllQuietly(ADDITIONAL_CLIENT_CACHE.values(), FixTestClient::stop);
         // T-0131 — same JVM-wide-cache lifecycle for the Artio siblings.
-        for (final ArtioFixTestClient c : ADDITIONAL_ARTIO_CLIENT_CACHE.values()) {
-            try { c.stop(); } catch (final Exception ignore) { /* shutdown */ }
-        }
-        ADDITIONAL_ARTIO_CLIENT_CACHE.clear();
-        if (cachedOrderEntryClient != null) {
-            try { cachedOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedOrderEntryClient = null;
-        }
-        if (cachedMarketDataClient != null) {
-            try { cachedMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedMarketDataClient = null;
-        }
-        if (cachedArtioOrderEntryClient != null) {
-            try { cachedArtioOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedArtioOrderEntryClient = null;
-        }
-        if (cachedArtioMarketDataClient != null) {
-            try { cachedArtioMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedArtioMarketDataClient = null;
-        }
-        if (relayContext != null) {
-            relayContext.close();
-            relayContext = null;
-        }
-        if (primaryContext != null) {
-            primaryContext.close();
-            primaryContext = null;
-        }
+        SharedResources.stopAllQuietly(ADDITIONAL_ARTIO_CLIENT_CACHE.values(), ArtioFixTestClient::stop);
+        cachedOrderEntryClient = SharedResources.stopQuietly(cachedOrderEntryClient, FixTestClient::stop);
+        cachedMarketDataClient = SharedResources.stopQuietly(cachedMarketDataClient, MarketDataTestClient::stop);
+        cachedArtioOrderEntryClient = SharedResources.stopQuietly(cachedArtioOrderEntryClient,
+                ArtioFixTestClient::stop);
+        cachedArtioMarketDataClient = SharedResources.stopQuietly(cachedArtioMarketDataClient,
+                ArtioMarketDataTestClient::stop);
+        relayContext = SharedResources.close(relayContext, ConfigurableApplicationContext::close);
+        primaryContext = SharedResources.close(primaryContext, ConfigurableApplicationContext::close);
         // **T-0053**: deliberately do NOT close `mediaDriver` here. It
         // is JVM-static and shared across all bundles in this fork; see
         // `bootContexts()` for rationale.
@@ -424,18 +406,17 @@ public abstract class TopologyCRelaySystemTest {
 
     @BeforeEach
     void ensureClients() {
-        if (cachedOrderEntryClient == null) {
-            FixTestClient c = new FixTestClient("localhost",
-                            SharedPorts.OE_PORT, "CCLIENT1", "CMARKET");
+        cachedOrderEntryClient = SharedResources.orStart(cachedOrderEntryClient, () -> {
+            FixTestClient c = new FixTestClient("localhost", SharedPorts.OE_PORT, "CCLIENT1", "CMARKET");
             c.start();
-            cachedOrderEntryClient = c;
-        }
-        if (cachedMarketDataClient == null) {
-            MarketDataTestClient c = new MarketDataTestClient("localhost",
-                            SharedPorts.MD_PORT, "CMDCLIENT1", "CMARKET");
+            return c;
+        });
+        cachedMarketDataClient = SharedResources.orStart(cachedMarketDataClient, () -> {
+            MarketDataTestClient c = new MarketDataTestClient("localhost", SharedPorts.MD_PORT, "CMDCLIENT1",
+                    "CMARKET");
             c.start();
-            cachedMarketDataClient = c;
-        }
+            return c;
+        });
         // T-0131 — Artio siblings reuse the same JVM-shared MediaDriver
         // already running for the relay channel. The OE client targets
         // the primary's session-layer Artio engine; the MD client
@@ -446,26 +427,17 @@ public abstract class TopologyCRelaySystemTest {
         // Canary the business path on every lease; on failure rebuild the
         // OE client instead of letting every subsequent class in this fork
         // inherit a dead session (52-flake blast radius observed 2026-06-06).
-        if (cachedArtioOrderEntryClient != null
-                && !cachedArtioOrderEntryClient.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
-            try {
-                cachedArtioOrderEntryClient.stop();
-            } catch (final Exception ignore) {
-                // rebuild path — the engine behind it may already be gone
-            }
-            cachedArtioOrderEntryClient = null;
-        }
-        if (cachedArtioOrderEntryClient == null) {
-            cachedArtioOrderEntryClient = PooledArtioClientSupport.startOeClient(
-                    "localhost", SharedPorts.OE_PORT, "ARTIOCPOOLOE", "CMARKET",
-                    Objects.requireNonNull(mediaDriver).aeronDirectoryName(),
-                    OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, primaryContext());
-        }
-        if (cachedArtioMarketDataClient == null) {
-            cachedArtioMarketDataClient = PooledArtioClientSupport.startMdClient(
-                    "localhost", SharedPorts.MD_PORT, "ARTIOCMDPOOL", "CMARKET",
-                    Objects.requireNonNull(mediaDriver).aeronDirectoryName(), relayContext);
-        }
+        cachedArtioOrderEntryClient = SharedResources.keepIf(cachedArtioOrderEntryClient,
+                c -> c.probeBusinessPath(java.time.Duration.ofSeconds(3)), ArtioFixTestClient::stop);
+        cachedArtioOrderEntryClient = SharedResources.orStart(cachedArtioOrderEntryClient,
+                () -> PooledArtioClientSupport.startOeClient(
+                        "localhost", SharedPorts.OE_PORT, "ARTIOCPOOLOE", "CMARKET",
+                        Objects.requireNonNull(mediaDriver).aeronDirectoryName(),
+                        OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, primaryContext()));
+        cachedArtioMarketDataClient = SharedResources.orStart(cachedArtioMarketDataClient,
+                () -> PooledArtioClientSupport.startMdClient(
+                        "localhost", SharedPorts.MD_PORT, "ARTIOCMDPOOL", "CMARKET",
+                        Objects.requireNonNull(mediaDriver).aeronDirectoryName(), relayContext));
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(cachedArtioOrderEntryClient);
@@ -476,13 +448,8 @@ public abstract class TopologyCRelaySystemTest {
         // `MarketDataFIXAcceptor` dependency was made optional — the MD
         // acceptor lives on the relay process. The reset path skips the
         // acceptor-side steps when the bean is absent.
-        com.soliscode.market.app.config.TestResetService resetService =
-                primaryContext().getBeanProvider(
-                        com.soliscode.market.app.config.TestResetService.class)
-                        .getIfAvailable();
-        if (resetService != null) {
-            resetService.resetAll();
-        }
+        primaryContext().getBeanProvider(com.soliscode.market.app.config.TestResetService.class)
+                .ifAvailable(com.soliscode.market.app.config.TestResetService::resetAll);
 
         // T-0047: with shared bundles across same-bucket classes, the
         // relay's `MarketDataFIXAcceptor.activeSubscriptions` and
@@ -492,23 +459,13 @@ public abstract class TopologyCRelaySystemTest {
         // is reset indirectly via the post-RESET BookChanged frame the
         // primary's BookChangeConsumer emits; we add a defensive direct
         // reset here too in case the timing window slips.
-        com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor relayMdAcceptor =
-                relayContext().getBeanProvider(
-                        com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor.class)
-                        .getIfAvailable();
-        if (relayMdAcceptor != null) {
-            // T-0121 Wave 4: per-session subscription state lives in the
-            // Artio bridge + adapter, not the acceptor; the bridge clears it
-            // on `onSessionDisconnectArtio` when initiators disconnect.
-            relayMdAcceptor.drainPendingEvents();
-        }
-        com.soliscode.market.marketdata.DepthCacheStore relayDepthCache =
-                relayContext().getBeanProvider(
-                        com.soliscode.market.marketdata.DepthCacheStore.class)
-                        .getIfAvailable();
-        if (relayDepthCache != null) {
-            relayDepthCache.reset();
-        }
+        // T-0121 Wave 4: per-session subscription state lives in the
+        // Artio bridge + adapter, not the acceptor; the bridge clears it
+        // on `onSessionDisconnectArtio` when initiators disconnect.
+        relayContext().getBeanProvider(com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor.class)
+                .ifAvailable(com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor::drainPendingEvents);
+        relayContext().getBeanProvider(com.soliscode.market.marketdata.DepthCacheStore.class)
+                .ifAvailable(com.soliscode.market.marketdata.DepthCacheStore::reset);
 
         // Re-open the market between tests. `MarketDataRelayTopologyCSystemTest`
         // and other ported tests may invoke `EodResetScheduler.runEndOfDayReset()`
@@ -552,25 +509,8 @@ public abstract class TopologyCRelaySystemTest {
     }
 
     private static void waitForArtioVenueSessionRegistered(final String senderCompId) {
-        ArtioMarketAcceptor acceptor = primaryContext()
-                .getBeanProvider(ArtioMarketAcceptor.class)
-                .getIfAvailable();
-        if (acceptor == null) {
-            return;
-        }
-        Duration timeout = Duration.ofSeconds(5);
-        Instant deadline = Instant.now().plus(timeout);
-        while (Instant.now().isBefore(deadline)) {
-            if (acceptor.isSessionRegistered(senderCompId, "CMARKET")) {
-                return;
-            }
-            try {
-                Thread.sleep(5L);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
+        ArtioVenueSessions.awaitRegistered(primaryContext().getBeanProvider(ArtioMarketAcceptor.class).getIfAvailable(),
+                senderCompId, "CMARKET", Duration.ofSeconds(5));
     }
 
     /// Returns a JVM-cached additional order-entry FIX client for the given
@@ -642,41 +582,20 @@ public abstract class TopologyCRelaySystemTest {
     // ------------------------------------------------------------------
 
     private static void awaitRelayMdAcceptorReady() {
-        if (relayContext == null) {
-            return;
-        }
-        Duration timeout = Duration.ofSeconds(15);
-        Instant deadline = Instant.now().plus(timeout);
-        while (Instant.now().isBefore(deadline)) {
-            com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor acceptor =
-                    relayContext.getBeanProvider(
-                            com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor.class)
-                            .getIfAvailable();
-            if (acceptor != null) {
-                return;
-            }
-            try {
-                Thread.sleep(50L);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
+        ConfigurableApplicationContext relay = relayContext;
+        if (relay != null) {
+            Poller.awaitUntil(() -> relay.getBeanProvider(
+                    com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor.class).getIfAvailable() != null,
+                    Duration.ofSeconds(15), Duration.ofMillis(50));
         }
     }
 
     private static void awaitAeronPublicationConnected(
             final ConfigurableApplicationContext ctx, final Duration timeout) {
         RelayChannel channel = ctx.getBean(RelayChannel.class);
-        if (!(channel instanceof AeronRelayChannel aeronChannel)) {
-            return;
-        }
-        Instant deadline = Instant.now().plus(timeout);
-        while (!aeronChannel.isPublicationConnected()) {
-            if (Instant.now().isAfter(deadline)) {
-                throw new IllegalStateException(
-                        "Aeron publication did not connect within " + timeout);
-            }
-            Thread.onSpinWait();
+        if (channel instanceof AeronRelayChannel aeronChannel
+                && !Poller.awaitUntil(aeronChannel::isPublicationConnected, timeout, Duration.ofMillis(1))) {
+            throw new IllegalStateException("Aeron publication did not connect within " + timeout);
         }
     }
 

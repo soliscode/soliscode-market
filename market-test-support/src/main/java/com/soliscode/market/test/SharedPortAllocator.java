@@ -1,11 +1,15 @@
 package com.soliscode.market.test;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.BindException;
 import java.net.ServerSocket;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+
+import org.jspecify.annotations.Nullable;
 
 /// JVM-wide port reservation helper used by every `SharedPorts` holder
 /// across the test topology base classes.
@@ -80,7 +84,7 @@ public final class SharedPortAllocator {
             } catch (final BindException e) {
                 // In use; advance.
             } catch (final IOException e) {
-                throw new RuntimeException("Failed to probe port " + candidate, e);
+                throw new UncheckedIOException("Failed to probe port " + candidate, e);
             }
         }
         throw new IllegalStateException(
@@ -90,30 +94,37 @@ public final class SharedPortAllocator {
     }
 
     private static int readForkNumber() {
-        // surefire injects `-Dsurefire.forkNumber=${surefire.forkNumber}`
-        // via the system-tests pom's <argLine>; surefire substitutes the
-        // placeholder per-fork at JVM launch (1, 2, ... up to forkCount).
-        // Fall back to `forkNumber` (no prefix) for older surefire
-        // configs, then to 1 when running outside surefire (IDE,
-        // single-JVM `mvn test`, etc.).
+        return forkNumber(System::getProperty);
+    }
+
+    /// This fork's number, from the system properties: surefire injects
+    /// `-Dsurefire.forkNumber=${surefire.forkNumber}` via the system-tests pom's <argLine>, and
+    /// substitutes the placeholder per fork at JVM launch (1, 2, ... up to forkCount). `forkNumber`
+    /// (no prefix) is read next for older surefire configs, and 1 is the number outside surefire
+    /// (IDE, single-JVM `mvn test`, etc.). A value that is not a positive integer (such as an
+    /// unsubstituted `${surefire.forkNumber}`, which surefire does not always expand in
+    /// `<systemPropertyVariables>`) is skipped.
+    ///
+    /// @param properties the system properties
+    /// @return the fork number, at least 1
+    static int forkNumber(final Function<String, @Nullable String> properties) {
         for (final String key : new String[]{"surefire.forkNumber", "forkNumber"}) {
-            String prop = System.getProperty(key);
-            if (prop == null || prop.isBlank()) {
-                continue;
-            }
-            // Guard against an unsubstituted literal placeholder
-            // (`${surefire.forkNumber}`) — surefire does not always
-            // expand these in `<systemPropertyVariables>`. Skip
-            // anything that doesn't parse as a positive int.
-            try {
-                int n = Integer.parseInt(prop.trim());
-                if (n >= 1) {
-                    return n;
-                }
-            } catch (final NumberFormatException e) {
-                // not an integer — skip, try next key, fall through to 1
+            int n = positiveInt(properties.apply(key));
+            if (n >= 1) {
+                return n;
             }
         }
         return 1;
+    }
+
+    private static int positiveInt(final @Nullable String value) {
+        if (value == null || value.isBlank()) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (final NumberFormatException e) {
+            return -1;
+        }
     }
 }

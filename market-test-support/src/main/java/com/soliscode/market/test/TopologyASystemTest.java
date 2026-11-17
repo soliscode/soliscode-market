@@ -1,5 +1,6 @@
 package com.soliscode.market.test;
 
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -83,13 +84,11 @@ public abstract class TopologyASystemTest {
     /// side's `onSessionAcquired` callback to complete before tests
     /// fire any application messages on freshly-started additional
     /// clients.
-    @Autowired(required = false)
     private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
 
     /// T-0131 test-harness migration (2/2) — captured here so the
     /// `additionalArtioOrderEntryClient` helper can pin every new
     /// `ArtioFixTestClient` to the venue's embedded MediaDriver.
-    @Autowired(required = false)
     private @Nullable MediaDriver autowiredMediaDriver;
 
     /// T-0208: the venue's context, for [ArtioVenueSessions] waits on freshly started clients.
@@ -126,6 +125,24 @@ public abstract class TopologyASystemTest {
         }
     }
 
+    /// Receives the venue's `ArtioMarketAcceptor` (method injection: the test instance is autowired by Spring's
+    /// test context, and a field is never injected).
+    ///
+    /// @param bean the venue's bean
+    @Autowired(required = false)
+    void injectArtioMarketAcceptor(final ArtioMarketAcceptor bean) {
+        this.artioMarketAcceptor = bean;
+    }
+
+    /// Receives the venue's `MediaDriver` (method injection: the test instance is autowired by Spring's
+    /// test context, and a field is never injected).
+    ///
+    /// @param bean the venue's bean
+    @Autowired(required = false)
+    void injectAutowiredMediaDriver(final MediaDriver bean) {
+        this.autowiredMediaDriver = bean;
+    }
+
     /// Shared FIX client holder — created once per JVM on first access.
     /// All test classes share these clients to avoid QFJ session state issues
     /// from repeated connect/disconnect with the same CompID pair.
@@ -155,29 +172,18 @@ public abstract class TopologyASystemTest {
         static volatile @Nullable Environment failedEnv;
         static volatile @Nullable String failure;
 
-        // The bound context is told apart by its Environment bean's identity (T-0155), not its value.
-        @SuppressWarnings("ReferenceEquality")
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
                 final MediaDriver mediaDriver,
                 final org.springframework.context.ConfigurableApplicationContext ctx) {
-            String failed = failure;
-            if (failedEnv == env && failed != null) {
-                throw new IllegalStateException("The shared clients could not be built against the Topology-A "
-                        + "venue earlier in this class, so this test was not run; the venue is replaced after the "
-                        + "class (T-0381). The earlier failure: " + failed);
-            }
-            if (initialized && boundEnv == env) {
-                // T-0157 interim mitigation: the shared session can die
-                // mid-fork with heartbeats still flowing (the moving-wedge
-                // failure mode). Canary the business path on every lease;
-                // on failure fall through to a full bundle rebuild instead
-                // of letting every subsequent class in this fork inherit a
-                // dead session (52-flake blast radius observed 2026-06-06).
-                ArtioFixTestClient oe = artioOrderEntryClient;
-                if (oe == null || oe.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
-                    return;
-                }
+            throwIfFailedBefore(env);
+            // T-0157 interim mitigation: the shared session can die mid-fork with heartbeats still
+            // flowing (the moving-wedge failure mode). Canary the business path on every lease; on
+            // failure fall through to a full bundle rebuild instead of letting every subsequent class
+            // in this fork inherit a dead session (52-flake blast radius observed 2026-06-06).
+            if (SharedResources.reusable(initialized, boundEnv, env, artioOrderEntryClient,
+                    oe -> oe.probeBusinessPath(java.time.Duration.ofSeconds(3)))) {
+                return;
             }
             if (initialized) {
                 // T-0155: context rebuilt — stop the stale clients bound to the
@@ -231,37 +237,22 @@ public abstract class TopologyASystemTest {
 
         /// Stops every shared client, best effort: the engine behind it may already be gone.
         private static void stopClients() {
-            if (orderEntryClient != null) {
-                try {
-                    orderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                orderEntryClient = null;
-            }
-            if (marketDataClient != null) {
-                try {
-                    marketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                marketDataClient = null;
-            }
-            if (artioOrderEntryClient != null) {
-                try {
-                    artioOrderEntryClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                artioOrderEntryClient = null;
-            }
-            if (artioMarketDataClient != null) {
-                try {
-                    artioMarketDataClient.stop();
-                } catch (final RuntimeException e) {
-                    // best-effort: the engine behind it is already gone
-                }
-                artioMarketDataClient = null;
+            orderEntryClient = SharedResources.stopQuietly(orderEntryClient, FixTestClient::stop);
+            marketDataClient = SharedResources.stopQuietly(marketDataClient, MarketDataTestClient::stop);
+            artioOrderEntryClient = SharedResources.stopQuietly(artioOrderEntryClient, ArtioFixTestClient::stop);
+            artioMarketDataClient = SharedResources.stopQuietly(artioMarketDataClient,
+                    ArtioMarketDataTestClient::stop);
+        }
+
+        /// T-0381: refuses to build again against a context the clients failed to be built against.
+        // The bound context is told apart by its Environment bean's identity (T-0155), not its value.
+        @SuppressWarnings("ReferenceEquality")
+        private static void throwIfFailedBefore(final Environment env) {
+            String failed = failure;
+            if (failedEnv == env && failed != null) {
+                throw new IllegalStateException("The shared clients could not be built against the Topology-A "
+                        + "venue earlier in this class, so this test was not run; the venue is replaced after the "
+                        + "class (T-0381). The earlier failure: " + failed);
             }
         }
 
@@ -459,24 +450,7 @@ public abstract class TopologyASystemTest {
     /// application messages immediately after `client.start()` would
     /// otherwise race with venue-side registration.
     private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
-        if (artioMarketAcceptor == null) {
-            return;
-        }
-        Duration timeout = Duration.ofSeconds(5);
-        long deadline = System.nanoTime() + timeout.toNanos();
-        while (System.nanoTime() < deadline) {
-            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
-                return;
-            }
-            try {
-                Thread.sleep(5L);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
-        // Timeout — proceed; the per-acceptor lazy-register in onMessage
-        // is a safety net for the first inbound.
+        ArtioVenueSessions.awaitRegistered(artioMarketAcceptor, senderCompId, targetCompId, Duration.ofSeconds(5));
     }
 
     /// Finds a free port by binding a server socket to port 0 and immediately closing it.
@@ -486,7 +460,7 @@ public abstract class TopologyASystemTest {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
             return ss.getLocalPort();
         } catch (final java.io.IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
+            throw new UncheckedIOException("Failed to find free port", e);
         }
     }
 }

@@ -22,7 +22,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.session.SessionOutboundWriter;
-import com.soliscode.market.test.TestWorkFiles;
+import com.soliscode.market.test.work.TestWorkFiles;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
@@ -66,11 +66,6 @@ public final class ArtioFixTestClient implements SessionHandler {
     public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioFixTestClient.class);
-
-    /// Polling fragment limit. Matches the
-    /// [com.soliscode.market.app.config.MdArtioLibraryConfiguration]
-    /// production value.
-    private static final int POLL_FRAGMENT_LIMIT = 10;
 
     /// 32-slot bounded heartbeat-arrival ring; oldest entries are
     /// dropped beyond this size.
@@ -175,22 +170,11 @@ public final class ArtioFixTestClient implements SessionHandler {
     /// to 20 s for the Logon round-trip to complete (matching the
     /// QFJ-side latch).
     public void start() {
-        LibraryConfiguration cfg = new LibraryConfiguration();
-        cfg.libraryAeronChannels(List.of("aeron:ipc"));
         // T-0262: removed when the client stops (Artio's default is never removed).
         final Path monitoring = TestWorkFiles.newMonitoringFile("artio-test-client");
         monitoringFile = monitoring;
-        cfg.monitoringFile(monitoring.toString());
-        cfg.sessionAcquireHandler((acquiredSession, info) -> this);
-        if (aeronDirectory != null) {
-            cfg.aeronContext().aeronDirectoryName(aeronDirectory);
-        }
-        if (inboundLibraryStream != -1) {
-            cfg.inboundLibraryStream(inboundLibraryStream);
-        }
-        if (outboundLibraryStream != -1) {
-            cfg.outboundLibraryStream(outboundLibraryStream);
-        }
+        LibraryConfiguration cfg = ArtioLibraries.configuration(this, monitoring, aeronDirectory,
+                inboundLibraryStream, outboundLibraryStream);
 
         FixLibrary lib = FixLibrary.connect(cfg);
         this.library = lib;
@@ -201,7 +185,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         // Without this wait, the Reply errors fast with
         // `FixGatewayException: Not connected to the Gateway`. Pattern
         // mirrors `MdArtioLibrarySmokeTest.awaitLibraryConnected`.
-        awaitLibraryConnected(lib, Duration.ofSeconds(10));
+        ArtioLibraries.awaitConnected(lib, Duration.ofSeconds(10), "FixLibrary");
 
         SessionConfiguration sessionCfg = SessionConfiguration.builder()
                 .address(host, port)
@@ -213,7 +197,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         logonSendTimeNs = startNs;
         // T-0255: under the library's send lock; the poll thread writes through the same publication.
         Reply<Session> reply = SessionOutboundWriter.initiate(lib, sessionCfg);
-        awaitReply(reply, Duration.ofSeconds(20));
+        ArtioLibraries.awaitReply(reply, Duration.ofSeconds(20), "Artio Reply");
         Session newSession = reply.resultIfPresent();
         if (newSession == null) {
             throw new IllegalStateException("Artio session initiate returned no session; state=" + reply.state());
@@ -281,11 +265,11 @@ public final class ArtioFixTestClient implements SessionHandler {
     public void awaitLogon(final Duration timeout) {
         try {
             if (!logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new RuntimeException("Timed out waiting for logon after " + timeout);
+                throw new IllegalStateException("Timed out waiting for logon after " + timeout);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for logon", e);
+            throw new IllegalStateException("Interrupted waiting for logon", e);
         }
     }
 
@@ -296,11 +280,11 @@ public final class ArtioFixTestClient implements SessionHandler {
     public void awaitLogout(final Duration timeout) {
         try {
             if (!logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new RuntimeException("Timed out waiting for logout after " + timeout);
+                throw new IllegalStateException("Timed out waiting for logout after " + timeout);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for logout", e);
+            throw new IllegalStateException("Interrupted waiting for logout", e);
         }
     }
 
@@ -411,13 +395,13 @@ public final class ArtioFixTestClient implements SessionHandler {
         try {
             FixView m = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (m == null) {
-                throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
+                throw new IllegalStateException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
                         + ") after " + timeout);
             }
             return m;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
+            throw new IllegalStateException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
         }
     }
 
@@ -450,11 +434,11 @@ public final class ArtioFixTestClient implements SessionHandler {
                 requeue.add(m);
             }
             queue.addAll(requeue);
-            throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
+            throw new IllegalStateException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
                     + ", execType=" + execType + ") after " + timeout);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException(
+            throw new IllegalStateException(
                     "Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
         }
     }
@@ -498,11 +482,11 @@ public final class ArtioFixTestClient implements SessionHandler {
             return collector.future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for " + count + " reports", e);
+            throw new IllegalStateException("Interrupted waiting for " + count + " reports", e);
         } catch (final TimeoutException e) {
-            throw new RuntimeException("Timed out waiting for " + count + " reports", e);
+            throw new IllegalStateException("Timed out waiting for " + count + " reports", e);
         } catch (final java.util.concurrent.ExecutionException e) {
-            throw new RuntimeException("Error waiting for reports", e);
+            throw new IllegalStateException("Error waiting for reports", e);
         } finally {
             multiRequests.remove(clOrdId);
         }
@@ -556,7 +540,7 @@ public final class ArtioFixTestClient implements SessionHandler {
     public FixView awaitMessage(final String msgType, final Duration timeout) {
         FixView m = awaitMessageOrNull(msgType, timeout);
         if (m == null) {
-            throw new RuntimeException(
+            throw new IllegalStateException(
                     "Timed out waiting for message(msgType=" + msgType + ") after " + timeout);
         }
         return m;
@@ -602,7 +586,7 @@ public final class ArtioFixTestClient implements SessionHandler {
             }
             LockSupport.parkNanos(20_000_000L);
         }
-        throw new RuntimeException("Timed out waiting for a quote (35=S) on " + quoteReqId
+        throw new IllegalStateException("Timed out waiting for a quote (35=S) on " + quoteReqId
                 + (price == null ? "" : " at " + price) + " after " + timeout);
     }
 
@@ -625,7 +609,7 @@ public final class ArtioFixTestClient implements SessionHandler {
             }
             LockSupport.parkNanos(20_000_000L);
         }
-        throw new RuntimeException("Timed out waiting for QuoteStatus " + quoteStatus + " on " + quoteReqId
+        throw new IllegalStateException("Timed out waiting for QuoteStatus " + quoteStatus + " on " + quoteReqId
                 + " after " + timeout);
     }
 
@@ -878,17 +862,7 @@ public final class ArtioFixTestClient implements SessionHandler {
 
     private void startPollThread(final FixLibrary lib) {
         running = true;
-        Thread t = new Thread(() -> {
-            while (running && !lib.isClosed()) {
-                int work = SessionOutboundWriter.poll(lib, POLL_FRAGMENT_LIMIT);
-                if (work == 0) {
-                    LockSupport.parkNanos(1_000_000L);
-                }
-            }
-        }, "artio-fix-test-client-poll-" + senderCompId);
-        t.setDaemon(true);
-        t.start();
-        this.pollThread = t;
+        this.pollThread = ArtioLibraries.startPolling(lib, () -> running, "artio-fix-test-client-poll-" + senderCompId);
     }
 
     private void stopPollThread() {
@@ -901,30 +875,6 @@ public final class ArtioFixTestClient implements SessionHandler {
                 Thread.currentThread().interrupt();
             }
             pollThread = null;
-        }
-    }
-
-    private static void awaitLibraryConnected(final FixLibrary lib, final Duration timeout) {
-        long deadlineNs = System.nanoTime() + timeout.toNanos();
-        while (!lib.isConnected() && System.nanoTime() < deadlineNs) {
-            LockSupport.parkNanos(1_000_000L);
-        }
-        if (!lib.isConnected()) {
-            throw new IllegalStateException(
-                    "FixLibrary did not connect to the engine within " + timeout);
-        }
-    }
-
-    private static void awaitReply(final Reply<?> reply, final Duration timeout) {
-        long deadlineNs = System.nanoTime() + timeout.toNanos();
-        while (reply.isExecuting() && System.nanoTime() < deadlineNs) {
-            LockSupport.parkNanos(1_000_000L);
-        }
-        if (!reply.hasCompleted()) {
-            throw new IllegalStateException(
-                    "Artio Reply did not complete within " + timeout
-                            + "; state=" + reply.state()
-                            + (reply.hasErrored() ? " error=" + reply.error() : ""));
         }
     }
 

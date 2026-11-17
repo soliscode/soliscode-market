@@ -2,9 +2,6 @@ package com.soliscode.market.test.orchestrator;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,13 +11,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.test.etcd.EtcdTestHarness;
+import com.soliscode.market.test.process.HttpHealth;
 import com.soliscode.market.test.time.VenueTestClock;
 
 /// Test fixture that brings up the full orchestrator process tree for a
@@ -148,18 +145,28 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
     }
 
     private static void stopProcess(final ProcessHandleWithLog p) {
-        if (p == null || !p.process.isAlive()) {
+        stopProcess(p.process(), p.label(), SIGTERM_GRACE);
+    }
+
+    /// Stops a process: SIGTERM, then SIGKILL if it has not exited within `grace` (or the wait is
+    /// interrupted).
+    ///
+    /// @param process the process
+    /// @param label what it is, for the log
+    /// @param grace how long to wait after SIGTERM
+    static void stopProcess(final Process process, final String label, final Duration grace) {
+        if (!process.isAlive()) {
             return;
         }
-        p.process.destroy();
+        process.destroy();
         try {
-            if (!p.process.waitFor(SIGTERM_GRACE.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                LOG.warn("Process {} did not exit on SIGTERM; sending SIGKILL", p.label);
-                p.process.destroyForcibly();
+            if (!process.waitFor(grace.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                LOG.warn("Process {} did not exit on SIGTERM; sending SIGKILL", label);
+                process.destroyForcibly();
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            p.process.destroyForcibly();
+            process.destroyForcibly();
         }
     }
 
@@ -280,16 +287,7 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             Path launcherJar = require(orchestratorJar, "orchestratorJar");
             Path dir = require(workDir, "workDir");
             Path overlay = require(configOverlay, "configOverlay");
-            if (coordinatorPort <= 0) {
-                throw new IllegalStateException("coordinatorPort required");
-            }
-            Map<String, Integer> hosts = new LinkedHashMap<>(agentHosts);
-            if (hosts.isEmpty()) {
-                if (agentPort <= 0) {
-                    throw new IllegalStateException("agentPort required");
-                }
-                hosts.put("host-1", agentPort);
-            }
+            Map<String, Integer> hosts = agentHosts();
             Files.createDirectories(dir);
 
             EtcdTestHarness.Handle etcdHandle = EtcdTestHarness.start();
@@ -347,6 +345,24 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
                 manifest, coordinatorBaseUrl, agentBaseUrls, bearerToken);
         }
 
+        /// The agents' hosts and ports: those given by [#agentHost], or `host-1` on [#agentPort].
+        ///
+        /// @return the hosts, in order
+        /// @throws IllegalStateException if the coordinator's port, or an agent's, is not set
+        Map<String, Integer> agentHosts() {
+            if (coordinatorPort <= 0) {
+                throw new IllegalStateException("coordinatorPort required");
+            }
+            Map<String, Integer> hosts = new LinkedHashMap<>(agentHosts);
+            if (hosts.isEmpty() && agentPort <= 0) {
+                throw new IllegalStateException("agentPort required");
+            }
+            if (hosts.isEmpty()) {
+                hosts.put("host-1", agentPort);
+            }
+            return hosts;
+        }
+
         private ProcessHandleWithLog startJvm(final String label,
                                                  final List<String> launcherArgs,
                                                  final Map<String, String> springProps,
@@ -393,33 +409,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
 
         private static void waitForHealth(final String url, final String label,
                                               final ProcessHandleWithLog p) throws InterruptedException {
-            HttpClient http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(2))
-                .build();
-            long deadline = System.nanoTime() + HEALTH_TIMEOUT.toNanos();
-            while (System.nanoTime() < deadline) {
-                if (!p.process.isAlive()) {
-                    throw new IllegalStateException(
-                        label + " JVM exited before health check passed; see " + p.logFile);
-                }
-                try {
-                    HttpResponse<String> resp = http.send(
-                        HttpRequest.newBuilder(URI.create(url))
-                            .timeout(Duration.ofSeconds(2))
-                            .GET().build(),
-                        HttpResponse.BodyHandlers.ofString());
-                    if (resp.statusCode() == 200 && resp.body().contains("\"status\":\"UP\"")) {
-                        LOG.info("{} health UP at {}", label, url);
-                        return;
-                    }
-                } catch (final IOException e) {
-                    // not up yet
-                }
-                LockSupport.parkNanos(HEALTH_POLL.toNanos());
-            }
-            throw new IllegalStateException(
-                label + " did not report UP within " + HEALTH_TIMEOUT
-                + "; see " + p.logFile);
+            HttpHealth.await(URI.create(url), p.process(), body -> body.contains("\"status\":\"UP\""),
+                    HEALTH_TIMEOUT, HEALTH_POLL,
+                    () -> label + " JVM exited before health check passed; see " + p.logFile(),
+                    () -> label + " did not report UP within " + HEALTH_TIMEOUT + "; see " + p.logFile());
+            LOG.info("{} health UP at {}", label, url);
         }
 
         private static Path substituteManifest(final Path template, final String marketAppJar,

@@ -84,29 +84,12 @@ class MarketDataScaleSystemTest {
                 oe.start();
                 ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, TRADER_COMP_ID, Duration.ofSeconds(10));
                 orderEntry = oe;
-                for (int i = 0; i < INSTRUMENTS; i++) {
-                    for (int level = 1; level <= LEVELS; level++) {
-                        oe.send(ArtioNewOrderSingleBuilder.create().clOrdId("L" + i + "-" + level).symbol("SYM" + i)
-                                .side('1').orderType('2').quantity("1").price("0." + (50 - level)).build());
-                    }
-                }
+                restDeepBids(oe);
                 trader = new Thread(() -> trade(oe, trading, pairsSent), "md-scale-trader");
                 trader.setDaemon(true);
                 trader.start();
             }
-            List<Future<MarketDataTestClient>> started = new ArrayList<>();
-            for (int s = 0; s < SESSIONS; s++) {
-                String compId = "MDSCALE" + s;
-                started.add(pool.submit(() -> {
-                    MarketDataTestClient client = new MarketDataTestClient("localhost", mdPort, compId,
-                            ACCEPTOR_COMP_ID);
-                    client.start();
-                    return client;
-                }));
-            }
-            for (final Future<MarketDataTestClient> f : started) {
-                clients.add(f.get());
-            }
+            startSessions(pool, mdPort, clients);
             long subscribedAt = System.nanoTime();
             for (int s = 0; s < SESSIONS; s++) {
                 for (int k = 0; k < PER_SESSION; k++) {
@@ -114,19 +97,8 @@ class MarketDataScaleSystemTest {
                 }
             }
 
-            int unserved = 0;
             List<String> examples = new ArrayList<>();
-            for (int s = 0; s < SESSIONS; s++) {
-                for (int k = 0; k < PER_SESSION; k++) {
-                    Duration left = SERVED_WITHIN.minusNanos(System.nanoTime() - subscribedAt);
-                    if (!served(clients.get(s), symbol(s, k), left)) {
-                        unserved++;
-                        if (examples.size() < 10) {
-                            examples.add("MDSCALE" + s + "/" + symbol(s, k));
-                        }
-                    }
-                }
-            }
+            int unserved = countUnserved(clients, subscribedAt, examples);
             long servedAfterMillis = Duration.ofNanos(System.nanoTime() - subscribedAt).toMillis();
             for (final MarketDataTestClient client : clients) {
                 client.clearCaptured();
@@ -154,21 +126,74 @@ class MarketDataScaleSystemTest {
             if (orderEntry != null) {
                 orderEntry.stop();
             }
-            List<Future<?>> stopped = new ArrayList<>();
-            for (final MarketDataTestClient client : clients) {
-                stopped.add(pool.submit(() -> {
-                    try {
-                        client.stop();
-                    } catch (final RuntimeException e) {
-                        LOG.debug("stop: {}", e.toString());
-                    }
-                }));
-            }
-            for (final Future<?> f : stopped) {
-                f.get();
-            }
+            stopSessions(pool, clients);
             pool.shutdownNow();
             venue.close();
+        }
+    }
+
+    /// Rests [#LEVELS] one-lot bids on every instrument, below the price the trader trades at.
+    private static void restDeepBids(final ArtioFixTestClient oe) {
+        for (int i = 0; i < INSTRUMENTS; i++) {
+            for (int level = 1; level <= LEVELS; level++) {
+                oe.send(ArtioNewOrderSingleBuilder.create().clOrdId("L" + i + "-" + level).symbol("SYM" + i)
+                        .side('1').orderType('2').quantity("1").price("0." + (50 - level)).build());
+            }
+        }
+    }
+
+    /// Starts the [#SESSIONS] market-data sessions on the pool and adds them to `clients`.
+    private static void startSessions(final ExecutorService pool, final int mdPort,
+            final List<MarketDataTestClient> clients) throws Exception {
+        List<Future<MarketDataTestClient>> started = new ArrayList<>();
+        for (int s = 0; s < SESSIONS; s++) {
+            String compId = "MDSCALE" + s;
+            started.add(pool.submit(() -> {
+                MarketDataTestClient client = new MarketDataTestClient("localhost", mdPort, compId,
+                        ACCEPTOR_COMP_ID);
+                client.start();
+                return client;
+            }));
+        }
+        for (final Future<MarketDataTestClient> f : started) {
+            clients.add(f.get());
+        }
+    }
+
+    /// Counts the subscriptions not served within [#SERVED_WITHIN] of `subscribedAt`, adding up
+    /// to ten of them to `examples`.
+    private static int countUnserved(final List<MarketDataTestClient> clients, final long subscribedAt,
+            final List<String> examples) {
+        int unserved = 0;
+        for (int s = 0; s < SESSIONS; s++) {
+            for (int k = 0; k < PER_SESSION; k++) {
+                Duration left = SERVED_WITHIN.minusNanos(System.nanoTime() - subscribedAt);
+                if (!served(clients.get(s), symbol(s, k), left)) {
+                    unserved++;
+                    if (examples.size() < 10) {
+                        examples.add("MDSCALE" + s + "/" + symbol(s, k));
+                    }
+                }
+            }
+        }
+        return unserved;
+    }
+
+    /// Stops every market-data session on the pool and waits for them all.
+    private static void stopSessions(final ExecutorService pool, final List<MarketDataTestClient> clients)
+            throws Exception {
+        List<Future<?>> stopped = new ArrayList<>();
+        for (final MarketDataTestClient client : clients) {
+            stopped.add(pool.submit(() -> {
+                try {
+                    client.stop();
+                } catch (final RuntimeException e) {
+                    LOG.debug("stop: {}", e.toString());
+                }
+            }));
+        }
+        for (final Future<?> f : stopped) {
+            f.get();
         }
     }
 

@@ -167,18 +167,8 @@ public final class PooledArtioClientSupport {
     private static void waitForOeSessionRegistered(final ConfigurableApplicationContext oeContext,
                                                    final String acceptorCompId,
                                                    final String clientCompId) {
-        ArtioMarketAcceptor acceptor = oeContext.getBeanProvider(ArtioMarketAcceptor.class)
-                .getIfAvailable();
-        if (acceptor == null) {
-            return;
-        }
-        long deadline = System.nanoTime() + REGISTRATION_WAIT.toNanos();
-        while (System.nanoTime() < deadline) {
-            if (acceptor.isSessionRegistered(clientCompId, acceptorCompId)) {
-                return;
-            }
-            LockSupport.parkNanos(5_000_000L);
-        }
+        ArtioVenueSessions.awaitRegistered(oeContext.getBeanProvider(ArtioMarketAcceptor.class).getIfAvailable(),
+                clientCompId, acceptorCompId, REGISTRATION_WAIT);
     }
 
     private static void stopQuietly(final ArtioMarketDataTestClient c) {

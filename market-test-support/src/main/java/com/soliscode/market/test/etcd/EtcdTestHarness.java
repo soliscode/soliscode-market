@@ -1,21 +1,22 @@
 package com.soliscode.market.test.etcd;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.ServerSocket;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.locks.LockSupport;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.test.process.HttpHealth;
 
 import io.etcd.jetcd.Client;
 
@@ -70,25 +71,25 @@ public final class EtcdTestHarness {
     /// @return the path to the etcd binary, or empty if none is on `$PATH`
     ///         or in the fallback locations
     public static Optional<Path> findBinary() {
-        String pathEnv = System.getenv("PATH");
+        return findBinary(System.getenv("PATH"), FALLBACK_BINARY_PATHS);
+    }
+
+    /// The first executable `etcd` in the directories of a `PATH` value, then among the fallbacks.
+    ///
+    /// @param pathEnv the `PATH` value, if any
+    /// @param fallbacks the binaries to try after it
+    /// @return the binary, if one is found
+    static Optional<Path> findBinary(final @Nullable String pathEnv, final List<String> fallbacks) {
+        List<Path> candidates = new ArrayList<>();
         if (pathEnv != null) {
             for (final String dir : pathEnv.split(java.io.File.pathSeparator, -1)) {
-                if (dir.isEmpty()) {
-                    continue;
-                }
-                Path candidate = Path.of(dir, "etcd");
-                if (Files.isExecutable(candidate)) {
-                    return Optional.of(candidate);
+                if (!dir.isEmpty()) {
+                    candidates.add(Path.of(dir, "etcd"));
                 }
             }
         }
-        for (final String path : FALLBACK_BINARY_PATHS) {
-            Path candidate = Path.of(path);
-            if (Files.isExecutable(candidate)) {
-                return Optional.of(candidate);
-            }
-        }
-        return Optional.empty();
+        fallbacks.forEach(path -> candidates.add(Path.of(path)));
+        return candidates.stream().filter(Files::isExecutable).findFirst();
     }
 
     /// Returns true if the etcd binary is available — call from test
@@ -118,14 +119,14 @@ public final class EtcdTestHarness {
             clientPort = s1.getLocalPort();
             peerPort = s2.getLocalPort();
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to allocate ephemeral ports for etcd", e);
+            throw new UncheckedIOException("Failed to allocate ephemeral ports for etcd", e);
         }
 
         Path dataDir;
         try {
             dataDir = Files.createTempDirectory("etcd-test-" + UUID.randomUUID());
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to create etcd data dir", e);
+            throw new UncheckedIOException("Failed to create etcd data dir", e);
         }
 
         String clientUrl = "http://127.0.0.1:" + clientPort;
@@ -149,7 +150,7 @@ public final class EtcdTestHarness {
         try {
             process = pb.start();
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to start etcd at " + binary, e);
+            throw new UncheckedIOException("Failed to start etcd at " + binary, e);
         }
 
         waitForHealth(clientUrl, process);
@@ -165,39 +166,30 @@ public final class EtcdTestHarness {
     }
 
     private static void waitForHealth(final String clientUrl, final Process process) {
-        HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofMillis(200))
-            .build();
-        long deadline = System.nanoTime() + HEALTH_TIMEOUT.toNanos();
-        Throwable lastError = null;
-        while (System.nanoTime() < deadline) {
-            if (!process.isAlive()) {
-                throw new RuntimeException(
-                    "etcd exited with code " + process.exitValue()
-                    + " before reporting healthy");
-            }
-            try {
-                HttpResponse<String> resp = http.send(
-                    HttpRequest.newBuilder(URI.create(clientUrl + "/health"))
-                        .timeout(Duration.ofMillis(500))
-                        .GET()
-                        .build(),
-                    HttpResponse.BodyHandlers.ofString());
-                if (resp.statusCode() == 200
-                        && resp.body().contains("\"health\":\"true\"")) {
-                    return;
-                }
-                lastError = new RuntimeException(
-                    "/health returned " + resp.statusCode() + " body=" + resp.body());
-            } catch (final Exception e) {
-                lastError = e;
-            }
-            LockSupport.parkNanos(HEALTH_POLL_INTERVAL.toNanos());
+        waitForHealth(clientUrl, process, HEALTH_TIMEOUT);
+    }
+
+    /// Waits for etcd's `/health` to report `{"health":"true"}`; on a timeout the process is
+    /// destroyed.
+    ///
+    /// @param clientUrl etcd's client URL
+    /// @param process the etcd process
+    /// @param timeout how long to wait
+    /// @throws IllegalStateException if etcd exits or the timeout passes first
+    static void waitForHealth(final String clientUrl, final Process process, final Duration timeout) {
+        try {
+            HttpHealth.await(URI.create(clientUrl + "/health"), process, body -> body.contains("\"health\":\"true\""),
+                    timeout, HEALTH_POLL_INTERVAL,
+                    () -> "etcd exited with code " + process.exitValue() + " before reporting healthy",
+                    () -> "etcd did not report healthy within " + timeout);
+        } catch (final RuntimeException e) {
+            process.destroy();
+            throw e;
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            process.destroy();
+            throw new IllegalStateException("Interrupted waiting for etcd to report healthy", e);
         }
-        process.destroy();
-        throw new RuntimeException(
-            "etcd did not report healthy within " + HEALTH_TIMEOUT
-            + " (lastError=" + lastError + ")", lastError);
     }
 
     /// Active harness instance. Implements [AutoCloseable] for use with

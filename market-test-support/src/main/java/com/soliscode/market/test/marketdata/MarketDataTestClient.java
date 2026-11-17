@@ -1,8 +1,8 @@
 package com.soliscode.market.test.marketdata;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +31,7 @@ import com.soliscode.market.session.artiogen.builder.LogonEncoder;
 import com.soliscode.market.session.artiogen.builder.LogoutEncoder;
 import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
 import com.soliscode.market.test.fix.ArtioFixView;
+import com.soliscode.market.test.fix.FixFraming;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 
@@ -73,7 +74,6 @@ public class MarketDataTestClient {
     public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
     private static final Logger LOG = LoggerFactory.getLogger(MarketDataTestClient.class);
-    private static final char SOH = '';
     private static final DateTimeFormatter SENDING_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS");
     private static final int OUTBOUND_BUFFER_SIZE = 16 * 1024;
@@ -170,7 +170,7 @@ public class MarketDataTestClient {
             s.connect(new InetSocketAddress(host, port), 5_000);
             s.setSoTimeout(0);
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to connect to " + host + ":" + port, e);
+            throw new UncheckedIOException("Failed to connect to " + host + ":" + port, e);
         }
         this.socket = s;
         this.running = true;
@@ -188,17 +188,17 @@ public class MarketDataTestClient {
         try {
             sendInternal(logon);
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to send Logon", e);
+            throw new UncheckedIOException("Failed to send Logon", e);
         }
 
         try {
             if (!logonLatch.await(logonTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new RuntimeException(
+                throw new IllegalStateException(
                         "Market data logon not confirmed within " + logonTimeout + " for sender=" + senderCompId);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for Logon", e);
+            throw new IllegalStateException("Interrupted waiting for Logon", e);
         }
 
         Thread hb = new Thread(this::heartbeatLoop,
@@ -228,26 +228,30 @@ public class MarketDataTestClient {
                 Thread.currentThread().interrupt();
             }
         } finally {
-            running = false;
-            Thread r = readerThread;
-            if (r != null) {
-                r.interrupt();
-            }
-            Thread hb = heartbeatThread;
-            if (hb != null) {
-                hb.interrupt();
-            }
+            teardown();
+        }
+    }
+
+    private void teardown() {
+        running = false;
+        Thread r = readerThread;
+        if (r != null) {
+            r.interrupt();
+        }
+        Thread hb = heartbeatThread;
+        if (hb != null) {
+            hb.interrupt();
+        }
+        Socket s = socket;
+        socket = null;
+        readerThread = null;
+        heartbeatThread = null;
+        if (s != null) {
             try {
-                Socket s = socket;
-                if (s != null) {
-                    s.close();
-                }
+                s.close();
             } catch (final IOException e) {
                 // ignore
             }
-            socket = null;
-            readerThread = null;
-            heartbeatThread = null;
         }
     }
 
@@ -348,7 +352,7 @@ public class MarketDataTestClient {
         try {
             sendInternal(enc);
         } catch (final IOException e) {
-            throw new RuntimeException(
+            throw new UncheckedIOException(
                     "Failed to send MarketDataRequest for reqId=" + reqId + " symbol=" + symbol, e);
         }
     }
@@ -374,7 +378,7 @@ public class MarketDataTestClient {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while awaiting snapshot for " + symbol, e);
+            throw new IllegalStateException("Interrupted while awaiting snapshot for " + symbol, e);
         }
     }
 
@@ -391,39 +395,7 @@ public class MarketDataTestClient {
                                       final int askLevels, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
-        long deadline = System.currentTimeMillis() + timeout.toMillis();
-        FixView lastMatch = null;
-
-        while (System.currentTimeMillis() < deadline) {
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0) {
-                break;
-            }
-            long pollMs = lastMatch != null ? Math.min(remaining, 20L) : remaining;
-            try {
-                FixView msg = queue.poll(pollMs, TimeUnit.MILLISECONDS);
-                if (msg == null) {
-                    if (lastMatch != null) {
-                        return lastMatch;
-                    }
-                    continue;
-                }
-                int bids = countEntries(msg, '0');
-                int asks = countEntries(msg, '1');
-                if (bids == bidLevels && asks == askLevels) {
-                    lastMatch = msg;
-                }
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-
-        if (lastMatch != null) {
-            return lastMatch;
-        }
-        throw new AssertionError("No snapshot with " + bidLevels + " bids and "
-                + askLevels + " asks for symbol=" + symbol + " within " + timeout);
+        return SnapshotShapeWait.await(queue, symbol, bidLevels, askLevels, timeout);
     }
 
     /// Next `MarketDataIncrementalRefresh (35=X)` for the symbol.
@@ -444,7 +416,7 @@ public class MarketDataTestClient {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while awaiting 35=X for " + symbol, e);
+            throw new IllegalStateException("Interrupted while awaiting 35=X for " + symbol, e);
         }
     }
 
@@ -462,7 +434,7 @@ public class MarketDataTestClient {
             return msg;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted awaiting reject", e);
+            throw new IllegalStateException("Interrupted awaiting reject", e);
         }
     }
 
@@ -485,7 +457,7 @@ public class MarketDataTestClient {
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted", e);
+            throw new IllegalStateException("Interrupted", e);
         }
     }
 
@@ -506,7 +478,7 @@ public class MarketDataTestClient {
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted", e);
+            throw new IllegalStateException("Interrupted", e);
         }
     }
 
@@ -663,34 +635,8 @@ public class MarketDataTestClient {
             return;
         }
         try {
-            InputStream in = s.getInputStream();
-            byte[] buffer = new byte[64 * 1024];
-            int filled = 0;
-            while (running && !Thread.currentThread().isInterrupted()) {
-                int read = in.read(buffer, filled, buffer.length - filled);
-                if (read < 0) {
-                    break;
-                }
-                filled += read;
-                int consumed = 0;
-                while (true) {
-                    int msgEnd = findMessageEnd(buffer, consumed, filled);
-                    if (msgEnd < 0) {
-                        break;
-                    }
-                    int msgLen = msgEnd - consumed;
-                    onMessage(buffer, consumed, msgLen);
-                    consumed = msgEnd;
-                }
-                if (consumed > 0) {
-                    System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
-                    filled -= consumed;
-                }
-                if (filled == buffer.length) {
-                    LOG.warn("Inbound buffer full without message terminator; resetting");
-                    filled = 0;
-                }
-            }
+            FixFraming.read(s.getInputStream(), 64 * 1024,
+                    () -> running && !Thread.currentThread().isInterrupted(), this::onMessage);
         } catch (final IOException e) {
             if (running) {
                 LOG.warn("Reader loop terminated: {}", e.toString());
@@ -698,21 +644,6 @@ public class MarketDataTestClient {
         } catch (final RuntimeException e) {
             LOG.warn("Reader loop terminated unexpectedly: {}", e.toString());
         }
-    }
-
-    private static int findMessageEnd(final byte[] buffer, final int from, final int to) {
-        for (int i = from; i + 7 <= to; i++) {
-            if (buffer[i] == SOH && i + 7 <= to
-                    && buffer[i + 1] == '1' && buffer[i + 2] == '0' && buffer[i + 3] == '=') {
-                for (int j = i + 4; j < to; j++) {
-                    if (buffer[j] == SOH) {
-                        return j + 1;
-                    }
-                }
-                return -1;
-            }
-        }
-        return -1;
     }
 
     private void onMessage(final byte[] bytes, final int offset, final int length) {
@@ -724,25 +655,10 @@ public class MarketDataTestClient {
             LOG.warn("Failed to decode inbound FIX message (len={}): {}", length, e.toString());
             return;
         }
-        String msgType = view.msgType();
-        if (msgType == null) {
-            return;
-        }
-
-        switch (msgType) {
+        switch (view.msgType()) {
             case "A" -> logonLatch.countDown();
             case "5" -> logoutLatch.countDown();
-            case "1" -> {
-                if (view.isSetField(FixTags.TEST_REQ_ID)) {
-                    HeartbeatEncoder hb = new HeartbeatEncoder();
-                    hb.testReqID(view.getString(FixTags.TEST_REQ_ID));
-                    try {
-                        sendInternal(hb);
-                    } catch (final IOException e) {
-                        LOG.warn("Failed to reply to TestRequest: {}", e.toString());
-                    }
-                }
-            }
+            case "1" -> answerTestRequest(view);
             case "W" -> {
                 THROUGHPUT_RECEIVED_SNAPSHOT.incrementAndGet();
                 if (!throughputLeanMode) {
@@ -760,8 +676,21 @@ public class MarketDataTestClient {
                 rejectQueue.offer(view);
             }
             default -> {
-                // session-level (Heartbeat 0, Logout 5, Reject 3, etc.) — no-op
+                // session-level (Heartbeat 0, Reject 3, etc.) — no-op
             }
+        }
+    }
+
+    private void answerTestRequest(final FixView view) {
+        if (!view.isSetField(FixTags.TEST_REQ_ID)) {
+            return;
+        }
+        HeartbeatEncoder hb = new HeartbeatEncoder();
+        hb.testReqID(view.getString(FixTags.TEST_REQ_ID));
+        try {
+            sendInternal(hb);
+        } catch (final IOException e) {
+            LOG.warn("Failed to reply to TestRequest: {}", e.toString());
         }
     }
 
@@ -770,34 +699,27 @@ public class MarketDataTestClient {
         if (view.isSetField(FixTags.MD_REQ_ID)) {
             firstSnapshotArrivalNanos.putIfAbsent(view.getString(FixTags.MD_REQ_ID), arrivalNs);
         }
-        if (view.isSetField(FixTags.SYMBOL)) {
-            String symbol = view.getString(FixTags.SYMBOL);
-            BlockingQueue<FixView> queue = snapshotQueues.get(symbol);
-            if (queue != null) {
-                queue.offer(view);
-            }
+        BlockingQueue<FixView> queue = view.isSetField(FixTags.SYMBOL)
+                ? snapshotQueues.get(view.getString(FixTags.SYMBOL)) : null;
+        if (queue != null) {
+            queue.offer(view);
         }
     }
 
     private void captureIncremental(final FixView view, final long arrivalNs) {
         allMessages.add(view);
+        String reqId = view.isSetField(FixTags.MD_REQ_ID) ? view.getString(FixTags.MD_REQ_ID) : null;
         if (view.isSetField(FixTags.RPT_SEQ)) {
             long rptSeq = view.getLong(FixTags.RPT_SEQ);
             incrementalArrivalNanos.putIfAbsent(rptSeq, arrivalNs);
-            if (view.isSetField(FixTags.MD_REQ_ID)) {
-                String reqId = view.getString(FixTags.MD_REQ_ID);
+            if (reqId != null) {
                 incrementalArrivalByReqId.putIfAbsent(reqId + ":" + rptSeq, arrivalNs);
             }
         }
-        if (view.isSetField(FixTags.MD_REQ_ID)) {
-            String reqId = view.getString(FixTags.MD_REQ_ID);
-            String symbol = incrementalReqIdToSymbol.get(reqId);
-            if (symbol != null) {
-                BlockingQueue<FixView> q = incrementalQueues.get(symbol);
-                if (q != null) {
-                    q.offer(view);
-                }
-            }
+        String symbol = reqId == null ? null : incrementalReqIdToSymbol.get(reqId);
+        BlockingQueue<FixView> queue = symbol == null ? null : incrementalQueues.get(symbol);
+        if (queue != null) {
+            queue.offer(view);
         }
     }
 
@@ -815,41 +737,5 @@ public class MarketDataTestClient {
                 break;
             }
         }
-    }
-
-    // --- Helpers ---
-
-    /// Counts repeating `NoMDEntries` group entries whose `MDEntryType`
-    /// equals `targetType` ('0' = bid, '1' = ask) by scanning the captured
-    /// bytes for "269=&lt;c&gt;" patterns preceded by SOH or buffer start.
-    private static int countEntries(final FixView view, final char targetType) {
-        if (!(view instanceof ArtioFixView artio)) {
-            if (view.isSetField(FixTags.MD_ENTRY_TYPE)
-                    && view.getChar(FixTags.MD_ENTRY_TYPE) == targetType) {
-                return 1;
-            }
-            return 0;
-        }
-        byte[] bytes = artio.bytes();
-        byte[] pattern = "269=".getBytes(StandardCharsets.US_ASCII);
-        int count = 0;
-        for (int i = 0; i <= bytes.length - pattern.length - 1; i++) {
-            boolean prevDelim = (i == 0) || bytes[i - 1] == 0x01;
-            if (!prevDelim) {
-                continue;
-            }
-            boolean match = true;
-            for (int j = 0; j < pattern.length; j++) {
-                if (bytes[i + j] != pattern[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match && i + pattern.length < bytes.length
-                    && bytes[i + pattern.length] == (byte) targetType) {
-                count++;
-            }
-        }
-        return count;
     }
 }

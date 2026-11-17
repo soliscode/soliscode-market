@@ -148,54 +148,37 @@ public abstract class TopologyBRelaySystemTest {
 
     @AfterAll
     static void closeContexts() {
-        if (cachedOrderEntryClient != null) {
-            try { cachedOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedOrderEntryClient = null;
-        }
-        if (cachedMarketDataClient != null) {
-            try { cachedMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedMarketDataClient = null;
-        }
-        if (cachedArtioOrderEntryClient != null) {
-            try { cachedArtioOrderEntryClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedArtioOrderEntryClient = null;
-        }
-        if (cachedArtioMarketDataClient != null) {
-            try { cachedArtioMarketDataClient.stop(); } catch (final Exception ignore) { /* shutdown */ }
-            cachedArtioMarketDataClient = null;
-        }
-        if (relayContext != null) {
-            relayContext.close();
-            relayContext = null;
-        }
-        if (primaryContext != null) {
-            primaryContext.close();
-            primaryContext = null;
-        }
+        cachedOrderEntryClient = SharedResources.stopQuietly(cachedOrderEntryClient, FixTestClient::stop);
+        cachedMarketDataClient = SharedResources.stopQuietly(cachedMarketDataClient, MarketDataTestClient::stop);
+        cachedArtioOrderEntryClient = SharedResources.stopQuietly(cachedArtioOrderEntryClient,
+                ArtioFixTestClient::stop);
+        cachedArtioMarketDataClient = SharedResources.stopQuietly(cachedArtioMarketDataClient,
+                ArtioMarketDataTestClient::stop);
+        relayContext = SharedResources.close(relayContext, ConfigurableApplicationContext::close);
+        primaryContext = SharedResources.close(primaryContext, ConfigurableApplicationContext::close);
     }
 
     @BeforeEach
     void ensureClients() {
-        if (cachedOrderEntryClient == null) {
-            // BCLIENT1/BMARKET CompIDs (not CLIENT1/MARKET) — this harness
-            // coexists in the same JVM as TopologyASystemTest, which uses
-            // CLIENT1/MARKET. QFJ's global session registry is keyed on
-            // (FIX version, SenderCompID, TargetCompID); colliding keys
-            // across contexts cause every TopologyA-base class that runs
-            // after this one to see ghost `SessionNotFound` errors once
-            // TopologyBRelay's @AfterAll stops its clients and evicts the
-            // shared key.
-            FixTestClient c = new FixTestClient("localhost",
-                            SharedPorts.OE_PORT, "BCLIENT1", "BMARKET");
+        // BCLIENT1/BMARKET CompIDs (not CLIENT1/MARKET) — this harness
+        // coexists in the same JVM as TopologyASystemTest, which uses
+        // CLIENT1/MARKET. QFJ's global session registry is keyed on
+        // (FIX version, SenderCompID, TargetCompID); colliding keys
+        // across contexts cause every TopologyA-base class that runs
+        // after this one to see ghost `SessionNotFound` errors once
+        // TopologyBRelay's @AfterAll stops its clients and evicts the
+        // shared key.
+        cachedOrderEntryClient = SharedResources.orStart(cachedOrderEntryClient, () -> {
+            FixTestClient c = new FixTestClient("localhost", SharedPorts.OE_PORT, "BCLIENT1", "BMARKET");
             c.start();
-            cachedOrderEntryClient = c;
-        }
-        if (cachedMarketDataClient == null) {
-            MarketDataTestClient c = new MarketDataTestClient("localhost",
-                            SharedPorts.MD_PORT, "BMDCLIENT1", "BMARKET");
+            return c;
+        });
+        cachedMarketDataClient = SharedResources.orStart(cachedMarketDataClient, () -> {
+            MarketDataTestClient c = new MarketDataTestClient("localhost", SharedPorts.MD_PORT, "BMDCLIENT1",
+                    "BMARKET");
             c.start();
-            cachedMarketDataClient = c;
-        }
+            return c;
+        });
         // T-0131 — Artio siblings on the primary's Artio MediaDriver
         // (OE) and the relay's Artio MediaDriver (MD). Each context has
         // its own embedded MediaDriver bean.
@@ -204,16 +187,9 @@ public abstract class TopologyBRelaySystemTest {
         // Canary the business path on every lease; on failure rebuild the
         // OE client instead of letting every subsequent class in this fork
         // inherit a dead session (52-flake blast radius observed 2026-06-06).
-        if (cachedArtioOrderEntryClient != null
-                && !cachedArtioOrderEntryClient.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
-            try {
-                cachedArtioOrderEntryClient.stop();
-            } catch (final Exception ignore) {
-                // rebuild path — the engine behind it may already be gone
-            }
-            cachedArtioOrderEntryClient = null;
-        }
-        if (cachedArtioOrderEntryClient == null) {
+        cachedArtioOrderEntryClient = SharedResources.keepIf(cachedArtioOrderEntryClient,
+                c -> c.probeBusinessPath(java.time.Duration.ofSeconds(3)), ArtioFixTestClient::stop);
+        cachedArtioOrderEntryClient = SharedResources.orStart(cachedArtioOrderEntryClient, () -> {
             MediaDriver primaryDriver = primaryContext().getBean(MediaDriver.class);
             ArtioFixTestClient c = new ArtioFixTestClient(
                     "localhost", SharedPorts.OE_PORT, "ARTIOBCLIENT1", "BMARKET",
@@ -221,9 +197,9 @@ public abstract class TopologyBRelaySystemTest {
                     primaryDriver.aeronDirectoryName());
             c.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
             c.start();
-            cachedArtioOrderEntryClient = c;
-        }
-        if (cachedArtioMarketDataClient == null) {
+            return c;
+        });
+        cachedArtioMarketDataClient = SharedResources.orStart(cachedArtioMarketDataClient, () -> {
             MediaDriver relayDriver = relayContext().getBean(MediaDriver.class);
             ArtioMarketDataTestClient c = new ArtioMarketDataTestClient(
                     "localhost", SharedPorts.MD_PORT, "ARTIOBMDCLIENT1", "BMARKET",
@@ -233,8 +209,8 @@ public abstract class TopologyBRelaySystemTest {
             // T-0208: a 35=V sent before the venue's MD library acquires the session is dropped.
             com.soliscode.market.test.ArtioVenueSessions.awaitMdAcquired(relayContext(), "BMARKET", "ARTIOBMDCLIENT1",
                     java.time.Duration.ofSeconds(10));
-            cachedArtioMarketDataClient = c;
-        }
+            return c;
+        });
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(cachedArtioOrderEntryClient);

@@ -1,5 +1,6 @@
 package com.soliscode.market.test;
 
+import java.io.UncheckedIOException;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -59,7 +60,6 @@ public abstract class AdminRestTopologyASystemTest {
     /// Protected so child tests can construct their own per-class clients
     /// (e.g. via `@BeforeAll`) without going through the per-test tracker
     /// that [#additionalArtioOrderEntryClient] uses.
-    @Autowired
     protected @Nullable MediaDriver autowiredMediaDriver;
 
     /// Tracker for `additionalArtioOrderEntryClient`-spawned clients; stopped
@@ -88,6 +88,15 @@ public abstract class AdminRestTopologyASystemTest {
             }
             return mdPortValue;
         }
+    }
+
+    /// Receives the venue's `MediaDriver` (method injection: the test instance is autowired by Spring's
+    /// test context, and a field is never injected).
+    ///
+    /// @param bean the venue's bean
+    @Autowired
+    void injectAutowiredMediaDriver(final MediaDriver bean) {
+        this.autowiredMediaDriver = bean;
     }
 
     @DynamicPropertySource
@@ -138,7 +147,7 @@ public abstract class AdminRestTopologyASystemTest {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
             return ss.getLocalPort();
         } catch (final java.io.IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
+            throw new UncheckedIOException("Failed to find free port", e);
         }
     }
 }

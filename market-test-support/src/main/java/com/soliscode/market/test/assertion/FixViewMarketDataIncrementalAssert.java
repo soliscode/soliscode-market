@@ -1,13 +1,14 @@
 package com.soliscode.market.test.assertion;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.assertj.core.api.AbstractAssert;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.test.fix.ArtioFixView;
+import com.soliscode.market.test.fix.FixFields;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 
@@ -150,75 +151,40 @@ public class FixViewMarketDataIncrementalAssert
     }
 
     private static List<Entry> parseEntries(final FixView view) {
-        List<Entry> list = new ArrayList<>();
-        if (!(view instanceof ArtioFixView artio)) {
-            return list;
+        EntryCollector collector = new EntryCollector();
+        if (view instanceof ArtioFixView artio) {
+            FixFields.forEach(artio.bytes(), collector);
         }
-        byte[] bytes = artio.bytes();
-        // Walk SOH-delimited fields. Each entry begins at `279=<c>`
-        // (MDUpdateAction); subsequent 269 / 270 / 271 fields belong
-        // to the current entry until the next 279.
-        int i = 0;
-        Entry current = null;
-        while (i < bytes.length) {
-            int eq = -1;
-            for (int j = i; j < bytes.length; j++) {
-                if (bytes[j] == '=') {
-                    eq = j;
-                    break;
-                }
-                if (bytes[j] == 0x01) {
-                    break;
-                }
-            }
-            if (eq < 0) {
-                break;
-            }
-            int soh = -1;
-            for (int j = eq + 1; j < bytes.length; j++) {
-                if (bytes[j] == 0x01) {
-                    soh = j;
-                    break;
-                }
-            }
-            if (soh < 0) {
-                break;
-            }
-            int tag = parseInt(bytes, i, eq);
-            int valueOffset = eq + 1;
-            int valueLength = soh - valueOffset;
-            if (tag == FixTags.MD_UPDATE_ACTION && valueLength == 1) {
-                if (current != null) {
-                    list.add(current);
-                }
-                current = new Entry((char) bytes[valueOffset]);
-            } else if (tag == FixTags.MD_ENTRY_TYPE && valueLength == 1 && current != null) {
-                current.type = (char) bytes[valueOffset];
-            } else if (tag == FixTags.MD_ENTRY_PX && current != null) {
-                current.price = new BigDecimal(
-                        new String(bytes, valueOffset, valueLength, StandardCharsets.US_ASCII));
-            } else if (tag == FixTags.MD_ENTRY_SIZE && current != null) {
-                current.size = new BigDecimal(
-                        new String(bytes, valueOffset, valueLength, StandardCharsets.US_ASCII));
-            }
-            i = soh + 1;
-        }
-        if (current != null) {
-            list.add(current);
-        }
-        return list;
+        return collector.finish();
     }
 
-    private static int parseInt(final byte[] bytes, final int from, final int toExclusive) {
-        int value = 0;
-        for (int i = from; i < toExclusive; i++) {
-            byte b = bytes[i];
-            if (b < '0' || b > '9') {
-                return -1;
+    /// Collects the entries: each starts at a one-character `279=<c>` and takes the 269 (type),
+    /// 270 (price) and 271 (size) that follow it, up to the next 279.
+    private static final class EntryCollector implements FixFields.Visitor {
+        private final List<Entry> list = new ArrayList<>();
+        private @Nullable Entry current;
+
+        @Override
+        public void field(final int tag, final byte[] bytes, final int valueOffset, final int valueLength) {
+            Entry entry = current;
+            if (tag == FixTags.MD_UPDATE_ACTION && valueLength == 1) {
+                if (entry != null) {
+                    list.add(entry);
+                }
+                current = new Entry((char) bytes[valueOffset]);
+            } else if (entry != null) {
+                entry.set(tag, bytes, valueOffset, valueLength);
             }
-            value = value * 10 + (b - '0');
         }
-        return value;
+
+        List<Entry> finish() {
+            Entry entry = current;
+            if (entry != null) {
+                list.add(entry);
+                current = null;
+            }
+            return list;
+        }
     }
 
     private static final class Entry {
@@ -229,6 +195,16 @@ public class FixViewMarketDataIncrementalAssert
 
         Entry(final char actionArg) {
             this.action = actionArg;
+        }
+
+        void set(final int tag, final byte[] bytes, final int valueOffset, final int valueLength) {
+            if (tag == FixTags.MD_ENTRY_TYPE && valueLength == 1) {
+                type = (char) bytes[valueOffset];
+            } else if (tag == FixTags.MD_ENTRY_PX) {
+                price = new BigDecimal(FixFields.ascii(bytes, valueOffset, valueLength));
+            } else if (tag == FixTags.MD_ENTRY_SIZE) {
+                size = new BigDecimal(FixFields.ascii(bytes, valueOffset, valueLength));
+            }
         }
     }
 }

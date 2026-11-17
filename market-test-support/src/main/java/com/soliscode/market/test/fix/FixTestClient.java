@@ -1,8 +1,8 @@
 package com.soliscode.market.test.fix;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -56,7 +56,6 @@ public class FixTestClient {
     public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
     private static final Logger LOG = LoggerFactory.getLogger(FixTestClient.class);
-    private static final char SOH = '';
     private static final DateTimeFormatter SENDING_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS");
     private static final int OUTBOUND_BUFFER_SIZE = 16 * 1024;
@@ -156,7 +155,7 @@ public class FixTestClient {
             s.connect(new InetSocketAddress(host, port), 5_000);
             s.setSoTimeout(0);
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to connect to " + host + ":" + port, e);
+            throw new UncheckedIOException("Failed to connect to " + host + ":" + port, e);
         }
         this.socket = s;
         this.running = true;
@@ -175,16 +174,16 @@ public class FixTestClient {
         try {
             sendInternal(logon);
         } catch (final IOException e) {
-            throw new RuntimeException("Failed to send Logon", e);
+            throw new UncheckedIOException("Failed to send Logon", e);
         }
 
         try {
             if (!logonLatch.await(20, TimeUnit.SECONDS)) {
-                throw new RuntimeException("Timed out waiting for Logon ack from " + targetCompId);
+                throw new IllegalStateException("Timed out waiting for Logon ack from " + targetCompId);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for Logon", e);
+            throw new IllegalStateException("Interrupted waiting for Logon", e);
         }
 
         Thread hb = new Thread(this::heartbeatLoop, "FixTestClient-heartbeat-" + senderCompId);
@@ -235,26 +234,7 @@ public class FixTestClient {
                 Thread.currentThread().interrupt();
             }
         } finally {
-            running = false;
-            Thread r = readerThread;
-            if (r != null) {
-                r.interrupt();
-            }
-            Thread hb = heartbeatThread;
-            if (hb != null) {
-                hb.interrupt();
-            }
-            try {
-                Socket s = socket;
-                if (s != null) {
-                    s.close();
-                }
-            } catch (final IOException e) {
-                // ignore
-            }
-            socket = null;
-            readerThread = null;
-            heartbeatThread = null;
+            teardownConnection();
         }
     }
 
@@ -282,11 +262,11 @@ public class FixTestClient {
     public void awaitLogon(final Duration timeout) {
         try {
             if (!logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new RuntimeException("Timed out waiting for Logon after " + timeout);
+                throw new IllegalStateException("Timed out waiting for Logon after " + timeout);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for Logon", e);
+            throw new IllegalStateException("Interrupted waiting for Logon", e);
         }
     }
 
@@ -296,11 +276,11 @@ public class FixTestClient {
     public void awaitLogout(final Duration timeout) {
         try {
             if (!logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new RuntimeException("Timed out waiting for Logout after " + timeout);
+                throw new IllegalStateException("Timed out waiting for Logout after " + timeout);
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for Logout", e);
+            throw new IllegalStateException("Interrupted waiting for Logout", e);
         }
     }
 
@@ -315,7 +295,7 @@ public class FixTestClient {
         try {
             sendInternal(encoder);
         } catch (final IOException e) {
-            throw new RuntimeException("Send failed for MsgType=" + encoder.messageType(), e);
+            throw new UncheckedIOException("Send failed for MsgType=" + encoder.messageType(), e);
         }
     }
 
@@ -380,13 +360,13 @@ public class FixTestClient {
         try {
             FixView m = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (m == null) {
-                throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
+                throw new IllegalStateException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
                         + ") after " + timeout);
             }
             return m;
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
+            throw new IllegalStateException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
         }
     }
 
@@ -414,11 +394,11 @@ public class FixTestClient {
                 }
                 queue.offer(m);
             }
-            throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
+            throw new IllegalStateException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
                     + ", execType=" + execType + ") after " + timeout);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException(
+            throw new IllegalStateException(
                     "Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
         }
     }
@@ -438,7 +418,7 @@ public class FixTestClient {
             }
             LockSupport.parkNanos(5_000_000L);
         }
-        throw new RuntimeException("Timed out waiting for message(msgType=" + msgType + ") after " + timeout);
+        throw new IllegalStateException("Timed out waiting for message(msgType=" + msgType + ") after " + timeout);
     }
 
     // --- Capture / introspection ---
@@ -567,34 +547,8 @@ public class FixTestClient {
             return;
         }
         try {
-            InputStream in = s.getInputStream();
-            byte[] buffer = new byte[64 * 1024];
-            int filled = 0;
-            while (running && !Thread.currentThread().isInterrupted()) {
-                int read = in.read(buffer, filled, buffer.length - filled);
-                if (read < 0) {
-                    break;
-                }
-                filled += read;
-                int consumed = 0;
-                while (true) {
-                    int msgEnd = findMessageEnd(buffer, consumed, filled);
-                    if (msgEnd < 0) {
-                        break;
-                    }
-                    int msgLen = msgEnd - consumed;
-                    onMessage(buffer, consumed, msgLen);
-                    consumed = msgEnd;
-                }
-                if (consumed > 0) {
-                    System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
-                    filled -= consumed;
-                }
-                if (filled == buffer.length) {
-                    LOG.warn("Inbound buffer full without message terminator; resetting");
-                    filled = 0;
-                }
-            }
+            FixFraming.read(s.getInputStream(), 64 * 1024,
+                    () -> running && !Thread.currentThread().isInterrupted(), this::onMessage);
         } catch (final IOException e) {
             if (running) {
                 LOG.warn("Reader loop terminated: {}", e.toString());
@@ -602,24 +556,6 @@ public class FixTestClient {
         } catch (final RuntimeException e) {
             LOG.warn("Reader loop terminated unexpectedly: {}", e.toString());
         }
-    }
-
-    /// Locates the end (exclusive) of the next complete FIX message
-    /// starting at `from` within `buffer[from..to)`. A FIX message ends
-    /// immediately after the SOH following `10=NNN`.
-    private static int findMessageEnd(final byte[] buffer, final int from, final int to) {
-        for (int i = from; i + 7 <= to; i++) {
-            if (buffer[i] == SOH && i + 7 <= to
-                    && buffer[i + 1] == '1' && buffer[i + 2] == '0' && buffer[i + 3] == '=') {
-                for (int j = i + 4; j < to; j++) {
-                    if (buffer[j] == SOH) {
-                        return j + 1;
-                    }
-                }
-                return -1;
-            }
-        }
-        return -1;
     }
 
     private void onMessage(final byte[] bytes, final int offset, final int length) {
@@ -631,12 +567,12 @@ public class FixTestClient {
             LOG.warn("Failed to decode inbound FIX message (len={}): {}", length, e.toString());
             return;
         }
-        String msgType = view.msgType();
-        if (msgType == null) {
-            return;
-        }
+        onSessionMessage(view, arrivalNs);
+        captureInbound(view, arrivalNs);
+    }
 
-        switch (msgType) {
+    private void onSessionMessage(final FixView view, final long arrivalNs) {
+        switch (view.msgType()) {
             case "A" -> {
                 logonArrivalTimeNs = arrivalNs;
                 logonLatch.countDown();
@@ -651,44 +587,44 @@ public class FixTestClient {
                     testRequestArrivalTimesNs.putIfAbsent(view.getString(FixTags.TEST_REQ_ID), arrivalNs);
                 }
             }
-            case "1" -> {
-                if (view.isSetField(FixTags.TEST_REQ_ID)) {
-                    HeartbeatEncoder hb = new HeartbeatEncoder();
-                    hb.testReqID(view.getString(FixTags.TEST_REQ_ID));
-                    try {
-                        sendInternal(hb);
-                    } catch (final IOException e) {
-                        LOG.warn("Failed to reply to TestRequest: {}", e.toString());
-                    }
-                }
-            }
+            case "1" -> answerTestRequest(view);
             default -> {
                 // application message
             }
         }
+    }
 
-        captureInbound(view, arrivalNs);
+    private void answerTestRequest(final FixView view) {
+        if (!view.isSetField(FixTags.TEST_REQ_ID)) {
+            return;
+        }
+        HeartbeatEncoder hb = new HeartbeatEncoder();
+        hb.testReqID(view.getString(FixTags.TEST_REQ_ID));
+        try {
+            sendInternal(hb);
+        } catch (final IOException e) {
+            LOG.warn("Failed to reply to TestRequest: {}", e.toString());
+        }
     }
 
     private void captureInbound(final FixView view, final long nowNs) {
         capturedMessages.add(view);
         String msgType = view.msgType();
-        if (msgType == null) {
+        boolean orderReport = "8".equals(msgType) || "9".equals(msgType);
+        if (!orderReport || !view.isSetField(FixTags.CL_ORD_ID)) {
             return;
         }
-        if ("8".equals(msgType) || "9".equals(msgType)) {
-            if (view.isSetField(FixTags.CL_ORD_ID)) {
-                String clOrdId = view.getString(FixTags.CL_ORD_ID);
-                arrivalTimesNs.putIfAbsent(clOrdId, nowNs);
-                if ("8".equals(msgType) && view.isSetField(FixTags.EXEC_TYPE)
-                        && view.getChar(FixTags.EXEC_TYPE) == 'F') {
-                    firstFillArrivalTimesNs.putIfAbsent(clOrdId, nowNs);
-                }
-                LinkedBlockingQueue<FixView> queue =
-                        messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
-                queue.offer(view);
-            }
+        String clOrdId = view.getString(FixTags.CL_ORD_ID);
+        arrivalTimesNs.putIfAbsent(clOrdId, nowNs);
+        if (isFill(view)) {
+            firstFillArrivalTimesNs.putIfAbsent(clOrdId, nowNs);
         }
+        messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>()).offer(view);
+    }
+
+    private static boolean isFill(final FixView view) {
+        return "8".equals(view.msgType()) && view.isSetField(FixTags.EXEC_TYPE)
+                && view.getChar(FixTags.EXEC_TYPE) == 'F';
     }
 
     private void recordHeartbeat(final long nowNs) {

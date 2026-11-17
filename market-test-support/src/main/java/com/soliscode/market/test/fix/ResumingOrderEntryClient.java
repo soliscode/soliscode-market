@@ -1,7 +1,6 @@
 package com.soliscode.market.test.fix;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -14,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -93,7 +93,8 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(ResumingOrderEntryClient.class);
-    private static final byte SOH = 0x01;
+    /// The session-level message types, not kept in [#messages].
+    private static final Set<String> SESSION_TYPES = Set.of("A", "0", "1", "2", "5");
     private static final int MSG_SEQ_NUM = 34;
     private static final int BEGIN_SEQ_NO = 7;
     private static final int END_SEQ_NO = 16;
@@ -446,27 +447,7 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
 
     private void read(final Socket s) {
         try {
-            InputStream in = s.getInputStream();
-            byte[] buffer = new byte[256 * 1024];
-            int filled = 0;
-            while (true) {
-                while (readingStopped && !s.isClosed()) {
-                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
-                }
-                int read = in.read(buffer, filled, buffer.length - filled);
-                if (read < 0) {
-                    break;
-                }
-                filled += read;
-                int consumed = 0;
-                int end;
-                while ((end = messageEnd(buffer, consumed, filled)) >= 0) {
-                    onMessage(buffer, consumed, end - consumed);
-                    consumed = end;
-                }
-                System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
-                filled -= consumed;
-            }
+            FixFraming.read(s.getInputStream(), 256 * 1024, () -> awaitReadable(s), this::onMessage);
         } catch (final IOException | RuntimeException e) {
             if (connected) {
                 LOG.info("ResumingOrderEntryClient {}: connection lost ({})", senderCompId, e.toString());
@@ -478,6 +459,14 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
         }
     }
 
+    /// Waits while reading is stopped ([#stopReading]) and the connection open.
+    private boolean awaitReadable(final Socket s) {
+        while (readingStopped && !s.isClosed()) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+        }
+        return true;
+    }
+
     private void onMessage(final byte[] bytes, final int offset, final int length) {
         FixView view;
         try {
@@ -486,21 +475,46 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
             return;
         }
         String type = view.msgType();
-        if (type == null) {
-            return;
-        }
         int seq = view.isSetField(MSG_SEQ_NUM) ? view.getInt(MSG_SEQ_NUM) : 0;
         boolean possDup = flag(view, POSS_DUP_FLAG);
         if ("4".equals(type)) {
-            boolean gapFill = flag(view, GAP_FILL_FLAG);
-            if (gapFill) {
-                gapFills.incrementAndGet();
-            }
-            LOG.info("ResumingOrderEntryClient {}: SequenceReset {} at {}: next {}", senderCompId,
-                    gapFill ? "GapFill" : "Reset", seq, view.getInt(NEW_SEQ_NO));
-            expectedInbound.accumulateAndGet(view.getInt(NEW_SEQ_NO), Math::max);
+            onSequenceReset(view, seq);
             return;
         }
+        if (!followSequence(type, seq, possDup)) {
+            return;
+        }
+        if (!SESSION_TYPES.contains(type)) {
+            messages.add(new Message(type, seq, possDup, view));
+        }
+        switch (type) {
+            case "A" -> onLogon(seq);
+            case "1" -> answerTestRequest(view);
+            case "2" -> answerResend(view.getInt(BEGIN_SEQ_NO),
+                    view.isSetField(END_SEQ_NO) ? view.getInt(END_SEQ_NO) : 0);
+            case "8" -> onExecutionReport(view, seq, possDup);
+            default -> {
+                // heartbeats, logouts, rejects
+            }
+        }
+    }
+
+    /// A SequenceReset: the gap it fills is skipped.
+    private void onSequenceReset(final FixView view, final int seq) {
+        boolean gapFill = flag(view, GAP_FILL_FLAG);
+        if (gapFill) {
+            gapFills.incrementAndGet();
+        }
+        LOG.info("ResumingOrderEntryClient {}: SequenceReset {} at {}: next {}", senderCompId,
+                gapFill ? "GapFill" : "Reset", seq, view.getInt(NEW_SEQ_NO));
+        expectedInbound.accumulateAndGet(view.getInt(NEW_SEQ_NO), Math::max);
+    }
+
+    /// Follows the venue's numbers: asks for a gap before a message beyond the next expected one,
+    /// and counts a message below it not marked as a possible duplicate as a sequence error.
+    ///
+    /// @return whether to act on the message (not for a sequence error)
+    private boolean followSequence(final String type, final int seq, final boolean possDup) {
         int expected = expectedInbound.get();
         if (seq > expected && !possDup) {
             resendRequests.incrementAndGet();
@@ -512,50 +526,47 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
             sendAt(resend, -1, false, null);
             // The gap is filled by the venue's answer; this message counts as received.
             expectedInbound.set(seq + 1);
-        } else if (seq < expected) {
-            if (!possDup) {
-                sequenceErrors.incrementAndGet();
-                LOG.warn("ResumingOrderEntryClient {}: {} with MsgSeqNum {} below the expected {}", senderCompId,
-                        type, seq, expected);
-                return;
-            }
-        } else if (seq == expected) {
+            return true;
+        }
+        if (seq < expected && !possDup) {
+            sequenceErrors.incrementAndGet();
+            LOG.warn("ResumingOrderEntryClient {}: {} with MsgSeqNum {} below the expected {}", senderCompId,
+                    type, seq, expected);
+            return false;
+        }
+        if (seq == expected) {
             expectedInbound.set(seq + 1);
         }
-        if (!"A".equals(type) && !"0".equals(type) && !"1".equals(type) && !"2".equals(type)
-                && !"5".equals(type)) {
-            messages.add(new Message(type, seq, possDup, view));
+        return true;
+    }
+
+    private void onLogon(final int seq) {
+        lastLogonSeqNum = seq;
+        logons.incrementAndGet();
+        writableAfterNanos = System.nanoTime() + writeDelay.toNanos();
+        logon.countDown();
+    }
+
+    private void answerTestRequest(final FixView view) {
+        HeartbeatEncoder heartbeat = new HeartbeatEncoder();
+        if (view.isSetField(TEST_REQ_ID)) {
+            heartbeat.testReqID(view.getString(TEST_REQ_ID));
         }
-        switch (type) {
-            case "A" -> {
-                lastLogonSeqNum = seq;
-                logons.incrementAndGet();
-                writableAfterNanos = System.nanoTime() + writeDelay.toNanos();
-                logon.countDown();
-            }
-            case "1" -> {
-                HeartbeatEncoder heartbeat = new HeartbeatEncoder();
-                if (view.isSetField(TEST_REQ_ID)) {
-                    heartbeat.testReqID(view.getString(TEST_REQ_ID));
-                }
-                sendAt(heartbeat, -1, false, null);
-            }
-            case "2" -> answerResend(view.getInt(BEGIN_SEQ_NO),
-                    view.isSetField(END_SEQ_NO) ? view.getInt(END_SEQ_NO) : 0);
-            case "8" -> {
-                Report report = new Report(seq, view.isSetField(EXEC_ID) ? view.getString(EXEC_ID) : "",
-                        view.isSetField(FixTags.CL_ORD_ID) ? view.getString(FixTags.CL_ORD_ID) : "",
-                        view.isSetField(FixTags.EXEC_TYPE) ? view.getChar(FixTags.EXEC_TYPE) : '?', possDup,
-                        flag(view, POSS_RESEND), view);
-                reports.add(report);
-                LOG.info("ResumingOrderEntryClient {}: ER {} at {} ExecID {} ClOrdID {} ExecType {}{}{}", senderCompId,
-                        type, seq, report.execId(), report.clOrdId(), report.execType(),
-                        possDup ? " PossDup" : "", report.possResend() ? " PossResend" : "");
-            }
-            default -> {
-                // heartbeats, logouts, rejects
-            }
-        }
+        sendAt(heartbeat, -1, false, null);
+    }
+
+    private void onExecutionReport(final FixView view, final int seq, final boolean possDup) {
+        Report report = new Report(seq, stringOr(view, EXEC_ID, ""), stringOr(view, FixTags.CL_ORD_ID, ""),
+                view.isSetField(FixTags.EXEC_TYPE) ? view.getChar(FixTags.EXEC_TYPE) : '?', possDup,
+                flag(view, POSS_RESEND), view);
+        reports.add(report);
+        LOG.info("ResumingOrderEntryClient {}: ER at {} ExecID {} ClOrdID {} ExecType {}{}{}", senderCompId,
+                seq, report.execId(), report.clOrdId(), report.execType(),
+                possDup ? " PossDup" : "", report.possResend() ? " PossResend" : "");
+    }
+
+    private static String stringOr(final FixView view, final int tag, final String absent) {
+        return view.isSetField(tag) ? view.getString(tag) : absent;
     }
 
     /// T-0306: every application message received, of any type, in order (resent ones again).
@@ -663,20 +674,6 @@ public final class ResumingOrderEntryClient implements AutoCloseable {
 
     private static boolean flag(final FixView view, final int tag) {
         return view.isSetField(tag) && view.getChar(tag) == 'Y';
-    }
-
-    private static int messageEnd(final byte[] buffer, final int from, final int to) {
-        for (int i = from; i + 4 < to; i++) {
-            if (buffer[i] == SOH && buffer[i + 1] == '1' && buffer[i + 2] == '0' && buffer[i + 3] == '=') {
-                for (int j = i + 4; j < to; j++) {
-                    if (buffer[j] == SOH) {
-                        return j + 1;
-                    }
-                }
-                return -1;
-            }
-        }
-        return -1;
     }
 
     private static void closeQuietly(final Socket s) {

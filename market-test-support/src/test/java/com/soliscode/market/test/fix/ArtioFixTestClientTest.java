@@ -265,4 +265,36 @@ class ArtioFixTestClientTest {
         assertThatThrownBy(() -> snapshot.add(new ArtioFixView(fix("8=FIX.4.4|9=4|35=0|10=000|"))))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
+
+    @Test
+    void awaitPresentedQuoteIdFindsTheQuoteOnTheRfqAtThePriceGiven() {
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=S|131=OTHER|117=Q0|132=99|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=S|131=RFQ1|117=Q1|132=99.5|133=100.5|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=S|131=RFQ1|117=Q2|133=101|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|131=RFQ1|117=Q3|10=000|"));
+
+        assertThat(client.awaitPresentedQuoteId("RFQ1", null, Duration.ofMillis(100))).isEqualTo("Q1");
+        assertThat(client.awaitPresentedQuoteId("RFQ1", "99.50", Duration.ofMillis(100))).isEqualTo("Q1");
+        assertThat(client.awaitPresentedQuoteId("RFQ1", "100.5", Duration.ofMillis(100))).isEqualTo("Q1");
+        assertThat(client.awaitPresentedQuoteId("RFQ1", "101", Duration.ofMillis(100))).isEqualTo("Q2");
+        assertThatThrownBy(() -> client.awaitPresentedQuoteId("RFQ1", "98", Duration.ofMillis(50)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("on RFQ1 at 98");
+        assertThatThrownBy(() -> client.awaitPresentedQuoteId("RFQ9", null, Duration.ofMillis(50)))
+                .isInstanceOf(IllegalStateException.class).hasMessageNotContaining(" at ");
+    }
+
+    @Test
+    void awaitQuoteStatusFindsTheReportWithTheStatusOnTheRfq() {
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=AI|131=RFQ1|297=0|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=AI|297=9|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=AI|131=RFQ2|297=17|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=S|131=RFQ1|297=17|117=Q|10=000|"));
+        client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=AI|131=RFQ1|297=17|10=000|"));
+
+        FixView report = client.awaitQuoteStatus("RFQ1", "17", Duration.ofMillis(100));
+        assertThat(report.msgType()).isEqualTo("AI");
+        assertThat(report.getString(131)).isEqualTo("RFQ1");
+        assertThatThrownBy(() -> client.awaitQuoteStatus("RFQ1", "9", Duration.ofMillis(50)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("QuoteStatus 9 on RFQ1");
+    }
 }
