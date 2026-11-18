@@ -178,6 +178,32 @@ class FixpMessageStoreTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("stores")
+    @DisplayName("T-0442: one message marked written past a gap leaves the gap unwritten, and counted if evicted")
+    void markMessageWritten(final String kind, final BiFunction<String, Geometry, FixpMessageStore> factory) {
+        store = factory.apply("CLIENT1", new Geometry(3, DATA, 1));
+        for (int seqNo = 1; seqNo <= 3; seqNo++) {
+            append(seqNo, 10, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION);
+        }
+        store.markMessageWritten(1);
+        store.markMessageWritten(3);
+        assertThat(store.highestWritten()).isEqualTo(1);
+        assertThat(store.isWritten(2)).isFalse();
+        assertThat(store.isWritten(3)).isTrue();
+        assertThat(store.length(3)).isEqualTo(10);
+        assertRead(3, 10);
+
+        append(4, 10, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION);
+        append(5, 10, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION);
+        assertThat(store.evictedUnsent()).as("2 evicted unwritten, 1 and 3 written").isEqualTo(1);
+        assertThat(store.isWritten(1)).isTrue();
+        store.markMessageWritten(1);
+        store.markMessageWritten(4);
+        assertThat(store.highestWritten()).as("over 3, written, to 4").isEqualTo(4);
+        assertThatThrownBy(() -> store.markMessageWritten(6)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("stores")
     @DisplayName("the end-of-day cut evicts what was written, uncounted, and the numbers continue")
     void cutWritten(final String kind, final BiFunction<String, Geometry, FixpMessageStore> factory) {
         store = factory.apply("CLIENT1", new Geometry(10, DATA, 1));

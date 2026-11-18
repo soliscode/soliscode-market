@@ -139,6 +139,12 @@ rejected, or queued by the throttle.
 | number > nextExpected (after a Sequence or an Establish) | NotApplied(nextExpected, gap); continue from number |
 | number ≤ highestAccepted | drop silently (a resend of a message already accepted) |
 
+- **NotApplied** is an application message of the session schema that consumes a number in the
+  venue's Recoverable flow, as the published schema describes it (the user's decision of
+  2026-11-18, T-0442): it is stored and numbered as a report is, written in order with the reports
+  and retransmitted (without `possRetrans`, which only the venue's own schema carries). A FIXP
+  session superseded with a NotApplied unwritten does not carry it over: it answers the old
+  session's numbers.
 - **NotApplied** numbers are lost under those numbers: once a later message is accepted they are at
   or below `highestAccepted`. The client resends their content under new numbers (SEQ-2).
 - **Queued messages (THR-2).** A message the throttle queues is accepted but not applied. If the
@@ -200,9 +206,9 @@ to a socket:
   established`, `Keepalive lapsed`, `Decoding error: <what>`, `Slow consumer`, `Store write failed`,
   `Rate limit exceeded`).
 - **Graceful (FXS-9).** The client's FinishedSending carries its LastSeqNo. A gap (LastSeqNo beyond
-  the venue's last accepted) gets NotApplied first. The venue then applies what it has, answers
-  FinishedReceiving, writes every stored report up to its last number, and sends its own
-  FinishedSending with that number; the client's FinishedReceiving ends it with Terminate (Finished).
+  the venue's last accepted) gets NotApplied first. The venue then applies what it has, writes
+  every stored report up to its last number (the NotApplied among them, §3.3), then answers
+  FinishedReceiving and sends its own FinishedSending with that number; the client's FinishedReceiving ends it with Terminate (Finished).
   Reports produced after the venue's FinishedSending (fills, cancel-on-disconnect cancels) are
   stored for the session's next connection.
 - A connection lost during the exchange is a disconnect (cancel on disconnect applies).
@@ -240,6 +246,61 @@ and the store survive, and:
   request was in fact logged, the order-level duplicate checks (duplicate ClOrdID, unknown
   OrigClOrdID) refuse the resend as on FIX, and otherwise it is applied once. Tying `highestAccepted`
   to the sequencer's logged position would close the window for FIXP alone; not in F-042.
+
+### 3.7 Refusals and their texts
+
+Beyond the logon gates (§3.2) and the termination texts (§3.5), the venue answers with these
+(T-0442). A refusal of a Negotiate or Establish closes the connection, apart from one on a connection
+already established, which is refused and left as it was (FXS-8).
+
+| Message | Case | Code | Text |
+|---------|------|------|------|
+| Negotiate, Establish | the credentials name no configured FIXP session, or none | Credentials | `Authentication failed` |
+| Negotiate, Establish | the password is wrong / the CompID is locked out | Credentials | `Authentication failed` / `Too many authentication failures` |
+| Negotiate, Establish | timestamp outside the skew | Unspecified | `Timestamp out of window` |
+| Negotiate | client flow not Idempotent | FlowTypeNotSupported | `Flow type not supported` |
+| Negotiate | a connection is attached to the configured session (negotiated or established on it) | Unspecified | `Session established` |
+| Negotiate | a second Negotiate on a negotiated connection | Unspecified | `Already negotiated` |
+| Negotiate | the id used before in the trading day, or that of a store kept after a stop inside a supersession | DuplicateId | `Duplicate session id` |
+| Negotiate | the trading day's 1,024 ids used | Unspecified | `Session ids exhausted` |
+| Establish | no FIXP session negotiated, another id, or finalized | Unnegotiated | `Session not negotiated` |
+| Establish | established, on this connection or another | AlreadyEstablished | `Session established` |
+| Establish | keepalive outside the bounds | KeepaliveInterval | `Keepalive interval out of bounds` |
+| Establish | credentials of another session than the one negotiated on the connection | Credentials | `Authentication failed` |
+| RetransmitRequest | another session id | InvalidSession | `Unknown session id` |
+| RetransmitRequest | one in progress / count over the limit | RequestLimitExceeded | `Request in progress` / `Count over the limit` |
+| RetransmitRequest | empty, from 0, or beyond the last number sent | OutOfRange | `Beyond the last number sent` |
+| RetransmitRequest | below the first retained | OutOfRange | `Not retained` |
+
+A message evicted while its retransmission is under way ends the connection (Terminate,
+ReRequestOutOfBounds, `Not retained`); one evicted before the live cursor wrote it ends it as a slow
+consumer. A reject answering an inbound frame is written when that frame is read, so it can precede
+an application message stored in the same duty cycle; neither interrupts the other. On a client's
+FinishedSending the venue writes what it has stored (a gap's NotApplied among it), then
+FinishedReceiving and its own FinishedSending together, numbered with the last message stored when
+it reaches the store's end (reports stored while the backlog drains are included). The client's
+FinishedReceiving finalizes the FIXP session only once the venue's FinishedSending has gone to the
+socket. A Terminate before Establish is answered with Terminate (Finished) too. An application
+frame whose block is longer than its body, or a Terminate whose Reason overruns the frame, is a
+decoding error (`truncated message`); the application frame takes no number. An Establish whose
+gap NotApplied cannot count is refused so before any EstablishmentAck. An application message after the client's
+FinishedSending ends the session with `Not established` (APP-6); an UnsequencedHeartbeat before
+Establish is refused as any other first message (FXS-3). A message is written, for retention, the
+end-of-day cut and supersession, once its last byte has gone to the socket, live or retransmitted,
+each message on its own: one written past a gap (a retransmission of part of the offline range, or
+live traffic after it) leaves the gap unwritten, so a supersession carries the gap's reports and an
+eviction counts them. The last number sent, for a RetransmitRequest's range, is the one before
+EstablishmentAck's or the highest live message whose last byte has gone, whichever is higher. A
+slow consumer's Terminate is written as the socket allows, within the close linger.
+While a client reads too slowly for the venue's send buffer, the venue stops handling its frames
+and the keepalive lapse is not applied; a hold that lasts the slow-consumer time ends the
+connection (`Slow consumer`), as does a backlog over the slow-consumer bytes for that time. A
+Terminate that does not fit a full send buffer is written as soon as there is room, within the
+close linger. A retransmission is in progress until its closing Sequence has gone to the socket.
+A FinishedSending or FinishedReceiving naming another session id ends the connection (`Unknown
+session id`); a gap of more numbers than NotApplied's 32-bit count can name is a decoding error.
+The acceptor takes at most 16 new connections a duty cycle. A failure handling one connection
+closes that connection only. A client's Terminate is answered with Terminate (Finished) before the close.
 
 ## 4. The order-entry seams
 
@@ -372,8 +433,9 @@ at start-up. Keys and defaults are in the tech design.
   session's lock, held for one append. It never writes to a socket, so a slow binary client cannot
   hold up the poller, which serves every session, FIX included. A report waits at most one duty cycle
   of the library poller to be written.
-- **Session messages** (Sequence, NotApplied, Retransmission, Terminate) are written by the acceptor
-  between whole application messages, never inside one.
+- **Session messages** (Sequence, Retransmission, the rejects, FinishedReceiving, FinishedSending,
+  Terminate) are written by the acceptor between whole application messages, never inside one.
+  NotApplied is numbered and written from the store (§3.3).
 - **Cold spares.** The binary acceptor binds its port under the same rule as the FIX order-entry
   acceptor: a session host in cold-spare mode binds only when it is named active.
 - **Scaling.** One binary acceptor per session host, as one FIX library per session host. A session
@@ -404,7 +466,7 @@ decision of 2026-11-17).
 | Application message before Establish | Terminate (UnspecifiedError, `Not established`) |
 | Matching queue full | the FIX path's reject ("Venue busy - request not processed (queue full)"), as ExecutionReport rejected or OrderCancelReject |
 | Retention exceeded | oldest evicted; an unsent one logged WARN and counted; a request for one gets RetransmitReject (out of range) |
-| Store write fails | session ended (Terminate, UnspecifiedError, `Store write failed`), logged ERROR; its messages are not sent unstored |
+| Store write fails | session ended (Terminate, UnspecifiedError, `Store write failed`), logged ERROR; its messages are not sent unstored. The failure is cleared when that connection ends, so the next Establish is taken; a process stopped inside a supersession, the state's status fallen to none, keeps the store of the id the state names, whose unwritten messages the next Negotiate (of another id) carries over; a state naming an id with no store (a stop between its two halves) keeps the store file left beside it, the old one or the new one filled from it, in its place; a store that fails again ends it again. A message over 65,535 bytes is refused by the store as a failure |
 
 ## 10. System test method (TST-1, TST-2)
 

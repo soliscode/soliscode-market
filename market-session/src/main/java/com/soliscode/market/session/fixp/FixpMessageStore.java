@@ -9,8 +9,8 @@ import org.agrona.MutableDirectBuffer;
 /// the bytes a connection writes (RTX-1, RTX-4).
 ///
 /// - **Retention.** A store keeps at most [#indexCapacity] messages and [#dataCapacity] bytes, and
-///   evicts the oldest first to make room. A message evicted before any connection wrote it (above
-///   [#highestWritten]) is a report the client never got: it is counted ([#evictedUnsent]) and
+///   evicts the oldest first to make room. A message evicted before any connection wrote it (each
+///   message's own mark, [#isWritten]) is a report the client never got: it is counted ([#evictedUnsent]) and
 ///   given to the store's [FixpEvictionListener], which logs it (WARN).
 /// - **Journal positions (RTX-6).** A message from matching's event journal is appended with its
 ///   shard and position, and the store keeps, per shard, the highest position it holds, so that a
@@ -33,7 +33,8 @@ public interface FixpMessageStore extends AutoCloseable {
     /// @return the first retained number
     long firstRetained();
 
-    /// Returns the highest number a connection has written; 0 when none has.
+    /// Returns the highest number up to which every message retained has been written by a
+    /// connection (one evicted unwritten does not hold it back); 0 when none has.
     ///
     /// @return the highest written number
     long highestWritten();
@@ -44,6 +45,22 @@ public interface FixpMessageStore extends AutoCloseable {
     /// @param seqNo the highest number written
     /// @throws IllegalArgumentException if `seqNo` has not been appended
     void markWritten(long seqNo);
+
+    /// Records that a connection has written one message, whatever is written before it: a
+    /// retransmission or a live write past an offline gap leaves the gap unwritten (T-0442), so that
+    /// a supersession carries it and retention counts it if it is evicted. [#highestWritten] rises
+    /// over every message now written in a row. A message no longer retained changes nothing.
+    ///
+    /// @param seqNo the number written
+    /// @throws IllegalArgumentException if `seqNo` has not been appended
+    void markMessageWritten(long seqNo);
+
+    /// Returns whether a connection has written a message; for one no longer retained, whether it
+    /// was at or below [#highestWritten].
+    ///
+    /// @param seqNo its number
+    /// @return whether it has
+    boolean isWritten(long seqNo);
 
     /// Appends a message under the next number, evicting the oldest to make room.
     ///
@@ -89,6 +106,15 @@ public interface FixpMessageStore extends AutoCloseable {
     /// @param shard the shard, from 0 to [#shardCount] less one
     /// @return the position, or [com.soliscode.market.session.OrderEntrySink#NO_POSITION] when none
     long journalPosition(int shard);
+
+    /// Raises the highest journal position held for a shard, with no message: a superseding FIXP
+    /// session takes the old one's positions, so that an event already stored is not stored again
+    /// (design §3.6). A lower position than the one held changes nothing.
+    ///
+    /// @param shard the shard, from 0 to [#shardCount] less one
+    /// @param journalPosition the position
+    /// @throws IllegalArgumentException if the shard is not one of the store's
+    void raiseJournalPosition(int shard, long journalPosition);
 
     /// Returns whether the store has taken a journal event already: one at or below the highest
     /// position it has taken from the event's shard.

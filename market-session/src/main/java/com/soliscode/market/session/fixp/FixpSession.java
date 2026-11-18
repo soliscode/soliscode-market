@@ -1,0 +1,350 @@
+package com.soliscode.market.session.fixp;
+
+import java.nio.ByteOrder;
+import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.session.OrderEntrySink;
+import com.soliscode.market.session.SessionRegistry.SessionInfo;
+import com.soliscode.market.session.fixp.FixpSessionState.Status;
+
+/// A configured session on the binary port (Feature 042 design §3.1): what the rest of the venue
+/// knows ([#info]), its FIXP state ([#state]), the current FIXP session's store and, while one is
+/// attached, its connection. A configured session has at most one FIXP session at a time and at
+/// most one connection (FXS-5, FXS-8).
+///
+/// **Sending (design §3.4, tech design decision 12).** [#append] numbers a message with the next
+/// outbound number, writes the venue's header ([FixpOutboundHeader]) and stores it, under [#lock],
+/// held for that one append. The outbound poller (T-0443) and the acceptor's thread both append;
+/// only the acceptor writes to a socket, from the store, at its connection's cursor.
+///
+/// **Superseding (design §3.1).** [#negotiate] starts a new FIXP session. Every application message
+/// the old one stored and no connection wrote becomes the new one's first, renumbered from 1, with
+/// its shard and journal position (a NotApplied, which answers the old session's numbers, is not
+/// carried); the old id joins the used ids and its store is removed. The new store
+/// is created and filled before the state names it, so that a process stopping part way leaves the
+/// old FIXP session in place, its store whole.
+///
+/// Thread safety: [#append], [#appendedBytes] and the store under [#lock]; everything else on the
+/// acceptor's thread.
+public final class FixpSession implements AutoCloseable {
+
+    /// [#append]'s result when nothing was stored: no FIXP session yet, or the store failed.
+    public static final long NOT_APPENDED = -1L;
+
+    private static final Logger LOG = LoggerFactory.getLogger(FixpSession.class);
+
+    private final SessionInfo info;
+    private final FixpSessionState state;
+    private final FixpStores stores;
+    private final VenueClock clock;
+    private final ReentrantLock lock = new ReentrantLock();
+    private @Nullable FixpMessageStore store;
+    private @Nullable FixpConnection connection;
+    private long appendedBytes;
+    private long storeIdHigh;
+    private long storeIdLow;
+    private volatile boolean storeFailed;
+
+    private FixpSession(final SessionInfo infoArg, final FixpSessionState stateArg, final FixpStores storesArg,
+            final VenueClock clockArg, final @Nullable FixpMessageStore storeArg) {
+        this.info = infoArg;
+        this.state = stateArg;
+        this.stores = storesArg;
+        this.clock = clockArg;
+        this.store = storeArg;
+    }
+
+    /// Opens a configured session as a start-up finds it: its state, and the store of its FIXP
+    /// session if it has one (RTX-6). Any other store file of the configured session, left by a
+    /// process stopped part way through a Negotiate, is removed. A process stopped inside
+    /// [FixpSessionState#begin], with the status fallen to `NONE`, leaves the store of the id the
+    /// state names (the old one, or the new one already filled with the old one's unwritten
+    /// messages): it is kept, though no Establish can take it, and the next Negotiate carries its
+    /// unwritten messages over. Stopped between the id's two halves, the state names an id with no
+    /// store: the store file left beside it (the old one, or the new one filled from it, either
+    /// holding the unwritten messages and the positions) is kept in its place.
+    ///
+    /// @param info the configured session
+    /// @param stores where its state and stores are kept
+    /// @param clock the venue clock, for each message's sending time
+    /// @return the session
+    public static FixpSession open(final SessionInfo info, final FixpStores stores, final VenueClock clock) {
+        String compId = info.targetCompId();
+        FixpSessionState state = stores.state(compId);
+        long high = state.sessionIdHigh();
+        long low = state.sessionIdLow();
+        boolean keep = state.status() != Status.NONE || stores.exists(compId, high, low);
+        if (!keep && (high != 0 || low != 0)) {
+            UUID left = stores.find(compId);
+            if (left != null) {
+                LOG.warn("FIXP {}: the state names {} with no store; keeping the store {} left beside it",
+                        compId, new UUID(high, low), left);
+                high = left.getMostSignificantBits();
+                low = left.getLeastSignificantBits();
+                keep = true;
+            }
+        }
+        FixpMessageStore store = keep ? stores.open(compId, high, low) : null;
+        stores.prune(compId, keep, high, low);
+        FixpSession session = new FixpSession(info, state, stores, clock, store);
+        session.storeIdHigh = high;
+        session.storeIdLow = low;
+        return session;
+    }
+
+    /// Returns the configured session.
+    ///
+    /// @return its settings
+    public SessionInfo info() {
+        return info;
+    }
+
+    /// Returns the client CompID, which names the configured session.
+    ///
+    /// @return the CompID
+    public String compId() {
+        return info.targetCompId();
+    }
+
+    /// Returns the configured session's FIXP state.
+    ///
+    /// @return the state
+    public FixpSessionState state() {
+        return state;
+    }
+
+    /// Returns whether a Negotiate may not take a session id (FXS-5): the current one or one used in
+    /// the trading day, or the id of a store kept after a stop inside a supersession (the status
+    /// fallen to `NONE`), whose messages the next Negotiate carries over.
+    ///
+    /// @param sessionIdHigh the id's high 64 bits
+    /// @param sessionIdLow the id's low 64 bits
+    /// @return whether it is taken
+    public boolean isTaken(final long sessionIdHigh, final long sessionIdLow) {
+        return state.isUsed(sessionIdHigh, sessionIdLow) || (store != null
+                && sessionIdHigh == storeIdHigh && sessionIdLow == storeIdLow);
+    }
+
+    /// Returns whether a connection is attached (negotiated or established on it).
+    ///
+    /// @return whether one is
+    public boolean isConnected() {
+        return connection != null;
+    }
+
+    /// Returns whether an append has failed, which ends the session's connection (design §9).
+    ///
+    /// @return whether one has
+    public boolean storeFailed() {
+        return storeFailed;
+    }
+
+    /// Numbers and stores an outbound application message. The frame is whole (SOFH included) and
+    /// starts with the venue's header, whose `seqNum` and `sendingTimeEpochNs` this writes in place and
+    /// whose `possRetrans` it clears. A failure to store is logged (ERROR) and ends the session's
+    /// connection; the message is not sent unstored.
+    ///
+    /// @param buffer holds the frame
+    /// @param offset where it starts
+    /// @param length its length, at least [FixpOutboundHeader#MIN_LENGTH]
+    /// @param shard the journal shard it comes from, or
+    ///     [com.soliscode.market.session.OrderEntrySink#NO_SHARD]
+    /// @param journalPosition its position there, or
+    ///     [com.soliscode.market.session.OrderEntrySink#NO_POSITION]
+    /// @return the number it took, or [#NOT_APPENDED]
+    public long append(final MutableDirectBuffer buffer, final int offset, final int length, final int shard,
+            final long journalPosition) {
+        return store(buffer, offset, length, shard, journalPosition, true);
+    }
+
+    /// Numbers and stores a NotApplied: a session-schema message that consumes an outbound number
+    /// (the published schema) and has no venue header.
+    ///
+    /// @param buffer holds the frame, whole
+    /// @param offset where it starts
+    /// @param length its length
+    /// @return the number it took, or [#NOT_APPENDED]
+    long appendSessionMessage(final MutableDirectBuffer buffer, final int offset, final int length) {
+        return store(buffer, offset, length, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION, false);
+    }
+
+    private long store(final MutableDirectBuffer buffer, final int offset, final int length, final int shard,
+            final long journalPosition, final boolean venueHeader) {
+        lock.lock();
+        try {
+            FixpMessageStore current = store;
+            if (current == null) {
+                return NOT_APPENDED;
+            }
+            int shortest = venueHeader ? FixpOutboundHeader.MIN_LENGTH : Sofh.MIN_FRAME_LENGTH;
+            if (length > FixpSettings.MAX_FRAME_BYTES || length < shortest) {
+                throw new IllegalArgumentException("FIXP: a message of " + length + " bytes is outside "
+                        + shortest + " to " + FixpSettings.MAX_FRAME_BYTES);
+            }
+            long seqNo = current.nextSeqNo();
+            if (venueHeader) {
+                buffer.putLong(offset + FixpOutboundHeader.SEQ_NUM_OFFSET, seqNo, ByteOrder.LITTLE_ENDIAN);
+                buffer.putLong(offset + FixpOutboundHeader.SENDING_TIME_OFFSET, clock.nanos(),
+                        ByteOrder.LITTLE_ENDIAN);
+                buffer.putByte(offset + FixpOutboundHeader.POSS_RETRANS_OFFSET, (byte) 0);
+            }
+            current.append(buffer, offset, length, shard, journalPosition);
+            appendedBytes += length;
+            return seqNo;
+        } catch (final RuntimeException e) {
+            storeFailed = true;
+            LOG.error("FIXP {}: store write failed; the session's connection ends", compId(), e);
+            return NOT_APPENDED;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// Starts a new FIXP session, superseding the current one (design §3.1). The new store is
+    /// created, and the old one closed and removed, outside the lock, so that the outbound poller's
+    /// appends wait only for the carry-over and the swap. Once the state names the new id the
+    /// Negotiate has taken effect: a failure to remove the old store is logged, not refused.
+    ///
+    /// @param sessionIdHigh the new id's high 64 bits
+    /// @param sessionIdLow the new id's low 64 bits
+    void negotiate(final long sessionIdHigh, final long sessionIdLow) {
+        if (isTaken(sessionIdHigh, sessionIdLow)) {
+            throw new IllegalStateException("FIXP " + compId() + ": session id " + new UUID(sessionIdHigh,
+                    sessionIdLow) + " is taken");
+        }
+        FixpMessageStore fresh = stores.create(compId(), sessionIdHigh, sessionIdLow);
+        FixpMessageStore old;
+        long oldHigh = storeIdHigh;
+        long oldLow = storeIdLow;
+        lock.lock();
+        try {
+            old = store;
+            long carried;
+            try {
+                carried = old == null ? 0L : carryOver(old, fresh);
+            } catch (final RuntimeException e) {
+                fresh.close();
+                stores.delete(compId(), sessionIdHigh, sessionIdLow);
+                throw e;
+            }
+            state.begin(sessionIdHigh, sessionIdLow);
+            store = fresh;
+            storeIdHigh = sessionIdHigh;
+            storeIdLow = sessionIdLow;
+            appendedBytes = carried;
+            storeFailed = false;
+        } finally {
+            lock.unlock();
+        }
+        if (old != null) {
+            try {
+                old.close();
+                stores.delete(compId(), oldHigh, oldLow);
+            } catch (final RuntimeException e) {
+                LOG.error("FIXP {}: cannot remove the superseded store", compId(), e);
+            }
+        }
+    }
+
+    /// Carries the old store's unwritten application messages and its journal positions over.
+    private static long carryOver(final FixpMessageStore old, final FixpMessageStore fresh) {
+        UnsafeBuffer scratch = new UnsafeBuffer(new byte[FixpSettings.MAX_FRAME_BYTES]);
+        long bytes = 0;
+        long from = Math.max(old.highestWritten() + 1, old.firstRetained());
+        for (long seqNo = from; seqNo < old.nextSeqNo(); seqNo++) {
+            if (old.isWritten(seqNo)) {
+                continue;
+            }
+            int length = old.read(seqNo, scratch, 0);
+            if (!FixpOutboundHeader.isApplication(scratch, 0)) {
+                continue;
+            }
+            scratch.putLong(FixpOutboundHeader.SEQ_NUM_OFFSET, fresh.nextSeqNo(), ByteOrder.LITTLE_ENDIAN);
+            fresh.append(scratch, 0, length, old.shardOf(seqNo), old.journalPositionOf(seqNo));
+            bytes += length;
+        }
+        int shards = Math.min(old.shardCount(), fresh.shardCount());
+        for (int shard = 0; shard < shards; shard++) {
+            fresh.raiseJournalPosition(shard, old.journalPosition(shard));
+        }
+        return bytes;
+    }
+
+    /// The end-of-day cut (design §3.5): the used ids are forgotten and the messages a connection
+    /// has written leave the retention. The FIXP session and its numbering carry on.
+    void endOfDay() {
+        state.clearUsedIds();
+        lock.lock();
+        try {
+            FixpMessageStore current = store;
+            if (current != null) {
+                current.cutWritten();
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// Returns the lock that guards the store.
+    ///
+    /// @return the lock
+    ReentrantLock lock() {
+        return lock;
+    }
+
+    /// Returns the current FIXP session's store; called under [#lock].
+    ///
+    /// @return the store, or `null` before any Negotiate
+    @Nullable FixpMessageStore store() {
+        return store;
+    }
+
+    /// Returns the bytes appended since the FIXP session began, carried-over ones included; called
+    /// under [#lock].
+    ///
+    /// @return the bytes
+    long appendedBytes() {
+        return appendedBytes;
+    }
+
+    @Nullable FixpConnection connection() {
+        return connection;
+    }
+
+    void attach(final FixpConnection connectionArg) {
+        this.connection = connectionArg;
+    }
+
+    /// Detaches the connection that ended. A store failure it was ended for is cleared, so that the
+    /// next connection is not ended for the same one; a store that keeps failing ends it again.
+    @SuppressWarnings("ReferenceEquality")
+    void detach(final FixpConnection connectionArg) {
+        if (connection == connectionArg) {
+            connection = null;
+            storeFailed = false;
+        }
+    }
+
+    /// Releases the state and the store; mapped files stay, to be reopened.
+    @Override
+    public void close() {
+        lock.lock();
+        try {
+            FixpMessageStore current = store;
+            if (current != null) {
+                current.close();
+            }
+            state.close();
+        } finally {
+            lock.unlock();
+        }
+    }
+}

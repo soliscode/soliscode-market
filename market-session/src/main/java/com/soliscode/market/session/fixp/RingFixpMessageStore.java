@@ -16,7 +16,8 @@ import com.soliscode.market.session.OrderEntrySink;
 ///   shard;
 /// - an **index**, one `long` per slot: the logical offset of the message whose number maps to it
 ///   (`seqNo % indexCapacity`);
-/// - the **data**, a ring of records (`int` length, `int` shard, `long` journal position, the
+/// - the **data**, a ring of records (`int` length, whose sign bit says whether a connection has
+///   written the message, `int` shard, `long` journal position, the
 ///   message, padded to 8 bytes), addressed by a logical offset that only grows. A record never
 ///   wraps: one that would is placed at the ring's start instead.
 ///
@@ -70,6 +71,9 @@ public abstract sealed class RingFixpMessageStore implements FixpMessageStore
     private static final int RECORD_ALIGNMENT = BitUtil.SIZE_OF_LONG;
     private static final int SHARD_IN_RECORD = 4;
     private static final int POSITION_IN_RECORD = 8;
+    /// A record's length carries, in its sign bit, whether a connection has written it (T-0442).
+    private static final int WRITTEN_FLAG = 0x8000_0000;
+    private static final int LENGTH_MASK = 0x7FFF_FFFF;
 
     private final String label;
     private final FixpEvictionListener evictionListener;
@@ -155,13 +159,51 @@ public abstract sealed class RingFixpMessageStore implements FixpMessageStore
 
     @Override
     public void markWritten(final long seqNo) {
-        if (seqNo >= nextSeqNo()) {
-            throw new IllegalArgumentException("FIXP " + label + ": message " + seqNo + " not stored, the next is "
-                    + nextSeqNo());
+        requireAppended(seqNo);
+        for (long n = Math.max(highestWritten() + 1, firstRetained()); n <= seqNo; n++) {
+            flagWritten(n);
         }
         if (seqNo > highestWritten()) {
             header.putLong(HIGHEST_WRITTEN_OFFSET, seqNo);
         }
+    }
+
+    @Override
+    public void markMessageWritten(final long seqNo) {
+        requireAppended(seqNo);
+        if (!retained(seqNo)) {
+            return;
+        }
+        flagWritten(seqNo);
+        long written = Math.max(highestWritten(), firstRetained() - 1);
+        long next = nextSeqNo();
+        while (written + 1 < next && isFlagged(written + 1)) {
+            written++;
+        }
+        if (written > highestWritten()) {
+            header.putLong(HIGHEST_WRITTEN_OFFSET, written);
+        }
+    }
+
+    @Override
+    public boolean isWritten(final long seqNo) {
+        return retained(seqNo) ? isFlagged(seqNo) : seqNo <= highestWritten();
+    }
+
+    private void requireAppended(final long seqNo) {
+        if (seqNo >= nextSeqNo()) {
+            throw new IllegalArgumentException("FIXP " + label + ": message " + seqNo + " not stored, the next is "
+                    + nextSeqNo());
+        }
+    }
+
+    private void flagWritten(final long seqNo) {
+        int at = recordAt(seqNo);
+        data.putInt(at, data.getInt(at) | WRITTEN_FLAG);
+    }
+
+    private boolean isFlagged(final long seqNo) {
+        return (data.getInt(recordAt(seqNo)) & WRITTEN_FLAG) != 0;
     }
 
     @Override
@@ -197,7 +239,7 @@ public abstract sealed class RingFixpMessageStore implements FixpMessageStore
         if (!retained(seqNo)) {
             return NOT_RETAINED;
         }
-        return data.getInt(recordAt(seqNo));
+        return data.getInt(recordAt(seqNo)) & LENGTH_MASK;
     }
 
     @Override
@@ -206,7 +248,7 @@ public abstract sealed class RingFixpMessageStore implements FixpMessageStore
             return NOT_RETAINED;
         }
         int at = recordAt(seqNo);
-        int length = data.getInt(at);
+        int length = data.getInt(at) & LENGTH_MASK;
         destination.putBytes(offset, data, at + RECORD_HEADER_LENGTH, length);
         return length;
     }
@@ -286,8 +328,16 @@ public abstract sealed class RingFixpMessageStore implements FixpMessageStore
         }
         long start = index.getLong(slot(last));
         int at = (int) (start % dataCapacity);
-        tail = start + recordLength(data.getInt(at));
+        tail = start + recordLength(data.getInt(at) & LENGTH_MASK);
         raisePosition(data.getInt(at + SHARD_IN_RECORD), data.getLong(at + POSITION_IN_RECORD));
+    }
+
+    @Override
+    public void raiseJournalPosition(final int shard, final long journalPosition) {
+        if (shard < 0 || shard >= shardCount()) {
+            throw new IllegalArgumentException("FIXP store has no shard " + shard);
+        }
+        raisePosition(shard, journalPosition);
     }
 
     private void raisePosition(final int shard, final long journalPosition) {
@@ -317,10 +367,11 @@ public abstract sealed class RingFixpMessageStore implements FixpMessageStore
     }
 
     private void evict(final long seqNo) {
-        if (seqNo > highestWritten()) {
+        if (!isFlagged(seqNo)) {
             header.putLong(EVICTED_UNSENT_OFFSET, evictedUnsent() + 1);
             int at = recordAt(seqNo);
-            evictionListener.evictedUnsent(label, seqNo, data, at + RECORD_HEADER_LENGTH, data.getInt(at));
+            evictionListener.evictedUnsent(label, seqNo, data, at + RECORD_HEADER_LENGTH,
+                    data.getInt(at) & LENGTH_MASK);
         }
     }
 

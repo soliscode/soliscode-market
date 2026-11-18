@@ -12,9 +12,17 @@
 ///   - [com.soliscode.market.session.fixp.FixpSessionState] - a configured session's FIXP state:
 ///       its current session id, the trading day's used ids, the inbound numbers (FXS-5, SEQ-3).
 ///
+/// T-0442 adds the acceptor and the state machine:
+///
+///   - [com.soliscode.market.session.fixp.FixpAcceptor] - the binary port, polled on the order-entry
+///       library poller's thread; its connections run Negotiate, Establish, Idempotent inbound and
+///       Recoverable outbound sequencing, retransmission, keepalive and termination.
+///   - [com.soliscode.market.session.fixp.FixpSession] - a configured session: its state, the
+///       current FIXP session's store and the lock its appends take.
+///
 /// The session codec is generated from the FIX Trading Community's published schema into
-/// `com.soliscode.market.session.fixp.sbe.session.generated`. The acceptor and the state machine
-/// (T-0442) and the per-session behaviour and session sink (T-0443) build on these. This package
+/// `com.soliscode.market.session.fixp.sbe.session.generated`. The per-session behaviour and the
+/// session sink (T-0443) and the application codec (T-0433) build on these. This package
 /// imports the seams of `com.soliscode.market.session`; that package never imports this one.
 @NullMarked
 package com.soliscode.market.session.fixp;

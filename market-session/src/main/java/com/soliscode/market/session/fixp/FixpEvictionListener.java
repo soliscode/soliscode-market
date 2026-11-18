@@ -6,7 +6,9 @@ import org.agrona.DirectBuffer;
 /// client never got (Feature 042 design §3.4, RTX-4). The store counts it; the listener logs it.
 ///
 /// [#warning] logs the configured session and the number. The application codec (T-0433) supplies a
-/// listener that also names the report's ExecID, decoded from the message.
+/// listener that also names the report's ExecID, decoded from the message; the store also holds the
+/// venue's NotApplied messages, of the session schema ([FixpOutboundHeader#isApplication] tells
+/// them apart), which have no ExecID.
 ///
 /// Thread safety: called under the FIXP session's lock, from the thread that appends.
 @FunctionalInterface
