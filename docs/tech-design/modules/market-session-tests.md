@@ -42,6 +42,13 @@
 | `ArtioOutboundEventPollerSinkTest` | `com.soliscode.market.session` | unit | 9 | Feature 042 design §4.2 (T-0438): reports through `OrderEntrySink`s: live, not live (kept, cancel-all gate released), refused then offline, misrouted, offline, refusals, the journal shard and position |
 | `ArtioSessionSinkTest` | `com.soliscode.market.session` | unit | 5 | The FIX sink (T-0438): reports through the sender, the mass cancel report's fields, session identity, the per-session cache |
 | `LogonGatesTest` | `com.soliscode.market.session` | unit | 3 | The logon gates in order with their causes and log texts (T-0438) |
+| `FixpSessionSchemaTest` | `com.soliscode.market.session.fixp` | unit | 3 | The session schema byte-identical to the published FIXP 1.1 file; the codec's schema id, template ids and codes (T-0432) |
+| `SofhTest` | `com.soliscode.market.session.fixp` | unit | 5 | SOFH written big-endian; incomplete, other encoding types, length bounds, an unsigned length (T-0432) |
+| `FixpMessageStoreTest` | `com.soliscode.market.session.fixp` | unit | 18 | Both stores: numbering and read-back, retention by count and bytes with the eviction listener told of unwritten messages only, many times around the ring, the written mark, the end-of-day cut, two shards' positions, refusals, a call after close throws (T-0432) |
+| `FixpEvictionListenerTest` | `com.soliscode.market.session.fixp` | unit | 1 | The default eviction WARN's text, for an unwritten message only (T-0432) |
+| `MappedFixpMessageStoreTest` | `com.soliscode.market.session.fixp` | unit | 6 | Reopen with the file's geometry, the last position reconciled, reopen empty, other session or version refused, I/O failure, geometry checks (T-0432) |
+| `FixpSessionStateTest` | `com.soliscode.market.session.fixp` | unit | 6 | New state, supersession into the used ids, the end-of-day clear, the used ids full, reopen, a call after close throws, refusals (T-0432) |
+| `FixpFilesTest` | `com.soliscode.market.session.fixp` | unit | 8 | The state and store places; CompIDs that cannot name a directory (T-0432) |
 | `ThrottleQueueTest`, `BreachCounterTest` | `com.soliscode.market.session` | unit | 3, 3 | The queue's ring and the disconnection window (T-0375) |
 | `RateLimitSettingsTest`, `SessionRateLimitContextFactoryTest`, `SessionRateLimitContextTest` | `com.soliscode.market.session` | unit | 2, 4, 3 | Defaults and per-concern generations; field-by-field overrides; switch-on and test reset (T-0375) |
 | `RateLimitKeysTest`, `RateLimitConfigReloaderTest` | `com.soliscode.market.session` | unit | 4, 4 | Venue and per-session runtime keys, ranges, inherit and RESET (T-0375) |

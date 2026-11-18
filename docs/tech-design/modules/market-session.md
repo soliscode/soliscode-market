@@ -23,6 +23,8 @@ com.soliscode.market.session            — all runtime classes (flat)
 com.soliscode.market.session.dialect    — per-session FIX dialect plugin resolution
 com.soliscode.market.session.features   — MsgType -> feature-catalog gating
 com.soliscode.market.session.artiogen   — generated Artio FIX 4.4 codecs (build output)
+com.soliscode.market.session.fixp       — Feature 042's FIXP 1.1 session layer (T-0432 on): framing, stores, state
+com.soliscode.market.session.fixp.sbe.session.generated — the FIXP session codec, generated from the published schema (build output)
 ```
 
 ## 3. Runtime Architecture (Artio)
@@ -158,6 +160,10 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `OrderEntryProtocol` | Public (T-0438): FIX or FIXP, the protocol of a session (Feature 042 SET-1) and of a `QueuedRequest`. |
 | `OrderEntrySink` | Public (T-0438, Feature 042 design §4.2): where a session's reports go, whatever its protocol: `report`, `cancelReject`, `massCancelReport` with the event's journal shard and position (`NO_SHARD` for the session layer's own), `isLive`, `participantCompId`. `ArtioOutboundEventPoller` resolves one per event (`setOrderEntrySinks`, `setOfflineSinks`; FIX's by default). |
 | `QueuedRequest`, `ThrottleHost` | Public (T-0438, Feature 042 design §4.3): one inbound request as the throttle sees it (frame, protocol, `MsgType`, FIXP number), and a session's side of the throttle. |
+| `fixp.Sofh` | T-0432 (Feature 042 FXS-2): the Simple Open Framing Header: a frame's length once whole, `INCOMPLETE`, or `INVALID` (another encoding type than SBE 1.0 little-endian, a length under the SOFH and SBE headers or over the maximum frame); writes a header. |
+| `fixp.FixpMessageStore`, `fixp.RingFixpMessageStore`, `fixp.InMemoryFixpMessageStore`, `fixp.MappedFixpMessageStore` | T-0432 (Feature 042 design §3.4, §3.6): a FIXP session's outbound messages numbered from 1 and kept for retransmission up to the retention (count and bytes, the oldest evicted first, one evicted unwritten logged WARN and counted), the highest number written, the end-of-day cut of what was written, and the highest journal position per shard (`holds`). One ring implementation over three buffers, on the heap (Topology A) or in a mapped file (B and C) that reopens with its geometry and reconciles its last position; an unwritten eviction goes to a `fixp.FixpEvictionListener` (WARN by default). Not thread-safe: the FIXP session's lock guards every call (T-0442). |
+| `fixp.FixpSessionState` | T-0432 (Feature 042 FXS-5, SEQ-3): a configured session's FIXP status, current and used session ids (cleared at the end-of-day cut), `nextExpected`, `highestAccepted` and keepalive, in memory or a mapped file; `begin` supersedes the current FIXP session in a crash-safe order. |
+| `fixp.FixpFiles` | T-0432: the FIXP files' places under the session persistence path (`fixp/<client-comp-id>/state.dat`, `.../<uuid>.dat`); refuses a CompID that cannot name a directory. |
 | `BestPriceCache` | Per-instrument best bid/ask cache. Updated from PriceReference events (eventType=3). |
 | `CancelOnDisconnectHandler` | Encapsulates cancel-on-disconnect (CoD) logic invoked by |
 | `CertificateCompIdValidator` | Validates that the client certificate CN matches the FIX SenderCompID when mTLS is enabled |

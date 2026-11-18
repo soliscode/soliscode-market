@@ -49,7 +49,8 @@ SecurityDefinition (35=x, 35=c), RFQ, drop copy.
   `schemaId`, `version`, all `uint16` little-endian) and body.
 - **Two schemas on one connection.** Session messages use the FIXP SBE binding's published schema,
   its schema id, template ids and enumerations taken from the FIX Trading Community's published file
-  (T-0432 checks them against it). Application messages use the venue's schema (§5), a different
+  (FIXP 1.1, schema id 2748, version 0; T-0432 keeps the file unchanged and checks it against the
+  published one). Application messages use the venue's schema (§5), a different
   schema id. The schema id in each SBE header says which; nothing else is used to tell them apart.
 - **Maximum frame** is a setting (default 4 KiB; the largest application message is under 400
   bytes).

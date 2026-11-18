@@ -35,6 +35,7 @@ None. (Feature 009's `market.persistence.command-watermark-path` and `watermark-
 - T-0423 to T-0428: build only. Every module meets soliscode-parent 0.1.9's method limits, per-method coverage and architecture rules (methods split, unit tests added, package cycles broken by moving classes within their modules); no wire, start-up, settings or default changes.
 - T-0429: the market builds on soliscode-parent 0.1.9 and webui 0.1.3 (the admin UI plugin's action SPI, above).
 - T-0438: internal only. Feature 042's seams in the order-entry path, for a second protocol: reports go through a per-session sink, the logon gates and the throttle's host are shared; no wire, start-up, settings or default changes for FIX.
+- T-0432: internal only. Feature 042's FIXP foundation in `market-session`: the published FIXP 1.1 SBE session schema and its generated codec, SOFH framing, the FIXP message stores (in memory and mapped) and the per-session FIXP state; nothing is wired or listening yet (T-0439), so no wire, start-up, settings or default changes.
 
 ## 0.1.33 — 2026-11-15
 

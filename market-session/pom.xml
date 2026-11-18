@@ -61,6 +61,44 @@
                             </arguments>
                         </configuration>
                     </execution>
+                    <!-- T-0432 (Feature 042): the FIXP 1.1 session codec, from the FIX Trading
+                         Community's published SBE schema, kept byte-identical in
+                         src/main/resources/sbe/fixp-session.xml (its notice beside it). The schema's
+                         own package (FIXP) is overridden into a package named generated, which the
+                         parent's coverage gate leaves out as it does every SBE codec. -->
+                    <execution>
+                        <id>sbe-generate-fixp-session</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>uk.co.real_logic.sbe.SbeTool</mainClass>
+                            <classpathScope>compile</classpathScope>
+                            <includePluginDependencies>true</includePluginDependencies>
+                            <arguments>
+                                <argument>${project.basedir}/src/main/resources/sbe/fixp-session.xml</argument>
+                            </arguments>
+                            <systemProperties>
+                                <systemProperty>
+                                    <key>sbe.output.dir</key>
+                                    <value>${project.build.directory}/generated-sources/sbe</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.target.language</key>
+                                    <value>Java</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.target.namespace</key>
+                                    <value>com.soliscode.market.session.fixp.sbe.session.generated</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.java.generate.interfaces</key>
+                                    <value>false</value>
+                                </systemProperty>
+                            </systemProperties>
+                        </configuration>
+                    </execution>
                 </executions>
                 <dependencies>
                     <dependency>
@@ -75,7 +113,7 @@
                     </dependency>
                 </dependencies>
             </plugin>
-            <!-- T-0133: add Artio-generated sources to the compile source set. -->
+            <!-- T-0133: add Artio-generated sources to the compile source set; T-0432 the SBE ones. -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>build-helper-maven-plugin</artifactId>
@@ -90,6 +128,7 @@
                         <configuration>
                             <sources>
                                 <source>${project.build.directory}/generated-sources/artio</source>
+                                <source>${project.build.directory}/generated-sources/sbe</source>
                             </sources>
                         </configuration>
                     </execution>
