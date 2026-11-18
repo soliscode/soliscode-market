@@ -10,8 +10,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.AuthFailureThrottler;
@@ -59,6 +61,8 @@ final class FixpFixture implements AutoCloseable {
             nanos::get);
     final List<String> events = new ArrayList<>();
     final FixpAcceptor acceptor;
+    /// The order entry in front of the handler, when the fixture was made with one.
+    final @Nullable FixpOrderEntry orderEntry;
     private final UnsafeBuffer report = new UnsafeBuffer(new byte[REPORT_LENGTH]);
     private final UnsafeBuffer bigReport = new UnsafeBuffer(new byte[BIG_LENGTH]);
     private final UnsafeBuffer sizedReport = new UnsafeBuffer(new byte[FixpSettings.MAX_FRAME_BYTES]);
@@ -77,21 +81,43 @@ final class FixpFixture implements AutoCloseable {
 
     FixpFixture(final FixpSettings settings, final FixpStores stores, final FixpApplicationHandler handler,
             final boolean recovered) {
+        this(settings, stores, recovered, sessions -> null, handler);
+    }
+
+    /// An acceptor whose handler and listener are a [FixpOrderEntry] over its sessions (T-0443).
+    ///
+    /// @param orderEntryArg makes the order entry from the configured sessions
+    FixpFixture(final Function<List<FixpSession>, FixpOrderEntry> orderEntryArg) {
+        this(SETTINGS, FixpStores.inMemory(GEOMETRY, FixpEvictionListener.warning()), true, orderEntryArg,
+                new UnsupportedMessageReject());
+    }
+
+    private FixpFixture(final FixpSettings settings, final FixpStores stores, final boolean recovered,
+            final Function<List<FixpSession>, @Nullable FixpOrderEntry> orderEntryArg,
+            final FixpApplicationHandler handler) {
         gates = new LogonGates(recovered, pendingCancelAll, Map.of());
         PasswordAuthenticator passwords = new PasswordAuthenticator();
         passwords.register(SECURE, PASSWORD);
         List<FixpSession> sessions = List.of(FixpSession.open(info(CLIENT), stores, clock),
                 FixpSession.open(info(SECURE), stores, clock));
+        FixpOrderEntry entry = orderEntryArg.apply(sessions);
+        orderEntry = entry;
         acceptor = new FixpAcceptor(settings, sessions, new FixpAuthenticator(passwords, throttler), gates, clock,
-                nanos::get, handler, new FixpSessionListener() {
+                nanos::get, entry != null ? entry : handler, new FixpSessionListener() {
                     @Override
                     public void onEstablished(final FixpSession session) {
                         events.add("established " + session.compId());
+                        if (entry != null) {
+                            entry.onEstablished(session);
+                        }
                     }
 
                     @Override
                     public void onDisconnected(final FixpSession session) {
                         events.add("disconnected " + session.compId());
+                        if (entry != null) {
+                            entry.onDisconnected(session);
+                        }
                     }
                 });
         frame(report, REPORT_LENGTH);

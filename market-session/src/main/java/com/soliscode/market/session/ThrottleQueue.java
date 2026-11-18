@@ -178,6 +178,28 @@ public final class ThrottleQueue {
         return weights[head];
     }
 
+    /// Returns the head message's FIXP sequence number.
+    ///
+    /// @return the number, or [QueuedRequest#NO_SEQ_NUM] for a FIX message
+    public long headSeqNum() {
+        return seqNums[head];
+    }
+
+    /// Returns the FIXP number of the oldest message queued with a number above `seqNum`. A
+    /// session's numbers are queued in increasing order, so the scan stops at the first one above.
+    ///
+    /// @param seqNum the number
+    /// @return the oldest queued number above it, or [QueuedRequest#NO_SEQ_NUM] when there is none
+    public long seqNumAbove(final long seqNum) {
+        for (int i = 0; i < size; i++) {
+            long queued = seqNums[(head + i) % slots.length];
+            if (queued > seqNum) {
+                return queued;
+            }
+        }
+        return QueuedRequest.NO_SEQ_NUM;
+    }
+
     /// Returns the head message's arrival on `System.nanoTime()`.
     ///
     /// @return the time

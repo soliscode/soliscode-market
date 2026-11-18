@@ -33,8 +33,9 @@ import com.soliscode.market.session.fixp.sbe.session.generated.UnsequencedHeartb
 /// [Phase#CLOSED]. Negotiate and Establish are [FixpEstablishment]'s.
 ///
 /// **Inbound (design §3.3, Idempotent).** Each application message takes the session's
-/// `nextExpected` and advances it; one at or below `highestAccepted` is dropped, the others go to
-/// the [FixpApplicationHandler] and raise `highestAccepted`. A Sequence, an Establish or a
+/// `nextExpected` and advances it; one at or below `highestAccepted` (queued ones included,
+/// [FixpSession#highestAccepted]) is dropped, the others go to the [FixpApplicationHandler] and
+/// raise `highestAccepted` once it returns, unless the throttle queued them. A Sequence, an Establish or a
 /// FinishedSending numbered above the next unaccepted number is a gap, answered with NotApplied,
 /// which takes the next outbound number.
 ///
@@ -376,11 +377,11 @@ final class FixpConnection {
         FixpSessionState state = current.state();
         long seqNo = state.nextExpected();
         state.nextExpected(seqNo + 1);
-        if (seqNo <= state.highestAccepted()) {
+        if (seqNo <= current.highestAccepted()) {
             return;
         }
         context.handler().onMessage(current, seqNo, templateId, receiveView, offset, length);
-        state.highestAccepted(seqNo);
+        current.accepted(seqNo);
     }
 
     private void onSequence(final long nextSeqNo) {
@@ -403,7 +404,7 @@ final class FixpConnection {
     private void moveTo(final long nextSeqNo) {
         FixpSession current = establishedSession();
         FixpSessionState state = current.state();
-        long from = Math.max(state.nextExpected(), state.highestAccepted() + 1);
+        long from = Math.max(state.nextExpected(), current.highestAccepted() + 1);
         if (nextSeqNo - from > MAX_NOT_APPLIED) {
             decodingError(BAD_SEQ_NO);
             return;
@@ -567,13 +568,14 @@ final class FixpConnection {
     void established(final FixpSession sessionArg, final long high, final long low, final long requestTimestamp,
             final long keepaliveMillis, final long clientNextSeqNo) {
         FixpSessionState state = sessionArg.state();
-        if (clientNextSeqNo != ORDINAL_NULL && clientNextSeqNo - (state.highestAccepted() + 1) > MAX_NOT_APPLIED) {
+        if (clientNextSeqNo != ORDINAL_NULL
+                && clientNextSeqNo - (sessionArg.highestAccepted() + 1) > MAX_NOT_APPLIED) {
             decodingError(BAD_SEQ_NO);
             return;
         }
         attach(sessionArg, high, low);
         state.keepaliveMillis(keepaliveMillis);
-        state.nextExpected(state.highestAccepted() + 1);
+        state.nextExpected(sessionArg.highestAccepted() + 1);
         keepaliveNanos = keepaliveMillis * NANOS_PER_MILLI;
         sessionArg.lock().lock();
         try {
@@ -697,7 +699,8 @@ final class FixpConnection {
             liveCursor++;
             copied++;
         }
-        if (receivedFinished && !sentFinished && liveCursor == store.nextSeqNo() && room(RESERVE)) {
+        if (receivedFinished && !sentFinished && liveCursor == store.nextSeqNo() && !throttleHolds()
+                && room(RESERVE)) {
             finishTarget = liveCursor;
             sendEnd += messages.finishedReceiving(sendView, sendEnd, sessionIdHigh, sessionIdLow);
             sendEnd += messages.finishedSending(sendView, sendEnd, sessionIdHigh, sessionIdLow, finishTarget - 1);
@@ -710,6 +713,13 @@ final class FixpConnection {
             sent();
         }
         return copied;
+    }
+
+    /// Whether the throttle still holds the session's messages queued: the finish waits for them to
+    /// be applied or rejected (FXS-9), at most the queue's wait before they expire.
+    private boolean throttleHolds() {
+        FixpSession current = session;
+        return current != null && current.hasQueued();
     }
 
     private int flush() {
@@ -841,6 +851,14 @@ final class FixpConnection {
                 close();
             }
         }
+    }
+
+    /// Ends the connection from outside its own handling (the throttle's disconnect, Rule THR-2):
+    /// Terminate (UnspecifiedError) with the reason, then closed once it is flushed.
+    ///
+    /// @param reason the Terminate's text
+    void terminate(final String reason) {
+        end(TerminationCode.UnspecifiedError, reason);
     }
 
     /// Writes Terminate and closes once it is flushed.

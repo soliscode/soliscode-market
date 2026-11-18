@@ -126,9 +126,14 @@ final class TestClient {
 
     /// An application message: the SBE header on the application schema and an 8-byte body.
     void application(final int templateId) {
+        application(templateId, 0L);
+    }
+
+    /// An application message whose 8-byte body is a marker.
+    void application(final int templateId, final long marker) {
         header.wrap(scratch, Sofh.HEADER_LENGTH).blockLength(8).templateId(templateId)
                 .schemaId(FixpOutboundHeader.APPLICATION_SCHEMA_ID).version(1);
-        scratch.putLong(Sofh.MIN_FRAME_LENGTH, 0L);
+        scratch.putLong(Sofh.MIN_FRAME_LENGTH, marker, ByteOrder.LITTLE_ENDIAN);
         send(8);
     }
 

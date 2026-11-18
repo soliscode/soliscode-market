@@ -149,12 +149,21 @@ rejected, or queued by the throttle.
   or below `highestAccepted`. The client resends their content under new numbers (SEQ-2).
 - **Queued messages (THR-2).** A message the throttle queues is accepted but not applied. If the
   connection ends with messages still queued, the queue is discarded (as on FIX, RL-17),
-  `highestAccepted` falls back to the highest number applied or rejected, and `nextExpected` is set
+  `highestAccepted` falls back to just below the oldest number discarded, and `nextExpected` is set
   to `highestAccepted + 1`, so the client's resends of the discarded messages are taken, not dropped,
   and an Establish that skips them is a gap (NotApplied for them). The queue holds each message's
-  FIXP number, for the RefSeqNum of a later reject.
+  FIXP number, for the RefSeqNum of a later reject. The connection ends, for the queue, when it
+  begins to end (a Terminate written or received): a queued message released or expiring before the
+  socket is closed is discarded as at the close, and a message refused as the throttle ends the
+  session (THR-2's disconnect) is not accepted either, whatever its template. A queued head that
+  expires counts with the numbers rejected behind it up to the next one still queued.
 - **Persistence.** The persisted `highestAccepted` never includes numbers that are only queued: it is
   written to the session's store after the message's command is dispatched (or its reject written).
+  The queued numbers are kept beside it in memory, and the duplicate check takes the larger. While
+  messages are queued, no order-entry message is applied (each one arriving joins the queue or is
+  rejected or dropped behind it), so what is persisted stays below the oldest queued number even
+  after a later one is rejected; a resend of such a rejected number, after a discard or a restart,
+  is taken again, which applies nothing twice.
   What the venue promises across a crash is in §3.6.
 
 ### 3.4 Outbound sequencing, the store and the connection cursor (Recoverable)
@@ -206,7 +215,8 @@ to a socket:
   established`, `Keepalive lapsed`, `Decoding error: <what>`, `Slow consumer`, `Store write failed`,
   `Rate limit exceeded`).
 - **Graceful (FXS-9).** The client's FinishedSending carries its LastSeqNo. A gap (LastSeqNo beyond
-  the venue's last accepted) gets NotApplied first. The venue then applies what it has, writes
+  the venue's last accepted) gets NotApplied first. The venue then applies what it has (it waits for the
+  throttle's queue to be applied or rejected, at most the queue's wait), writes
   every stored report up to its last number (the NotApplied among them, §3.3), then answers
   FinishedReceiving and sends its own FinishedSending with that number; the client's FinishedReceiving ends it with Terminate (Finished).
   Reports produced after the venue's FinishedSending (fills, cancel-on-disconnect cancels) are
@@ -300,7 +310,13 @@ close linger. A retransmission is in progress until its closing Sequence has gon
 A FinishedSending or FinishedReceiving naming another session id ends the connection (`Unknown
 session id`); a gap of more numbers than NotApplied's 32-bit count can name is a decoding error.
 The acceptor takes at most 16 new connections a duty cycle. A failure handling one connection
-closes that connection only. A client's Terminate is answered with Terminate (Finished) before the close.
+closes that connection only. A client's Terminate is answered with Terminate (Finished) before the close. A
+session that cannot be registered at its Establish (the venue-internal id, the participant id or the
+rate limits, §6; T-0443) is ended after its EstablishmentAck with Terminate (UnspecifiedError,
+`Session registration failed`), nothing it sent applied. A message released from the throttle's
+queue whose processing fails ends the connection (Terminate, UnspecifiedError, `Processing failed`)
+and is not accepted, as a failure handling an arriving frame closes its connection without counting
+it.
 
 ## 4. The order-entry seams
 
@@ -333,11 +349,30 @@ whatever its protocol, so routing, offline handling and ExecID derivation are sh
 The mass-cancel report gets a view of its own (today it is built with FIX's generated encoder), so
 the mass-cancel flow reaches the FIXP sink too. The cancel reject already has one.
 
+The FIXP sink is **live** while a connection is established. A sink that is not live is reported to
+as a FIX session held offline is: the report is numbered and stored (RTX-4), and the cancels of a
+cancel on disconnect count down the session's pending cancel-all, so that its next Establish is
+taken. The skip of an event already held (§3.6), the encoding and the append are one step under the
+session's lock. Each established connection takes a venue-internal session id from the FIX
+acceptor's allocator and gives it back at its end, as a FIX logon does, so that the session id an
+order id carries names one sink whatever its protocol; between connections the poller finds the
+FIXP sink by the order's participant (ADR 020's re-resolution).
+
 ### 4.3 Throttle
 
 The throttle weighs messages by their FIX MsgType. A FIXP message is weighed and counted as its FIX
 counterpart (THR-1). Its queue (the QUEUE action) holds the raw frame, the protocol and, for FIXP,
 the message's number, and replays it through the protocol that queued it (THR-2, §3.3).
+
+A FIXP session is registered with the throttle at each Establish, with the rate-limit state its
+configured session and firm give it, and unregistered at each end of the connection, which discards
+its queue. A message the throttle rejects is answered referring to its FIXP number; one it drops gets
+nothing. On the throttle's disconnect the venue writes Terminate at once; a reject it stored just
+before is not lost, but recovered by retransmission at the next Establish (RTX-4). The rate-limit
+warning (Feature 027 RL-8), which FIX sends as a TradingSessionStatus, has no message in the binary
+schema (§5.2) and is logged until T-0445 carries it over SBE (the user's decision of 2026-11-18). Until
+T-0433, every throttle reject is a BusinessMessageReject with the throttle's text; T-0433 sends each
+type's FIX-counterpart reject (the user's decision of 2026-11-18).
 
 ## 5. The SBE application schema
 
@@ -411,7 +446,7 @@ settings keep their meaning:
 |---------|------|
 | firm, participant | as FIX |
 | rate limit, firm rate limit, throttle action | as FIX (THR) |
-| cancel on disconnect | as FIX, on connection loss, Terminate or keepalive lapse (SET-3) |
+| cancel on disconnect | as FIX, at every end of an established connection: connection loss, Terminate from either side, keepalive lapse, slow consumer, the graceful finish (SET-3) |
 | session type | order entry only (SET-4) |
 | RFQ role, RFQ cancel on disconnect | refused (SET-4) |
 | heartbeat interval, FIX dialect | refused (SET-5); FIXP has keepalive bounds instead |

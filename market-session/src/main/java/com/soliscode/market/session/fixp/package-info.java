@@ -20,9 +20,19 @@
 ///   - [com.soliscode.market.session.fixp.FixpSession] - a configured session: its state, the
 ///       current FIXP session's store and the lock its appends take.
 ///
+/// T-0443 adds the per-session behaviour a FIX session has:
+///
+///   - [com.soliscode.market.session.fixp.FixpOrderEntry] - at each Establish, the session's id,
+///       participant and rate limits from the FIX acceptor's
+///       [com.soliscode.market.session.OrderEntrySessions]; the throttle in front of the request
+///       handler; at each end, the queue discarded and cancel on disconnect (SET-2, SET-3, THR).
+///   - [com.soliscode.market.session.fixp.FixpSessionSink] - the session's
+///       [com.soliscode.market.session.OrderEntrySink]: reports numbered and stored, live or not, a
+///       journal event already held skipped (RTX-4, RTX-6).
+///
 /// The session codec is generated from the FIX Trading Community's published schema into
-/// `com.soliscode.market.session.fixp.sbe.session.generated`. The per-session behaviour and the
-/// session sink (T-0443) and the application codec (T-0433) build on these. This package
+/// `com.soliscode.market.session.fixp.sbe.session.generated`. The application codec (T-0433)
+/// builds on these. This package
 /// imports the seams of `com.soliscode.market.session`; that package never imports this one.
 @NullMarked
 package com.soliscode.market.session.fixp;

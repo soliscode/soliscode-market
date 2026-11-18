@@ -253,6 +253,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     /// Reverse map for RFQ + admin lookups.
     private final ConcurrentHashMap<Integer, Session> sessionByIntId = new ConcurrentHashMap<>();
+    /// Feature 042: the venue-internal ids of the registered sessions of other protocols (FIXP),
+    /// which [#allocateSessionId] skips.
+    private final Set<Integer> otherProtocolSessionIds = ConcurrentHashMap.newKeySet();
+    /// Feature 042: another protocol's sessions, registered as this acceptor's.
+    private final OrderEntrySessions orderEntrySessions;
     /// T-0148 / ADR-020 — participant CompID -> live Session. The CompID is
     /// stable across session-layer restarts (the integer sessionId is not),
     /// so the outbound poller falls back to this map when an event's
@@ -395,6 +400,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.massCancelConfirmationTimeoutSeconds = massCancelConfirmationTimeoutSecondsArg;
         this.massCancelTimeoutExecutor = massCancelTimeoutExecutorArg;
         this.participantIdAllocator = participantIdAllocatorArg;
+        this.orderEntrySessions = new ArtioOrderEntrySessions(this::allocateSessionId, otherProtocolSessionIds,
+                sessionRegistryArg, participantIdAllocatorArg, participantIdByIntSessionId, rateLimitContextFactoryArg,
+                rateLimitCtxByIntSessionId, throttle, cancelOnDisconnectHandlerArg);
     }
 
     /// T-0218: sets the venue clock this component reads the time of day from (the system clock
@@ -427,6 +435,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @return the gates
     public LogonGates logonGates() {
         return logonGates;
+    }
+
+    /// Feature 042: the order-entry sessions of the other protocols, registered with this acceptor's
+    /// session ids, participant ids, rate limits, throttle and cancel on disconnect.
+    ///
+    /// @return the sessions
+    public OrderEntrySessions orderEntrySessions() {
+        return orderEntrySessions;
     }
 
     /// T-0269 (ADR 043): a spare taking over: the replaced process's orders it has no context for,
@@ -1867,7 +1883,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             if (candidate == 0) {
                 continue;
             }
-            if (sessionByIntId.containsKey(candidate)) {
+            if (sessionByIntId.containsKey(candidate) || otherProtocolSessionIds.contains(candidate)) {
                 continue;
             }
             if (pendingCancelAllRegistry.containsSessionId(candidate)) {
