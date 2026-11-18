@@ -5,7 +5,7 @@
 
 <!--
     Market's own Checkstyle rules (T-0371): only the rules the parent's rules lack. The parent's
-    rules (soliscode/checkstyle.xml in soliscode-build-tools, soliscode-parent 0.1.8) run in the
+    rules (soliscode/checkstyle.xml in soliscode-build-tools, soliscode-parent 0.1.9) run in the
     parent's `validate` execution; these run beside them in market's `market-rules` execution
     (root pom.xml), on main and test code. Neither changes the other.
 

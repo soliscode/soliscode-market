@@ -63,7 +63,7 @@ class AdminUiPluginJarIT {
             assertThat(entries).as("the SLF4J API is left to the host, so the core logs into the server's logging")
                     .doesNotContain("org/slf4j/Logger.class", "org/slf4j/LoggerFactory.class");
             assertThat(entries).contains("META-INF/services/com.soliscode.webui.datasource.spi.DataSourcePlugin",
-                    "META-INF/services/com.soliscode.webui.plugin.spi.ActionPlugin");
+                    "META-INF/services/com.soliscode.webui.datasource.spi.ActionPlugin");
         }
         assertThat(Files.size(jar)).isPositive();
     }

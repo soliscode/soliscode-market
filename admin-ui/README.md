@@ -22,8 +22,8 @@ How the admin UI gets its data (ADR-037, amended by T-0196):
 
 The build depends on a **release** of the framework (webui ADR-0043): one immutable `0.1.N` for every
 artifact, tagged `v0.1.N`, listed in the framework's `RELEASES.md`. The version is the root POM's
-`webui.version` (currently `0.1.2`). The plugin's declared SPI version is set separately in `admin-ui/pom.xml`
-(`solis.spi.version`, currently `0.5.0`; the host runs 0.6.0 as of webui 0.1.2): SPI versions are independent of the artifact version.
+`webui.version` (currently `0.1.3`). The plugin's declared SPI version is set separately in `admin-ui/pom.xml`
+(`solis.spi.version`, currently `0.5.0`; the host runs 0.6.0 as of webui 0.1.3, unchanged since 0.1.2; the action SPI, `solis.action.spi.version`, is 1.0.0 as of 0.1.3): SPI versions are independent of the artifact version.
 
 Releases are published to a repository that the POM does not name. Declare it once in
 `~/.m2/settings.xml` with the `webui-release` profile from the framework's

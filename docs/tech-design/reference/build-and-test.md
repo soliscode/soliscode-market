@@ -62,8 +62,9 @@ shortcuts are now *flags you pass*, not defaults:
 
 | Goal | Command | Drops |
 |------|---------|-------|
-| Quick gated install (compile + static analysis + Javadoc, no tests/coverage/CVE scan) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Ddependency-check.skip=true install` | tests, system tests, coverage check, OWASP scan |
+| Quick gated install (compile, Checkstyle, ErrorProne, Javadoc; no tests, architecture rules, coverage or CVE scan) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Ddependency-check.skip=true install` | tests, architecture rules, system tests, coverage check, OWASP scan |
 | Per-module unit iteration | `mvn -pl <module> test -Djacoco.check.skip=true` | coverage check, other modules |
+| Every gate on the touched modules and their dependents (task close, T-0429) | `mvn -pl <modules> -amd verify -Dskip.system.tests=true -Ddependency-check.skip=true` | upstream modules (read from `~/.m2`, so install them first or add `-am`), system tests, OWASP scan; runs the architecture rules and the coverage check (line and per-method), which neither row above runs |
 
 > Note: `market-system-tests` binds its surefire `skipTests` to
 > `${skip.system.tests}` (not the global `skipTests`), so the system suite
@@ -72,24 +73,25 @@ shortcuts are now *flags you pass*, not defaults:
 
 ### The parent build (T-0371)
 
-The root POM's parent is `com.soliscode:soliscode-parent:0.1.8`, the shared build of the
+The root POM's parent is `com.soliscode:soliscode-parent:0.1.9`, the shared build of the
 SolisCode libraries (`~/dev/soliscode-parent`, released locally into `~/.m2`; its guide is
 `docs/guide/`, and "What a child adds" in its `docs/design/reference/build-and-test.md` is the
 reference). Each module's parent is still market's root. Market keeps its own `revision`.
 
-**From the parent (0.1.8).** Java 25 (`maven.compiler.release`), every plugin version, the
+**From the parent (0.1.9).** Java 25 (`maven.compiler.release`), every plugin version, the
 managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3 and opentest4j, and
 these gates, each fixed in the parent so that no `-D` switch or child property turns it off:
 
 | Gate | Where | What |
 |------|-------|------|
-| Checkstyle (`soliscode-checkstyle`) | `validate`, modules with `src/main/java` or `src/test/java` | `soliscode/checkstyle.xml` from `soliscode-build-tools`, on main and test code |
+| Checkstyle (`soliscode-checkstyle`) | `validate`, modules with `src/main/java` or `src/test/java` | `soliscode/checkstyle.xml` from `soliscode-build-tools`, on main and test code; since 0.1.9 also `CyclomaticComplexity` at most 15 (each `case` counted), `NPathComplexity` at most 500 and `MethodLength` at most 200 lines |
+| Architecture (`soliscode-architecture`, Surefire) | `prepare-package`, modules with main code (so `mvn test` does not run it, and `-DskipTests` skips it) | since 0.1.9: the ArchUnit rules of `com.soliscode:soliscode-architecture` on the module's main classes, generated packages left out: no package cycles; no `System.out`/`err`; no `java.util.logging`; no `new Throwable`, `Exception` or `RuntimeException`; no field injection; no Joda-Time; no foreign `internal` package; no test frameworks in main code outside a test package (`com.soliscode.market.test..`) |
 | Enforcer (`soliscode-enforcer`) | `validate`, every module | Java 25+, Maven 3.9+, dependency convergence, no `system` scope, no duplicate classes |
 | Coverage minimum (`soliscode-coverage-minimum`) | `validate`, modules with main code | the module sets `jacoco.minimum.coverage` |
 | Licences (`soliscode-license`) | `validate`, modules with Java | every dependency, every scope, under an OSI-approved licence |
 | ErrorProne 2.52.0 + NullAway 0.14.3 (`default-compile`) | `compile`, modules with an empty `.errorprone` file | main code only; every warning fails the compile; NullAway at ERROR over `com.soliscode` |
 | Javadoc (`soliscode-javadoc`) | `verify` | doclint `all`, warnings fail, `protected` members and up, generated packages included but for JMH's `jmh_generated` |
-| JaCoCo (`soliscode-prepare-agent`, `soliscode-coverage-report`, `soliscode-coverage-check`) | the agent at `initialize` in every module (it only sets `argLine`); the report and check at `verify`, modules with main code | BUNDLE **line** coverage at least `jacoco.minimum.coverage`, over every class but those in a package named `generated`, `artiogen` or `jmh_generated` (SBE, Artio and JMH output; the parent's `excludes`, 0.1.6); `-Djacoco.check.skip=true` skips the check alone |
+| JaCoCo (`soliscode-prepare-agent`, `soliscode-coverage-report`, `soliscode-coverage-check`) | the agent at `initialize` in every module (it only sets `argLine`); the report and check at `verify`, modules with main code | BUNDLE **line** coverage at least `jacoco.minimum.coverage`, over every class but those in a package named `generated`, `artiogen` or `jmh_generated` (SBE, Artio and JMH output; the parent's `excludes`, 0.1.6); since 0.1.9 also each **method's missed complexity** (JaCoCo `COMPLEXITY`, `MISSEDCOUNT`) at most 3, in every module with main code, lambdas counted as methods; `-Djacoco.check.skip=true` skips the check alone |
 | Surefire | `test` | runs `**/*Test.java` only, with the JUnit tree reporter |
 | Gate guard (`soliscode-guard*`, enforcer) | `validate`, every module | fails the build, naming the gate, when market's own configuration or a property changes one: a gate plugin's version or dependencies, its phase, or a setting that narrows it (JaCoCo `includes`/`excludes`, Checkstyle suppressions, Javadoc package excludes, ErrorProne options that turn a check off, a Surefire `argLine` without `@{argLine}`). The parent's "What a child cannot change" has the full list. |
 
@@ -535,7 +537,7 @@ This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backin
 **IntelliJ IDEA setup:**
 
 1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
-2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.8.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.8/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
+2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.9.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.9/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
 3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
 
 ### Test Framework

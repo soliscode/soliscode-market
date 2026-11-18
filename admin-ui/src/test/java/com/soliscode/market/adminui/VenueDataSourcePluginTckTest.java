@@ -8,7 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /// The WebUI SPI conformance kit (`webui-datasource-tck`) run against the venue plugin.
 ///

@@ -49,12 +49,13 @@
              2. Separately, the plugin must be LOADABLE on the host: same major, host minor >=
                 plugin minor. So you may build against an older SPI than the host runs, never newer.
 
-             The host SPI is 0.6.0 as of webui 0.1.2; the plugin declares 0.5.0. -->
+             The host SPI is 0.6.0 as of webui 0.1.3 (unchanged since 0.1.2); the plugin declares 0.5.0. -->
         <solis.spi.version>0.5.0</solis.spi.version>
         <!-- T-0195: the ACTION SPI version (a separate interface, versioned separately), written into
              the manifest as SolisCode-Action-SPI-Version and required to EQUAL the version
-             AdminCommandPlugin's descriptor declares. Host action SPI is 0.1.0 (HostSpi.ACTION_VERSION). -->
-        <solis.action.spi.version>0.1.0</solis.action.spi.version>
+             AdminCommandPlugin's descriptor declares. Host action SPI is 1.0.0 as of webui 0.1.3 (HostSpi.ACTION_VERSION,
+             webui#355). -->
+        <solis.action.spi.version>1.0.0</solis.action.spi.version>
 
         <!-- Coverage gate re-enabled in T-0198 with the first plugin (the venue data-source plugin). -->
         <!-- T-0371: line coverage (the parent's counter), measured 0.9260, rounded down -->
@@ -66,7 +67,7 @@
 
              PROVIDED, never compile: the UI server supplies these at runtime, and a plugin links the
              HOST's copy of the classes. A jar that bundles its own is shadowed by the host's
-             child-first loader, which pins com.soliscode.webui.datasource.spi / plugin.spi / common
+             child-first loader, which pins com.soliscode.webui.datasource.spi / common
              to the parent — so a bundled copy is dead weight that looks like it works until the
              host's SPI moves and yours does not.
 

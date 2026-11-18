@@ -58,7 +58,8 @@ All commands run from the repository root.
 ```bash
 mvn -pl <module> test -Djacoco.check.skip=true            # one module's unit tests
 mvn -pl <module> test -Dtest=ClassName#method             # one test
-mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true install   # gated install: compile + static analysis + javadoc, all modules
+mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true install   # gated install: compile, Checkstyle, ErrorProne, javadoc, all modules (not the architecture rules or coverage)
+mvn -pl <modules> -amd verify -Dskip.system.tests=true -Ddependency-check.skip=true   # the touched modules and their dependents: unit tests with every gate, the architecture rules and coverage among them
 mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true -Dtest=SomeSystemTest   # targeted system tests
 scripts/release/system-suite.sh                           # the full system suite, recorded for the tree
 java -jar market-app/target/market-app-0.1-SNAPSHOT-boot.jar   # run the venue (main class com.soliscode.market.app.MarketApplication)
@@ -75,7 +76,7 @@ java -jar market-app/target/market-app-0.1-SNAPSHOT-boot.jar   # run the venue (
 | Tier | When | What | Budget |
 |------|------|------|--------|
 | 1 | while editing | the touched modules' unit tests, all of them (not a `-Dtest` subset) | ~30 s |
-| 2a | task close | gated install (above) | ~3 min |
+| 2a | task close | the touched modules' and their dependents' `verify` (above, `-amd`): unit tests, the architecture rules and the coverage check, line and per-method; then the gated install | ~5–20 min (more the more modules depend on the touched ones) + ~3 min |
 | 2b | task close | targeted system test classes for the touched area | ~1 min |
 | 2c | task close | **one** full suite through `system-suite.sh` | ~5–15 min |
 | 3 | weekly, and before a public release | soak tests against a release: `scripts/release/soak-suite.sh` | hours |
@@ -89,11 +90,12 @@ Not routine:
 
 ## Static-analysis gates
 
-The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.8` (`~/dev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code, ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage, the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch turns it off. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
+The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.9` (`~/dev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code (since 0.1.9 with method limits: cyclomatic complexity 15, NPath 500, length 200), ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage and, since 0.1.9, each method's missed complexity at most 3, the ArchUnit architecture rules (0.1.9: no package cycles, no `new RuntimeException`, no field injection, no `java.util.logging`, and others; they run at `prepare-package`, so `mvn test` skips them and `-DskipTests` skips them too), the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch narrows it; only the skips it allows (`-DskipTests` for the tests and the architecture rules, `-Djacoco.check.skip=true` for the coverage check) leave one out of a run. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
 
 Before calling Java work done:
 1. Run `mvn -pl <modules> -am validate compile`, or the gated install.
-2. Confirm zero new violations and zero new warnings. Passing unit tests is not a substitute.
+2. Run `mvn -pl <modules> -amd verify -Dskip.system.tests=true -Ddependency-check.skip=true` on the touched modules and the modules that depend on them (`-amd`), so a dependent's unit test that relied on the old behaviour runs too. The modules they depend on come from `~/.m2`, so these must be current (the gated install of the branch's base, or `-am` to build them too). Only a `verify` with unit tests runs the architecture rules (`-DskipTests` skips them) and the coverage check, line and per-method (`-Djacoco.check.skip=true` skips it), so neither the gated install nor tier 1 catches a package cycle, a generic exception or an untested method.
+3. Confirm zero new violations and zero new warnings. Passing unit tests is not a substitute.
 
 Don't use these without the user's approval **in the current session** (approval on another task doesn't carry over):
 - `-Dmaven.test.skip=true` (it skips test compilation; `-DskipTests` is fine)
