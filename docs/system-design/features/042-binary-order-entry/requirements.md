@@ -109,10 +109,12 @@ Each criterion is carried by one task (see `_index.md`).
 
 | Criterion | Rules | Task |
 |-----------|-------|------|
+| The seams a second protocol plugs into (session sink, logon gates, the throttle's queued request), FIX unchanged | — | T-0438 |
 | FIXP negotiate, establish, sequence, retransmit and terminate, with recovery after a reconnect | FXS, SEQ, RTX | T-0432 |
-| Per-session settings as the FIX acceptor has them: throttle, cancel on disconnect, roles | SET, THR | T-0432 |
+| Per-session settings as the FIX acceptor has them: throttle, cancel on disconnect, roles | SET-2, SET-3, THR | T-0432 |
+| | SET-1, SET-4, SET-5 | T-0439 |
 | SBE messages for new order, cancel, replace, mass cancel and execution reports, equal to the FIX 4.4 flow | APP, TST-2 (unit) | T-0433 |
 | The binary path's framing and codecs allocate nothing per message | PERF-1 | T-0433 |
 | A latency and throughput benchmark against FIX 4.4 on the same machine, recorded in the design | PERF-2 | T-0434 |
 | A system test with a standard FIXP/SBE client; the system-level parity test | TST-1, TST-2 (system) | T-0434 |
-| Feature docs and api-contracts describe it; RELEASES.md "Unreleased" | — | T-0432, T-0433, T-0434 |
+| Feature docs and api-contracts describe it; RELEASES.md "Unreleased" | — | T-0438, T-0432, T-0439, T-0433, T-0434 |

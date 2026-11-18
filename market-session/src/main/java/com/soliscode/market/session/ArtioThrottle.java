@@ -6,22 +6,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.LongSupplier;
 
-import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.session.SessionRateLimitContext.Outcome;
 
-import uk.co.real_logic.artio.session.Session;
-
 /// Runs the message-rate throttle for the order-entry acceptor (Feature 027): the arrival-order
 /// gate, the outcome of a throttled message (held, dropped, rejected, or rejected with a
 /// disconnection), the queue's expiry and release on each duty cycle and each arrival, and the
 /// queue at a logout (Rules RL-12 to RL-18).
 ///
-/// The acceptor ([Host]) translates and dispatches, and sends the replies; this class decides
-/// when. Everything but [#requestVenueLogout] runs on the order-entry library's poller thread,
+/// Each session's protocol ([ThrottleHost], one per session: FIX's acceptor or a FIXP session)
+/// translates and dispatches, and sends the replies; this class decides when (Feature 042 Rule
+/// THR-2). Everything but [#requestVenueLogout] runs on the order-entry library's poller thread,
 /// the thread that receives the sessions' messages.
 final class ArtioThrottle {
 
@@ -29,41 +27,40 @@ final class ArtioThrottle {
 
     private final RateLimitChecker checker;
     private final RateLimitMetrics metrics;
-    private final Host host;
     private final ConcurrentHashMap<Integer, Entry> bySessionId = new ConcurrentHashMap<>();
     /// The sessions with messages queued, poller thread only.
     private final List<Entry> active = new ArrayList<>();
     private final ConcurrentLinkedQueue<Runnable> requests = new ConcurrentLinkedQueue<>();
+    /// The head of a queue, handed to a session's host; poller thread only.
+    private final QueuedRequest head = new QueuedRequest();
 
     /// Creates the throttle runner.
     ///
     /// @param checkerArg the throttle's decisions
-    /// @param hostArg the acceptor
-    ArtioThrottle(final RateLimitChecker checkerArg, final Host hostArg) {
+    ArtioThrottle(final RateLimitChecker checkerArg) {
         this.checker = checkerArg;
         this.metrics = checkerArg.metrics();
-        this.host = hostArg;
     }
 
     /// Registers a session at logon.
     ///
     /// @param intSessionId its venue-internal id
-    /// @param session the Artio session
+    /// @param host the session's protocol side
     /// @param ctx its rate-limit state
-    void register(final int intSessionId, final Session session, final SessionRateLimitContext ctx) {
-        bySessionId.put(intSessionId, new Entry(intSessionId, session, ctx));
+    void register(final int intSessionId, final ThrottleHost host, final SessionRateLimitContext ctx) {
+        bySessionId.put(intSessionId, new Entry(host, ctx));
         metrics.register(ctx.sessionKey(), ctx);
     }
 
-    /// Points a session's entry at a new Artio object for it (a session taken over offline whose
-    /// participant has logged on, T-0269), so that its replies go to the live object.
+    /// Points a session's entry at a new host for it (a session taken over offline whose
+    /// participant has logged on, T-0269), so that its replies go to the live session.
     ///
     /// @param intSessionId its venue-internal id
-    /// @param session the live Artio session
-    void rebind(final int intSessionId, final Session session) {
+    /// @param host the live session's host
+    void rebind(final int intSessionId, final ThrottleHost host) {
         Entry e = bySessionId.get(intSessionId);
         if (e != null) {
-            e.session = session;
+            e.host = host;
         }
     }
 
@@ -112,23 +109,19 @@ final class ArtioThrottle {
     /// The arrival-order gate (Rule RL-15), for an order-entry message the throttle counts.
     ///
     /// @param e the session
-    /// @param buffer the message's buffer
-    /// @param offset its offset
-    /// @param length its length
-    /// @param messageType its packed `MsgType`
-    /// @param msgType its `MsgType`
+    /// @param request the message
+    /// @param msgType its `MsgType`, or its FIX counterpart's
     /// @return whether the gate decided the message, which then goes no further
-    boolean gate(final Entry e, final DirectBuffer buffer, final int offset, final int length,
-                 final long messageType, final String msgType) {
+    boolean gate(final Entry e, final QueuedRequest request, final String msgType) {
         if (e.ctx.disconnecting()) {
             LOG.warn("Rate limit: 35={} on {} not taken: the venue is logging the session out", msgType,
                     e.ctx.sessionKey());
             return true;
         }
-        if (!checker.gate(msgType, e.ctx, length)) {
+        if (!checker.gate(msgType, e.ctx, request.length())) {
             return false;
         }
-        act(e, buffer, offset, length, messageType, msgType);
+        act(e, request, msgType);
         return true;
     }
 
@@ -136,15 +129,11 @@ final class ArtioThrottle {
     /// stopped the message, and sends a warning that fell due.
     ///
     /// @param e the session
-    /// @param buffer the message's buffer
-    /// @param offset its offset
-    /// @param length its length
-    /// @param messageType its packed `MsgType`
-    /// @param msgType its `MsgType`
-    void afterMessage(final Entry e, final DirectBuffer buffer, final int offset, final int length,
-                      final long messageType, final String msgType) {
+    /// @param request the message
+    /// @param msgType its `MsgType`, or its FIX counterpart's
+    void afterMessage(final Entry e, final QueuedRequest request, final String msgType) {
         if (e.ctx.outcome().throttled()) {
-            act(e, buffer, offset, length, messageType, msgType);
+            act(e, request, msgType);
         }
         sendWarning(e);
     }
@@ -249,8 +238,7 @@ final class ArtioThrottle {
         }
     }
 
-    private void act(final Entry e, final DirectBuffer buffer, final int offset, final int length,
-                     final long messageType, final String msgType) {
+    private void act(final Entry e, final QueuedRequest request, final String msgType) {
         SessionRateLimitContext ctx = e.ctx;
         Outcome outcome = ctx.outcome();
         String text = RateLimitChecker.text(ctx);
@@ -258,17 +246,16 @@ final class ArtioThrottle {
         switch (outcome) {
             case HELD -> {
                 ctx.queue().ensureCapacity(ctx.queue().size() + 1);
-                ctx.queue().add(buffer, offset, length, messageType, checker.weightTable().weightFor(msgType),
-                        System.nanoTime());
+                ctx.queue().add(request, checker.weightTable().weightFor(msgType), System.nanoTime());
                 metrics.queued(ctx.sessionKey());
                 if (!active.contains(e)) {
                     active.add(e);
                 }
             }
-            case DROPPED -> host.dropped(e.session, buffer, offset, length, messageType);
-            case REJECTED -> host.reject(e.session, e.intSessionId, buffer, offset, length, messageType, text);
+            case DROPPED -> e.host.dropped(request);
+            case REJECTED -> e.host.reject(request, text);
             case DISCONNECT -> {
-                host.reject(e.session, e.intSessionId, buffer, offset, length, messageType, text);
+                e.host.reject(request, text);
                 disconnect(e);
             }
             default -> { }
@@ -297,8 +284,7 @@ final class ArtioThrottle {
             Outcome outcome = checker.expired(ctx);
             String text = RateLimitChecker.text(ctx);
             ctx.takeOutcome();
-            host.reject(e.session, e.intSessionId, queue.headBuffer(), 0, queue.headLength(),
-                    queue.headMessageType(), text);
+            e.host.reject(queue.head(head), text);
             queue.removeHead();
             work++;
             if (outcome == Outcome.DISCONNECT) {
@@ -320,20 +306,19 @@ final class ArtioThrottle {
     private void release(final Entry e) {
         SessionRateLimitContext ctx = e.ctx;
         ThrottleQueue queue = ctx.queue();
-        DirectBuffer buffer = queue.headBuffer();
-        int length = queue.headLength();
-        long messageType = queue.headMessageType();
+        QueuedRequest request = queue.head(head);
         long arrival = queue.headArrivalNanos();
         // The slot stays readable until it is reused, and a released message is never queued again.
         queue.removeHead();
         metrics.queueWait(ctx.sessionKey(), System.nanoTime() - arrival);
         if (LOG.isDebugEnabled()) {
             LOG.debug("Rate limit: {} releases a queued 35={} after {} ms", ctx.sessionKey(),
-                    ArtioMarketAcceptor.msgTypeToString(messageType), (System.nanoTime() - arrival) / 1_000_000L);
+                    ArtioMarketAcceptor.msgTypeToString(request.messageType()),
+                    (System.nanoTime() - arrival) / 1_000_000L);
         }
-        ctx.beginRelease(length, arrival);
+        ctx.beginRelease(request.length(), arrival);
         try {
-            host.process(e.session, e.intSessionId, buffer, 0, length, messageType);
+            e.host.process(request);
         } finally {
             ctx.endRelease();
             ctx.takeOutcome();
@@ -347,15 +332,14 @@ final class ArtioThrottle {
         rejectQueued(e);
         LOG.warn("Rate limit: {} logged out after more than {} throttled messages in {} s", e.ctx.sessionKey(),
                 e.ctx.settings().disconnectMaxThrottled(), e.ctx.settings().disconnectWindowSeconds());
-        logout(e, () -> host.logout(e.session, ThrottleCause.LOGOUT_TEXT));
+        logout(e, () -> e.host.logout(ThrottleCause.LOGOUT_TEXT));
     }
 
     private void rejectQueued(final Entry e) {
         ThrottleQueue queue = e.ctx.queue();
         int n = queue.size();
         while (!queue.isEmpty()) {
-            host.reject(e.session, e.intSessionId, queue.headBuffer(), 0, queue.headLength(),
-                    queue.headMessageType(), ThrottleCause.DISCARDED_AT_LOGOUT.text());
+            e.host.reject(queue.head(head), ThrottleCause.DISCARDED_AT_LOGOUT.text());
             queue.removeHead();
         }
         active.remove(e);
@@ -369,20 +353,18 @@ final class ArtioThrottle {
     private void sendWarning(final Entry e) {
         String warning = e.ctx.takeWarning();
         if (warning != null) {
-            host.warn(e.session, warning);
+            e.host.warn(warning);
             metrics.warningSent(e.ctx.sessionKey());
         }
     }
 
     /// One registered session.
     static final class Entry {
-        private final int intSessionId;
-        private volatile Session session;
+        private volatile ThrottleHost host;
         private final SessionRateLimitContext ctx;
 
-        Entry(final int intSessionIdArg, final Session sessionArg, final SessionRateLimitContext ctxArg) {
-            this.intSessionId = intSessionIdArg;
-            this.session = sessionArg;
+        Entry(final ThrottleHost hostArg, final SessionRateLimitContext ctxArg) {
+            this.host = hostArg;
             this.ctx = ctxArg;
         }
 
@@ -392,54 +374,5 @@ final class ArtioThrottle {
         SessionRateLimitContext ctx() {
             return ctx;
         }
-    }
-
-    /// What the throttle needs of the acceptor.
-    interface Host {
-        /// Processes a message released from the queue as if it had just arrived, past the gate:
-        /// it is translated and checked from the start (Rule RL-16).
-        ///
-        /// @param session the session
-        /// @param intSessionId its venue-internal id
-        /// @param buffer the message's buffer
-        /// @param offset its offset
-        /// @param length its length
-        /// @param messageType its packed `MsgType`
-        void process(Session session, int intSessionId, DirectBuffer buffer, int offset, int length,
-                     long messageType);
-
-        /// Sends the throttle's rejection of a message, for its type (Rule RL-6).
-        ///
-        /// @param session the session
-        /// @param intSessionId its venue-internal id
-        /// @param buffer the message's buffer
-        /// @param offset its offset
-        /// @param length its length
-        /// @param messageType its packed `MsgType`
-        /// @param text the rejection's `Text`
-        void reject(Session session, int intSessionId, DirectBuffer buffer, int offset, int length, long messageType,
-                    String text);
-
-        /// Logs a dropped message (Rule RL-13).
-        ///
-        /// @param session the session
-        /// @param buffer the message's buffer
-        /// @param offset its offset
-        /// @param length its length
-        /// @param messageType its packed `MsgType`
-        void dropped(Session session, DirectBuffer buffer, int offset, int length, long messageType);
-
-        /// Sends the rate-limit warning (Rule RL-8).
-        ///
-        /// @param session the session
-        /// @param text the warning's `Text`
-        void warn(Session session, String text);
-
-        /// Sends the `Logout` and disconnects.
-        ///
-        /// @param session the session
-        /// @param text the `Logout`'s `Text`
-        /// @return Artio's position; negative if the `Logout` was not sent
-        long logout(Session session, String text);
     }
 }

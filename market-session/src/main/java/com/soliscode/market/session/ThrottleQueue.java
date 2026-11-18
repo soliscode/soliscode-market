@@ -7,7 +7,8 @@ import org.agrona.concurrent.UnsafeBuffer;
 ///
 /// A ring of pre-allocated slots, each holding a copy of one inbound message of at most
 /// [#SLOT_BYTES] bytes, with its packed `MsgType`, weight and arrival time on `System.nanoTime()`
-/// (for expiry, the wait metric, and the released order's time of receipt). The ring is
+/// (for expiry, the wait metric, and the released order's time of receipt), and the protocol it came
+/// on with its FIXP sequence number (Feature 042 design §4.3). The ring is
 /// sized at logon and grows, once, when a runtime change raises the bound above it
 /// ([#ensureCapacity]); it never shrinks. Queueing copies bytes into a slot and allocates nothing.
 ///
@@ -22,6 +23,8 @@ public final class ThrottleQueue {
     private long[] messageTypes;
     private double[] weights;
     private long[] arrivalNanos;
+    private OrderEntryProtocol[] protocols;
+    private long[] seqNums;
     private int head;
     private int size;
     /// The size, published for the queue-depth gauge, which other threads read.
@@ -37,6 +40,8 @@ public final class ThrottleQueue {
         messageTypes = new long[n];
         weights = new double[n];
         arrivalNanos = new long[n];
+        protocols = new OrderEntryProtocol[n];
+        seqNums = new long[n];
     }
 
     /// Returns whether the queue holds no message.
@@ -80,6 +85,8 @@ public final class ThrottleQueue {
         long[] newTypes = new long[capacity];
         double[] newWeights = new double[capacity];
         long[] newArrival = new long[capacity];
+        OrderEntryProtocol[] newProtocols = new OrderEntryProtocol[capacity];
+        long[] newSeqNums = new long[capacity];
         for (int i = 0; i < size; i++) {
             int from = (head + i) % slots.length;
             newSlots[i].putBytes(0, slots[from], 0, lengths[from]);
@@ -87,12 +94,16 @@ public final class ThrottleQueue {
             newTypes[i] = messageTypes[from];
             newWeights[i] = weights[from];
             newArrival[i] = arrivalNanos[from];
+            newProtocols[i] = protocols[from];
+            newSeqNums[i] = seqNums[from];
         }
         slots = newSlots;
         lengths = newLengths;
         messageTypes = newTypes;
         weights = newWeights;
         arrivalNanos = newArrival;
+        protocols = newProtocols;
+        seqNums = newSeqNums;
         head = 0;
     }
 
@@ -107,6 +118,23 @@ public final class ThrottleQueue {
     /// @param nanos its arrival on `System.nanoTime()`
     public void add(final DirectBuffer buffer, final int offset, final int length, final long messageType,
                     final double weight, final long nanos) {
+        add(OrderEntryProtocol.FIX, buffer, offset, length, messageType, QueuedRequest.NO_SEQ_NUM, weight, nanos);
+    }
+
+    /// Copies a request's frame to the tail of the queue, with its protocol and FIXP number. The
+    /// caller has checked the length bound, the slot size and the ring's room.
+    ///
+    /// @param request the request, its length at most [#SLOT_BYTES]
+    /// @param weight its weight
+    /// @param nanos its arrival on `System.nanoTime()`
+    public void add(final QueuedRequest request, final double weight, final long nanos) {
+        add(request.protocol(), request.buffer(), request.offset(), request.length(), request.messageType(),
+                request.seqNum(), weight, nanos);
+    }
+
+    private void add(final OrderEntryProtocol protocol, final DirectBuffer buffer, final int offset,
+                     final int length, final long messageType, final long seqNum, final double weight,
+                     final long nanos) {
         if (length > SLOT_BYTES || size == slots.length) {
             throw new IllegalStateException("throttle queue slot unavailable: length=" + length + " size=" + size);
         }
@@ -116,6 +144,8 @@ public final class ThrottleQueue {
         messageTypes[tail] = messageType;
         weights[tail] = weight;
         arrivalNanos[tail] = nanos;
+        protocols[tail] = protocol;
+        seqNums[tail] = seqNum;
         size++;
         publishedSize = size;
     }
@@ -153,6 +183,15 @@ public final class ThrottleQueue {
     /// @return the time
     public long headArrivalNanos() {
         return arrivalNanos[head];
+    }
+
+    /// Fills `into` with the head message: its frame (in the slot, at offset 0), protocol, `MsgType`
+    /// and FIXP number. The frame stays readable as [#removeHead] says.
+    ///
+    /// @param into the request to fill
+    /// @return `into`
+    public QueuedRequest head(final QueuedRequest into) {
+        return into.set(protocols[head], slots[head], 0, lengths[head], messageTypes[head], seqNums[head]);
     }
 
     /// Removes the head message. Its slot's bytes stay readable until the slot is reused, so a

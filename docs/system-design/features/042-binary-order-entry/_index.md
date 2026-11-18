@@ -29,7 +29,9 @@ the order-entry library poller's thread, so the order-context store keeps its si
 | Task | Delivers |
 |------|----------|
 | T-0409 | This design (requirements, design, ADR 050, tech design) |
-| T-0432 | The FIXP session layer, recovery after a reconnect, per-session settings |
+| T-0438 | The order-entry seams a second protocol plugs into, with no change for FIX: the session sink, the logon gates, the throttle's queued request |
+| T-0432 | The FIXP session layer, recovery after a reconnect, per-session behaviour (throttle, cancel on disconnect) |
+| T-0439 | The FIXP settings, the per-session protocol and the start-up refusals, the venue's wiring |
 | T-0433 | The SBE application messages, semantically equal to FIX 4.4; api-contracts |
 | T-0434 | The benchmark against FIX 4.4 and the system test with a standard client |
 | T-0435 | Follow-up: FIXP sessions survive the session host's loss |

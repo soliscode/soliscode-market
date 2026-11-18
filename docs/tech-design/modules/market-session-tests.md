@@ -38,8 +38,11 @@
 | `OrderToTradeMonitorTest` | `com.soliscode.market.session` | unit | 8 | recordOrder/recordTrade, currentRatio, zero-trade infinity, slot accumulation, single-slot window |
 | `RateLimitCheckerTest` | `com.soliscode.market.session` | unit | 13 | Step 11 and the arrival gate: burst, rejection consumes nothing, cancel weights, switch off, DROP, QUEUE and its bounds, arrival order, release without deduction, disconnection, OTR, warning (T-0375) |
 | `MessageWeightTableTest` | `com.soliscode.market.session` | unit | 3 | Configured weights, defaults (0 for 35=F, q, Z), counted types |
-| `ArtioThrottleTest` | `com.soliscode.market.session` | unit | 9 | The acceptor's throttle runner with a recording host: release order, expiry, switch-off release, action change, disconnection sequence, logouts, DROP, warning (T-0375) |
-| `ThrottleQueueTest`, `BreachCounterTest` | `com.soliscode.market.session` | unit | 2, 3 | The queue's ring and the disconnection window (T-0375) |
+| `ArtioThrottleTest` | `com.soliscode.market.session` | unit | 14 | The acceptor's throttle runner with a recording host: release order, expiry, switch-off release, action change, disconnection sequence, logouts, DROP, warning (T-0375); a FIXP request keeps its protocol and number (T-0438) |
+| `ArtioOutboundEventPollerSinkTest` | `com.soliscode.market.session` | unit | 9 | Feature 042 design §4.2 (T-0438): reports through `OrderEntrySink`s: live, not live (kept, cancel-all gate released), refused then offline, misrouted, offline, refusals, the journal shard and position |
+| `ArtioSessionSinkTest` | `com.soliscode.market.session` | unit | 5 | The FIX sink (T-0438): reports through the sender, the mass cancel report's fields, session identity, the per-session cache |
+| `LogonGatesTest` | `com.soliscode.market.session` | unit | 3 | The logon gates in order with their causes and log texts (T-0438) |
+| `ThrottleQueueTest`, `BreachCounterTest` | `com.soliscode.market.session` | unit | 3, 3 | The queue's ring and the disconnection window (T-0375) |
 | `RateLimitSettingsTest`, `SessionRateLimitContextFactoryTest`, `SessionRateLimitContextTest` | `com.soliscode.market.session` | unit | 2, 4, 3 | Defaults and per-concern generations; field-by-field overrides; switch-on and test reset (T-0375) |
 | `RateLimitKeysTest`, `RateLimitConfigReloaderTest` | `com.soliscode.market.session` | unit | 4, 4 | Venue and per-session runtime keys, ranges, inherit and RESET (T-0375) |
 | `AccountRegistryTest` | `com.soliscode.market.session` | unit | 6 | register, lookup, null/empty returns 0 |

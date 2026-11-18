@@ -61,4 +61,26 @@ class ThrottleQueueTest {
         q.clear();
         assertThat(q.isEmpty()).isTrue();
     }
+
+    @Test
+    @DisplayName("Feature 042: keeps each request's protocol and FIXP number, also when it grows")
+    void keepsProtocolAndNumber() {
+        ThrottleQueue q = new ThrottleQueue(1);
+        q.add(msg("a"), 0, 1, 'D', 1, 0);
+        q.ensureCapacity(2);
+        q.add(new QueuedRequest().set(OrderEntryProtocol.FIXP, msg("xbx"), 1, 1, 'F', 7L), 0.5, 3L);
+        QueuedRequest out = new QueuedRequest();
+        assertThat(q.head(out)).isSameAs(out);
+        assertThat(out.protocol()).isEqualTo(OrderEntryProtocol.FIX);
+        assertThat(out.seqNum()).isEqualTo(QueuedRequest.NO_SEQ_NUM);
+        q.removeHead();
+        q.head(out);
+        assertThat(out.protocol()).isEqualTo(OrderEntryProtocol.FIXP);
+        assertThat(out.seqNum()).isEqualTo(7L);
+        assertThat(out.messageType()).isEqualTo('F');
+        assertThat(out.offset()).isZero();
+        assertThat(out.length()).isEqualTo(1);
+        assertThat(head(q)).as("the frame copied from its offset").isEqualTo("b");
+        assertThat(q.headWeight()).isEqualTo(0.5);
+    }
 }

@@ -10,6 +10,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 import java.util.function.LongPredicate;
 import java.util.function.Supplier;
 
@@ -38,9 +39,12 @@ import uk.co.real_logic.artio.session.Session;
 ///
 /// Background daemon thread that drains [MatchingEvent] responses from the
 /// shared outbound transport, fills an execution-report view via
-/// [ArtioExecutionReportBuilder], and sends each ER — encoded by the order-entry
-/// dialect plugin (F-040) through [OeOutboundSender] — on the originating Artio
-/// [Session] resolved via [ArtioMarketAcceptor#idToSessionMap].
+/// [ArtioExecutionReportBuilder], and hands each ER to the originating session's
+/// [OrderEntrySink] (Feature 042 design §4.2): for a FIX session, one that encodes it
+/// through the order-entry dialect plugin (F-040, [OeOutboundSender]) and sends it on
+/// the Artio [Session] resolved via [ArtioMarketAcceptor#idToSessionMap]. The
+/// routing (the session from the order id, its re-resolution by participant, the
+/// session held offline) is the poller's, whatever protocol the session speaks.
 ///
 /// **Why a sibling.** The former QFJ-side `SessionResponsePoller` looked up
 /// per-session `SessionHandler` instances in an `activeSessions` map and
@@ -75,7 +79,6 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private final Transport<MatchingCommand, MatchingEvent> sharedTransport;
     private final OrderContextStore orderContextStore;
     private final ArtioExecutionReportBuilder execReportBuilder;
-    private final Map<Integer, Session> idToSessionMap;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
     private final @Nullable TradePairingCoordinator tradePairingCoordinator;
     private final @Nullable ExposureReleaseHandler exposureReleaseHandler;
@@ -85,14 +88,19 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// `CONFIRMED` mass-cancel semantics. The acceptor emits the deferred
     /// 35=r once a mass-cancel's confirmations are complete.
     private final ArtioMarketAcceptor massCancelConfirmationSink;
+    /// Feature 042: the FIX sessions' sinks, one per Artio session; poll thread only.
+    private final ArtioSessionSinks fixSinks;
+    /// Feature 042: the session's sink by the venue-internal session id encoded in the order id.
+    private volatile IntFunction<@Nullable OrderEntrySink> sinkById;
     /// T-0148 / ADR-020 — restart-stable fallback: participant CompID ->
-    /// live Session, consulted when the orderId-encoded sessionId
+    /// live session's sink, consulted when the orderId-encoded sessionId
     /// resolves to no live session (recovered orders after a session-
     /// layer restart carry the pre-restart id).
-    private final Function<String, @Nullable Session> sessionByParticipant;
-
-    /// F-040: encodes (through the order-entry dialect plugin), frames and sends each report.
-    private final OeOutboundSender oeSender;
+    private volatile Function<String, @Nullable OrderEntrySink> sinkByParticipant;
+    /// Feature 042 (design §3.6): where the event being routed comes from in matching's event
+    /// journal, for a sink that keeps what it is given; poll thread only.
+    private int routedShard = OrderEntrySink.NO_SHARD;
+    private long routedPosition = OrderEntrySink.NO_POSITION;
     /// Reusable report view; owned by the poll thread.
     private final MutableOeExecReportView reportView = new MutableOeExecReportView();
     /// T-0230: see [#setGtdExpiryMonitor].
@@ -102,8 +110,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// Replaced, never changed, so the order path loops over it by index without allocating.
     @SuppressWarnings("unchecked")
     private volatile Consumer<MatchingEvent>[] executionListeners = new Consumer[0];
-    /// T-0237: the sessions held offline, by participant; none until wired.
-    private volatile Function<String, @Nullable Session> offlineSessions = compId -> null;
+    /// T-0237: the sinks of the sessions held offline, by participant; none until wired.
+    private volatile Function<String, @Nullable OrderEntrySink> offlineSinks = compId -> null;
     private volatile @Nullable Consumer<LocalDate> dayEndListener;
     /// T-0323: kept up to date from matching's `BEST_PRICES` events; `null` until wired.
     private volatile @Nullable BestPriceCache bestPrices;
@@ -173,11 +181,12 @@ public final class ArtioOutboundEventPoller implements Runnable {
             final ArtioMarketAcceptor massCancelConfirmationSinkArg,
             final Function<String, @Nullable Session> sessionByParticipantArg,
             final OeOutboundSender oeSenderArg) {
-        this.oeSender = oeSenderArg;
+        this.fixSinks = new ArtioSessionSinks(oeSenderArg);
+        this.sinkById = id -> fixSinks.of(idToSessionMapArg.get(id));
+        this.sinkByParticipant = compId -> fixSinks.of(sessionByParticipantArg.apply(compId));
         this.sharedTransport = sharedTransportArg;
         this.orderContextStore = orderContextStoreArg;
         this.execReportBuilder = execReportBuilderArg;
-        this.idToSessionMap = idToSessionMapArg;
         this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
         this.tradePairingCoordinator = tradePairingCoordinatorArg;
         this.exposureReleaseHandler = exposureReleaseHandlerArg;
@@ -187,7 +196,17 @@ public final class ArtioOutboundEventPoller implements Runnable {
             sessionTradingStateCacheArg.attachPhaseChangeFeed();
         }
         this.massCancelConfirmationSink = massCancelConfirmationSinkArg;
-        this.sessionByParticipant = sessionByParticipantArg;
+    }
+
+    /// Feature 042: resolves the sessions through sinks of any protocol, in place of the FIX
+    /// sessions given at construction. Set before [#start].
+    ///
+    /// @param byId the sink of the session with a venue-internal id, or `null`
+    /// @param byParticipant the live sink of a participant's session by its CompID, or `null`
+    public void setOrderEntrySinks(final IntFunction<@Nullable OrderEntrySink> byId,
+            final Function<String, @Nullable OrderEntrySink> byParticipant) {
+        this.sinkById = byId;
+        this.sinkByParticipant = byParticipant;
     }
 
     /// Starts the background poll thread.
@@ -336,6 +355,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
                         continue;
                     }
                     held = null;
+                    journalOrigin(event, journalReader);
                     route(event);
                     reported();
                     final long streamEventId = event.streamEventId();
@@ -438,8 +458,41 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (kept == null) {
             return;
         }
-        for (final MatchingEvent event : kept.takeReleased()) {
-            route(event);
+        // Kept since an earlier position: not the reader's now, so routed with none. Called at the
+        // start of each route while orphans are kept, so the event being routed gets its own back.
+        final int shard = routedShard;
+        final long position = routedPosition;
+        routedShard = OrderEntrySink.NO_SHARD;
+        routedPosition = OrderEntrySink.NO_POSITION;
+        try {
+            for (final MatchingEvent event : kept.takeReleased()) {
+                route(event);
+            }
+        } finally {
+            routedShard = shard;
+            routedPosition = position;
+        }
+    }
+
+    /// Feature 042 (design §3.6): records where an event comes from in matching's event journal:
+    /// its journal identity names the shard and the record (the cluster's streams, and the event
+    /// log's reader in Topology B, as shard 0); an event from a reader that stamps none, as shard 0
+    /// at the reader's position (the event's own). Without a journal (the transport polled),
+    /// nowhere. Package-private for the unit tests, which call [#route].
+    ///
+    /// @param event the event about to be routed
+    /// @param reader the journal's reader, or `null`
+    void journalOrigin(final MatchingEvent event, final @Nullable EventLogTailer reader) {
+        final long streamEventId = event.streamEventId();
+        if (streamEventId != 0L) {
+            routedShard = (int) (streamEventId >>> 48) - 1;
+            routedPosition = streamEventId & 0x0000_FFFF_FFFF_FFFFL;
+        } else if (reader != null) {
+            routedShard = 0;
+            routedPosition = reader.currentPosition();
+        } else {
+            routedShard = OrderEntrySink.NO_SHARD;
+            routedPosition = OrderEntrySink.NO_POSITION;
         }
     }
 
@@ -557,7 +610,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// An order's event, applied to its context and reported to its session.
     private void routeOrderEvent(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId,
             final boolean following) {
-        Session session = routedSession(event, ctx, sessionId);
+        OrderEntrySink sink = routedSink(event, ctx, sessionId);
 
         // T-0230: the confirmation of the cancel the expiry monitor sent is the order's expiry.
         final GtdExpiryMonitor gtd = gtdExpiryMonitor;
@@ -588,10 +641,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
             return;
         }
         try {
-            if (session != null) {
-                reportLive(event, ctx, session, reportable);
+            if (sink != null && sink.isLive()) {
+                reportLive(event, ctx, sink, reportable);
             } else {
-                reportOffline(event, ctx, sessionId, reportable);
+                reportOffline(event, ctx, sessionId, reportable, sink);
             }
         } finally {
             // T-0378: once the report is sent or held offline (also if it threw: the records then
@@ -613,22 +666,22 @@ public final class ArtioOutboundEventPoller implements Runnable {
     ///     that received the recycled id post-restart (misroute).
     /// The owning participant's CompID is restart-stable; verify identity and re-resolve through
     /// it when the id lookup is missing or owned by someone else.
-    private @Nullable Session routedSession(final MatchingEvent event, final MutableOrderContext ctx,
+    private @Nullable OrderEntrySink routedSink(final MatchingEvent event, final MutableOrderContext ctx,
             final int sessionId) {
-        Session session = idToSessionMap.get(sessionId);
+        OrderEntrySink sink = sinkById.apply(sessionId);
         String owner = ctx.senderCompID();
-        if (owner == null || (session != null && owner.equals(session.compositeKey().remoteCompId()))) {
-            return session;
+        if (owner == null || (sink != null && owner.equals(sink.participantCompId()))) {
+            return sink;
         }
-        Session byCompId = sessionByParticipant.apply(owner);
+        OrderEntrySink byCompId = sinkByParticipant.apply(owner);
         if (byCompId != null) {
             LOG.info("ADR-020 fallback route: orderId={} staleSessionId={} -> compId={}",
                     event.orderId(), sessionId, owner);
-        } else if (session != null) {
+        } else if (sink != null) {
             LOG.warn("ADR-020: orderId={} staleSessionId={} owned by '{}' but id maps to "
                     + "'{}' and owner is offline — not delivering to the wrong session",
                     event.orderId(), sessionId, owner,
-                    session.compositeKey().remoteCompId());
+                    sink.participantCompId());
         }
         return byCompId;
     }
@@ -644,13 +697,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
     }
 
     /// Reports an order's event to its logged-on session.
-    private void reportLive(final MatchingEvent event, final MutableOrderContext ctx, final Session session,
+    private void reportLive(final MatchingEvent event, final MutableOrderContext ctx, final OrderEntrySink sink,
             final boolean reportable) {
         if (reportable) {
-            // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
-            long pos = oeSender.sendExecutionReport(session, reportView, routing.uncertain(event));
+            // T-0152: all FIX sends serialize through SessionOutboundWriter (inside the sender).
+            long pos = sink.report(reportView, routing.uncertain(event), routedShard, routedPosition);
             if (pos < 0L) {
-                reportToOfflineAfterFailure(event, ctx, session, pos);
+                reportToOfflineAfterFailure(event, ctx, sink, pos);
             }
         }
         // T-0041 — after the per-order ER=4 is on the wire, record the
@@ -666,27 +719,28 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// that has just disconnected sends no more, and the report goes to its session held offline,
     /// for the participant's resend request.
     private void reportToOfflineAfterFailure(final MatchingEvent event, final MutableOrderContext ctx,
-            final Session session, final long pos) {
-        final Session away = offlineSessionOf(ctx.senderCompID());
+            final OrderEntrySink sink, final long pos) {
+        final OrderEntrySink away = offlineSinkOf(ctx.senderCompID());
         // The live and the offline session are told apart by identity: the same
         // Artio Session object is the same session.
-        @SuppressWarnings("ReferenceEquality")
-        final long offline = away != null && away != session
-                ? oeSender.sendExecutionReport(away, reportView, routing.uncertain(event)) : pos;
+        final long offline = away != null && !away.sameSessionAs(sink)
+                ? away.report(reportView, routing.uncertain(event), routedShard, routedPosition) : pos;
         if (offline < 0L) {
-            LOG.warn("Execution report not sent rc={} session={}", pos, session.compositeKey());
+            LOG.warn("Execution report not sent rc={} session={}", pos, sink);
         }
     }
 
     /// T-0237: the participant is logged off. The report goes to its session held offline: Artio
-    /// numbers it there and keeps it for the participant's resend request.
+    /// numbers it there and keeps it for the participant's resend request. Feature 042: a session
+    /// whose sink is not live keeps it itself.
     private void reportOffline(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId,
-            final boolean reportable) {
-        final Session away = reportable ? offlineSessionOf(ctx.senderCompID()) : null;
+            final boolean reportable, final @Nullable OrderEntrySink notLive) {
+        final OrderEntrySink away = !reportable ? null
+                : notLive != null ? notLive : offlineSinkOf(ctx.senderCompID());
         if (away != null) {
-            long pos = oeSender.sendExecutionReport(away, reportView, routing.uncertain(event));
+            long pos = away.report(reportView, routing.uncertain(event), routedShard, routedPosition);
             if (pos < 0L) {
-                LOG.warn("Artio backpressure on an offline ER rc={} session={}", pos, away.compositeKey());
+                LOG.warn("Artio backpressure on an offline ER rc={} session={}", pos, away);
             }
         }
         if (event.execType() == ExecType.CANCELLED.wireValue()) {
@@ -826,10 +880,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
             // the request pending now (if any) is a later one this refusal does not answer.
             return;
         }
-        Session session = sessionFor(ctx, sessionId);
+        OrderEntrySink sink = sinkFor(ctx, sessionId);
         MutableOrderContext.PendingRequest request = ctx.pendingRequest();
         if (request != null && request.cancelReplace() == cancelReplace) {
-            answerRefusedRequest(ctx, request, cancelReplace, reason, session);
+            answerRefusedRequest(ctx, request, cancelReplace, reason, sink);
             return;
         }
         // A cancel the venue generated for this order.
@@ -838,7 +892,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
             // T-0230: if it was the expiry cancel and the order is still open, it is tried again.
             gtd.onRefusal(orderId, reason != RefusalReason.ORDER_NOT_OPEN, ctx);
         }
-        if (session != null) {
+        if (sink != null && sink.isLive()) {
             massCancelConfirmationSink.recordMassCancelConfirmation(orderId);
         } else {
             releaseCancelAllGate(ctx, sessionId);
@@ -860,7 +914,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// A participant's refused request: everything accepting it changed is put back, and the
     /// participant is answered with an `OrderCancelReject`.
     private void answerRefusedRequest(final MutableOrderContext ctx, final MutableOrderContext.PendingRequest request,
-            final boolean cancelReplace, final RefusalReason reason, final @Nullable Session session) {
+            final boolean cancelReplace, final RefusalReason reason, final @Nullable OrderEntrySink sink) {
         final long orderId = ctx.orderId();
         if (exposureReleaseHandler != null) {
             exposureReleaseHandler.undoRequest(ctx, request);
@@ -872,13 +926,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 cancelReplace ? "cancel/replace" : "cancel", orderId, reason);
         // T-0237: to the session held offline if the participant has logged off since.
         try {
-            final Session target = session != null ? session : offlineSessionOf(ctx.senderCompID());
+            final OrderEntrySink target = sink != null ? sink : offlineSinkOf(ctx.senderCompID());
             if (target != null) {
                 CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
                         request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
-                long pos = oeSender.sendOrderCancelReject(target, cancelRejectView);
+                long pos = target.cancelReject(cancelRejectView, routedShard, routedPosition);
                 if (pos < 0L) {
-                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target.compositeKey());
+                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target);
                 }
             }
         } finally {
@@ -889,25 +943,25 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
     /// Resolves the live session for an order: by the session id encoded in the order id, or
     /// (T-0148 / ADR-020) by the owning participant when that id is stale after a restart.
-    private @Nullable Session sessionFor(final MutableOrderContext ctx, final int sessionId) {
-        Session session = idToSessionMap.get(sessionId);
+    private @Nullable OrderEntrySink sinkFor(final MutableOrderContext ctx, final int sessionId) {
+        OrderEntrySink sink = sinkById.apply(sessionId);
         String owner = ctx.senderCompID();
         if (owner != null
-                && (session == null || !owner.equals(session.compositeKey().remoteCompId()))) {
-            return sessionByParticipant.apply(owner);
+                && (sink == null || !owner.equals(sink.participantCompId()))) {
+            return sinkByParticipant.apply(owner);
         }
-        return session;
+        return sink;
     }
 
     /// T-0237: the session held offline for a logged-off participant, or `null` if there is none.
     /// If the participant logged on while its held session was being looked for, its logged-on
     /// session (the same one, reattached).
-    private @Nullable Session offlineSessionOf(final @Nullable String owner) {
+    private @Nullable OrderEntrySink offlineSinkOf(final @Nullable String owner) {
         if (owner == null) {
             return null;
         }
-        Session away = offlineSessions.apply(owner);
-        return away != null ? away : sessionByParticipant.apply(owner);
+        OrderEntrySink away = offlineSinks.apply(owner);
+        return away != null ? away : sinkByParticipant.apply(owner);
     }
 
     /// T-0237: sets where the reports of a logged-off participant go: its session held offline
@@ -915,7 +969,15 @@ public final class ArtioOutboundEventPoller implements Runnable {
     ///
     /// @param offlineSessionsArg the participant's offline session by its CompID, or `null` if none
     public void setOfflineSessions(final Function<String, @Nullable Session> offlineSessionsArg) {
-        this.offlineSessions = offlineSessionsArg;
+        this.offlineSinks = compId -> fixSinks.of(offlineSessionsArg.apply(compId));
+    }
+
+    /// Feature 042: sets where the reports of a logged-off participant go, as sinks of any protocol,
+    /// in place of [#setOfflineSessions].
+    ///
+    /// @param offlineSinksArg the sink of the participant's session held offline, or `null` if none
+    public void setOfflineSinks(final Function<String, @Nullable OrderEntrySink> offlineSinksArg) {
+        this.offlineSinks = offlineSinksArg;
     }
 
     /// T-0323: sets the cache this poller keeps up to date from matching's `BEST_PRICES` events,

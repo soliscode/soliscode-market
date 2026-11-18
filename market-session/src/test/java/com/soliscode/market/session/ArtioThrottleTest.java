@@ -4,16 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import uk.co.real_logic.artio.session.Session;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
 /// Rules RL-12 to RL-19: the throttle's sequences on the acceptor's thread, through a fake acceptor
 /// that records what it is asked to do (T-0375).
@@ -21,7 +17,7 @@ import static org.mockito.Mockito.mock;
 class ArtioThrottleTest {
 
     private final List<String> events = new ArrayList<>();
-    private final Session session = mock(Session.class);
+    private final Host host = new Host();
     private final RateLimitSettings venue = RateLimitSettings.withDefaults(true);
     private final ArtioThrottle throttle;
     private final SessionRateLimitContext ctx;
@@ -36,8 +32,8 @@ class ArtioThrottleTest {
         venue.setAction(RateLimitAction.QUEUE);
         checker = new RateLimitChecker(MessageWeightTable.defaults(), venue);
         ctx = new SessionRateLimitContext("S", SessionThrottleSettings.ofVenue(venue), null);
-        throttle = new ArtioThrottle(checker, new Host());
-        throttle.register(7, session, ctx);
+        throttle = new ArtioThrottle(checker);
+        throttle.register(7, host, ctx);
         entry = java.util.Objects.requireNonNull(throttle.entry(7));
     }
 
@@ -46,13 +42,14 @@ class ArtioThrottleTest {
         UnsafeBuffer m = new UnsafeBuffer((type + ":" + id).getBytes(StandardCharsets.US_ASCII));
         long packed = type.length() == 1 ? type.charAt(0) : (type.charAt(0) | ((long) type.charAt(1) << 8));
         throttle.beforeArrival(entry);
-        if (throttle.gate(entry, m, 0, m.capacity(), packed, type)) {
+        QueuedRequest request = new QueuedRequest().fix(m, 0, m.capacity(), packed);
+        if (throttle.gate(entry, request, type)) {
             return;
         }
         if (checker.check(type, ctx) == null) {
             events.add("processed " + type + ":" + id);
         }
-        throttle.afterMessage(entry, m, 0, m.capacity(), packed, type);
+        throttle.afterMessage(entry, request, type);
     }
 
     /// Fills the bucket (capacity 1, no refill) as time would.
@@ -77,6 +74,30 @@ class ArtioThrottleTest {
         throttle.dutyCycle();
         assertThat(events).endsWith("released G:4");
         assertThat(ctx.queue().isEmpty()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Feature 042 THR-2: a FIXP request is released and rejected with its protocol and its FIXP number")
+    void fixpRequestKeepsItsProtocolAndNumber() {
+        arrive("D", "1");
+        UnsafeBuffer m = new UnsafeBuffer("D:2".getBytes(StandardCharsets.US_ASCII));
+        QueuedRequest request = new QueuedRequest().set(OrderEntryProtocol.FIXP, m, 0, 3, 'D', 42L);
+        throttle.beforeArrival(entry);
+        assertThat(throttle.gate(entry, request, "D")).as("queued behind nothing: not gated yet").isFalse();
+        checker.check("D", ctx);
+        throttle.afterMessage(entry, request, "D");
+        UnsafeBuffer m3 = new UnsafeBuffer("D:3".getBytes(StandardCharsets.US_ASCII));
+        throttle.beforeArrival(entry);
+        assertThat(throttle.gate(entry, new QueuedRequest().set(OrderEntryProtocol.FIXP, m3, 0, 3, 'D', 43L), "D"))
+                .as("behind the queued one").isTrue();
+        m.putByte(2, (byte) 'X');
+        refill();
+        throttle.dutyCycle();
+        assertThat(host.origins).containsExactly("FIXP 42");
+        assertThat(events).as("a copy of the frame, not the caller's buffer").contains("released D:2");
+        assertThat(throttle.requestVenueLogout(7, () -> 1L)).isTrue();
+        throttle.dutyCycle();
+        assertThat(host.origins).containsExactly("FIXP 42", "FIXP 43");
     }
 
     @Test
@@ -170,13 +191,13 @@ class ArtioThrottleTest {
                 "logout");
 
         SessionRateLimitContext other = new SessionRateLimitContext("T", SessionThrottleSettings.ofVenue(venue), null);
-        throttle.register(8, session, other);
+        throttle.register(8, host, other);
         other.tokenBucket().tryConsume(1);
         ArtioThrottle.Entry e = java.util.Objects.requireNonNull(throttle.entry(8));
         UnsafeBuffer m = new UnsafeBuffer("D:9".getBytes(StandardCharsets.US_ASCII));
-        throttle.gate(e, m, 0, 3, 'D', "D");
+        throttle.gate(e, new QueuedRequest().fix(m, 0, 3, 'D'), "D");
         checker.check("D", other);
-        throttle.afterMessage(e, m, 0, 3, 'D', "D");
+        throttle.afterMessage(e, new QueuedRequest().fix(m, 0, 3, 'D'), "D");
         assertThat(other.queue().size()).isEqualTo(1);
         throttle.unregister(8);
         throttle.dutyCycle();
@@ -212,14 +233,14 @@ class ArtioThrottleTest {
         venue.setDisconnectMaxThrottled(1);
         SessionRateLimitContext second = new SessionRateLimitContext("T", SessionThrottleSettings.ofVenue(venue),
                 null);
-        throttle.register(8, session, second);
+        throttle.register(8, host, second);
         ArtioThrottle.Entry e8 = java.util.Objects.requireNonNull(throttle.entry(8));
         // the other session queues first, so the session that disconnects is last in the cycle's list
         second.tokenBucket().tryConsume(1);
         UnsafeBuffer m = new UnsafeBuffer("D:9".getBytes(StandardCharsets.US_ASCII));
-        throttle.gate(e8, m, 0, 3, 'D', "D");
+        throttle.gate(e8, new QueuedRequest().fix(m, 0, 3, 'D'), "D");
         checker.check("D", second);
-        throttle.afterMessage(e8, m, 0, 3, 'D', "D");
+        throttle.afterMessage(e8, new QueuedRequest().fix(m, 0, 3, 'D'), "D");
         arrive("D", "1");
         arrive("D", "2");
         arrive("D", "3");
@@ -267,17 +288,17 @@ class ArtioThrottleTest {
             }
         };
         RateLimitChecker metered = new RateLimitChecker(MessageWeightTable.defaults(), venue, recording);
-        ArtioThrottle t = new ArtioThrottle(metered, new Host());
+        ArtioThrottle t = new ArtioThrottle(metered);
         SessionRateLimitContext c = new SessionRateLimitContext("M", SessionThrottleSettings.ofVenue(venue), null);
-        t.register(9, session, c);
+        t.register(9, host, c);
         ArtioThrottle.Entry e = java.util.Objects.requireNonNull(t.entry(9));
         venue.setQueueMaxMessages(1);
         for (int i = 0; i < 3; i++) {
             UnsafeBuffer m = new UnsafeBuffer(("D:" + i).getBytes(StandardCharsets.US_ASCII));
             t.beforeArrival(e);
-            if (!t.gate(e, m, 0, 3, 'D', "D")) {
+            if (!t.gate(e, new QueuedRequest().fix(m, 0, 3, 'D'), "D")) {
                 metered.check("D", c);
-                t.afterMessage(e, m, 0, 3, 'D', "D");
+                t.afterMessage(e, new QueuedRequest().fix(m, 0, 3, 'D'), "D");
             }
         }
         c.tokenBucket().reset();
@@ -297,42 +318,50 @@ class ArtioThrottleTest {
         assertThat(RateLimitChecker.throttled(ctx)).isTrue();
     }
 
-    private final class Host implements ArtioThrottle.Host {
+    private final class Host implements ThrottleHost {
+        /// The protocol and FIXP number of each FIXP request released or rejected.
+        private final List<String> origins = new ArrayList<>();
+
         @Override
-        public void process(final Session s, final int intSessionId, final DirectBuffer buffer, final int offset,
-                            final int length, final long messageType) {
-            String type = ArtioMarketAcceptor.msgTypeToString(messageType);
+        public void process(final QueuedRequest request) {
+            String type = ArtioMarketAcceptor.msgTypeToString(request.messageType());
             assertThat(checker.check(type, ctx)).isNull();
-            events.add("released " + text(buffer, offset, length));
+            events.add("released " + text(request));
+            origin(request);
         }
 
         @Override
-        public void reject(final Session s, final int intSessionId, final DirectBuffer buffer, final int offset,
-                           final int length, final long messageType, final String text) {
-            events.add("reject " + ArtioMarketAcceptor.msgTypeToString(messageType) + ":"
-                    + text(buffer, offset, length) + " " + text);
+        public void reject(final QueuedRequest request, final String text) {
+            origin(request);
+            events.add("reject " + ArtioMarketAcceptor.msgTypeToString(request.messageType()) + ":"
+                    + text(request) + " " + text);
         }
 
         @Override
-        public void dropped(final Session s, final DirectBuffer buffer, final int offset, final int length,
-                            final long messageType) {
-            events.add("dropped " + text(buffer, offset, length));
+        public void dropped(final QueuedRequest request) {
+            events.add("dropped " + text(request));
         }
 
         @Override
-        public void warn(final Session s, final String text) {
+        public void warn(final String text) {
             events.add("warn " + text);
         }
 
         @Override
-        public long logout(final Session s, final String text) {
+        public long logout(final String text) {
             events.add("logout " + text);
             return logoutPosition;
         }
 
-        private String text(final DirectBuffer buffer, final int offset, final int length) {
-            byte[] b = new byte[length];
-            buffer.getBytes(offset, b);
+        private void origin(final QueuedRequest request) {
+            if (request.protocol() == OrderEntryProtocol.FIXP) {
+                origins.add(request.protocol() + " " + request.seqNum());
+            }
+        }
+
+        private String text(final QueuedRequest request) {
+            byte[] b = new byte[request.length()];
+            request.buffer().getBytes(request.offset(), b);
             return new String(b, StandardCharsets.US_ASCII);
         }
     }

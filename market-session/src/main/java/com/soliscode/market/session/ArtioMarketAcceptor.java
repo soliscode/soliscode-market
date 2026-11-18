@@ -1,9 +1,5 @@
 package com.soliscode.market.session;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -12,7 +8,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -36,13 +31,13 @@ import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
-import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.MutableOeMassCancelReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
@@ -168,8 +163,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private final ArtioFixTranslator artioFixTranslator;
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
-    /// T-0303 (Feature 011 Rule DC-3): dealers whose RFQ quotes are being withdrawn.
-    private volatile RfqLogonGate rfqLogonGate = new RfqLogonGate();
     /// T-0303: sessions disconnected because the membership removed them.
     private final Set<String> removedSessions = ConcurrentHashMap.newKeySet();
     /// T-0303: sessions registered while their participant was away (acquired offline); the
@@ -241,11 +234,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     // --- Lifecycle gates ---
 
-    private final AtomicBoolean recoveryComplete;
-    private volatile boolean quiescenceWaiting;
-    /// T-0236 (F-009 Rule P-20): while this holds, good-till-date orders that were overdue at
-    /// recovery are still being expired, and logons are refused.
-    private volatile BooleanSupplier overdueExpiryPending = () -> false;
+    /// The logon-time admission gates, shared with the other order-entry protocols (Feature 042).
+    private final LogonGates logonGates;
 
     // --- Per-session state ---
 
@@ -302,6 +292,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// Symbol / Side from inbound order messages so the rejection callback
     /// can echo them on the reject ER. Single-threaded (library poll thread).
     private final InboundOrderContext inboundContext = new InboundOrderContext();
+    /// Feature 042: the arriving message as the throttle sees it; library poll thread only.
+    private final QueuedRequest inboundRequest = new QueuedRequest();
     /// T-0269: a spare that took over: the replaced process's orders it has no context for.
     private volatile @Nullable OrphanOrders orphans;
     /// T-0269: sets a resumed session's sequence numbers when it is acquired, before its Logon is
@@ -396,9 +388,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.defaultTransport = defaultTransportArg;
         this.rateLimitContextFactory = rateLimitContextFactoryArg;
         this.throttle = rateLimitContextFactoryArg == null ? null
-                : new ArtioThrottle(rateLimitContextFactoryArg.checker(), new ThrottleHost());
+                : new ArtioThrottle(rateLimitContextFactoryArg.checker());
         this.dealerCompIdToId = dealerCompIdToIdArg;
-        this.recoveryComplete = new AtomicBoolean(topologyA);
+        this.logonGates = new LogonGates(topologyA, pendingCancelAllRegistryArg, dealerCompIdToIdArg);
         this.massCancelSemantics = massCancelSemanticsArg;
         this.massCancelConfirmationTimeoutSeconds = massCancelConfirmationTimeoutSecondsArg;
         this.massCancelTimeoutExecutor = massCancelTimeoutExecutorArg;
@@ -427,7 +419,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @return `true` once logons are accepted
     public boolean isRecoveryComplete() {
-        return recoveryComplete.get();
+        return logonGates.recoveryComplete();
+    }
+
+    /// Feature 042: the logon-time admission gates, for the other order-entry protocols.
+    ///
+    /// @return the gates
+    public LogonGates logonGates() {
+        return logonGates;
     }
 
     /// T-0269 (ADR 043): a spare taking over: the replaced process's orders it has no context for,
@@ -459,7 +458,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// Sets the recovery-complete flag. Called by event-log catch-up
     /// in Topology B/C.
     public void setRecoveryComplete() {
-        recoveryComplete.set(true);
+        logonGates.setRecoveryComplete();
         LOG.info("Recovery complete — accepting new logons");
     }
 
@@ -470,7 +469,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @param pending `true` while logons must be held
     public void setOverdueExpiryHold(final BooleanSupplier pending) {
-        this.overdueExpiryPending = pending;
+        logonGates.setOverdueExpiryHold(pending);
     }
 
     /// LEGACY fallback reseed (T-0149): only meaningful when persistence is
@@ -498,7 +497,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @param waiting `true` to refuse new logons
     public void setQuiescenceWaiting(final boolean waiting) {
-        this.quiescenceWaiting = waiting;
+        logonGates.setQuiescenceWaiting(waiting);
         LOG.info("Quiescence gate {}", waiting ? "enabled" : "disabled");
     }
 
@@ -650,7 +649,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @param gate the gate
     public void setRfqLogonGate(final RfqLogonGate gate) {
-        this.rfqLogonGate = gate;
+        logonGates.setRfqLogonGate(gate);
     }
 
     /// T-0237: the order-entry sessions logged on.
@@ -766,7 +765,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 sessionByIntId.put(takenOverDealer, session);
             }
             if (throttle != null) {
-                throttle.rebind(intId, session);
+                throttle.rebind(intId, new FixThrottleHost(session, intId));
             }
             LOG.info("Session taken over offline is logged on: {}", compositeKey);
         }
@@ -811,7 +810,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (rateLimitContextFactory != null && throttle != null) {
             SessionRateLimitContext rlCtx = rateLimitContextFactory.create(senderCompId, targetCompId, compositeKey);
             rateLimitCtxByIntSessionId.put(intSessionId, rlCtx);
-            throttle.register(intSessionId, session, rlCtx);
+            throttle.register(intSessionId, new FixThrottleHost(session, intSessionId), rlCtx);
         }
         registerDealer(session, info, compositeKey, targetCompId, intSessionId);
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
@@ -851,34 +850,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @return `true` if the logon was rejected (and the session logged out)
     private boolean rejectLogonGate(final Session session, final String compositeKey,
                                     final String senderCompId, final String targetCompId) {
-        if (!recoveryComplete.get()) {
-            LOG.warn("Rejecting logon — recovery not complete: {}", compositeKey);
-            SessionOutboundWriter.logoutAndDisconnect(session);
-            return true;
+        LogonGates.Cause cause = logonGates.check(senderCompId, targetCompId);
+        if (cause == null) {
+            return false;
         }
-        if (overdueExpiryPending.getAsBoolean()) {
-            LOG.warn("Rejecting logon — overdue good-till-date orders are being expired: {}", compositeKey);
-            SessionOutboundWriter.logoutAndDisconnect(session);
-            return true;
-        }
-        if (quiescenceWaiting) {
-            LOG.warn("Rejecting logon — planned maintenance: {}", compositeKey);
-            SessionOutboundWriter.logoutAndDisconnect(session);
-            return true;
-        }
-        if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
-            LOG.warn("Rejecting logon — pending CancelAll: {}", compositeKey);
-            SessionOutboundWriter.logoutAndDisconnect(session);
-            return true;
-        }
-        // T-0303 (Feature 011 Rule DC-3): a dealer whose quotes are still being withdrawn waits.
-        Integer gatedDealer = dealerCompIdToId.get(targetCompId);
-        if (gatedDealer != null && rfqLogonGate.isPending(gatedDealer)) {
-            LOG.warn("Rejecting logon — RFQ quotes being withdrawn: {}", compositeKey);
-            SessionOutboundWriter.logoutAndDisconnect(session);
-            return true;
-        }
-        return false;
+        LOG.warn("Rejecting logon — {}: {}", cause.logText(), compositeKey);
+        SessionOutboundWriter.logoutAndDisconnect(session);
+        return true;
     }
 
     // --- SessionHandler ---
@@ -1005,13 +983,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 && (removed || (!displaced && (rfqInfo == null || rfqInfo.rfqCancelOnDisconnect())));
         if (withdraw) {
             quotingDealers.remove(rfqDealer);
-            rfqLogonGate.withdrawing(rfqDealer);
+            logonGates.rfqLogonGate().withdrawing(rfqDealer);
         }
         // T-0363: under the participant, which keeps its CompID across logons, the engine keeps
         // what the disconnect ended for the participant's QuoteStatusRequests.
         if (!sendRfqSessionCommand(7, intSessionId, rfqDealer, withdraw ? 1 : 0, ck.remoteCompId())
                 && withdraw) {
-            rfqLogonGate.withdrawn(rfqDealer);
+            logonGates.rfqLogonGate().withdrawn(rfqDealer);
         }
     }
 
@@ -1162,9 +1140,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // T-0375 (Feature 027 Rule RL-15): while the session has messages queued, this one waits too.
         final ArtioThrottle t = throttle;
         if (t != null && throttled != null && t.counts(msgTypeStr)) {
-            if (!t.gate(throttled, buffer, offset, length, messageType, msgTypeStr)) {
+            QueuedRequest request = inboundRequest.fix(buffer, offset, length, messageType);
+            if (!t.gate(throttled, request, msgTypeStr)) {
                 dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
-                t.afterMessage(throttled, buffer, offset, length, messageType, msgTypeStr);
+                t.afterMessage(throttled, request, msgTypeStr);
             }
         } else {
             dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
@@ -1337,17 +1316,28 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return t != null ? t.dutyCycle() : 0;
     }
 
-    /// The acceptor's side of the throttle ([ArtioThrottle]): it processes released messages and
+    /// A FIX session's side of the throttle ([ArtioThrottle]): it processes released messages and
     /// sends the throttle's replies, on the library's poller thread.
-    private final class ThrottleHost implements ArtioThrottle.Host {
+    private final class FixThrottleHost implements ThrottleHost {
+        private final Session session;
+        private final int intSessionId;
+
+        FixThrottleHost(final Session sessionArg, final int intSessionIdArg) {
+            this.session = sessionArg;
+            this.intSessionId = intSessionIdArg;
+        }
+
         @Override
-        public void process(final Session session, final int intSessionId, final DirectBuffer buffer,
-                            final int offset, final int length, final long messageType) {
+        public void process(final QueuedRequest request) {
+            final DirectBuffer buffer = request.buffer();
+            final int offset = request.offset();
+            final int length = request.length();
+            final long messageType = request.messageType();
             String compositeKey = compositeKeyByArtioId.get(session.id());
             if (compositeKey == null) {
                 return;
             }
-            scan(session, buffer, offset, length);
+            scan(request);
             try {
                 dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
             } catch (final RuntimeException e) {
@@ -1357,9 +1347,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
 
         @Override
-        public void reject(final Session session, final int intSessionId, final DirectBuffer buffer,
-                           final int offset, final int length, final long messageType, final String text) {
-            scan(session, buffer, offset, length);
+        public void reject(final QueuedRequest request, final String text) {
+            final long messageType = request.messageType();
+            scan(request);
             String msgType = msgTypeToString(messageType);
             LOG.warn("Rate limit: {} 35={} id={} rejected: {}", compositeKey(session), msgType, refId(messageType),
                     text);
@@ -1373,16 +1363,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 rejects.sendCancelReject(session, messageType, OeCodes.CXL_REJ_OTHER,
                         orderId >= 0 ? orderContextStore.get(orderId) : null, text, inboundContext);
             } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
-                OrderMassCancelReportEncoder enc = new OrderMassCancelReportEncoder();
-                enc.orderID("NONE");
-                enc.clOrdID(inboundContext.clOrdId != null ? inboundContext.clOrdId : "NONE");
-                enc.massCancelRequestType(inboundContext.massCancelRequestType != 0
-                        ? inboundContext.massCancelRequestType : '7');
-                enc.massCancelResponse('0'); // cancel request rejected
-                enc.massCancelRejectReason("99");
-                enc.text(text);
-                enc.transactTime(currentUtcTimestamp().getBytes(StandardCharsets.US_ASCII));
-                SessionOutboundWriter.send(session, enc);
+                MutableOeMassCancelReportView report = new MutableOeMassCancelReportView().rejected(
+                        inboundContext.clOrdId, inboundContext.massCancelRequestType != 0
+                                ? inboundContext.massCancelRequestType : '7', "99", text, venueClock.millis());
+                new ArtioSessionSink(session, oeSender).massCancelReport(report, OrderEntrySink.NO_SHARD,
+                        OrderEntrySink.NO_POSITION);
             } else {
                 MutableOeRejectView reject = new MutableOeRejectView();
                 reject.set(msgType, BUSINESS_REJECT_APPLICATION_NOT_AVAILABLE, refId(messageType), text);
@@ -1391,29 +1376,28 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
 
         @Override
-        public void dropped(final Session session, final DirectBuffer buffer, final int offset, final int length,
-                            final long messageType) {
-            scan(session, buffer, offset, length);
+        public void dropped(final QueuedRequest request) {
+            scan(request);
             LOG.warn("Rate limit: {} 35={} id={} dropped without reply", compositeKey(session),
-                    msgTypeToString(messageType), refId(messageType));
+                    msgTypeToString(request.messageType()), refId(request.messageType()));
         }
 
         @Override
-        public void warn(final Session session, final String text) {
+        public void warn(final String text) {
             SessionOutboundWriter.send(session, ArtioKillSwitchNotifier.buildMessage(TRAD_SES_STATUS_RATE_WARNING,
                     text));
         }
 
         @Override
-        public long logout(final Session session, final String text) {
+        public long logout(final String text) {
             return SessionOutboundWriter.logoutAndDisconnect(session, text);
         }
 
-        private void scan(final Session session, final DirectBuffer buffer, final int offset, final int length) {
+        private void scan(final QueuedRequest request) {
             inboundContext.reset();
             inboundContext.expectedSender = session.compositeKey().remoteCompId();
             try {
-                inboundContextParser.onMessage(buffer, offset, length);
+                inboundContextParser.onMessage(request.buffer(), request.offset(), request.length());
             } catch (final RuntimeException e) {
                 LOG.debug("Inbound context scan failed on session {}", compositeKey(session), e);
             }
@@ -1631,27 +1615,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                        final char scope, final int totalAffected,
                                        final @Nullable String symbol,
                                        final @Nullable String text) {
-        OrderMassCancelReportEncoder enc = new OrderMassCancelReportEncoder();
-        // OrderID (37) is required by FIX 4.4 even on the report; emit "NONE"
-        // per common venue practice (matches the QFJ-side builder).
-        enc.orderID("NONE");
-        enc.clOrdID(clOrdId);
-        enc.massCancelRequestType(scope);
-        enc.massCancelResponse(scope);
-        enc.totalAffectedOrders(totalAffected);
-        if (symbol != null) {
-            enc.instrument().symbol(symbol);
-        }
-        if (text != null) {
-            enc.text(text);
-        }
-        enc.transactTime(currentUtcTimestamp().getBytes(StandardCharsets.US_ASCII));
-        // T-0152: all sends serialize through SessionOutboundWriter.
-        final long pos = SessionOutboundWriter.send(session, enc);
-        if (pos < 0L) {
-            LOG.warn("Backpressure sending OrderMassCancelReport rc={} session={}",
-                    pos, session.compositeKey());
-        }
+        // Feature 042: through the session's sink, from a view (a new one each time: the 35=r is sent
+        // from the library's thread, the outbound poller's and the timeout's).
+        MutableOeMassCancelReportView report = new MutableOeMassCancelReportView().accepted(
+                clOrdId, scope, totalAffected, symbol, text, venueClock.millis());
+        new ArtioSessionSink(session, oeSender).massCancelReport(report, OrderEntrySink.NO_SHARD,
+                OrderEntrySink.NO_POSITION);
     }
 
     /// The configured `TotalAffectedOrders` semantics (T-0041). The
@@ -1943,16 +1912,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         char second = (char) ((messageType >> 8) & 0xFF);
         return new String(new char[] { first, second });
-    }
-
-    /// Current wall-clock as FIX UTC timestamp ASCII
-    /// (`YYYYMMDD-HH:mm:ss.SSS`).
-    private String currentUtcTimestamp() {
-        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.ofEpochMilli(venueClock.millis()), ZoneOffset.UTC);
-        return String.format("%04d%02d%02d-%02d:%02d:%02d.%03d",
-                ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
-                ldt.getHour(), ldt.getMinute(), ldt.getSecond(),
-                ldt.getNano() / 1_000_000);
     }
 
     /// ADR 045: how many clients the engine has disconnected for not reading their reports
