@@ -18,6 +18,7 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasses({
         FixpOrderEntrySystemTest.class,
+        FixpParitySystemTest.class,
         MassCancelConfirmedSystemTest.class,
         MassCancelDispatchedSystemTest.class,
         TopologyCAdminHaltResumeSystemTest.class,

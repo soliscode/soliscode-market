@@ -556,7 +556,19 @@ decision of 2026-11-17).
   and the client recovers them by retransmission, as any report stored while it was away (§3.4).
 - **Parity (TST-2).** At unit level (T-0433), each request and report through both protocols' views
   and the shared core, compared. At system level (T-0449), the same request sequences over FIX and
-  FIXP against a running venue, outcomes compared field by field.
+  FIXP against a running venue, outcomes compared field by field: new, replace and cancel, each
+  accepted and rejected; a mass cancel by security and the cancels it makes; the throttle's reject
+  of a new order and of a mass cancel; a fill, partial on one side and whole on the other. Each
+  protocol's sessions are configured alike. A report is read as FIX tags, a FIXP one's by the field
+  ids its schema gives each field, over every field of the venue's schema (FIX's tags the schema
+  does not carry are not compared). ClOrdIDs, and texts that quote them, are compared without the
+  run's protocol prefix, quantities and prices as decimals. The ids the venue generates (order,
+  execution, trade) are compared as the same or a different id, so that an order keeps its id across
+  its reports alike on both protocols; the times and the reference to a request's number for
+  presence only. Each scenario also checks the outcome it is about (a rejection rejected, a fill
+  filled), since parity alone would pass if both protocols went wrong alike. Reports are compared
+  per session and ClOrdID in arrival order, since a reject from the session layer and an
+  acknowledgement from matching may arrive in either order.
 
 ## 11. Benchmark method (PERF-2) and results
 

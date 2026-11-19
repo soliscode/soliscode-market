@@ -1,13 +1,19 @@
-# Topology A with binary order entry (Feature 042) for FixpOrderEntrySystemTest (T-0434, TST-1).
+# Topology A with binary order entry (Feature 042) for FixpOrderEntrySystemTest (T-0434, TST-1) and
+# FixpParitySystemTest (T-0449, TST-2).
 #
 # The FIXP acceptor is on, bound to a free port (the test reads it from the FixpAcceptor bean). Each
 # scenario that disconnects has a FIXP session of its own, so that one scenario's numbers, stored
 # reports and pending cancel-all never reach another's; FXPCLIENT1 and FXPCPTY serve the rest, each
 # scenario negotiating a new session id. Two firms, so that the counterparty's orders trade with
-# FXPCLIENT1's. The throttle is on with limits nobody reaches, but for the two sessions that
-# override them (one rejects, one queues); a mass cancel weighs as a new order there.
+# FXPCLIENT1's. The throttle is on with limits nobody reaches, but for the sessions that override
+# them (FXPTHRREJ, FXFPARTHR and FXPPARTHR reject, FXPTHRQ queues); a mass cancel weighs as a new
+# order.
 #
-# Distinct CompIDs (FXPMARKET / FXP*) keep every other system-test context's sessions apart.
+# FixpParitySystemTest runs the same requests over a FIX session and a FIXP session of each firm
+# configured alike (FXFPARITY and FXPPARITY, FXFPARCPTY and FXPPARCPTY, and the throttled FXFPARTHR
+# and FXPPARTHR, whose bucket of 2 refills at the minimum, 1 a second).
+#
+# Distinct CompIDs (FXPMARKET / FXP* / FXF*) keep every other system-test context's sessions apart.
 market:
   # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
   trading-schedule:
@@ -141,10 +147,48 @@ market:
             queue:
               max-messages: 20
               max-wait-millis: 5000
+        # FixpParitySystemTest (T-0449): each FIX session and its FIXP twin configured alike
+        - target-comp-id: FXFPARITY
+          sender-comp-id: FXPMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: FXPPARITY
+          protocol: FIXP
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: FXFPARTHR
+          sender-comp-id: FXPMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+          rate-limit:
+            enabled: true
+            capacity: 2
+            refill-per-second: 1
+            action: REJECT
+        - target-comp-id: FXPPARTHR
+          protocol: FIXP
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+          rate-limit:
+            enabled: true
+            capacity: 2
+            refill-per-second: 1
+            action: REJECT
     - name: "FIXP Counterparty Firm"
       id: 2
       sessions:
         - target-comp-id: FXPCPTY
+          protocol: FIXP
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: FXFPARCPTY
+          sender-comp-id: FXPMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: FXPPARCPTY
           protocol: FIXP
           cancel-on-disconnect: false
           allowed-instruments: "*"
