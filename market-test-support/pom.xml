@@ -58,6 +58,79 @@
                             </arguments>
                         </configuration>
                     </execution>
+                    <!-- T-0434 (Feature 042 TST-1): the standard FIXP/SBE client's codecs, generated from
+                         this module's own copies of the published FIXP 1.1 session schema and the
+                         venue's published application schema (src/main/sbe, README.md there), not from
+                         market-session's classes, into packages named generated, which the parent's
+                         coverage gate leaves out. -->
+                    <execution>
+                        <id>sbe-generate-client-fixp-session</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>uk.co.real_logic.sbe.SbeTool</mainClass>
+                            <classpathScope>compile</classpathScope>
+                            <includePluginDependencies>true</includePluginDependencies>
+                            <arguments>
+                                <argument>${project.basedir}/src/main/sbe/fixp-session.xml</argument>
+                            </arguments>
+                            <systemProperties>
+                                <systemProperty>
+                                    <key>sbe.output.dir</key>
+                                    <value>${project.build.directory}/generated-sources/sbe</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.target.language</key>
+                                    <value>Java</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.target.namespace</key>
+                                    <value>com.soliscode.market.test.fixp.sbe.session.generated</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.java.generate.interfaces</key>
+                                    <value>false</value>
+                                </systemProperty>
+                            </systemProperties>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>sbe-generate-client-oe-application</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>uk.co.real_logic.sbe.SbeTool</mainClass>
+                            <classpathScope>compile</classpathScope>
+                            <includePluginDependencies>true</includePluginDependencies>
+                            <arguments>
+                                <argument>${project.basedir}/src/main/sbe/oe-sbe-v1.xml</argument>
+                            </arguments>
+                            <!-- each namespace stated: exec:java's system properties outlive the execution
+                                 that set them -->
+                            <systemProperties>
+                                <systemProperty>
+                                    <key>sbe.output.dir</key>
+                                    <value>${project.build.directory}/generated-sources/sbe</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.target.language</key>
+                                    <value>Java</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.target.namespace</key>
+                                    <value>com.soliscode.market.test.fixp.sbe.oe.generated</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>sbe.java.generate.interfaces</key>
+                                    <value>false</value>
+                                </systemProperty>
+                            </systemProperties>
+                        </configuration>
+                    </execution>
                 </executions>
                 <dependencies>
                     <dependency>
@@ -86,6 +159,7 @@
                         <configuration>
                             <sources>
                                 <source>${project.build.directory}/generated-sources/artio</source>
+                                <source>${project.build.directory}/generated-sources/sbe</source>
                             </sources>
                         </configuration>
                     </execution>

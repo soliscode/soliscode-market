@@ -99,7 +99,7 @@ texts), differing only in encoding.
 | ID | Rule |
 |----|------|
 | TST-1 | A system test drives the venue over the wire with a FIXP/SBE client built independently of the venue's own codec, through negotiate, establish, orders, a reconnect with retransmission, and terminate. |
-| TST-2 | Parity tests compare FIX and FIXP field by field (APP-2, APP-3): at unit level, each request and report through both protocols' views and the shared core (T-0433); at system level, the same request sequences over both against a running venue (T-0434). |
+| TST-2 | Parity tests compare FIX and FIXP field by field (APP-2, APP-3): at unit level, each request and report through both protocols' views and the shared core (T-0433); at system level, the same request sequences over both against a running venue (T-0449). |
 
 ---
 
@@ -116,6 +116,7 @@ Each criterion is carried by one task (see `_index.md`).
 | | SET-1, SET-4, SET-5 | T-0439 |
 | SBE messages for new order, cancel, replace, mass cancel and execution reports, equal to the FIX 4.4 flow | APP, TST-2 (unit) | T-0433 |
 | The binary path's framing and codecs allocate nothing per message | PERF-1 | T-0433 |
-| A latency and throughput benchmark against FIX 4.4 on the same machine, recorded in the design | PERF-2 | T-0434 |
-| A system test with a standard FIXP/SBE client; the system-level parity test | TST-1, TST-2 (system) | T-0434 |
-| Feature docs and api-contracts describe it; RELEASES.md "Unreleased" | — | T-0438, T-0432, T-0442, T-0443, T-0439, T-0433, T-0434 |
+| A latency and throughput benchmark against FIX 4.4 on the same machine, recorded in the design | PERF-2 | T-0450 |
+| A system test with a standard FIXP/SBE client | TST-1 | T-0434 |
+| The system-level parity test | TST-2 (system) | T-0449 |
+| Feature docs and api-contracts describe it; RELEASES.md "Unreleased" | — | T-0438, T-0432, T-0442, T-0443, T-0439, T-0433, T-0434, T-0449, T-0450 |

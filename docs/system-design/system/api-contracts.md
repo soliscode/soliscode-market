@@ -1443,7 +1443,8 @@ clean logout keeps the queue for the next logon. The queue is bounded by
 The binary order-entry protocol: FIXP 1.1 as the session layer, the venue's SBE schema for the
 application messages. The rules are in
 [../features/042-binary-order-entry/](../features/042-binary-order-entry/) (requirements, design §2
-to §5); ADR 050 gives the choice. Not wired to a port yet (T-0439).
+to §5); ADR 050 gives the choice. Off by default; `market.order-entry.fixp.*` switches it on, on
+a port of its own (T-0439).
 
 **Framing.** Each message is a Simple Open Framing Header (`uint32` message length including the
 header, `uint16` encoding type `0xEB50`, both big-endian), the SBE message header (`blockLength`,

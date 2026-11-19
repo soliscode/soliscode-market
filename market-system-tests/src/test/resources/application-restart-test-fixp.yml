@@ -1,0 +1,27 @@
+# Overlay of restart-test for FixpOrderEntryRestartSystemTest (T-0434, Feature 042 RTX-6): Topology B
+# with binary order entry, two FIXP sessions of two firms, so that the counterparty's order fills
+# RCFXPCLIENT1's while it is away. market.persistence.session-path is given by the test, so the FIXP
+# sessions' stores and state are mapped files that outlive the process.
+market:
+  order-entry:
+    fixp:
+      enabled: true
+      port: 0
+      bind-host: 127.0.0.1
+  firms:
+    - name: "RC FIXP Firm"
+      id: 1
+      smp-enabled: false
+      sessions:
+        - target-comp-id: RCFXPCLIENT1
+          protocol: FIXP
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+    - name: "RC FIXP Counterparty Firm"
+      id: 2
+      smp-enabled: false
+      sessions:
+        - target-comp-id: RCFXPCPTY
+          protocol: FIXP
+          cancel-on-disconnect: false
+          allowed-instruments: "*"

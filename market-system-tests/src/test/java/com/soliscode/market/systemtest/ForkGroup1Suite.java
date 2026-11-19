@@ -17,6 +17,7 @@ import org.junit.platform.suite.api.Suite;
 /// build if a `*SystemTest` class is in no group or in two.
 @Suite
 @SelectClasses({
+        FixpOrderEntrySystemTest.class,
         MassCancelConfirmedSystemTest.class,
         MassCancelDispatchedSystemTest.class,
         TopologyCAdminHaltResumeSystemTest.class,

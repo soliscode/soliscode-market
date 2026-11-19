@@ -86,6 +86,7 @@ import org.junit.platform.suite.api.Suite;
         OutboundEventJournalSystemTest.class,
         PendingRequestRestartSystemTest.class,
         PercentOfParNotionalSystemTest.class,
+        FixpOrderEntryRestartSystemTest.class,
         PersistenceRestartSystemTest.class,
         RfqRestartSystemTest.class,
         TopologyBRfqDownstreamSystemTest.class,

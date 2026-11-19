@@ -429,7 +429,7 @@ carries no TransactTime, as FIX's 35=9 has none, and the OrderMassCancelReport n
 view has none (FIX's 35=r names the instrument by Symbol alone). One template for every ExecType, as FIX 4.4 has one
 35=8, so the mapping of an event to fields is the FIX path's report builder, unchanged. (B3 and
 iLink 3 split it per ExecType to shrink the message; the venue keeps one so equality holds by
-construction. T-0434's benchmark says whether the split would pay.)
+construction. T-0450's benchmark says whether the split would pay.)
 
 ### 5.3 Equality
 
@@ -540,16 +540,22 @@ decision of 2026-11-17).
 - **Standard client.** The test client is built from the FIXP standard's published session schema
   and the venue's published application schema with the SBE tool, in the test-support module, from
   its own copies of the schemas and not from the venue's codec classes, so a codec error on the venue
-  side cannot hide behind the same error on the client's. If the FIX Trading Community's reference
-  implementation (silverflash) speaks FIXP 1.1's binding as published, T-0434 also runs the session
-  scenarios against it (§12, question 2).
+  side cannot hide behind the same error on the client's. It numbers the venue's messages as a FIXP
+  client must (from the EstablishmentAck, a Retransmission or a Sequence, one per application
+  message, NotApplied included) and checks each against the venue's header and its `possRetrans`
+  flag. The FIX Trading Community's reference implementation (silverflash) does not speak FIXP 1.1's
+  binding as published (T-0434, §12 question 2), so this client is the standard client.
 - **Scenarios.** Negotiate and establish; new, cancel, replace, mass cancel, each accepted and
   rejected; a fill; a gap (NotApplied); a resend of an applied message (dropped); disconnect with
   reports pending, reconnect, retransmission, nothing lost or repeated; renegotiation with unsent
   reports carried over; cancel on disconnect; throttle reject and queue; graceful terminate; on
-  Topology B, a venue restart between disconnect and reconnect (RTX-6).
+  Topology B, a venue restart between disconnect and reconnect (RTX-6). T-0434 runs them all; a mass
+  cancel's reject is the throttle's (a mass cancel by security naming no instrument, or an unknown
+  one, is answered with nothing, on FIX as on FIXP). A superseding session's carried-over reports
+  take its first numbers before its Establish, so its EstablishmentAck names the number after them
+  and the client recovers them by retransmission, as any report stored while it was away (§3.4).
 - **Parity (TST-2).** At unit level (T-0433), each request and report through both protocols' views
-  and the shared core, compared. At system level (T-0434), the same request sequences over FIX and
+  and the shared core, compared. At system level (T-0449), the same request sequences over FIX and
   FIXP against a running venue, outcomes compared field by field.
 
 ## 11. Benchmark method (PERF-2) and results
@@ -563,7 +569,7 @@ decision of 2026-11-17).
 - **Allocation**: the binary path's framing and codecs under the JMH allocation profiler, gate
   `< 1 B/op` (PERF-1), as the matching hot path is gated.
 
-Results: recorded here by T-0434 (machine, JVM, topology, rates, the table).
+Results: recorded here by T-0450 (machine, JVM, topology, rates, the table).
 
 ## 12. Decided questions
 
@@ -575,7 +581,12 @@ All four were decided by the user on 2026-11-17, at T-0409's design review.
    drop copy and RFQ over SBE are tasks of their own when a client needs them.
 2. **Standard client.** silverflash dates from 2016–2020; whether it matches FIXP 1.1's published
    SBE binding is checked in T-0434. **Decided:** if it does not, the client generated from
-   independent copies of the published schemas (§10) is the standard client.
+   independent copies of the published schemas (§10) is the standard client. **Checked (T-0434,
+   2026-11-19): it does not.** Its session schema is a copy from FIXP's RC3 (2016) without the
+   published 1.1 file's MessageTemplate (template 19); its client does not re-establish a
+   Recoverable flow (Establish's NextSeqNo is never sent, EstablishmentAck's is not read), sends no
+   credentials at Establish and has no keepalive; its one release (`io.fixprotocol.silverflash` 1.1.1)
+   is of 2016, for Java 8. The generated client is the standard client.
 3. **Session-host failover.** FIX sessions survive the session host's loss through the session
    journal (ADR 043). The binary store is local to its host; taking FIXP sessions over on a spare
    needs the store replicated as the session journal is. **Decided:** not in F-042; filed as T-0435.

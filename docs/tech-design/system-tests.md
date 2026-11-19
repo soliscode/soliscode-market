@@ -67,6 +67,8 @@ The rollout is phased. Phase 1 delivers Topology A coverage using `@SpringBootTe
 | `TopologyASystemTest` | JUnit 5 base class for Phase 1 system tests |
 | `TopologyBSystemTest` | JUnit 5 base class for Phase 2 system tests |
 | `SystemTestProperties` | Factory methods for standard test `MarketProperties` configurations |
+| `FixpTestClient` (`test.fixp`) | The standard FIXP/SBE client of Feature 042 (T-0434): a FIXP 1.1 initiator over a plain socket, Idempotent out and Recoverable in, its codecs generated from its own copies of the published schemas (`src/main/sbe`); records each venue message as a `FixpReceived` and checks the venue's numbering as it counts it (`errors()`) |
+| `FixpOrder` (`test.fixp`) | The fields of a FIXP NewOrderSingle or OrderCancelReplaceRequest, prices as decimals |
 
 ### market-system-tests
 
@@ -457,6 +459,8 @@ public abstract class TopologyBSystemTest {
 | `MultiSessionSystemTest` | market-system-tests | session | A, B | Two concurrent order-entry sessions; routing isolation |
 | `TopologyBTransportSystemTest` | market-system-tests | topology-b | B only | Verifies commands traverse the loopback socket; fill arrives at session process |
 | `CrossedBookSystemFuzzTest` | market-system-tests | invariant | A | Property-based fuzz test (SC-08): submits randomized sequences of NOS, Cancel, CancelReplace, stop triggers via FIX wire; asserts `bestBid < bestAsk` after each operation via `InProcessMatchingDriver` query |
+| `FixpOrderEntrySystemTest` | market-system-tests | binary order entry | A | Feature 042 TST-1 over the binary port with `FixpTestClient`: negotiate, establish, each request, a fill, a gap, a resend, retransmission after a reconnect, renegotiation, cancel on disconnect, the throttle, keepalive, the graceful finish (T-0434) |
+| `FixpOrderEntryRestartSystemTest` | market-system-tests | binary order entry | B | Feature 042 RTX-6: a FIXP session's numbers, stored reports and applied numbers survive a venue restart (T-0434) |
 | `SessionAllocationFreeTest` | market-system-tests | allocation | A | Allocation-tracking test (NFR N-03): verifies `FIXTranslator.translateNewOrder()` → `SessionDispatcher.send()` path under steady-state NOS flow produces zero heap allocations per order using JMH GC profiler |
 
 ---
