@@ -23,6 +23,10 @@ public interface OrderEntrySink {
     /// The journal position of a message that does not come from matching's event journal.
     long NO_POSITION = -1L;
 
+    /// What a sink that stores its messages (FIXP's) returns when its store refused one: the message is
+    /// lost, and the session's connection ends (Feature 042 design §9). No FIX send returns it.
+    long NOT_STORED = Long.MIN_VALUE;
+
     /// Returns the client's CompID on the session, the participant whose orders it carries.
     ///
     /// @return the CompID, or `null` when unknown

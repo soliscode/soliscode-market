@@ -67,7 +67,7 @@ public final class MatchingDispatchFailureHandler {
     /// @param rejectCallback reject sink for the originating session; null
     ///                       for derived commands with no requesting client
     public void onDispatchFailure(final MatchingCommand cmd,
-            final ArtioFixTranslator.@Nullable RejectionCallback rejectCallback) {
+            final @Nullable RejectSink rejectCallback) {
         final int ct = cmd.commandType();
         final long orderId = cmd.orderId();
         LOG.error("Matching dispatch FAILED (shard queue full): commandType={} orderId={} sessionId={}",

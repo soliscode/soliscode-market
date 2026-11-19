@@ -1,9 +1,26 @@
 package com.soliscode.market.session;
 
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.FeatureSetHolder;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PegTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
 
 import static org.mockito.Mockito.mock;
 
@@ -24,6 +41,7 @@ public final class OrderEntrySessionsFixture {
     private final Map<Integer, SessionRateLimitContext> contexts = new ConcurrentHashMap<>();
     private final CancelOnDisconnectHandler cancelOnDisconnect = mock(CancelOnDisconnectHandler.class);
     private final AtomicInteger nextId = new AtomicInteger(1);
+    private final FeatureSetHolder featureSet = new FeatureSetHolder(massCancelEnabled());
     private final OrderEntrySessions sessions;
 
     /// Creates the sessions with the throttle's action.
@@ -38,7 +56,41 @@ public final class OrderEntrySessionsFixture {
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(venue, checker,
                 SessionRateLimitOverrides.none(), 60, false, SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);
         sessions = new ArtioOrderEntrySessions(nextId::getAndIncrement, otherProtocolIds, registry, null,
-                participantIds, factory, contexts, throttle, cancelOnDisconnect);
+                participantIds, factory, contexts, throttle, cancelOnDisconnect, featureSet);
+    }
+
+    /// A catalog enabling the mass cancel, the only order-entry type the catalog gates.
+    ///
+    /// @return the catalog
+    public static MarketFeatureSet massCancelEnabled() {
+        return new MarketFeatureSet(EnumSet.noneOf(OrderTypeFeature.class), EnumSet.noneOf(TifFeature.class),
+                EnumSet.noneOf(SideFeature.class), EnumSet.noneOf(PegTypeFeature.class),
+                EnumSet.noneOf(ExecInstFeature.class), EnumSet.of(MassOpFeature.MASS_CANCEL),
+                EnumSet.noneOf(QuoteFeature.class), EnumSet.noneOf(CrossMultilegFeature.class),
+                EnumSet.noneOf(PostTradeFeature.class), EnumSet.noneOf(MarketDataFeature.class),
+                EnumSet.noneOf(PreTradeFeature.class), EnumSet.noneOf(SessionLayerFeature.class),
+                EnumSet.noneOf(AuxChannelFeature.class));
+    }
+
+    /// Returns the throttle's checker, for an order-entry core that runs step 11 with it.
+    ///
+    /// @return the checker
+    RateLimitChecker checker() {
+        return checker;
+    }
+
+    /// Returns the throttle.
+    ///
+    /// @return the throttle
+    ArtioThrottle throttle() {
+        return throttle;
+    }
+
+    /// Returns the venue's feature catalog, to change in a test.
+    ///
+    /// @return the catalog
+    public FeatureSetHolder featureSet() {
+        return featureSet;
     }
 
     /// Returns the sessions.

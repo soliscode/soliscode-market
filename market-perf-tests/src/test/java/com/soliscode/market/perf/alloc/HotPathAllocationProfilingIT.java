@@ -17,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// thread (Topology A) and the standby relay-drain thread (Topology B/C)
 /// allocate zero bytes per matching event after JIT warmup. T-0142 adds
 /// the order-lifecycle gate: a full NEW/FILL/REPLACE/CANCEL cycle through
-/// `OrderManager` + `ClobMatchingEngine` must also be allocation-free.
+/// `OrderManager` + `ClobMatchingEngine` must also be allocation-free. T-0433 adds Feature 042's
+/// binary order-entry path (`FixpCodecAllocationBenchmark`, PERF-1).
 ///
 /// Drives the JMH benchmarks `MatchingThreadHotPath` and
 /// `RelayDrainThreadHotPath` (both in `market-perf-tests/src/main/java`
@@ -82,6 +83,23 @@ public class HotPathAllocationProfilingIT {
             double allocPerOp = allocBytesPerOp(result);
             assertThat(allocPerOp)
                     .as("orderLifecycle '%s' gc.alloc.rate.norm "
+                            + "(observed=%s B/op, budget=%s B/op)",
+                            result.getPrimaryResult().getLabel(),
+                            allocPerOp, ALLOC_BYTES_PER_OP_BUDGET)
+                    .isLessThan(ALLOC_BYTES_PER_OP_BUDGET);
+        }
+    }
+
+    @Test
+    void fixpBinaryOrderEntryAllocatesZeroBytesPerOp() throws Exception {
+        // T-0433 (Feature 042 PERF-1): a FIXP round trip over loopback, the frame read, decoded to its
+        // view, a report encoded, stored and written at the connection's cursor.
+        Collection<RunResult> results = runBenchmarks(FixpCodecAllocationBenchmark.class.getName());
+        assertThat(results).isNotEmpty();
+        for (final RunResult result : results) {
+            double allocPerOp = allocBytesPerOp(result);
+            assertThat(allocPerOp)
+                    .as("fixpBinaryOrderEntry '%s' gc.alloc.rate.norm "
                             + "(observed=%s B/op, budget=%s B/op)",
                             result.getPrimaryResult().getLabel(),
                             allocPerOp, ALLOC_BYTES_PER_OP_BUDGET)

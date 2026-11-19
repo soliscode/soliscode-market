@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -60,7 +61,7 @@ class FixpOrderEntryTest {
 
     private FixpFixture fixture() {
         return new FixpFixture(sessions -> new FixpOrderEntry(limits.sessions(), sessions, this::request,
-                new UnsupportedMessageReject(), TestReportEncoder::new));
+                new TestThrottleReplies(), TestReportEncoder::new));
     }
 
     private void withAction(final RateLimitAction action) {
@@ -311,9 +312,14 @@ class FixpOrderEntryTest {
             public void disconnected(final Registration registration) {
                 throw new AssertionError("nothing registered");
             }
+
+            @Override
+            public @Nullable String catalogRefusal(final long messageType) {
+                return null;
+            }
         };
         fixture = new FixpFixture(sessions -> new FixpOrderEntry(unregistrable, sessions, this::request,
-                new UnsupportedMessageReject(), TestReportEncoder::new));
+                new TestThrottleReplies(), TestReportEncoder::new));
         TestClient client = fixture.connect();
         client.negotiate(HIGH, LOW, FixpFixture.TIMESTAMP, FlowType.Idempotent, CLIENT);
         client.establish(HIGH, LOW, FixpFixture.TIMESTAMP, KEEPALIVE_MILLIS, 1, CLIENT);
@@ -491,7 +497,7 @@ class FixpOrderEntryTest {
         assertThat(reject.refSeqNum()).isEqualTo(2);
         assertThat(reject.refMsgType()).isEqualTo(NEW_ORDER_SINGLE);
         assertThat(reject.buffer().getByte(reject.offset() + UnsupportedMessageReject.REASON_OFFSET))
-                .isEqualTo((byte) UnsupportedMessageReject.APPLICATION_NOT_AVAILABLE);
+                .isEqualTo((byte) TestThrottleReplies.APPLICATION_NOT_AVAILABLE);
         assertThat(reject.buffer().getStringWithoutLengthAscii(reject.offset() + UnsupportedMessageReject.TEXT_OFFSET
                 + Short.BYTES, reject.buffer().getShort(reject.offset() + UnsupportedMessageReject.TEXT_OFFSET,
                 ByteOrder.LITTLE_ENDIAN))).startsWith("Rate limit exceeded");

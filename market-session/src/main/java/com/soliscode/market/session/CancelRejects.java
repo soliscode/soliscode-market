@@ -17,11 +17,13 @@ import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 ///   an order it could not resolve (as FIX specifies for an unknown order).
 /// - **Reason**: the canonical cancel reject reason the translator raised.
 ///
+/// Feature 042: public, so that each order-entry protocol answers with the same content.
+///
 /// Thread safety: stateless.
-final class CancelRejects {
+public final class CancelRejects {
 
     /// `OrderID` reported when the request's order is unknown.
-    static final String UNKNOWN_ORDER_ID = "NONE";
+    public static final String UNKNOWN_ORDER_ID = "NONE";
 
     private CancelRejects() { }
 
@@ -34,7 +36,7 @@ final class CancelRejects {
     /// @param clOrdId the request's `ClOrdID`
     /// @param origClOrdId the request's `OrigClOrdID`
     /// @param reason the reject text, or `null`
-    static void fill(final MutableOeCancelRejectView view, final boolean cancelReplaceRequest,
+    public static void fill(final MutableOeCancelRejectView view, final boolean cancelReplaceRequest,
                      final int cxlRejReason, final @Nullable MutableOrderContext order,
                      final String clOrdId, final String origClOrdId, final @Nullable String reason) {
         view.set(order != null ? Long.toString(order.orderId()) : UNKNOWN_ORDER_ID,
@@ -77,7 +79,7 @@ final class CancelRejects {
     /// @param clOrdId the request's `ClOrdID`, or `null`
     /// @param origClOrdId the request's `OrigClOrdID`, or `null`
     /// @return `"ClOrdID (11)"` or `"OrigClOrdID (41)"`, or `null` if both are present
-    static @Nullable String missingId(final @Nullable String clOrdId, final @Nullable String origClOrdId) {
+    public static @Nullable String missingId(final @Nullable String clOrdId, final @Nullable String origClOrdId) {
         if (clOrdId == null || clOrdId.isEmpty()) {
             return "ClOrdID (11)";
         }
@@ -94,7 +96,7 @@ final class CancelRejects {
     ///
     /// @param order the order's context, or `null` if the order is unknown
     /// @return the status to report
-    static OeOrdStatus statusOf(final @Nullable MutableOrderContext order) {
+    public static OeOrdStatus statusOf(final @Nullable MutableOrderContext order) {
         if (order == null) {
             return OeOrdStatus.REJECTED;
         }

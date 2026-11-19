@@ -1438,6 +1438,73 @@ subscription and flushes the queue, whether or not it has logged on since the ve
 clean logout keeps the queue for the next logon. The queue is bounded by
 `market.drop-copy.queue-size`; a full queue drops and counts. This holds for both mechanisms.
 
+### Binary Order Entry over FIXP (Feature 042)
+
+The binary order-entry protocol: FIXP 1.1 as the session layer, the venue's SBE schema for the
+application messages. The rules are in
+[../features/042-binary-order-entry/](../features/042-binary-order-entry/) (requirements, design §2
+to §5); ADR 050 gives the choice. Not wired to a port yet (T-0439).
+
+**Framing.** Each message is a Simple Open Framing Header (`uint32` message length including the
+header, `uint16` encoding type `0xEB50`, both big-endian), the SBE message header (`blockLength`,
+`templateId`, `schemaId`, `version`, each `uint16` little-endian) and the body. The schema id tells
+the two schemas apart: **2748** is the FIX Trading Community's published FIXP 1.1 session schema
+(Negotiate, Establish, Sequence, Retransmission, Terminate and the rest, unchanged), **300** the
+venue's application schema below (`market-session/src/main/resources/sbe/oe-sbe-v1.xml`, version
+1, little-endian).
+
+**Conventions of schema 300.**
+
+- Enumerations are single `char` fields with FIX 4.4's values (Side `1`, OrdType `2`, ExecType `F`,
+  ...). A `char` field is absent when 0; a byte that is not a printable character is no valid value.
+- A request without a field FIX 4.4's dictionary requires (ClOrdID; Side on templates 1 to 3; OrdType
+  on 1 and 3; MassCancelRequestType on 4) is refused with a BusinessMessageReject, reason 5, naming
+  the field, as FIX refuses it.
+- Strings are fixed-length `char` arrays, ending at the first 0 or at their length: ClOrdID,
+  OrigClOrdID, ExecID, OrderID as text, MassStatusReqID `char[20]`; Account, Symbol,
+  SecurityType `char[16]`; SecurityID `char[12]`; ExpireDate, MaturityDate, IssueDate
+  (`YYYYMMDD`) `char[8]`; ExpireTime (`YYYYMMDD-HH:MM:SS[.sss]`) `char[21]`. An empty array is absent.
+- ExecInst is `char[8]`, one FIX 4.4 ExecInst value per character, without the spaces FIX puts
+  between them.
+- Prices (`PriceNULL`) are an `int64` mantissa with the constant exponent -9 (ADR 046), null
+  `INT64_MIN`. Quantities are `int64` whole units; an optional one is null at `INT64_MIN`. Optional
+  `int32`, `uint16` and `uint64` fields take SBE's default null values.
+- Times are `uint64` nanoseconds since the epoch.
+- Text (58) is the last field, a `uint16` length (at most 4,000) and ASCII characters.
+- Every outbound message starts with the venue's header: `seqNum` (`uint64`), the message's number
+  in the Recoverable flow; `sendingTimeEpochNs` (`uint64`); `possRetrans` (`uint8`, 1 on a
+  retransmitted copy). Inbound messages carry none: the Idempotent flow numbers them implicitly.
+
+**Inbound (client to venue).**
+
+| Template | Message | Fields, in order (FIX tag) |
+|----------|---------|----------------------------|
+| 1 | NewOrderSingle (35=D) | clOrdId 11, account 1, symbol 55, securityId 48, securityIdSource 22, side 54, ordType 40, timeInForce 59, price 44, stopPx 99, orderQty 38, maxFloor 111, minQty 110, execInst 18, pegPriceType 1094, pegOffsetValue 211 (`int32` ticks), pegLimitPrice 1096, expireDate 432, expireTime 126, handlInst 21 |
+| 2 | OrderCancelRequest (35=F) | clOrdId 11, origClOrdId 41, orderId 37 (`uint64`, not read), symbol 55, securityId 48, securityIdSource 22, side 54 |
+| 3 | OrderCancelReplaceRequest (35=G) | clOrdId 11, origClOrdId 41, orderId 37 (not read), then template 1's fields from account on |
+| 4 | OrderMassCancelRequest (35=q) | clOrdId 11, massCancelRequestType 530, symbol 55, securityId 48, securityIdSource 22 |
+
+**Outbound (venue to client)**, each after the venue's header.
+
+| Template | Message | Fields, in order (FIX tag) |
+|----------|---------|----------------------------|
+| 10 | ExecutionReport (35=8), every ExecType | orderId 37 (`uint64`), clOrdId 11, origClOrdId 41, massStatusReqId 584, execId 17, execRefId 19 (`uint64`), execType 150, ordStatus 39, ordRejReason 103 (`uint16`), account 1, symbol 55, securityId 48, securityIdSource 22, securityType 167, maturityDate 541, issueDate 225, couponRate 223 (a price), side 54, orderQty 38, ordType 40, price 44, stopPx 99, pegOffsetValue 211, timeInForce 59, expireDate 432, execInst 18, lastQty 32, lastPx 31, leavesQty 151, cumQty 14, avgPx 6, transactTime 60, tradeReportId 571 (`uint64`), pegPriceType 1094, pegLimitPrice 1096, handlInst 21, text 58 |
+| 11 | OrderCancelReject (35=9) | orderId 37 (text: the order's id, or `NONE`), clOrdId 11, origClOrdId 41, ordStatus 39, cxlRejResponseTo 434, cxlRejReason 102 (`uint16`), text 58 |
+| 12 | OrderMassCancelReport (35=r) | orderId 37 (text, `NONE`), clOrdId 11, massCancelRequestType 530, massCancelResponse 531, massCancelRejectReason 532 (`uint16`), totalAffectedOrders 533 (`int32`), symbol 55, transactTime 60, text 58 |
+| 13 | BusinessMessageReject (35=j) | refSeqNum 45 (the refused message's FIXP number), refMsgType 372 (its template id), businessRejectReason 380 (`uint8`), businessRejectRefId 379 (`char[20]`), text 58 |
+
+**The same values as FIX.** An ExecutionReport carries exactly the fields the FIX 4.4
+ExecutionReport carries for the same report, with the same values; a field FIX leaves out is null
+(the order's details, from orderQty to execInst and transactTime, pegPriceType, pegLimitPrice and
+handlInst, only on a report that has them; lastQty and lastPx only on a fill; the instrument's
+reference fields only with a symbol). A request is validated as its FIX counterpart is and gets the
+same reject (an ExecutionReport rejected, an OrderCancelReject, or a BusinessMessageReject with
+reason 5 for a cancel or replace without its ClOrdID or OrigClOrdID); a template that is not a
+request gets a BusinessMessageReject, reason 3, `Unsupported message type`; a request the venue's
+catalog does not enable (a mass cancel without `MASS_OPERATIONS.MASS_CANCEL`) a BusinessMessageReject,
+reason 3, with the catalog's text. The throttle's rejects are the type's FIX counterpart, referring
+to the request (Feature 027, Feature 042 THR-2). Where the encodings differ is design §5.3.
+
 ### Human-Readable Codec Format (TextCodec)
 
 When the text codec is active, commands and events are encoded as pipe-delimited `key=value` pairs, one message per line. Numbers are decimal integers; prices are fixed-point × 10⁹ (e.g. 123.00 → `123000000000`); symbolic enums (side, orderType, execType) are human-readable text names.

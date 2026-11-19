@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.session.OrderEntryOrigin;
 import com.soliscode.market.session.OrderEntrySink;
 import com.soliscode.market.session.SessionRegistry.SessionInfo;
 import com.soliscode.market.session.fixp.FixpSessionState.Status;
@@ -38,7 +39,7 @@ import com.soliscode.market.session.fixp.FixpSessionState.Status;
 public final class FixpSession implements AutoCloseable {
 
     /// [#append]'s result when nothing was stored: no FIXP session yet, or the store failed.
-    public static final long NOT_APPENDED = -1L;
+    public static final long NOT_APPENDED = OrderEntrySink.NOT_STORED;
 
     /// [#append]'s result for a journal event the store already holds (design §3.6): not stored again.
     public static final long ALREADY_HELD = 0L;
@@ -66,6 +67,9 @@ public final class FixpSession implements AutoCloseable {
     private long refused;
     /// The oldest number the throttle holds queued, while a connection is established.
     private @Nullable LongUnaryOperator lowestQueued;
+    /// The session as the order-entry core knows it, while a connection is established and registered
+    /// (T-0433); acceptor's thread only.
+    private @Nullable OrderEntryOrigin origin;
 
     private FixpSession(final SessionInfo infoArg, final FixpSessionState stateArg, final FixpStores storesArg,
             final VenueClock clockArg, final @Nullable FixpMessageStore storeArg) {
@@ -154,6 +158,20 @@ public final class FixpSession implements AutoCloseable {
     /// @return the number, 0 before any
     public long highestAccepted() {
         return Math.max(highestTaken, highestQueued);
+    }
+
+    /// Returns the session as the order-entry core knows it.
+    ///
+    /// @return the origin of the established connection's registration, or `null` without one
+    @Nullable OrderEntryOrigin origin() {
+        return origin;
+    }
+
+    /// Sets the session as the order-entry core knows it, at a registration, or clears it at its end.
+    ///
+    /// @param originArg the origin, or `null`
+    void origin(final @Nullable OrderEntryOrigin originArg) {
+        this.origin = originArg;
     }
 
     /// Sets where the queued numbers are read while a connection is established, or clears it.

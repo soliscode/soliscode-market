@@ -3,6 +3,7 @@ package com.soliscode.market.session.fixp;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ByteChannel;
+import java.nio.channels.SelectionKey;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
@@ -87,7 +88,6 @@ final class FixpConnection {
     private final ByteChannel channel;
     private final FixpContext context;
     private final FixpSettings settings;
-    private final boolean alwaysReadable;
     private final ByteBuffer receive;
     private final UnsafeBuffer receiveView;
     private final ByteBuffer send;
@@ -104,10 +104,15 @@ final class FixpConnection {
     private int sendStart;
     private int sendEnd;
     private Phase phase = Phase.CONNECTED;
+    /// Whether the selector found the channel readable since the last poll.
+    private boolean readable;
+    /// Whether every poll reads: once established, or for a channel with no selector (T-0433).
+    private boolean direct;
+    /// The channel's key on the acceptor's selector until the connection is established.
+    private @Nullable SelectionKey key;
     private @Nullable FixpSession session;
     private long sessionIdHigh;
     private long sessionIdLow;
-    private boolean readable;
     private boolean wasEstablished;
     private long nowNanos;
     private long phaseSinceNanos;
@@ -146,13 +151,13 @@ final class FixpConnection {
     /// @param channelArg the transport, non-blocking
     /// @param contextArg what the acceptor's connections share
     /// @param nowNanosArg the monotonic time it connected
-    /// @param alwaysReadableArg whether every poll reads (a channel with no selector, in tests)
+    /// @param directArg whether every poll reads from the start (a channel with no selector, in tests)
     FixpConnection(final ByteChannel channelArg, final FixpContext contextArg, final long nowNanosArg,
-            final boolean alwaysReadableArg) {
+            final boolean directArg) {
+        this.direct = directArg;
         this.channel = channelArg;
         this.context = contextArg;
         this.settings = contextArg.settings();
-        this.alwaysReadable = alwaysReadableArg;
         this.receive = ByteBuffer.allocateDirect(2 * settings.maxFrameBytes());
         this.receiveView = new UnsafeBuffer(receive);
         this.send = ByteBuffer.allocateDirect(Math.max(2 * settings.maxFrameBytes(), FixpSettings.MAX_FRAME_BYTES)
@@ -177,13 +182,14 @@ final class FixpConnection {
             return 0;
         }
         nowNanos = now;
-        boolean canRead = readable || alwaysReadable;
+        boolean canRead = readable || direct;
         readable = false;
         int work = 0;
         if (isOpen()) {
             work += readFrames(canRead);
         }
         if (phase == Phase.ESTABLISHED) {
+            leaveSelector();
             work += fill();
             checkEstablished();
         }
@@ -192,9 +198,32 @@ final class FixpConnection {
         return work;
     }
 
+    /// Records the channel's key on the acceptor's selector, which reports it readable until the
+    /// connection is established.
+    ///
+    /// @param keyArg the key
+    void selectedBy(final SelectionKey keyArg) {
+        this.key = keyArg;
+    }
+
     /// Records that the selector found the channel readable.
     void markReadable() {
         readable = true;
+    }
+
+    /// Once established, the channel leaves the selector and is read on every poll: the JDK's selectors
+    /// box each ready key's file descriptor, an allocation per message (PERF-1), while the established
+    /// connections are bounded by the configured sessions (the user's decision of 2026-11-18, T-0433).
+    private void leaveSelector() {
+        if (direct) {
+            return;
+        }
+        direct = true;
+        SelectionKey k = key;
+        key = null;
+        if (k != null) {
+            k.cancel();
+        }
     }
 
     Phase phase() {

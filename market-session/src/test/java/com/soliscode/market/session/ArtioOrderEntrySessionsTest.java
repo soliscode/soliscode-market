@@ -208,7 +208,8 @@ class ArtioOrderEntrySessionsTest {
         SessionRegistry registry = new SessionRegistry();
         Map<Integer, Integer> participantIds = new ConcurrentHashMap<>();
         OrderEntrySessions sessions = new ArtioOrderEntrySessions(() -> 9, ids, registry, participants,
-                participantIds, null, new ConcurrentHashMap<>(), null, mock(CancelOnDisconnectHandler.class));
+                participantIds, null, new ConcurrentHashMap<>(), null, mock(CancelOnDisconnectHandler.class),
+                new FeatureSetHolder(MarketFeatureSet.empty()));
 
         assertThatIllegalStateException().isThrownBy(() -> sessions.register(INFO, "k", host))
                 .withMessage("disk full");
@@ -226,7 +227,7 @@ class ArtioOrderEntrySessionsTest {
         Map<Integer, Integer> participants = new ConcurrentHashMap<>();
         SessionRegistry registry = new SessionRegistry();
         OrderEntrySessions sessions = new ArtioOrderEntrySessions(() -> 9, ids, registry, null, participants, null,
-                new ConcurrentHashMap<>(), null, cod);
+                new ConcurrentHashMap<>(), null, cod, new FeatureSetHolder(MarketFeatureSet.empty()));
 
         Registration registration = sessions.register(INFO, "k", host);
 
@@ -266,5 +267,21 @@ class ArtioOrderEntrySessionsTest {
                 .isEqualTo(3);
         acceptor.orderEntrySessions().disconnected(registration);
         assertThat(registry.getBySessionId(1)).isNull();
+    }
+
+    @Test
+    @DisplayName("Feature 034: a type the catalog gates and does not enable is refused with the catalog's text")
+    void catalogRefusal() {
+        OrderEntrySessionsFixture limits = new OrderEntrySessionsFixture(RateLimitAction.REJECT);
+        OrderEntrySessions sessions = limits.sessions();
+        assertThat(sessions.catalogRefusal('q')).isNull();
+        assertThat(sessions.catalogRefusal('D')).isNull();
+        assertThat(sessions.catalogRefusal(0L)).isNull();
+
+        limits.featureSet().update(MarketFeatureSet.empty());
+        assertThat(sessions.catalogRefusal('q'))
+                .isEqualTo(com.soliscode.market.api.features.FeatureRejectText.forValue(
+                        com.soliscode.market.api.features.MassOpFeature.MASS_CANCEL));
+        assertThat(sessions.catalogRefusal('D')).as("gated by its fields, not its type").isNull();
     }
 }

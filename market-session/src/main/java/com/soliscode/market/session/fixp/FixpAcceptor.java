@@ -25,14 +25,19 @@ import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.LogonGates;
 
 /// The binary order-entry acceptor (Feature 042 design §3, §7; tech design decisions 2, 3): a
-/// non-blocking server socket and its connections on one [Selector], polled by [#poll] on the
+/// non-blocking server socket on a [Selector] and its connections, polled by [#poll] on the
 /// order-entry library poller's thread, so that the order-context store keeps one mutator.
 ///
 /// Each [#poll] accepts what is pending, then gives every connection one bounded turn (one that
 /// throws is logged and closed, so that no client can stop the poller's thread): up to
 /// `reads-per-poll` frames read and handled, the store copied at its cursor as far as the socket
 /// takes, the timers checked. Selected keys are taken with `selectNow(Consumer)` and one reused
-/// consumer, so no iterator is made per poll.
+/// consumer, so no iterator is made per poll. A connection is on the selector until it is
+/// established; then it leaves it and is read directly each turn (a non-blocking read that finds
+/// nothing costs one system call), because the JDK's selectors box each ready key's file
+/// descriptor, an allocation per message (PERF-1). The established connections are at most one per
+/// configured session, so that cost is bounded by the configuration, and a connection that never
+/// establishes costs nothing while it is idle (the user's decision of 2026-11-18, T-0433).
 ///
 /// The configured sessions are given at construction, by client CompID (T-0439 builds them from
 /// the sessions whose protocol is FIXP). A Negotiate or Establish naming any other CompID is
@@ -184,7 +189,7 @@ public final class FixpAcceptor implements AutoCloseable {
                 channel.configureBlocking(false);
                 channel.setOption(StandardSocketOptions.TCP_NODELAY, true);
                 FixpConnection connection = new FixpConnection(channel, context, pollNanos, false);
-                channel.register(current, SelectionKey.OP_READ, connection);
+                connection.selectedBy(channel.register(current, SelectionKey.OP_READ, connection));
                 connections.add(connection);
                 LOG.info("FIXP: connection from {}", channel.getRemoteAddress());
                 if (++accepted == MAX_ACCEPTS_PER_POLL) {

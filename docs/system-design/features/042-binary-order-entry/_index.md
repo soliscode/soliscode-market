@@ -33,8 +33,8 @@ the order-entry library poller's thread, so the order-context store keeps its si
 | T-0432 | The FIXP session layer's foundation: the published session schema and its codec, SOFH framing, the message stores, the per-session FIXP state |
 | T-0442 | The FIXP acceptor and session state machine: negotiate, establish, sequence, retransmit, terminate, keepalive, the logon gates, recovery after a reconnect |
 | T-0443 | The FIXP per-session behaviour (throttle, cancel on disconnect, firm, participant and rate limits) and the FIXP session sink |
-| T-0439 | The FIXP settings, the per-session protocol and the start-up refusals, the venue's wiring |
-| T-0433 | The SBE application messages, semantically equal to FIX 4.4; api-contracts |
+| T-0439 | The FIXP settings, the per-session protocol and the start-up refusals (with T-0433's field limits), the venue's wiring |
+| T-0433 | The SBE application messages, semantically equal to FIX 4.4, through the order-entry core FIX shares; the allocation gate; api-contracts |
 | T-0434 | The benchmark against FIX 4.4 and the system test with a standard client |
 | T-0435 | Follow-up: FIXP sessions survive the session host's loss |
 | T-0436 | Follow-up: SecurityStatus over SBE on FIXP sessions |

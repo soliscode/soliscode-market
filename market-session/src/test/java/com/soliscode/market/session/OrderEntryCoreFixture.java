@@ -1,0 +1,413 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
+import com.soliscode.market.api.InstrumentReference;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SecurityIdSource;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
+import com.soliscode.market.api.fixoe.spi.OeExecReportView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder;
+
+import uk.co.real_logic.artio.builder.Encoder;
+
+/// The FIX acceptor's [OrderEntryCore] over a real translator and order-context store, for the tests
+/// of another protocol's requests and their parity with FIX (Feature 042, T-0433): instruments `AAPL`
+/// (id 1) and `UST10Y` (id 2, CUSIP `91282CJL6`), firm [#FIRM] with account `ACCT1`, session
+/// [#SESSION_ID] for [#COMP_ID]; matching commands and mass cancel reports recorded as text.
+///
+/// [#fix] runs a FIX message as the acceptor does (`dispatchOrderRequest`, the mass cancel's
+/// translation), so that a test compares a FIX request's outcome with another protocol's.
+public final class OrderEntryCoreFixture {
+
+    /// The session id the fixture's session is bound to.
+    public static final int SESSION_ID = 1;
+
+    /// The session's client CompID.
+    public static final String COMP_ID = "CLIENT1";
+
+    /// The session's firm.
+    public static final int FIRM = 7;
+
+    private final List<String> commands = new ArrayList<>();
+    private final List<String> reports = new ArrayList<>();
+    private final OrderContextStore orderContextStore = new OrderContextStore();
+    private final ArtioFixTranslator translator;
+    private final ArtioOrderEntryCore core;
+    private final OrderEntrySink sink = new RecordingSink();
+    private final OrderEntryOrigin origin;
+    private boolean failDispatch;
+    private boolean refuseReports;
+
+    /// Creates the fixture.
+    ///
+    /// @param registry the session registry, which the fixture registers its session in when it does
+    ///     not know it
+    /// @param semantics the mass cancel's TotalAffectedOrders semantics
+    public OrderEntryCoreFixture(final SessionRegistry registry, final MassCancelTotalAffectedSemantics semantics) {
+        this(registry, semantics, new RateLimitChecker(MessageWeightTable.allOnes(),
+                RateLimitSettings.withDefaults(true)), new ConcurrentHashMap<>(), null);
+    }
+
+    /// Creates the fixture over another protocol's sessions: their registry, rate-limit states,
+    /// throttle and checker, so that the core runs the throttle's step 11 for them as the acceptor's
+    /// does.
+    ///
+    /// @param limits the sessions
+    public OrderEntryCoreFixture(final OrderEntrySessionsFixture limits) {
+        this(limits.registry(), MassCancelTotalAffectedSemantics.DISPATCHED, limits.checker(), limits.contexts(),
+                limits.throttle());
+    }
+
+    private OrderEntryCoreFixture(final SessionRegistry registry, final MassCancelTotalAffectedSemantics semantics,
+            final RateLimitChecker checker, final Map<Integer, SessionRateLimitContext> rateLimits,
+            final @Nullable ArtioThrottle throttle) {
+        InMemoryInstrumentService instruments = new InMemoryInstrumentService();
+        instruments.applyInstrumentCreated(new Instrument(1, "AAPL", 1, 0, 0, 1, 0, TradingMode.ORDER,
+                0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0), Principal.SYSTEM);
+        instruments.applyInstrumentCreated(new Instrument(2, "UST10Y", 1, 0, 0, 1, 0, TradingMode.ORDER,
+                0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0, InstrumentConfigOverrides.NONE,
+                new InstrumentReference("TNOTE", "91282CJL6", SecurityIdSource.CUSIP, null, null, null, "USD")),
+                Principal.SYSTEM);
+        InMemoryMembershipService membership = new InMemoryMembershipService();
+        membership.applyFirmCreated(new Firm(FIRM, "firm7", false, false, 0L, 0L), Principal.SYSTEM);
+        membership.applyAccountCreated(new Account(1, FIRM, "ACCT1", false, 0, 0, 0, 0, 0, 0, 0, 0L, 0L),
+                Principal.SYSTEM);
+        if (registry.get("VENUE", COMP_ID) == null) {
+            registry.register(new SessionRegistry.SessionInfo("VENUE", COMP_ID, FIRM,
+                    SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true));
+        }
+        if (registry.getBySessionId(SESSION_ID) == null) {
+            SessionRegistry.SessionInfo info = registry.get("VENUE", COMP_ID);
+            if (info != null) {
+                registry.bindSessionId(SESSION_ID, info);
+            }
+        }
+        MarketStateManager market = new MarketStateManager();
+        market.open();
+        SessionTradingStateCache states = new SessionTradingStateCache();
+        states.setState(1, TradingState.CONTINUOUS);
+        states.setState(2, TradingState.CONTINUOUS);
+        PreTradeValidator validator = new PreTradeValidator(instruments, new LastTradePriceCache(16),
+                new BestPriceCache(16), market, states, registry, new KillSwitchRegistry(), membership,
+                checker, Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+        translator = new ArtioFixTranslator(instruments, membership, registry, orderContextStore, validator,
+                new RecordingCommands(commands));
+        core = new ArtioOrderEntryCore(translator, orderContextStore, new OrderIdSource(null), rateLimits, throttle,
+                this::dispatch, () -> 1_800_000_000_000L, (id, asked) -> asked, semantics, 5, null);
+        origin = new OrderEntryOrigin(SESSION_ID, FIRM, COMP_ID, sink);
+    }
+
+    /// Creates the fixture with its own registry and the `DISPATCHED` semantics.
+    public OrderEntryCoreFixture() {
+        this(new SessionRegistry(), MassCancelTotalAffectedSemantics.DISPATCHED);
+    }
+
+    private boolean dispatch(final @Nullable MatchingCommand cmd, final @Nullable RejectSink rejects) {
+        if (cmd == null) {
+            return true;
+        }
+        if (failDispatch) {
+            new MatchingDispatchFailureHandler(orderContextStore).onDispatchFailure(cmd, rejects);
+            return false;
+        }
+        commands.add("dispatched " + cmd.commandType() + " " + cmd.orderId());
+        return true;
+    }
+
+    /// Returns the core.
+    ///
+    /// @return the core
+    public OrderEntryCore core() {
+        return core;
+    }
+
+    /// Returns the session's origin, its sink the fixture's.
+    ///
+    /// @return the origin
+    public OrderEntryOrigin origin() {
+        return origin;
+    }
+
+    /// Returns every command built and dispatched, as text, in order.
+    ///
+    /// @return the commands
+    public List<String> commands() {
+        return commands;
+    }
+
+    /// Returns every report given to the fixture's sink, as text, in order.
+    ///
+    /// @return the reports
+    public List<String> reports() {
+        return reports;
+    }
+
+    /// Makes every later dispatch fail as a full queue does.
+    ///
+    /// @param fail whether it fails
+    public void failDispatch(final boolean fail) {
+        this.failDispatch = fail;
+    }
+
+    /// Makes the fixture's sink refuse every later report as a store that failed does.
+    ///
+    /// @param refuse whether it refuses
+    public void refuseReports(final boolean refuse) {
+        this.refuseReports = refuse;
+    }
+
+    /// Records the confirmation of one of a `CONFIRMED` mass cancel's cancels.
+    ///
+    /// @param orderId the cancelled order
+    public void confirmCancel(final long orderId) {
+        core.recordMassCancelConfirmation(orderId);
+    }
+
+    /// Returns whether an order with the ClOrdID is known.
+    ///
+    /// @param clOrdId the ClOrdID
+    /// @return whether it is
+    public boolean knows(final String clOrdId) {
+        return orderContextStore.isClOrdIdUsed(clOrdId);
+    }
+
+    /// Stores a live order of the session.
+    ///
+    /// @param orderId its id
+    /// @param clOrdId its ClOrdID
+    /// @param symbol its symbol (AAPL is instrument 1, UST10Y instrument 2)
+    /// @param qty its quantity
+    public void seedOrder(final long orderId, final String clOrdId, final String symbol, final long qty) {
+        OrderContext immutable = new OrderContext(orderId, clOrdId, "UST10Y".equals(symbol) ? 2 : 1, SESSION_ID,
+                0, 2, 0, 10_000L, qty, 0L, 0L, 0, FIRM, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        orderContextStore.put(new MutableOrderContext(immutable, symbol, null, COMP_ID));
+    }
+
+    /// Runs a FIX order-entry message as the acceptor does.
+    ///
+    /// @param message a NewOrderSingle, OrderCancelRequest, OrderCancelReplaceRequest or
+    ///     OrderMassCancelRequest
+    /// @param rejects where its refusals go
+    public void fix(final Encoder message, final RejectSink rejects) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(message);
+        MatchingCommand cmd;
+        if (message instanceof NewOrderSingleEncoder) {
+            cmd = translator.translateNewOrder(f.buffer(), f.offset(), f.length(), SESSION_ID,
+                    core.nextOrderId(SESSION_ID), FIRM, COMP_ID, 0, null, rejects);
+        } else if (message instanceof OrderCancelRequestEncoder) {
+            cmd = translator.translateCancel(f.buffer(), f.offset(), f.length(), SESSION_ID, null, rejects);
+        } else if (message instanceof OrderCancelReplaceRequestEncoder) {
+            cmd = translator.translateCancelReplace(f.buffer(), f.offset(), f.length(), SESSION_ID, FIRM, COMP_ID, 0,
+                    null, rejects);
+        } else if (message instanceof OrderMassCancelRequestEncoder) {
+            ArtioFixTranslator.MassCancelRequestDescriptor descriptor =
+                    translator.translateMassCancelRequest(f.buffer(), f.offset(), f.length(), asCallback(rejects));
+            if (descriptor != null) {
+                core.massCancel(descriptor, origin);
+            }
+            return;
+        } else {
+            throw new IllegalArgumentException("not an order-entry message: " + message);
+        }
+        dispatch(cmd, rejects);
+    }
+
+    private static ArtioFixTranslator.RejectionCallback asCallback(final RejectSink rejects) {
+        return new ArtioFixTranslator.RejectionCallback() {
+            @Override
+            public void rejectOrder(final long orderId, final String reason) {
+                rejects.rejectOrder(orderId, reason);
+            }
+
+            @Override
+            public void rejectOrderWithReason(final long orderId, final int ordRejReason, final String reason) {
+                rejects.rejectOrderWithReason(orderId, ordRejReason, reason);
+            }
+
+            @Override
+            public void rejectCancel(final String reason) {
+                rejects.rejectCancel(reason);
+            }
+
+            @Override
+            public void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
+                    final String reason) {
+                rejects.rejectCancel(cxlRejReason, order, reason);
+            }
+        };
+    }
+
+    /// A [RejectSink] keeping each reject as text: `order <OrdRejReason> <text>` and
+    /// `cancel <CxlRejReason> <order id or none> <text>`.
+    public static final class RecordingRejects implements RejectSink {
+        private final List<String> rejects = new ArrayList<>();
+
+        /// Returns the rejects.
+        ///
+        /// @return them, in order
+        public List<String> rejects() {
+            return rejects;
+        }
+
+        @Override
+        public void rejectOrder(final long orderId, final String reason) {
+            rejectOrderWithReason(orderId, 0, reason);
+        }
+
+        @Override
+        public void rejectOrderWithReason(final long orderId, final int ordRejReason, final String reason) {
+            rejects.add("order " + ordRejReason + " " + reason);
+        }
+
+        @Override
+        public void rejectCancel(final String reason) {
+            rejectCancel(0, null, reason);
+        }
+
+        @Override
+        public void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
+                final String reason) {
+            rejects.add("cancel " + cxlRejReason + " " + (order != null ? order.orderId() : "none") + " " + reason);
+        }
+    }
+
+    /// The session's sink: each report kept as text.
+    private final class RecordingSink implements OrderEntrySink {
+        @Override
+        public long report(final OeExecReportView view, final boolean possResend, final int shard,
+                final long journalPosition) {
+            reports.add("report " + view.execType() + " " + view.orderId());
+            return 1L;
+        }
+
+        @Override
+        public long cancelReject(final OeCancelRejectView view, final int shard, final long journalPosition) {
+            reports.add("cancel reject " + view.orderId() + " " + view.text());
+            return 1L;
+        }
+
+        @Override
+        public long massCancelReport(final OeMassCancelReportView view, final int shard, final long journalPosition) {
+            reports.add("mass cancel " + view.clOrdId() + " " + view.massCancelRequestType() + " "
+                    + view.massCancelResponse() + " " + (view.hasTotalAffectedOrders() ? view.totalAffectedOrders()
+                    : "-") + " " + (view.hasMassCancelRejectReason() ? view.massCancelRejectReason() : "-") + " "
+                    + view.text());
+            return refuseReports ? OrderEntrySink.NOT_STORED : 1L;
+        }
+
+        @Override
+        public boolean isLive() {
+            return true;
+        }
+
+        @Override
+        public String participantCompId() {
+            return COMP_ID;
+        }
+
+        @Override
+        public boolean sameSessionAs(final OrderEntrySink other) {
+            return other == this;
+        }
+    }
+
+    /// Builds each command as text: every field, but the time of receipt.
+    private record RecordingCommands(List<String> built) implements ArtioFixTranslator.MatchingCommandFactory {
+
+        @Override
+        public MatchingCommand newOrder(final int sessionId, final int instrumentId, final long orderId,
+                final int side, final int orderType, final int accountId, final int firmId, final long price,
+                final long stopPrice, final long qty, final long displayQty, final long minQty, final int timeInForce,
+                final long receiptTimestampNs, final String clOrdId, final byte pegType, final int pegOffset,
+                final long pegLimitPrice, final int execInstFlags) {
+            built.add("new " + describe(sessionId, instrumentId, orderId, side, orderType, accountId, firmId, price,
+                    stopPrice, qty, displayQty, minQty, timeInForce, clOrdId, pegType, pegOffset, pegLimitPrice,
+                    execInstFlags));
+            return command(1, sessionId, instrumentId, orderId);
+        }
+
+        @Override
+        public MatchingCommand cancel(final int sessionId, final int instrumentId, final long orderId) {
+            built.add("cancel " + sessionId + " " + instrumentId + " " + orderId);
+            return command(2, sessionId, instrumentId, orderId);
+        }
+
+        @Override
+        public MatchingCommand cancelReplace(final int sessionId, final int instrumentId, final long orderId,
+                final int side, final int orderType, final int accountId, final int firmId, final long price,
+                final long stopPrice, final long qty, final long displayQty, final long minQty, final int timeInForce,
+                final long receiptTimestampNs, final String clOrdId, final byte pegType, final int pegOffset,
+                final long pegLimitPrice, final int execInstFlags) {
+            built.add("replace " + describe(sessionId, instrumentId, orderId, side, orderType, accountId, firmId,
+                    price, stopPrice, qty, displayQty, minQty, timeInForce, clOrdId, pegType, pegOffset,
+                    pegLimitPrice, execInstFlags));
+            return command(3, sessionId, instrumentId, orderId);
+        }
+
+        private static String describe(final int sessionId, final int instrumentId, final long orderId,
+                final int side, final int orderType, final int accountId, final int firmId, final long price,
+                final long stopPrice, final long qty, final long displayQty, final long minQty, final int timeInForce,
+                final String clOrdId, final byte pegType, final int pegOffset, final long pegLimitPrice,
+                final int execInstFlags) {
+            return List.of(sessionId, instrumentId, orderId, side, orderType, accountId, firmId, price, stopPrice, qty,
+                    displayQty, minQty, timeInForce, clOrdId, pegType, pegOffset, pegLimitPrice, execInstFlags)
+                    .toString();
+        }
+
+        private static MatchingCommand command(final int type, final int sessionId, final int instrumentId,
+                final long orderId) {
+            return new MatchingCommand() {
+                @Override public int commandType() { return type; }
+
+                @Override public int sessionId() { return sessionId; }
+
+                @Override public int instrumentId() { return instrumentId; }
+
+                @Override public long orderId() { return orderId; }
+
+                @Override public int side() { return 0; }
+
+                @Override public int orderType() { return 0; }
+
+                @Override public int accountId() { return 0; }
+
+                @Override public int firmId() { return 0; }
+
+                @Override public long price() { return 0; }
+
+                @Override public long stopPrice() { return 0; }
+
+                @Override public long quantity() { return 0; }
+
+                @Override public long displayQuantity() { return 0; }
+
+                @Override public long minQuantity() { return 0; }
+
+                @Override public long receiptTimestampNs() { return 0; }
+
+                @Override public String clOrdId() { return ""; }
+            };
+        }
+    }
+}

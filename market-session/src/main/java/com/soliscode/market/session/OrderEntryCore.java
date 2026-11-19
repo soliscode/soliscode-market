@@ -1,0 +1,69 @@
+package com.soliscode.market.session;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
+import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+
+/// The order-entry core both protocols share (Feature 042 design §4.1, tech design decision 7):
+/// from a decoded request's view down to matching, the FIX path's own steps. Instrument resolution,
+/// the shape, TIF, side and peg checks, the duplicate ClOrdID check, pre-trade validation with the
+/// throttle's step 11 (Feature 027 RL-12), the order-to-trade record, the order context, the command
+/// and its dispatch; a mass cancel's scan of the session's open orders and its report. A refusal goes
+/// to the [RejectSink]. [ArtioMarketAcceptor#orderEntryCore] gives the FIX acceptor's, whose own FIX
+/// messages reach the same steps.
+///
+/// The session must be registered ([OrderEntrySessions#register]) under the origin's session id: the
+/// rate-limit state and participant id are the registration's.
+///
+/// Thread safety: every call on the order-entry library poller's thread, the order-context store's
+/// only mutator.
+public interface OrderEntryCore {
+
+    /// A NewOrderSingle (FIX 35=D).
+    ///
+    /// @param request the request
+    /// @param origin the session it came on
+    /// @param rejects where its refusals go
+    void newOrder(OeNewOrderView request, OrderEntryOrigin origin, RejectSink rejects);
+
+    /// An OrderCancelRequest (FIX 35=F).
+    ///
+    /// @param request the request
+    /// @param origin the session it came on
+    /// @param rejects where its refusals go
+    void cancel(OeCancelView request, OrderEntryOrigin origin, RejectSink rejects);
+
+    /// An OrderCancelReplaceRequest (FIX 35=G).
+    ///
+    /// @param request the request
+    /// @param origin the session it came on
+    /// @param rejects where its refusals go
+    void cancelReplace(OeCancelReplaceView request, OrderEntryOrigin origin, RejectSink rejects);
+
+    /// An OrderMassCancelRequest (FIX 35=q): its report goes to the origin's sink, at once or, under
+    /// `CONFIRMED` semantics (T-0041), once every cancel it dispatched is confirmed.
+    ///
+    /// @param request the request
+    /// @param origin the session it came on
+    /// @param rejects where its refusals go
+    void massCancel(OeMassCancelView request, OrderEntryOrigin origin, RejectSink rejects);
+
+    /// The reject of a request the message-rate throttle stopped (Feature 027 RL-6, Feature 042
+    /// THR-2), the one its FIX counterpart gets: an order reject for a new order, a cancel reject
+    /// for a cancel or a replace (naming the order when the venue knows it), an
+    /// OrderMassCancelReport rejected for a mass cancel, sent to the origin's sink.
+    ///
+    /// @param messageType the request's packed FIX `MsgType` (`D`, `F`, `G` or `q`)
+    /// @param clOrdId the request's ClOrdID, or `null`
+    /// @param origClOrdId the request's OrigClOrdID, or `null`
+    /// @param massCancelRequestType a mass cancel's MassCancelRequestType, or 0
+    /// @param origin the session it came on
+    /// @param rejects where an order or cancel reject goes
+    /// @param text the throttle's text
+    /// @return `false` for a message type that has none of these rejects
+    boolean rejectThrottled(long messageType, @Nullable CharSequence clOrdId, @Nullable CharSequence origClOrdId,
+            char massCancelRequestType, OrderEntryOrigin origin, RejectSink rejects, String text);
+}

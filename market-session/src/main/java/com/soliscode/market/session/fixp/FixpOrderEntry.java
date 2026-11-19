@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.session.OrderEntryOrigin;
 import com.soliscode.market.session.OrderEntryProtocol;
 import com.soliscode.market.session.OrderEntrySessions;
 import com.soliscode.market.session.OrderEntrySessions.Gate;
@@ -30,6 +31,9 @@ import com.soliscode.market.session.fixp.sbe.session.generated.MessageHeaderDeco
 ///   FIX acceptor's [OrderEntrySessions]: a venue-internal session id from its allocator, so that the
 ///   session id an order id carries names one sink whatever its protocol; the participant id; the
 ///   rate-limit state from the session's settings and its firm's.
+/// - **Catalog (Feature 034).** A message of a type the venue's feature catalog does not enable (a
+///   mass cancel without `MASS_OPERATIONS.MASS_CANCEL`) is refused before the throttle counts it, as
+///   FIX's gate refuses its 35=q, with the [FixpThrottleReplies]' BusinessMessageReject.
 /// - **Throttle (Rules THR-1, THR-2).** Each application message is weighed as its FIX counterpart
 ///   (templates 1 to 4 as `D`, `F`, `G`, `q`, design §5.2) and gated before it reaches the request
 ///   handler. A queued message is accepted and its number held as queued ([FixpSession#queued]);
@@ -141,6 +145,8 @@ public final class FixpOrderEntry implements FixpApplicationHandler, FixpSession
         }
         binding.registration = registration;
         binding.host = host;
+        session.origin(new OrderEntryOrigin(registration.sessionId(), session.info().firmId(), session.compId(),
+                binding.sink));
         session.lowestQueued(registration::lowestQueuedSeqNumAbove);
         sinksById.set(registration.sessionId(), binding.sink);
         binding.sink.live(true);
@@ -159,6 +165,7 @@ public final class FixpOrderEntry implements FixpApplicationHandler, FixpSession
         SessionHost host = binding.host;
         binding.registration = null;
         binding.host = null;
+        session.origin(null);
         binding.sink.live(false);
         if (host != null) {
             host.ended = true;
@@ -178,6 +185,25 @@ public final class FixpOrderEntry implements FixpApplicationHandler, FixpSession
         if (registration == null) {
             // the registration failed and the connection is ending: nothing is applied without it
             session.refused(seqNo);
+            return;
+        }
+        if (SbeRequestViews.shortBlock(templateId, buffer, offset)) {
+            // a decoding error before any gate (design §9): the connection ends, the message not accepted
+            session.refused(seqNo);
+            LOG.warn("FIXP {}: message {} (template {}) has a block shorter than its template's", session.compId(),
+                    seqNo, templateId);
+            FixpConnection connection = session.connection();
+            if (connection != null) {
+                connection.terminate(FixpOrderRequests.BLOCK_TOO_SHORT);
+            }
+            return;
+        }
+        // Feature 034: a type the venue's catalog does not enable is refused before the throttle, as on FIX
+        String refusal = orderEntrySessions.catalogRefusal(messageType);
+        if (refusal != null) {
+            if (!replies.unsupported(session, seqNo, templateId, refusal)) {
+                session.refused(seqNo);
+            }
             return;
         }
         QueuedRequest request = arriving.set(OrderEntryProtocol.FIXP, buffer, offset, length, messageType, seqNo);
@@ -286,7 +312,8 @@ public final class FixpOrderEntry implements FixpApplicationHandler, FixpSession
             }
             LOG.warn("Rate limit: FIXP {} message {} (template {}) rejected: {}", session.compId(), request.seqNum(),
                     templateId(request), text);
-            if (replies.reject(session, request.seqNum(), templateId(request), text)) {
+            if (replies.reject(session, request.seqNum(), templateId(request), request.buffer(), request.offset(),
+                    request.length(), text)) {
                 session.taken(request.seqNum());
             } else {
                 // the reject is not stored and the connection ends: the message is not accepted,

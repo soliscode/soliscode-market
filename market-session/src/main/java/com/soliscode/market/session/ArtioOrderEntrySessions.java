@@ -9,7 +9,11 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.features.CatalogValue;
+import com.soliscode.market.api.features.FeatureRejectText;
+import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.session.SessionRegistry.SessionInfo;
+import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 
 /// The FIX acceptor's [OrderEntrySessions] (Feature 042, T-0443): another protocol's session is
 /// registered and ended as [ArtioMarketAcceptor] registers and ends a FIX order-entry session, with
@@ -31,6 +35,7 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
     private final Map<Integer, SessionRateLimitContext> rateLimitContextBySessionId;
     private final @Nullable ArtioThrottle throttle;
     private final CancelOnDisconnectHandler cancelOnDisconnect;
+    private final FeatureSetHolder featureSet;
 
     /// Creates the sessions of the acceptor's collaborators.
     ///
@@ -43,12 +48,14 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
     /// @param rateLimitContextBySessionIdArg the acceptor's rate-limit state per session id
     /// @param throttleArg the throttle, or `null`
     /// @param cancelOnDisconnectArg cancel on disconnect
+    /// @param featureSetArg the venue's feature catalog
     ArtioOrderEntrySessions(final IntSupplier allocatorArg, final Set<Integer> otherProtocolIdsArg,
             final SessionRegistry sessionRegistryArg, final @Nullable ParticipantIdAllocator participantIdAllocatorArg,
             final Map<Integer, Integer> participantIdBySessionIdArg,
             final @Nullable SessionRateLimitContextFactory rateLimitContextFactoryArg,
             final Map<Integer, SessionRateLimitContext> rateLimitContextBySessionIdArg,
-            final @Nullable ArtioThrottle throttleArg, final CancelOnDisconnectHandler cancelOnDisconnectArg) {
+            final @Nullable ArtioThrottle throttleArg, final CancelOnDisconnectHandler cancelOnDisconnectArg,
+            final FeatureSetHolder featureSetArg) {
         this.allocator = allocatorArg;
         this.otherProtocolIds = otherProtocolIdsArg;
         this.sessionRegistry = sessionRegistryArg;
@@ -58,6 +65,16 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
         this.rateLimitContextBySessionId = rateLimitContextBySessionIdArg;
         this.throttle = throttleArg;
         this.cancelOnDisconnect = cancelOnDisconnectArg;
+        this.featureSet = featureSetArg;
+    }
+
+    @Override
+    public @Nullable String catalogRefusal(final long messageType) {
+        if (messageType == 0L) {
+            return null;
+        }
+        CatalogValue gated = SessionMsgTypeFeatureMap.lookup(msgType(messageType));
+        return gated != null && !featureSet.supports(gated) ? FeatureRejectText.forValue(gated) : null;
     }
 
     @Override

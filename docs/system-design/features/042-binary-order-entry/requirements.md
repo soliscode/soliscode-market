@@ -85,7 +85,7 @@ texts), differing only in encoding.
 | ID | Rule |
 |----|------|
 | THR-1 | Each inbound application message is weighed and counted as its FIX counterpart (NewOrderSingle as `D`, cancel `F`, replace `G`, mass cancel `q`), against the same session and firm windows. |
-| THR-2 | The throttle's actions behave as on FIX: a rejected message gets the reject its FIX counterpart gets (ExecutionReport rejected, OrderCancelReject, BusinessMessageReject, referring to its FIXP number) with the same text; a queued one is applied later in order, and discarded if the connection ends first (SEQ-3); a disconnect ends the session with Terminate (UnspecifiedError, `Rate limit exceeded`). |
+| THR-2 | The throttle's actions behave as on FIX: a rejected message gets the reject its FIX counterpart gets (ExecutionReport rejected, OrderCancelReject, OrderMassCancelReport rejected, each referring to the request by its ClOrdID as FIX's do; the user's decision of 2026-11-18, T-0433) with the same text; a queued one is applied later in order, and discarded if the connection ends first (SEQ-3); a disconnect ends the session with Terminate (UnspecifiedError, `Rate limit exceeded`). |
 
 ### PERF — Performance
 

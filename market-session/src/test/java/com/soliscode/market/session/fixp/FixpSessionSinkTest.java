@@ -151,7 +151,7 @@ class FixpSessionSinkTest {
     void writesLive() {
         try (FixpFixture fixture = new FixpFixture(sessions -> new FixpOrderEntry(
                 new OrderEntrySessionsFixture(RateLimitAction.QUEUE).sessions(),
-                sessions, new UnsupportedMessageReject(), new UnsupportedMessageReject(), TestReportEncoder::new))) {
+                sessions, new UnsupportedMessageReject(), new TestThrottleReplies(), TestReportEncoder::new))) {
             TestClient client = fixture.established();
             OrderEntrySink sink = fixture.orderEntry == null ? null : fixture.orderEntry.sink(CLIENT);
             assertThat(sink).isNotNull();

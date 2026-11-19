@@ -30,9 +30,19 @@
 ///       [com.soliscode.market.session.OrderEntrySink]: reports numbered and stored, live or not, a
 ///       journal event already held skipped (RTX-4, RTX-6).
 ///
+/// T-0433 adds the application messages:
+///
+///   - [com.soliscode.market.session.fixp.FixpOrderRequests] - the request handler: templates 1 to 4
+///       read in place as the order-entry views ([com.soliscode.market.session.fixp.SbeRequestViews])
+///       and handed to the [com.soliscode.market.session.OrderEntryCore] FIX shares, their rejects
+///       written in the venue's schema; the throttle's rejects each type's FIX counterpart.
+///   - [com.soliscode.market.session.fixp.SbeReportEncoder] - the outbound messages from the report
+///       views, field for field as FIX 4.4's.
+///
 /// The session codec is generated from the FIX Trading Community's published schema into
-/// `com.soliscode.market.session.fixp.sbe.session.generated`. The application codec (T-0433)
-/// builds on these. This package
+/// `com.soliscode.market.session.fixp.sbe.session.generated`, the application codec from the
+/// venue's (`oe-sbe-v1.xml`, schema 300) into `com.soliscode.market.session.fixp.sbe.oe.generated`.
+/// This package
 /// imports the seams of `com.soliscode.market.session`; that package never imports this one.
 @NullMarked
 package com.soliscode.market.session.fixp;

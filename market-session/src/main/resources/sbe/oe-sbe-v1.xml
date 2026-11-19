@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Feature 042 (T-0433): the venue's SBE order-entry application schema, carried over the FIXP 1.1
+  session layer beside the FIXP session schema (fixp-session.xml); the schema id in each SBE header
+  tells the two apart.
+
+  See docs/system-design/features/042-binary-order-entry/design.md §5 for the rules and
+  docs/system-design/system/api-contracts.md ("Binary order entry") for the message reference.
+
+  schemaId=300, version=1, byteOrder=littleEndian.
+
+  - Inbound (client to venue): templates 1 to 4, the FIX 4.4 NewOrderSingle (35=D),
+    OrderCancelRequest (35=F), OrderCancelReplaceRequest (35=G) and OrderMassCancelRequest (35=q).
+    They carry no header fields: the Idempotent flow numbers them implicitly.
+  - Outbound (venue to client): templates 10 to 13, ExecutionReport (35=8), OrderCancelReject (35=9),
+    OrderMassCancelReport (35=r) and BusinessMessageReject (35=j). Each starts with the venue's
+    header (seqNum, sendingTimeEpochNs, possRetrans), as iLink 3 carries one; the session layer
+    writes it in place before storing.
+  - Enumerations are single characters with FIX 4.4's values, passed through raw, so an unknown value
+    reaches the venue's validation and gets the reject FIX gives it. A character field is absent
+    when 0; a character array when its first character is 0 (it ends at its first 0); a number when
+    it holds its type's null value.
+  - Prices are mantissas at the venue's price scale, exponent -9 (ADR 046); quantities are whole
+    venue units.
+  - Text is the last field of a message, a uint16 length and its ASCII characters.
+-->
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
+                   package="com.soliscode.market.session.fixp.sbe.oe.generated"
+                   id="300"
+                   version="1"
+                   semanticVersion="1.0"
+                   description="Venue SBE order-entry application schema over FIXP (F-042)"
+                   byteOrder="littleEndian">
+
+  <types>
+    <composite name="messageHeader" description="SBE message header">
+      <type name="blockLength" primitiveType="uint16"/>
+      <type name="templateId"  primitiveType="uint16"/>
+      <type name="schemaId"    primitiveType="uint16"/>
+      <type name="version"     primitiveType="uint16"/>
+    </composite>
+
+    <composite name="varStringEncoding" description="Text: a length and ASCII characters">
+      <type name="length"  primitiveType="uint16" maxValue="4000"/>
+      <type name="varData" primitiveType="uint8" length="0" characterEncoding="US-ASCII"/>
+    </composite>
+
+    <composite name="PriceNULL" description="Price: mantissa x 10^-9, null INT64_MIN">
+      <type name="mantissa" primitiveType="int64" presence="optional" nullValue="-9223372036854775808"/>
+      <type name="exponent" primitiveType="int8" presence="constant">-9</type>
+    </composite>
+
+    <enum name="BooleanType" encodingType="uint8">
+      <validValue name="FALSE">0</validValue>
+      <validValue name="TRUE">1</validValue>
+    </enum>
+
+    <type name="ClOrdID"     primitiveType="char" length="20" characterEncoding="US-ASCII"/>
+    <type name="OrderIDText" primitiveType="char" length="20" characterEncoding="US-ASCII"/>
+    <type name="ExecID"      primitiveType="char" length="20" characterEncoding="US-ASCII"/>
+    <type name="Account"     primitiveType="char" length="16" characterEncoding="US-ASCII"/>
+    <type name="Symbol"      primitiveType="char" length="16" characterEncoding="US-ASCII"/>
+    <type name="SecurityID"  primitiveType="char" length="12" characterEncoding="US-ASCII"/>
+    <type name="SecurityType" primitiveType="char" length="16" characterEncoding="US-ASCII"/>
+    <type name="ExecInst"    primitiveType="char" length="8" characterEncoding="US-ASCII"/>
+    <type name="LocalMktDate" primitiveType="char" length="8" characterEncoding="US-ASCII"/>
+    <type name="UTCTimestampText" primitiveType="char" length="21" characterEncoding="US-ASCII"/>
+    <type name="MassStatusReqID" primitiveType="char" length="20" characterEncoding="US-ASCII"/>
+    <type name="CharNULL"    primitiveType="char" presence="optional" nullValue="0"/>
+    <type name="QtyNULL"     primitiveType="int64" presence="optional" nullValue="-9223372036854775808"/>
+    <type name="Qty"         primitiveType="int64"/>
+    <type name="Int32NULL"   primitiveType="int32" presence="optional"/>
+    <type name="UInt16NULL"  primitiveType="uint16" presence="optional"/>
+    <type name="UInt64NULL"  primitiveType="uint64" presence="optional"/>
+    <type name="SeqNum"      primitiveType="uint64"/>
+    <type name="TemplateID"  primitiveType="uint16"/>
+    <type name="TimestampNs" primitiveType="uint64"/>
+    <type name="TimestampNsNULL" primitiveType="uint64" presence="optional"/>
+    <type name="OrderID"     primitiveType="uint64"/>
+    <type name="Reason"      primitiveType="uint8"/>
+  </types>
+
+  <!-- ============================== inbound ============================== -->
+
+  <sbe:message name="NewOrderSingle" id="1" description="35=D">
+    <field name="clOrdId"          id="11"   type="ClOrdID"/>
+    <field name="account"          id="1"    type="Account"/>
+    <field name="symbol"           id="55"   type="Symbol"/>
+    <field name="securityId"       id="48"   type="SecurityID"/>
+    <field name="securityIdSource" id="22"   type="CharNULL"/>
+    <field name="side"             id="54"   type="CharNULL"/>
+    <field name="ordType"          id="40"   type="CharNULL"/>
+    <field name="timeInForce"      id="59"   type="CharNULL"/>
+    <field name="price"            id="44"   type="PriceNULL"/>
+    <field name="stopPx"           id="99"   type="PriceNULL"/>
+    <field name="orderQty"         id="38"   type="QtyNULL"/>
+    <field name="maxFloor"         id="111"  type="QtyNULL"/>
+    <field name="minQty"           id="110"  type="QtyNULL"/>
+    <field name="execInst"         id="18"   type="ExecInst"/>
+    <field name="pegPriceType"     id="1094" type="CharNULL"/>
+    <field name="pegOffsetValue"   id="211"  type="Int32NULL"/>
+    <field name="pegLimitPrice"    id="1096" type="PriceNULL"/>
+    <field name="expireDate"       id="432"  type="LocalMktDate"/>
+    <field name="expireTime"       id="126"  type="UTCTimestampText"/>
+    <field name="handlInst"        id="21"   type="CharNULL"/>
+  </sbe:message>
+
+  <sbe:message name="OrderCancelRequest" id="2" description="35=F">
+    <field name="clOrdId"          id="11"   type="ClOrdID"/>
+    <field name="origClOrdId"      id="41"   type="ClOrdID"/>
+    <field name="orderId"          id="37"   type="UInt64NULL"/>
+    <field name="symbol"           id="55"   type="Symbol"/>
+    <field name="securityId"       id="48"   type="SecurityID"/>
+    <field name="securityIdSource" id="22"   type="CharNULL"/>
+    <field name="side"             id="54"   type="CharNULL"/>
+  </sbe:message>
+
+  <sbe:message name="OrderCancelReplaceRequest" id="3" description="35=G">
+    <field name="clOrdId"          id="11"   type="ClOrdID"/>
+    <field name="origClOrdId"      id="41"   type="ClOrdID"/>
+    <field name="orderId"          id="37"   type="UInt64NULL"/>
+    <field name="account"          id="1"    type="Account"/>
+    <field name="symbol"           id="55"   type="Symbol"/>
+    <field name="securityId"       id="48"   type="SecurityID"/>
+    <field name="securityIdSource" id="22"   type="CharNULL"/>
+    <field name="side"             id="54"   type="CharNULL"/>
+    <field name="ordType"          id="40"   type="CharNULL"/>
+    <field name="timeInForce"      id="59"   type="CharNULL"/>
+    <field name="price"            id="44"   type="PriceNULL"/>
+    <field name="stopPx"           id="99"   type="PriceNULL"/>
+    <field name="orderQty"         id="38"   type="QtyNULL"/>
+    <field name="maxFloor"         id="111"  type="QtyNULL"/>
+    <field name="minQty"           id="110"  type="QtyNULL"/>
+    <field name="execInst"         id="18"   type="ExecInst"/>
+    <field name="pegPriceType"     id="1094" type="CharNULL"/>
+    <field name="pegOffsetValue"   id="211"  type="Int32NULL"/>
+    <field name="pegLimitPrice"    id="1096" type="PriceNULL"/>
+    <field name="expireDate"       id="432"  type="LocalMktDate"/>
+    <field name="expireTime"       id="126"  type="UTCTimestampText"/>
+    <field name="handlInst"        id="21"   type="CharNULL"/>
+  </sbe:message>
+
+  <sbe:message name="OrderMassCancelRequest" id="4" description="35=q">
+    <field name="clOrdId"               id="11"  type="ClOrdID"/>
+    <field name="massCancelRequestType" id="530" type="CharNULL"/>
+    <field name="symbol"                id="55"  type="Symbol"/>
+    <field name="securityId"            id="48"  type="SecurityID"/>
+    <field name="securityIdSource"      id="22"  type="CharNULL"/>
+  </sbe:message>
+
+  <!-- ============================== outbound ============================== -->
+
+  <sbe:message name="ExecutionReport" id="10" description="35=8, every ExecType">
+    <field name="seqNum"             id="1001" type="SeqNum"/>
+    <field name="sendingTimeEpochNs" id="1002" type="TimestampNs"/>
+    <field name="possRetrans"        id="1003" type="BooleanType"/>
+    <field name="orderId"            id="37"   type="OrderID"/>
+    <field name="clOrdId"            id="11"   type="ClOrdID"/>
+    <field name="origClOrdId"        id="41"   type="ClOrdID"/>
+    <field name="massStatusReqId"    id="584"  type="MassStatusReqID"/>
+    <field name="execId"             id="17"   type="ExecID"/>
+    <field name="execRefId"          id="19"   type="UInt64NULL"/>
+    <field name="execType"           id="150"  type="CharNULL"/>
+    <field name="ordStatus"          id="39"   type="CharNULL"/>
+    <field name="ordRejReason"       id="103"  type="UInt16NULL"/>
+    <field name="account"            id="1"    type="Account"/>
+    <field name="symbol"             id="55"   type="Symbol"/>
+    <field name="securityId"         id="48"   type="SecurityID"/>
+    <field name="securityIdSource"   id="22"   type="CharNULL"/>
+    <field name="securityType"       id="167"  type="SecurityType"/>
+    <field name="maturityDate"       id="541"  type="LocalMktDate"/>
+    <field name="issueDate"          id="225"  type="LocalMktDate"/>
+    <field name="couponRate"         id="223"  type="PriceNULL"/>
+    <field name="side"               id="54"   type="CharNULL"/>
+    <field name="orderQty"           id="38"   type="QtyNULL"/>
+    <field name="ordType"            id="40"   type="CharNULL"/>
+    <field name="price"              id="44"   type="PriceNULL"/>
+    <field name="stopPx"             id="99"   type="PriceNULL"/>
+    <field name="pegOffsetValue"     id="211"  type="Int32NULL"/>
+    <field name="timeInForce"        id="59"   type="CharNULL"/>
+    <field name="expireDate"         id="432"  type="LocalMktDate"/>
+    <field name="execInst"           id="18"   type="ExecInst"/>
+    <field name="lastQty"            id="32"   type="QtyNULL"/>
+    <field name="lastPx"             id="31"   type="PriceNULL"/>
+    <field name="leavesQty"          id="151"  type="Qty"/>
+    <field name="cumQty"             id="14"   type="Qty"/>
+    <field name="avgPx"              id="6"    type="PriceNULL"/>
+    <field name="transactTime"       id="60"   type="TimestampNsNULL"/>
+    <field name="tradeReportId"      id="571"  type="UInt64NULL"/>
+    <field name="pegPriceType"       id="1094" type="CharNULL"/>
+    <field name="pegLimitPrice"      id="1096" type="PriceNULL"/>
+    <field name="handlInst"          id="21"   type="CharNULL"/>
+    <data  name="text"               id="58"   type="varStringEncoding"/>
+  </sbe:message>
+
+  <sbe:message name="OrderCancelReject" id="11" description="35=9">
+    <field name="seqNum"             id="1001" type="SeqNum"/>
+    <field name="sendingTimeEpochNs" id="1002" type="TimestampNs"/>
+    <field name="possRetrans"        id="1003" type="BooleanType"/>
+    <field name="orderId"            id="37"   type="OrderIDText"/>
+    <field name="clOrdId"            id="11"   type="ClOrdID"/>
+    <field name="origClOrdId"        id="41"   type="ClOrdID"/>
+    <field name="ordStatus"          id="39"   type="CharNULL"/>
+    <field name="cxlRejResponseTo"   id="434"  type="CharNULL"/>
+    <field name="cxlRejReason"       id="102"  type="UInt16NULL"/>
+    <data  name="text"               id="58"   type="varStringEncoding"/>
+  </sbe:message>
+
+  <sbe:message name="OrderMassCancelReport" id="12" description="35=r">
+    <field name="seqNum"                 id="1001" type="SeqNum"/>
+    <field name="sendingTimeEpochNs"     id="1002" type="TimestampNs"/>
+    <field name="possRetrans"            id="1003" type="BooleanType"/>
+    <field name="orderId"                id="37"   type="OrderIDText"/>
+    <field name="clOrdId"                id="11"   type="ClOrdID"/>
+    <field name="massCancelRequestType"  id="530"  type="CharNULL"/>
+    <field name="massCancelResponse"     id="531"  type="CharNULL"/>
+    <field name="massCancelRejectReason" id="532"  type="UInt16NULL"/>
+    <field name="totalAffectedOrders"    id="533"  type="Int32NULL"/>
+    <field name="symbol"                 id="55"   type="Symbol"/>
+    <field name="transactTime"           id="60"   type="TimestampNs"/>
+    <data  name="text"                   id="58"   type="varStringEncoding"/>
+  </sbe:message>
+
+  <sbe:message name="BusinessMessageReject" id="13" description="35=j">
+    <field name="seqNum"               id="1001" type="SeqNum"/>
+    <field name="sendingTimeEpochNs"   id="1002" type="TimestampNs"/>
+    <field name="possRetrans"          id="1003" type="BooleanType"/>
+    <field name="refSeqNum"            id="45"   type="SeqNum"/>
+    <field name="refMsgType"           id="372"  type="TemplateID"/>
+    <field name="businessRejectReason" id="380"  type="Reason"/>
+    <field name="businessRejectRefId"  id="379"  type="ClOrdID"/>
+    <data  name="text"                 id="58"   type="varStringEncoding"/>
+  </sbe:message>
+</sbe:messageSchema>

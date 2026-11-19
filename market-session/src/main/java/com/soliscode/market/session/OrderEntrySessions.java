@@ -33,6 +33,13 @@ public interface OrderEntrySessions {
     /// @param registration the session's registration
     void disconnected(Registration registration);
 
+    /// Returns why a message type is refused before the throttle counts it: the venue's feature
+    /// catalog does not enable it (Feature 034), as FIX's gate refuses it with a BusinessMessageReject.
+    ///
+    /// @param messageType the message's packed FIX `MsgType`, or 0 for one with no FIX counterpart
+    /// @return the catalog's text, or `null` when the type is taken
+    @Nullable String catalogRefusal(long messageType);
+
     /// What [Registration#arrive] decided about an arriving message.
     enum Gate {
         /// The message goes on to be processed now; [Registration#afterMessage] follows.

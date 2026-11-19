@@ -327,10 +327,34 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final String senderCompId,
             final int restingOrderCount,
             final @Nullable SessionRateLimitContext rateLimitCtx,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
+        final OeNewOrderView a;
         try {
-            OeNewOrderView a = decode(MSG_TYPE_NEW_ORDER_SINGLE, buffer, offset, length).newOrder();
+            a = decode(MSG_TYPE_NEW_ORDER_SINGLE, buffer, offset, length).newOrder();
+        } catch (final RuntimeException e) {
+            LOG.error("Failed to translate NewOrderSingle orderId={}", orderId, e);
+            rejectWithCause(rejectCallback, orderId, RejectCause.INTERNAL_ERROR, "Internal error");
+            return null;
+        }
+        return newOrder(a, sessionId, orderId, firmId, senderCompId, restingOrderCount, rateLimitCtx, rejectCallback);
+    }
 
+    /// Feature 042: a `NewOrderSingle`'s view into a [MatchingCommand], whichever protocol decoded
+    /// it (design §4.1): every check after the decoding, the order context stored, the command built.
+    ///
+    /// @param a the request
+    /// @param sessionId the integer session identifier
+    /// @param orderId the server-assigned order identifier
+    /// @param firmId the firm identifier for the session
+    /// @param senderCompId the participant's CompID
+    /// @param restingOrderCount count of resting orders for throttle checks
+    /// @param rateLimitCtx per-session rate-limit context, or `null`
+    /// @param rejectCallback where the refusals go
+    /// @return a validated `MatchingCommand`, or `null` if rejected
+    @Nullable MatchingCommand newOrder(final OeNewOrderView a, final int sessionId, final long orderId,
+            final int firmId, final String senderCompId, final int restingOrderCount,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectSink rejectCallback) {
+        try {
             int instrumentId = newOrderInstrument(a, orderId, rejectCallback);
             if (instrumentId < 0) {
                 return null;
@@ -386,7 +410,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// A `NewOrderSingle`'s values held exactly (T-0288) and its instrument (Feature 041 RD-4).
     ///
     /// @return the instrument id, or -1 when the order was refused
-    private int newOrderInstrument(final OeNewOrderView a, final long orderId, final RejectionCallback rejectCallback) {
+    private int newOrderInstrument(final OeNewOrderView a, final long orderId, final RejectSink rejectCallback) {
         // T-0288: a price or quantity the venue cannot hold exactly is refused, never truncated.
         String inexact = a.inexactValue();
         if (inexact != null) {
@@ -413,7 +437,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return `false` when the order was refused
     private boolean newOrderShapeAccepted(final OeNewOrderView a, final long orderId,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         if (a.hasHandlInst() && a.handlInst() != 1) {
             rejectWithCause(rejectCallback, orderId,
                     RejectCause.INVALID_HANDL_INST,
@@ -427,7 +451,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// The order type: coherent with the TIF for an auction order, enabled in the venue's catalog,
     /// and an auction order's price present or absent as its type requires.
     private boolean newOrderTypeAccepted(final OeNewOrderView a, final long orderId,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         int fixOrdType = a.orderType();
         int fixTif = newOrderTif(a);
         if (!OeOrderMappings.isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
@@ -455,7 +479,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// An auction order's price: none on MOO or MOC, one on LOO or LOC.
     private boolean auctionPriceAccepted(final int auctionInternalOrderType, final boolean priceSet,
-            final long orderId, final RejectionCallback rejectCallback) {
+            final long orderId, final RejectSink rejectCallback) {
         if (auctionInternalOrderType == OrderType.MOO.wireValue() && priceSet) {
             rejectWithCause(rejectCallback, orderId,
                     RejectCause.SPURIOUS_PRICE, "MOO requires no Price");
@@ -481,7 +505,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// The TIF and the Side enabled in the venue's catalog, and a stop order neither IOC nor FOK.
     private boolean newOrderTifAndSideAccepted(final OeNewOrderView a, final long orderId,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         int fixTif = newOrderTif(a);
         TifFeature tifFeature = OeOrderMappings.mapTifToFeature(fixTif);
         if (tifFeature != null && !featureSet.supports(tifFeature)) {
@@ -516,7 +540,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @return the [PegType] wire value ([PegType#NONE] for an order that is not pegged), or -1 when
     ///         the order was refused
     private int newOrderPegType(final OeNewOrderView a, final long orderId, final int domainSide,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         if (!a.hasPegPriceType()) {
             return PegType.NONE.wireValue();
         }
@@ -535,7 +559,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return the [ExecInstFlags] mask ([ExecInstFlags#NONE] when absent), or -1 when the order
     ///         was refused
-    private int newOrderExecInst(final OeNewOrderView a, final long orderId, final RejectionCallback rejectCallback) {
+    private int newOrderExecInst(final OeNewOrderView a, final long orderId, final RejectSink rejectCallback) {
         if (!a.hasExecInst()) {
             return ExecInstFlags.NONE;
         }
@@ -605,7 +629,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// Keeps a `NewOrderSingle` that passed every check: counts it for the order-to-trade ratio,
     /// stores its context and, unless it enters suspended (T-0028), builds its command.
     private @Nullable MatchingCommand acceptNewOrder(final OrderContext immutable, final MutableOrderContext ctx,
-            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectSink rejectCallback) {
         if (rateLimitCtx != null && rateLimitCtx.otrMonitor() != null) {
             rateLimitCtx.otrMonitor().recordOrder();
         }
@@ -643,11 +667,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
     public @Nullable MatchingCommand translateCancel(
             final DirectBuffer buffer, final int offset, final int length,
             final int sessionId,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         return translateCancel(buffer, offset, length, sessionId, null, rejectCallback);
     }
 
-    /// As [#translateCancel(DirectBuffer, int, int, int, RejectionCallback)], through the session's throttle.
+    /// As [#translateCancel(DirectBuffer, int, int, int, RejectSink)], through the session's throttle.
     /// @param buffer body buffer
     /// @param offset start offset
     /// @param length body length
@@ -657,10 +681,29 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @return a validated `MatchingCommand`, or `null` if rejected or throttled
     public @Nullable MatchingCommand translateCancel(final DirectBuffer buffer, final int offset, final int length,
             final int sessionId, final @Nullable SessionRateLimitContext rateLimitCtx,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
+        final OeCancelView a;
         try {
-            OeCancelView a = decode(MSG_TYPE_ORDER_CANCEL_REQUEST, buffer, offset, length).cancel();
+            a = decode(MSG_TYPE_ORDER_CANCEL_REQUEST, buffer, offset, length).cancel();
+        } catch (final RuntimeException e) {
+            LOG.error("Failed to translate OrderCancelRequest", e);
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
+            return null;
+        }
+        return cancel(a, sessionId, rateLimitCtx, rejectCallback);
+    }
 
+    /// Feature 042: an `OrderCancelRequest`'s view into a [MatchingCommand], whichever protocol
+    /// decoded it (design §4.1).
+    ///
+    /// @param a the request
+    /// @param sessionId the integer session identifier
+    /// @param rateLimitCtx the session's rate-limit state, or `null`
+    /// @param rejectCallback where the refusals go
+    /// @return a validated `MatchingCommand`, or `null` if rejected or throttled
+    @Nullable MatchingCommand cancel(final OeCancelView a, final int sessionId,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectSink rejectCallback) {
+        try {
             MutableOrderContext ctx = cancellableOrder(a, rejectCallback);
             if (ctx == null) {
                 return null;
@@ -705,7 +748,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return the order's context, or `null` when the cancel was refused
     private @Nullable MutableOrderContext cancellableOrder(final OeCancelView a,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         String origClOrdId = a.origClOrdId().toString();
         long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
         if (orderId < 0) {
@@ -727,7 +770,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return the order's symbol, or `null` when the cancel was refused
     private @Nullable String cancelSymbol(final OeCancelView a, final MutableOrderContext ctx,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         String symbol = a.symbol().toString();
         if (a.securityId().length() > 0 || a.securityIdSource().length() > 0) {
             if (resolveInstrument(!symbol.isEmpty(), a.symbol(), a.securityId(), a.securityIdSource()) < 0) {
@@ -766,10 +809,33 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final String senderCompId,
             final int restingOrderCount,
             final @Nullable SessionRateLimitContext rateLimitCtx,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
+        final OeCancelReplaceView a;
         try {
-            OeCancelReplaceView a = decode(MSG_TYPE_ORDER_CANCEL_REPLACE, buffer, offset, length).cancelReplace();
+            a = decode(MSG_TYPE_ORDER_CANCEL_REPLACE, buffer, offset, length).cancelReplace();
+        } catch (final RuntimeException e) {
+            LOG.error("Failed to translate OrderCancelReplaceRequest", e);
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
+            return null;
+        }
+        return cancelReplace(a, sessionId, firmId, senderCompId, restingOrderCount, rateLimitCtx, rejectCallback);
+    }
 
+    /// Feature 042: an `OrderCancelReplaceRequest`'s view into a [MatchingCommand], whichever
+    /// protocol decoded it (design §4.1).
+    ///
+    /// @param a the request
+    /// @param sessionId the integer session identifier
+    /// @param firmId the firm identifier for the session
+    /// @param senderCompId the participant's CompID
+    /// @param restingOrderCount count of resting orders
+    /// @param rateLimitCtx rate-limit context, or `null`
+    /// @param rejectCallback where the refusals go
+    /// @return a validated `MatchingCommand`, or `null` if rejected
+    @Nullable MatchingCommand cancelReplace(final OeCancelReplaceView a, final int sessionId, final int firmId,
+            final String senderCompId, final int restingOrderCount,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final RejectSink rejectCallback) {
+        try {
             MutableOrderContext origCtx = replaceableOrder(a, rejectCallback);
             if (origCtx == null) {
                 return null;
@@ -821,7 +887,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return the order's context, or `null` when the request was refused
     private @Nullable MutableOrderContext replaceableOrder(final OeCancelReplaceView a,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         String origClOrdId = a.origClOrdId().toString();
         long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
         if (orderId < 0) {
@@ -852,7 +918,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// outstanding (T-0219).
     ///
     /// @return `true` when the request was refused
-    private static boolean requestRefusal(final MutableOrderContext ctx, final RejectionCallback rejectCallback) {
+    private static boolean requestRefusal(final MutableOrderContext ctx, final RejectSink rejectCallback) {
         if (ctx.closedStatus() != 0) {
             // T-0219: cancelled, expired or rejected; its context is still resolvable.
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
@@ -875,7 +941,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return the instrument id, or -1 when the request was refused
     private int replacementInstrument(final OeCancelReplaceView a, final MutableOrderContext origCtx,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         boolean bySecurityId = a.securityId().length() > 0 || a.securityIdSource().length() > 0;
         if (!bySecurityId && !a.symbol().toString().equals(origCtx.symbol())) {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
@@ -911,7 +977,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return `false` when the request was refused
     private boolean replacementTermsAccepted(final OeCancelReplaceView a, final MutableOrderContext origCtx,
-            final int sessionId, final RejectionCallback rejectCallback) {
+            final int sessionId, final RejectSink rejectCallback) {
         int replacementOrderType = OeOrderMappings.deriveOrderType(replacementFixOrdType(a, origCtx),
                 replacementFixTif(a, origCtx));
         long qty = a.orderQty();
@@ -944,7 +1010,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// The order's DNI (do not increase) and DNR (do not reduce) flags against the new quantity.
     private static boolean replacementQtyAllowed(final MutableOrderContext origCtx, final long qty,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         int origExecInst = origCtx.execInst();
         if ((origExecInst & ExecInstFlags.DNI) != 0 && qty > origCtx.quantity()) {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
@@ -964,7 +1030,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///
     /// @return the [ExecInstFlags] mask, or -1 when the request was refused
     private int replacementExecInst(final OeCancelReplaceView a, final MutableOrderContext origCtx,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
         int origExecInst = origCtx.execInst();
         if (!a.hasExecInst()) {
             return origExecInst;
@@ -1092,10 +1158,26 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @return a parsed descriptor, or `null` on parser-level rejection
     public @Nullable MassCancelRequestDescriptor translateMassCancelRequest(
             final DirectBuffer buffer, final int offset, final int length,
-            final RejectionCallback rejectCallback) {
+            final RejectSink rejectCallback) {
+        final OeMassCancelView a;
         try {
-            OeMassCancelView a = decode(MSG_TYPE_ORDER_MASS_CANCEL, buffer, offset, length).massCancel();
+            a = decode(MSG_TYPE_ORDER_MASS_CANCEL, buffer, offset, length).massCancel();
+        } catch (final RuntimeException e) {
+            LOG.error("Failed to translate OrderMassCancelRequest", e);
+            rejectCallback.rejectCancel("Internal error");
+            return null;
+        }
+        return massCancel(a, rejectCallback);
+    }
 
+    /// Feature 042: an `OrderMassCancelRequest`'s view into a [MassCancelRequestDescriptor],
+    /// whichever protocol decoded it (design §4.1).
+    ///
+    /// @param a the request
+    /// @param rejectCallback where the refusals go
+    /// @return a parsed descriptor, or `null` on rejection
+    @Nullable MassCancelRequestDescriptor massCancel(final OeMassCancelView a, final RejectSink rejectCallback) {
+        try {
             String clOrdId = a.clOrdId().toString();
             char massCancelRequestType = a.massCancelRequestType();
 
@@ -1654,7 +1736,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     // ==================================================================
 
     void rejectWithCause(
-            final RejectionCallback rejectCallback,
+            final RejectSink rejectCallback,
             final long orderId,
             final RejectCause cause,
             final String reason) {
@@ -1826,43 +1908,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// Callback for sending rejections — mirror of
     /// the QFJ {@code FIXTranslator.RejectionCallback} minus the `QuickFIX/J Message`
     /// parameter (the future `ArtioSessionHandler` holds the inbound
-    /// buffer directly and does not need it handed back).
-    public interface RejectionCallback {
-        /// Sends a rejection for an order message.
-        /// @param orderId server-assigned order id
-        /// @param reason rejection reason text
-        void rejectOrder(long orderId, String reason);
-
-        /// Sends a rejection with an explicit `OrdRejReason` code.
-        /// Default routes through [#rejectOrder].
-        /// @param orderId server-assigned order id
-        /// @param ordRejReason FIX 4.4 OrdRejReason (tag 103)
-        /// @param reason rejection reason text
-        default void rejectOrderWithReason(final long orderId,
-                                            final int ordRejReason, final String reason) {
-            rejectOrder(orderId, reason);
-        }
-
-        /// Sends a rejection for a cancel or cancel/replace message whose cause carries no
-        /// specific reason code and whose order is not known (also used by the mass-cancel
-        /// and RFQ paths).
-        /// @param reason rejection reason text
-        void rejectCancel(String reason);
-
-        /// T-0214 — Sends a rejection for an `OrderCancelRequest` or
-        /// `OrderCancelReplaceRequest`, with the reason code and, when it was resolved, the
-        /// order the request targeted (so the reject can carry its id and status). The request
-        /// type is known to the session handler from the message being processed.
-        ///
-        /// The default drops the code and the order and calls [#rejectCancel(String)].
-        ///
-        /// @param cxlRejReason canonical cancel reject reason ([OeCodes] `CXL_REJ_*`)
-        /// @param order the targeted order's context, or `null` if it was not resolved
-        /// @param reason rejection reason text
-        default void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
-                                  final String reason) {
-            rejectCancel(reason);
-        }
+    /// buffer directly and does not need it handed back). Feature 042: its order-entry rejects are
+    /// [RejectSink]'s, which another protocol implements on its own; these are the RFQ ones.
+    public interface RejectionCallback extends RejectSink {
 
         /// T-0288 / T-0301 — Sends a rejection for a `Quote (35=S)` or `QuoteCancel (35=Z)`: a
         /// `QuoteStatusReport (35=AI)` with the given `QuoteStatus` (5 Rejected, 9 Quote Not Found)
@@ -1937,14 +1985,5 @@ public final class ArtioFixTranslator implements VenueClockAware {
                                               final int quoteStatus, final String reason) {
             rejectOrder(0, reason);
         }
-
-        /// Fired when an inbound 35=D carries `ExecInst='S' (Suspend)`
-        /// and passes pre-trade validation.
-        /// @param ctx the freshly-stored, suspended order context
-        default void onOrderSuspended(final MutableOrderContext ctx) { }
-
-        /// Fired when a cancel targets a suspended order.
-        /// @param ctx the suspended order context being cancelled
-        default void onSuspendedCancel(final MutableOrderContext ctx) { }
     }
 }

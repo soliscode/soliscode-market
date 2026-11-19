@@ -366,18 +366,25 @@ the message's number, and replays it through the protocol that queued it (THR-2,
 
 A FIXP session is registered with the throttle at each Establish, with the rate-limit state its
 configured session and firm give it, and unregistered at each end of the connection, which discards
-its queue. A message the throttle rejects is answered referring to its FIXP number; one it drops gets
+its queue. A message the throttle rejects is answered referring to the request by its ClOrdID, as FIX's rejects do (they have no field for a sequence number; the user's decision of 2026-11-18, T-0433); one it drops gets
 nothing. On the throttle's disconnect the venue writes Terminate at once; a reject it stored just
 before is not lost, but recovered by retransmission at the next Establish (RTX-4). The rate-limit
 warning (Feature 027 RL-8), which FIX sends as a TradingSessionStatus, has no message in the binary
-schema (§5.2) and is logged until T-0445 carries it over SBE (the user's decision of 2026-11-18). Until
-T-0433, every throttle reject is a BusinessMessageReject with the throttle's text; T-0433 sends each
-type's FIX-counterpart reject (the user's decision of 2026-11-18).
+schema (§5.2) and is logged until T-0445 carries it over SBE (the user's decision of 2026-11-18). A
+throttle reject is the type's FIX counterpart (the user's decision of 2026-11-18, T-0433): an
+ExecutionReport rejected for a new order, an OrderCancelReject for a cancel or a replace (naming the
+order when the venue knows it), an OrderMassCancelReport rejected (MassCancelRejectReason 99) for a
+mass cancel, each with the throttle's text, built by the shared core as FIX's are.
+
+**The catalog's gate.** A message type the venue's feature catalog gates and does not enable (a
+mass cancel without `MASS_OPERATIONS.MASS_CANCEL`, Feature 034) is refused before the throttle counts
+it, as FIX's gate refuses its 35=q: a BusinessMessageReject, reason 3, with the catalog's text.
 
 ## 5. The SBE application schema
 
 Schema id **300**, version 1, little-endian. Ids 1 (transport), 200 (SBE market data), 666 (Artio),
-101 and 111 (Aeron) are taken. The full schema goes into api-contracts with T-0433; its shape:
+101 and 111 (Aeron) are taken. The full schema is in
+[api-contracts](../../system/api-contracts.md) ("Binary Order Entry over FIXP", T-0433); its shape:
 
 ### 5.1 Common
 
@@ -411,12 +418,15 @@ Types:
 | 3 | OrderCancelReplaceRequest | in | those of 1 plus OrigClOrdID 41, OrderID 37 | 35=G |
 | 4 | OrderMassCancelRequest | in | ClOrdID 11, MassCancelRequestType 530, Symbol 55, SecurityID 48, SecurityIDSource 22 | 35=q |
 | 10 | ExecutionReport | out | OrderID 37, ClOrdID 11, OrigClOrdID 41, ExecID 17, ExecRefID 19, ExecType 150, OrdStatus 39, OrdRejReason 103, Account 1, Symbol 55, SecurityID 48, SecurityIDSource 22, SecurityType 167, MaturityDate 541, IssueDate 225, CouponRate 223, Side 54, OrdType 40, TimeInForce 59, Price 44, StopPx 99, OrderQty 38, ExecInst 18, PegPriceType 1094, PegOffsetValue 211, PegLimitPrice 1096, ExpireDate 432, HandlInst 21, LastQty 32, LastPx 31, LeavesQty 151, CumQty 14, AvgPx 6, TradeReportID 571, MassStatusReqID 584, TransactTime 60, Text 58 | 35=8 |
-| 11 | OrderCancelReject | out | OrderID 37, ClOrdID 11, OrigClOrdID 41, OrdStatus 39, CxlRejResponseTo 434, CxlRejReason 102, TransactTime 60, Text 58 | 35=9 |
-| 12 | OrderMassCancelReport | out | OrderID 37, ClOrdID 11, MassCancelRequestType 530, MassCancelResponse 531, MassCancelRejectReason 532, TotalAffectedOrders 533, Symbol 55, SecurityID 48, SecurityIDSource 22, TransactTime 60, Text 58 | 35=r |
+| 11 | OrderCancelReject | out | OrderID 37, ClOrdID 11, OrigClOrdID 41, OrdStatus 39, CxlRejResponseTo 434, CxlRejReason 102, Text 58 | 35=9 |
+| 12 | OrderMassCancelReport | out | OrderID 37, ClOrdID 11, MassCancelRequestType 530, MassCancelResponse 531, MassCancelRejectReason 532, TotalAffectedOrders 533, Symbol 55, TransactTime 60, Text 58 | 35=r |
 | 13 | BusinessMessageReject | out | RefSeqNum 45 (the FIXP number), RefMsgType 372 (the template id), BusinessRejectReason 380, BusinessRejectRefID 379, Text 58 | 35=j |
 
 The ExecutionReport has every field the FIX 4.4 encoder writes and the report view carries (T-0433
-checks the list against them field by field). One template for every ExecType, as FIX 4.4 has one
+checked the list against them field by field: `SbeReportEncoderTest` holds each kind of report's
+SBE fields equal to FIX's tags). The check took two fields out of this table: the OrderCancelReject
+carries no TransactTime, as FIX's 35=9 has none, and the OrderMassCancelReport no SecurityID, as its
+view has none (FIX's 35=r names the instrument by Symbol alone). One template for every ExecType, as FIX 4.4 has one
 35=8, so the mapping of an event to fields is the FIX path's report builder, unchanged. (B3 and
 iLink 3 split it per ExecType to shrink the message; the venue keeps one so equality holds by
 construction. T-0434's benchmark says whether the split would pay.)
@@ -430,12 +440,15 @@ the same domain values. What differs is only encoding, and these are all the dif
 | FIX 4.4 | FIXP/SBE | Effect |
 |---------|----------|--------|
 | decimal strings for price and quantity; the venue rejects an inexact one | fixed-point integers at the venue's scale | the "inexact" rejects cannot arise on FIXP |
-| ClOrdID, Account, Symbol, SecurityID of any length | `char[20]`, `char[16]`, `char[16]`, `char[12]` | longer values cannot be sent on FIXP; the venue's configured symbols and accounts fit (with FIXP enabled, T-0433 refuses at start-up an instrument or account that does not) |
+| ClOrdID, Account, Symbol, SecurityID of any length | `char[20]`, `char[16]`, `char[16]`, `char[12]` | longer values cannot be sent on FIXP; the venue's configured symbols, security ids and types (`char[16]`) and accounts must fit, and with FIXP enabled the start-up refuses one that does not (`FixpFieldLimits`, T-0433; called at start-up by T-0439). A session's orders entered over FIX can carry longer values (a 30-character ClOrdID); their reports could not be encoded for a FIXP session, so a session's protocol is not changed while it has open orders (T-0439) |
 | ExecInst space-separated | one char per value, up to 8 | the same values, the same rejects |
 | MsgSeqNum on every message, PossDupFlag | implicit numbers, Idempotent flow | resend handling by SEQ-3, not by the PossDup takeover |
 | RefSeqNum and RefMsgType of the FIX message | the FIXP number and the template id | the same rejects, referring to FIXP's identifiers |
 | TransactTime read by no one inbound; venue clock used | not carried inbound | the same |
 | Logon gates end the Logon without a text | EstablishmentReject with a code and text (§3.2) | more information, the same refusal |
+| a request without ClOrdID (11), a new order, cancel or replace without Side (54), a new order or replace without OrdType (40), or a mass cancel without MassCancelRequestType (530), is refused by the FIX dictionary (Reject 35=3, required tag missing) | a `char` array or `char` left empty | BusinessMessageReject, reason 5, naming the field (`Side (54) is required`), before the core; nothing applied. The throttle has counted it (FIX's dictionary refuses it before its throttle), and one the throttle rejects gets the type's reject with an empty ClOrdID |
+| (no counterpart: a FIX tag value is text) | an enumeration byte that is not a printable character (`0x01`) | read as no valid value (`SbeRequestViews.INVALID_CODE`), so the validation rejects it; it is never the digit of the same value |
+| a Side, TimeInForce, HandlInst or PegPriceType that is not a digit is misread by FIX's decoder (Side `X` rejected as an unsupported OrdType, TimeInForce `Q` taken as Day; T-0446) | the character, passed to the validation | rejected with the field's own reject |
 
 ## 6. Per-session settings
 
@@ -461,7 +474,13 @@ at start-up. Keys and defaults are in the tech design.
 
 - **The acceptor runs on the order-entry library poller's thread**: its duty cycle polls the FIX
   library and then the binary acceptor (accept, read, decode, apply, retransmit, write from the store
-  at each connection's cursor). That thread stays the only mutator of the order-context store, so the
+  at each connection's cursor). A connection is on a selector until it is established; then it is
+  read directly every duty cycle, a non-blocking read that finds nothing being one system call,
+  because the JDK's selectors box each ready connection's file descriptor, an allocation per
+  message (PERF-1). The established connections are at most one per configured FIXP session, so
+  their cost per duty cycle (about a microsecond each when idle) is bounded by the configuration;
+  a connection that has not established costs nothing while idle (the user's decision of
+  2026-11-18, T-0433). That thread stays the only mutator of the order-context store, so the
   view entry needs no locking and is shared as it is. Reads and writes are non-blocking and bounded
   per connection per cycle, so one busy binary client cannot starve FIX or another client.
 - **The outbound poller only appends** reports to the FIXP session's store (§3.4), under the
@@ -484,6 +503,11 @@ storing, the cursor writes and socket polling allocate nothing per message in th
 Flyweights over the receive buffer, preallocated per-connection buffers, a reused report view,
 `long`-keyed maps, a selector poll that does not allocate an iterator per poll. Connect, Negotiate
 and Establish may allocate.
+
+`FixpCodecAllocationBenchmark` (T-0433) gates it: a round trip over loopback to a real acceptor
+(the frame read, sequenced, gated and decoded to its view; a report encoded, appended under the
+session's lock and written at the cursor; the client reading it) under JMH's allocation profiler in
+`HotPathAllocationProfilingIT`, `< 1 B/op`, with a stand-in for the shared core.
 
 The shared view entry is the FIX path's code and allocates what it allocates today (an order
 context and a command per order, per ADR 044's retention). F-042 does not change that: both

@@ -67,6 +67,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-transport</artifactId>
         </dependency>
+        <!-- T-0433: FixpCodecAllocationBenchmark drives the FIXP acceptor (market-session) directly;
+             it reaches this classpath through market-test-support -> market-app as well. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-session</artifactId>
+        </dependency>
 
         <!-- Test infrastructure (compile scope: BenchmarkMain main class uses FixTestClient) -->
         <dependency>

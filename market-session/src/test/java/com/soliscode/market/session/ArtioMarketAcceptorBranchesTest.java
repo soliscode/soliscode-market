@@ -44,6 +44,8 @@ import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
@@ -591,12 +593,60 @@ class ArtioMarketAcceptorBranchesTest {
         deliver(acceptor, s, "35=q|11=M9|530=7|", 'q');
         acceptor.onDisconnect(1, s, DisconnectReason.LOGOUT);
 
-        acceptor.recordMassCancelConfirmation(1L);
+        java.io.PrintStream standardError = System.err;
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        try {
+            System.setErr(new java.io.PrintStream(captured, true, java.nio.charset.StandardCharsets.UTF_8));
+            acceptor.recordMassCancelConfirmation(1L);
+        } finally {
+            System.setErr(standardError);
+        }
         verify(s, never()).trySend(any(Encoder.class));
+        assertThat(captured.toString(java.nio.charset.StandardCharsets.UTF_8)).contains(
+                "Mass cancel ClOrdID=M9: the requester's session 1 has gone; its report is not sent");
 
         ArtioMarketAcceptor dispatched = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         dispatched.recordMassCancelConfirmation(1L);
         assertThat(dispatched.massCancelSemantics()).isEqualTo(MassCancelTotalAffectedSemantics.DISPATCHED);
+    }
+
+    @Test
+    @DisplayName("Feature 042 RTX-4: under CONFIRMED another protocol's mass cancel report goes to the sink it "
+            + "asked through, also once its connection has ended (the sink stores it offline)")
+    void anotherProtocolsDeferredReport() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.CONFIRMED, null, null);
+        SessionRegistry.SessionInfo info = new SessionRegistry.SessionInfo("VENUE", "FIXP1", 7,
+                SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true);
+        OrderEntrySessions.Registration registration = acceptor.orderEntrySessions().register(info,
+                "FIXP:VENUE->FIXP1", mock(ThrottleHost.class));
+        int id = registration.sessionId();
+        assertThat(id).as("the seeded order's session").isEqualTo(1);
+        seed(1L, "O1", 1, "AAPL");
+        OrderEntrySink fixp = mock(OrderEntrySink.class);
+        OrderEntryOrigin origin = new OrderEntryOrigin(id, 7, "FIXP1", fixp);
+        when(translator.massCancel(any(), any())).thenReturn(
+                new ArtioFixTranslator.MassCancelRequestDescriptor("M1", '7', null, null));
+        when(translator.buildCancel(anyInt(), anyInt(), anyLong()))
+                .thenAnswer(call -> new StampedCommand(call.getArgument(0), call.getArgument(2)));
+
+        acceptor.orderEntryCore().massCancel(mock(OeMassCancelView.class), origin, mock(RejectSink.class));
+        verify(fixp, never()).massCancelReport(any(), anyInt(), anyLong());
+        acceptor.recordMassCancelConfirmation(1L);
+
+        ArgumentCaptor<OeMassCancelReportView> report = ArgumentCaptor.forClass(OeMassCancelReportView.class);
+        verify(fixp).massCancelReport(report.capture(), eq(OrderEntrySink.NO_SHARD), eq(OrderEntrySink.NO_POSITION));
+        assertThat(report.getValue().clOrdId().toString()).isEqualTo("M1");
+        assertThat(report.getValue().totalAffectedOrders()).isEqualTo(1);
+
+        // the connection ends before the last confirmation: the report still goes to the session's sink
+        store.remove(1L);
+        seed(2L, "O2", 1, "AAPL");
+        when(translator.massCancel(any(), any())).thenReturn(
+                new ArtioFixTranslator.MassCancelRequestDescriptor("M2", '7', null, null));
+        acceptor.orderEntryCore().massCancel(mock(OeMassCancelView.class), origin, mock(RejectSink.class));
+        acceptor.orderEntrySessions().disconnected(registration);
+        acceptor.recordMassCancelConfirmation(2L);
+        verify(fixp, times(2)).massCancelReport(any(), anyInt(), anyLong());
     }
 
     // ------------------------------------------------------------ resent orders

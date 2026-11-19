@@ -129,12 +129,21 @@ final class TestClient {
         application(templateId, 0L);
     }
 
-    /// An application message whose 8-byte body is a marker.
+    /// An application message whose body starts with a marker: 8 bytes, or a request template's whole
+    /// block (zeros after the marker), so that it is not refused as a short block (T-0433).
     void application(final int templateId, final long marker) {
-        header.wrap(scratch, Sofh.HEADER_LENGTH).blockLength(8).templateId(templateId)
+        int blockLength = switch (templateId) {
+            case 1 -> com.soliscode.market.session.fixp.sbe.oe.generated.NewOrderSingleDecoder.BLOCK_LENGTH;
+            case 2 -> com.soliscode.market.session.fixp.sbe.oe.generated.OrderCancelRequestDecoder.BLOCK_LENGTH;
+            case 3 -> com.soliscode.market.session.fixp.sbe.oe.generated.OrderCancelReplaceRequestDecoder.BLOCK_LENGTH;
+            case 4 -> com.soliscode.market.session.fixp.sbe.oe.generated.OrderMassCancelRequestDecoder.BLOCK_LENGTH;
+            default -> 8;
+        };
+        header.wrap(scratch, Sofh.HEADER_LENGTH).blockLength(blockLength).templateId(templateId)
                 .schemaId(FixpOutboundHeader.APPLICATION_SCHEMA_ID).version(1);
+        scratch.setMemory(Sofh.MIN_FRAME_LENGTH, blockLength, (byte) 0);
         scratch.putLong(Sofh.MIN_FRAME_LENGTH, marker, ByteOrder.LITTLE_ENDIAN);
-        send(8);
+        send(blockLength);
     }
 
     /// A message with the given header fields and body length.
