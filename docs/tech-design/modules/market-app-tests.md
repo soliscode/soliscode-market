@@ -24,6 +24,10 @@
 | Test Class | Package | Category | Tests | Purpose |
 |------------|---------|----------|-------|---------|
 | `MarketConfigValidatorTest` | `com.soliscode.market.app` | unit | ~30 | Validates all `MarketConfigValidator` rules individually and in batch |
+| `FixpSettingsValidatorTest` | `com.soliscode.market.app` | unit | 12 | T-0439 (Feature 042 SET-1, SET-4, SET-5, design §5.3): each start-up refusal of the binary order-entry settings, naming the session: a FIXP session while disabled, roles, FIX settings, the JDBC source leaving the list unread, a client CompID a FIXP session shares, the field limits, open orders that do not fit; built from what the process has |
+| `FixpConfigurationTest` | `com.soliscode.market.app.config` | unit | 10 | T-0439: the FIXP sessions from the registry, CompIDs differing in case refused before any is opened, the stores per topology, the acceptor and its sinks over the FIX acceptor's seams bound over loopback, the port clash, the cold spare, a bind asked for before the refresh, one CompID configured twice, a FIXP session removed through the membership; the properties' defaults |
+| `FixpWiringTest` | `com.soliscode.market.app.config` | unit | 5 | T-0439: the library poller's duty cycle then the FIXP poll, the FIX ports' refusal from the registry, the outbound poller's FIXP sinks and end-of-day cut, the cold spare's takeover order |
+| `FixpPropertiesTest` | `com.soliscode.market.app.config` | unit | 3 | T-0439: every `market.order-entry.fixp` key binds; a value out of range refused; a session's `protocol` binds |
 | `MarketPropertiesBindingTest` | `com.soliscode.market.app` | unit | ~15 | Validates `MarketProperties` binds correctly from YAML sources |
 | `TopologyAContextTest` | `com.soliscode.market.app` | integration | ~20 | Verifies Topology A context loads with correct beans present and absent |
 | `TopologyBCContextTest` | `com.soliscode.market.app` | integration | ~15 | Verifies Topology B/C context loads with correct beans present and absent |

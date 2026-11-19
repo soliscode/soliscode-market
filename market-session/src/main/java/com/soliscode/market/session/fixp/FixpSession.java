@@ -50,6 +50,7 @@ public final class FixpSession implements AutoCloseable {
     private final FixpSessionState state;
     private final FixpStores stores;
     private final VenueClock clock;
+    private volatile boolean removed;
     private final ReentrantLock lock = new ReentrantLock();
     private @Nullable FixpMessageStore store;
     private @Nullable FixpConnection connection;
@@ -117,6 +118,21 @@ public final class FixpSession implements AutoCloseable {
         session.storeIdHigh = high;
         session.storeIdLow = low;
         return session;
+    }
+
+    /// T-0439: marks the session removed by an operator (on any thread): its Negotiates and
+    /// Establishes are refused from then on, as an unknown CompID's are, and the acceptor ends its
+    /// connection ([FixpAcceptor#remove]). Its state and store stay, so that reports already stored
+    /// are kept; a session is not configured again until a restart.
+    void markRemoved() {
+        removed = true;
+    }
+
+    /// Whether an operator has removed the session.
+    ///
+    /// @return whether it has
+    public boolean isRemoved() {
+        return removed;
     }
 
     /// Returns the configured session.

@@ -86,6 +86,13 @@ public class VenueReadinessConfiguration {
                 || environment.getProperty("market.drop-copy.enabled", Boolean.class, false)) {
             ports.append(", drop-copy-port=").append(port(boundPorts, environment, BoundPorts.DROP_COPY));
         }
+        if (boundPorts.port(BoundPorts.FIXP).isPresent()
+                || environment.getProperty("market.order-entry.fixp.enabled", Boolean.class, false)) {
+            // T-0439: the binary order-entry port, as bound, or as configured on a cold spare.
+            ports.append(", fixp-port=").append(boundPorts.port(BoundPorts.FIXP).isPresent()
+                    ? Integer.toString(boundPorts.port(BoundPorts.FIXP).getAsInt())
+                    : environment.getProperty(BoundPorts.FIXP, Integer.toString(FixpProperties.DEFAULT_PORT)));
+        }
         OptionalInt http = boundPorts.port(BoundPorts.HTTP);
         if (http.isPresent()) {
             ports.append(", http-port=").append(http.getAsInt());

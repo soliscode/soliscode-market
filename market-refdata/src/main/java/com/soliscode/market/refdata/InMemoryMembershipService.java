@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -54,6 +55,7 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
 
     private static final Logger LOG = LoggerFactory.getLogger(InMemoryMembershipService.class);
 
+    private volatile Predicate<String> reservedClientCompIds = compId -> false;
     private final ConcurrentHashMap<Integer, Firm> firms = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Account> accounts = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> accountIdByName = new ConcurrentHashMap<>();
@@ -774,7 +776,19 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
         if (existing != null && !existing.removed()) {
             return new IllegalStateException("session already exists: " + key);
         }
+        if (reservedClientCompIds.test(request.targetCompId())) {
+            return new IllegalStateException("client CompID " + request.targetCompId() + " is a FIXP session's; "
+                    + "a session added at runtime is FIX and may not share it (Feature 042 SET-1)");
+        }
         return null;
+    }
+
+    /// T-0439 (Feature 042 Rule SET-1): sets the client CompIDs a session added at runtime may not
+    /// take: the configured FIXP sessions', removed or not, whose sinks stay routable by CompID.
+    ///
+    /// @param reserved whether a client CompID is reserved
+    public void setReservedClientCompIds(final Predicate<String> reserved) {
+        this.reservedClientCompIds = reserved;
     }
 
     /// Validate an `updateSession` request at ingress.
@@ -911,7 +925,8 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
                 existing.createdAtNanos(), nowNanos);
     }
 
-    /// Build a `Session` record from a creation request.
+    /// Build a `Session` record from a creation request. T-0439: a session added at run time is a FIX
+    /// session; the FIXP acceptor's sessions are those configured at start-up (Feature 042 Rule SET-1).
     ///
     /// @param request the create request
     /// @param nowNanos creation timestamp
@@ -943,7 +958,9 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
                 existing.createdAtNanos(), nowNanos,
                 update.rfqRole() != null ? update.rfqRole() : existing.rfqRole(),
                 update.rfqCancelOnDisconnect() != null
-                        ? update.rfqCancelOnDisconnect() : existing.rfqCancelOnDisconnect());
+                        ? update.rfqCancelOnDisconnect() : existing.rfqCancelOnDisconnect(),
+                // T-0439: a session's protocol is configuration, never changed at run time.
+                existing.protocol());
     }
 
     // ------------------------------------------------------------------

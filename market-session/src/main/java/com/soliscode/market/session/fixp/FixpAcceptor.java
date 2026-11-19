@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -43,9 +44,13 @@ import com.soliscode.market.session.LogonGates;
 /// the sessions whose protocol is FIXP). A Negotiate or Establish naming any other CompID is
 /// refused (Credentials).
 ///
-/// Thread safety: none; [#poll], [#endOfDay] and [#close] on the acceptor's thread. [#bind] before
-/// the first poll.
+/// Thread safety: none; [#poll], [#endOfDay] and [#close] on the acceptor's thread. [#bind] once,
+/// on any thread, before or while it polls (T-0439: a cold spare binds when named active).
+/// [#requestEndOfDay] and [#remove] on any thread.
 public final class FixpAcceptor implements AutoCloseable {
+
+    /// The Terminate's text when an operator removes the session (T-0439).
+    public static final String SESSION_REMOVED = "Session removed";
 
     /// The most connections accepted in one poll; the selector reports the rest on the next.
     static final int MAX_ACCEPTS_PER_POLL = 16;
@@ -57,9 +62,13 @@ public final class FixpAcceptor implements AutoCloseable {
     private final FixpContext context;
     private final List<FixpConnection> connections = new ArrayList<>();
     private final Consumer<SelectionKey> onSelected = this::onSelected;
-    private @Nullable Selector selector;
-    private @Nullable ServerSocketChannel server;
+    // Volatile: T-0439 binds on the thread that starts the venue (or names a cold spare active)
+    // while the poller's thread polls.
+    private volatile @Nullable Selector selector;
+    private volatile @Nullable ServerSocketChannel server;
     private long pollNanos;
+    private final AtomicBoolean endOfDayRequested = new AtomicBoolean();
+    private final AtomicBoolean removalRequested = new AtomicBoolean();
 
     /// Creates an acceptor.
     ///
@@ -140,6 +149,13 @@ public final class FixpAcceptor implements AutoCloseable {
     public int poll() {
         pollNanos = nanoClock.getAsLong();
         int work = 0;
+        if (endOfDayRequested.compareAndSet(true, false)) {
+            endOfDay();
+            work++;
+        }
+        if (removalRequested.compareAndSet(true, false)) {
+            work += endRemoved();
+        }
         Selector current = selector;
         if (current != null) {
             try {
@@ -221,6 +237,42 @@ public final class FixpAcceptor implements AutoCloseable {
         FixpConnection connection = new FixpConnection(channel, context, nanoClock.getAsLong(), true);
         connections.add(connection);
         return connection;
+    }
+
+    /// T-0439: an operator has removed a configured session (on any thread): its Negotiates and
+    /// Establishes are refused from now on, and its connection, if it has one, is ended at the next
+    /// poll with Terminate ([#SESSION_REMOVED]). Its orders are left as a removed FIX session's are,
+    /// with no cancel on disconnect (the removal unregisters the session first, as
+    /// `ArtioMarketAcceptor.disconnectSession` marks a removed FIX session displaced).
+    ///
+    /// @param compId the session's client CompID
+    /// @return whether it is one of the acceptor's sessions
+    public boolean remove(final String compId) {
+        FixpSession session = sessions.get(compId);
+        if (session == null) {
+            return false;
+        }
+        session.markRemoved();
+        removalRequested.set(true);
+        LOG.info("FIXP {}: session removed; its connection is ended and its logons refused", compId);
+        return true;
+    }
+
+    private int endRemoved() {
+        int ended = 0;
+        for (final FixpConnection connection : connections) {
+            FixpSession session = connection.session();
+            if (session != null && session.isRemoved() && !connection.isClosed()) {
+                connection.terminate(SESSION_REMOVED);
+                ended++;
+            }
+        }
+        return ended;
+    }
+
+    /// Asks for the end-of-day cut ([#endOfDay]) at the next poll, on the acceptor's thread.
+    public void requestEndOfDay() {
+        endOfDayRequested.set(true);
     }
 
     /// The end-of-day cut (design §3.5) for every configured session.

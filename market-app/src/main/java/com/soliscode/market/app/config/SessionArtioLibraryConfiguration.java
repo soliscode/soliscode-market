@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -26,6 +27,7 @@ import com.soliscode.market.session.DailySequenceReset;
 import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.SequenceResets;
+import com.soliscode.market.session.fixp.FixpAcceptor;
 
 import io.aeron.CommonContext;
 import io.aeron.driver.MediaDriver;
@@ -141,6 +143,7 @@ public class SessionArtioLibraryConfiguration {
         final int oePort = environment.containsProperty(BoundPorts.ORDER_ENTRY) || orderEntry.port() > 0
                 ? orderEntry.port()
                 : properties.session().orderEntryPort();
+        boundPorts.planned(BoundPorts.ORDER_ENTRY, oePort);
         BoundPorts.requireReportable(BoundPorts.ORDER_ENTRY, oePort, !"COLD_SPARE".equalsIgnoreCase(sessionMode),
                 "a cold-spare session process binds its order-entry acceptor only when it takes over");
         return launchEngine("oe", properties.engine().acceptorBindHost(),
@@ -277,6 +280,7 @@ public class SessionArtioLibraryConfiguration {
         final int dcPort = environment.containsProperty(BoundPorts.DROP_COPY) || dropCopy.port() > 0
                 ? dropCopy.port()
                 : properties.session().dropCopyPort();
+        boundPorts.planned(BoundPorts.DROP_COPY, dcPort);
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
                 DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null, null, null,
@@ -351,15 +355,30 @@ public class SessionArtioLibraryConfiguration {
     /// @param properties properties tree (idle-park duration source)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param acceptor OE acceptor (the throttle's duty cycle)
+    /// @param fixpAcceptor T-0439 (Feature 042 decision 3): the binary order-entry acceptor, polled after
+    ///        the throttle's duty cycle on this thread, where it is enabled; the graceful finish waits for
+    ///        the throttle's queue, and the order-context store keeps one mutator (ADR 050 §4)
     /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MdArtioLibraryConfiguration.LibraryPoller artioOeLibraryPoller(
             @Qualifier("artioOeLibrary") final FixLibrary library,
             final ArtioProperties properties,
             final AeronClientTerminationGuard guard,
-            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
+            final @Autowired(required = false) FixpAcceptor fixpAcceptor) {
         return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs(),
-                acceptor::throttleDutyCycle).guardedBy(guard, "oe-library");
+                oeAfterPoll(acceptor, fixpAcceptor)).guardedBy(guard, "oe-library");
+    }
+
+    /// What the order-entry library poller runs after each poll: the throttle's duty cycle, then, where
+    /// binary order entry is enabled, the FIXP acceptor's poll (T-0439).
+    ///
+    /// @param acceptor the FIX order-entry acceptor
+    /// @param fixpAcceptor the FIXP acceptor, or `null`
+    /// @return the work done
+    static IntSupplier oeAfterPoll(final ArtioMarketAcceptor acceptor, final @Nullable FixpAcceptor fixpAcceptor) {
+        return fixpAcceptor == null ? acceptor::throttleDutyCycle
+                : () -> acceptor.throttleDutyCycle() + fixpAcceptor.poll();
     }
 
     /// T-0155: binds the OE engine's acceptor port once the OE library is

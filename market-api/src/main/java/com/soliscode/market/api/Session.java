@@ -34,6 +34,8 @@ import java.util.Set;
 ///                     `null` is read as `BOTH`
 /// @param rfqCancelOnDisconnect whether the session's RFQ quotes are withdrawn when it disconnects
 ///                     (T-0303, Feature 011 Rule DC-2); `true` by default
+/// @param protocol     the wire protocol it logs on with (T-0439, Feature 042 Rule SET-1); `null` is
+///                     read as `FIX`, so a session stored or broadcast before T-0439 is a FIX session
 public record Session(
         String targetCompId,
         String senderCompId,
@@ -45,8 +47,31 @@ public record Session(
         long createdAtNanos,
         long updatedAtNanos,
         RfqRole rfqRole,
-        boolean rfqCancelOnDisconnect
+        boolean rfqCancelOnDisconnect,
+        SessionProtocol protocol
 ) {
+
+    /// The session as before T-0439: a FIX session.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    /// @param removedArg whether it has been removed
+    /// @param createdAtNanosArg when it was created
+    /// @param updatedAtNanosArg when it was last changed
+    /// @param rfqRoleArg what it may do in RFQ
+    /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn when it disconnects
+    public Session(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg, final boolean removedArg, final long createdAtNanosArg,
+            final long updatedAtNanosArg, final RfqRole rfqRoleArg, final boolean rfqCancelOnDisconnectArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg, removedArg, createdAtNanosArg, updatedAtNanosArg, rfqRoleArg,
+                rfqCancelOnDisconnectArg, SessionProtocol.FIX);
+    }
 
     /// The session as before T-0303: its RFQ quotes are withdrawn when it disconnects.
     ///
@@ -108,6 +133,10 @@ public record Session(
         if (rfqRole == null) {
             rfqRole = RfqRole.BOTH;
         }
+        // T-0439: likewise, a session from before the protocol existed is a FIX session.
+        if (protocol == null) {
+            protocol = SessionProtocol.FIX;
+        }
     }
 
     /// Returns a copy of this session marked as removed and stamped with the
@@ -118,6 +147,6 @@ public record Session(
     public Session withRemoved(final long timestampNanos) {
         return new Session(targetCompId, senderCompId, firmId, sessionType,
                 allowedInstrumentIds, cancelOnDisconnect, true,
-                createdAtNanos, timestampNanos, rfqRole, rfqCancelOnDisconnect);
+                createdAtNanos, timestampNanos, rfqRole, rfqCancelOnDisconnect, protocol);
     }
 }

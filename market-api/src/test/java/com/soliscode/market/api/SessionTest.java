@@ -62,6 +62,19 @@ class SessionTest {
     }
 
     @Test
+    @SuppressWarnings("NullAway")
+    void protocolIsFixUnlessGivenAndKeptOnRemoval() {
+        Session old = new Session("CLIENT1", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(), false, false, 0L, 0L);
+        assertThat(old.protocol()).as("T-0439: a session from before the protocol").isEqualTo(SessionProtocol.FIX);
+        Session unread = new Session("CLIENT1", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(), false, false, 0L,
+                0L, RfqRole.BOTH, true, null);
+        assertThat(unread.protocol()).as("a broadcast record without one").isEqualTo(SessionProtocol.FIX);
+        Session fixp = new Session("CLIENT1", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(), false, false, 0L,
+                0L, RfqRole.BOTH, true, SessionProtocol.FIXP);
+        assertThat(fixp.withRemoved(5L).protocol()).isEqualTo(SessionProtocol.FIXP);
+    }
+
+    @Test
     void sessionUpdateIsEmptyWhenAllFieldsNull() {
         SessionUpdate empty = new SessionUpdate(null, null);
         assertThat(empty.isEmpty()).isTrue();

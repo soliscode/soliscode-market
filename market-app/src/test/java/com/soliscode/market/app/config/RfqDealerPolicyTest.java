@@ -88,6 +88,15 @@ class RfqDealerPolicyTest {
     }
 
     @Test
+    @DisplayName("T-0439: a firm whose only quoting session is FIXP is no dealer firm (Feature 042 SET-4)")
+    void aFixpSessionIsNoDealer() {
+        registry.register(new SessionRegistry.SessionInfo("MARKET", "BIN8", 8, SessionRegistry.SessionType.ORDER_ENTRY,
+                java.util.Set.of(), true, RfqRole.BOTH, true, com.soliscode.market.api.SessionProtocol.FIXP));
+        RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
+        assertThat(policy.isDealerFirm(8)).isFalse();
+    }
+
+    @Test
     @DisplayName("the dealer firms are drawn again after the registry changes")
     void theDealerFirmsAreDrawnAgainAfterTheRegistryChanges() {
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);

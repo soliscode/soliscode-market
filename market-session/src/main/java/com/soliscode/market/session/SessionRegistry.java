@@ -10,6 +10,7 @@ import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.RfqRole;
+import com.soliscode.market.api.SessionProtocol;
 
 /// Maps session SenderCompID/TargetCompID to firmId and session
 /// metadata.
@@ -300,6 +301,8 @@ public final class SessionRegistry {
     /// @param rfqRole what the session may do in RFQ (T-0301, Feature 011 Rule RF-PR)
     /// @param rfqCancelOnDisconnect whether its RFQ quotes are withdrawn when it disconnects (T-0303,
     ///        Feature 011 Rule DC-2)
+    /// @param protocol the wire protocol it logs on with (T-0439, Feature 042 Rule SET-1); `null` is
+    ///        read as `FIX`
     public record SessionInfo(
             String senderCompId,
             String targetCompId,
@@ -309,8 +312,34 @@ public final class SessionRegistry {
             Set<Integer> allowedInstrumentIds,
             boolean cancelOnDisconnect,
             RfqRole rfqRole,
-            boolean rfqCancelOnDisconnect
+            boolean rfqCancelOnDisconnect,
+            SessionProtocol protocol
     ) {
+
+        /// Reads a missing protocol as FIX.
+        public SessionInfo {
+            if (protocol == null) {
+                protocol = SessionProtocol.FIX;
+            }
+        }
+
+        /// A session as before T-0439: a FIX session.
+        ///
+        /// @param senderCompIdArg the acceptor CompID
+        /// @param targetCompIdArg the client CompID
+        /// @param firmIdArg the owning firm
+        /// @param sessionTypeArg the session's function
+        /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+        /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+        /// @param rfqRoleArg what it may do in RFQ
+        /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn when it disconnects
+        public SessionInfo(final String senderCompIdArg, final String targetCompIdArg, final int firmIdArg,
+                final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+                final boolean cancelOnDisconnectArg, final RfqRole rfqRoleArg,
+                final boolean rfqCancelOnDisconnectArg) {
+            this(senderCompIdArg, targetCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                    cancelOnDisconnectArg, rfqRoleArg, rfqCancelOnDisconnectArg, SessionProtocol.FIX);
+        }
 
         /// A session as before T-0303: its RFQ quotes are withdrawn when it disconnects.
         ///

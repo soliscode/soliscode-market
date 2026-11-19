@@ -209,6 +209,37 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.sinkByParticipant = byParticipant;
     }
 
+    /// T-0439 (Feature 042): adds another protocol's sinks to those set so far (FIX's, from
+    /// construction and [#setOfflineSessions]). A session id names one protocol's session, so the
+    /// order of the lookup by id does not matter. By participant and offline, the other protocol's
+    /// sink is asked first: it answers only for a CompID configured for that protocol, which FIX's
+    /// ports refuse, so FIX's lookup (which may wait on the engine for a session it held before, such
+    /// as one whose protocol was changed across a restart) is not made for it. The other protocol's
+    /// sink of a participant with no live session is its session held offline. Set before
+    /// [#start], after [#setOfflineSessions].
+    ///
+    /// @param byId the other protocol's sink of the session with a venue-internal id, or `null`
+    /// @param byParticipant the other protocol's sink of a participant's configured session by its
+    ///     CompID, or `null`
+    public void addOrderEntrySinks(final IntFunction<@Nullable OrderEntrySink> byId,
+            final Function<String, @Nullable OrderEntrySink> byParticipant) {
+        IntFunction<@Nullable OrderEntrySink> fixById = sinkById;
+        Function<String, @Nullable OrderEntrySink> fixByParticipant = sinkByParticipant;
+        Function<String, @Nullable OrderEntrySink> fixOffline = offlineSinks;
+        this.sinkById = id -> {
+            OrderEntrySink sink = fixById.apply(id);
+            return sink != null ? sink : byId.apply(id);
+        };
+        this.sinkByParticipant = compId -> {
+            OrderEntrySink sink = byParticipant.apply(compId);
+            return sink != null ? sink : fixByParticipant.apply(compId);
+        };
+        this.offlineSinks = compId -> {
+            OrderEntrySink sink = byParticipant.apply(compId);
+            return sink != null ? sink : fixOffline.apply(compId);
+        };
+    }
+
     /// Starts the background poll thread.
     public void start() {
         thread = new Thread(this, "artio-outbound-event-poller");

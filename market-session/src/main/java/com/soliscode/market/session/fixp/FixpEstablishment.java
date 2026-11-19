@@ -108,7 +108,7 @@ final class FixpEstablishment {
             return;
         }
         FixpSession session = credentials == null ? null : sessions.get(credentials.compId());
-        if (session == null || credentials == null) {
+        if (session == null || credentials == null || session.isRemoved()) {
             refuse(connection, high, low, timestamp, NegotiationRejectCode.Credentials, AUTHENTICATION_FAILED,
                     credentials);
             return;
@@ -193,7 +193,8 @@ final class FixpEstablishment {
         }
         FixpSession session = credentials == null ? null : sessions.get(credentials.compId());
         FixpSession negotiated = connection.session();
-        if (session == null || credentials == null || (negotiated != null && negotiated != session)) {
+        if (session == null || credentials == null || session.isRemoved()
+                || (negotiated != null && negotiated != session)) {
             refuse(connection, high, low, timestamp, EstablishmentRejectCode.Credentials, AUTHENTICATION_FAILED,
                     credentials);
             return;

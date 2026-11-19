@@ -2,6 +2,7 @@ package com.soliscode.market.app.membership;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -23,6 +24,7 @@ import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.FirmConfigLoader;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -238,7 +240,11 @@ public class MembershipConfiguration {
                 }
                 String senderCompId = sc.senderCompId() != null
                         ? sc.senderCompId() : acceptorCompId;
-                if (overlay.findSession(senderCompId, sc.targetCompId()).isPresent()) {
+                Optional<Session> seeded = overlay.findSession(senderCompId, sc.targetCompId());
+                if (seeded.isPresent()) {
+                    // T-0439: the first seeding wins; a FIXP one met with another protocol refuses start-up.
+                    FirmConfigLoader.refuseProtocolConflict(seeded.get(), sc.protocolOrDefault(),
+                            "market.firms[].sessions[]");
                     continue;
                 }
                 Session session = new Session(
@@ -246,7 +252,8 @@ public class MembershipConfiguration {
                         resolveSessionType(sc),
                         Set.of(),  // allowed instruments — YAML "*" = all
                         sc.cancelOnDisconnect(),
-                        false, 0L, 0L, sc.rfqRoleOrDefault(), sc.rfqCancelOnDisconnectOrDefault());
+                        false, 0L, 0L, sc.rfqRoleOrDefault(), sc.rfqCancelOnDisconnectOrDefault(),
+                        sc.protocolOrDefault());
                 overlay.applySessionAdded(session, Principal.SYSTEM);
             }
         }
@@ -263,7 +270,8 @@ public class MembershipConfiguration {
                     session.allowedInstrumentIds(),
                     session.cancelOnDisconnect(),
                     session.rfqRole(),
-                    session.rfqCancelOnDisconnect());
+                    session.rfqCancelOnDisconnect(),
+                    session.protocol());
         }
 
         private static SessionType resolveSessionType(final SessionsProperties.SessionConfig session) {

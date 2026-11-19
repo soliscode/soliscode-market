@@ -96,6 +96,30 @@ class FixpEstablishmentTest {
     }
 
     @Test
+    @DisplayName("T-0439: a session an operator removes has its connection ended at the next poll, and its "
+            + "Negotiates refused as an unknown CompID's; another session is untouched")
+    void removedSession() {
+        TestClient client = fixture.established();
+        assertThat(fixture.acceptor.remove("NOBODY")).isFalse();
+        assertThat(fixture.acceptor.remove(CLIENT)).isTrue();
+        assertThat(fixture.acceptor.poll()).isPositive();
+        assertThat(client.terminateMessage().reason()).isEqualTo(FixpAcceptor.SESSION_REMOVED);
+        fixture.poll();
+        assertClosed(client);
+
+        TestClient again = negotiateWith(TIMESTAMP, FlowType.Idempotent, CLIENT);
+        assertRejected(again.negotiationReject(), NegotiationRejectCode.Credentials,
+                FixpEstablishment.AUTHENTICATION_FAILED);
+        TestClient establish = fixture.connect();
+        establish.establish(HIGH, LOW, TIMESTAMP, KEEPALIVE_MILLIS, 1, CLIENT);
+        fixture.poll();
+        assertRejected(establish.establishmentReject(), EstablishmentRejectCode.Credentials,
+                FixpEstablishment.AUTHENTICATION_FAILED);
+        TestClient other = negotiateWith(TIMESTAMP, FlowType.Idempotent, SECURE + ":" + PASSWORD);
+        other.negotiationResponse();
+    }
+
+    @Test
     @DisplayName("a wrong password is refused and counted; the third locks the CompID out")
     void authentication() {
         assertRejected(negotiateWith(TIMESTAMP, FlowType.Idempotent, SECURE + ":wrong").negotiationReject(),
@@ -275,6 +299,30 @@ class FixpEstablishmentTest {
         fixture.acceptor.endOfDay();
 
         negotiateWith(TIMESTAMP, FlowType.Idempotent, CLIENT).negotiationResponse();
+    }
+
+    @Test
+    @DisplayName("T-0439: an end-of-day cut asked for on another thread is made at the acceptor's next poll")
+    void requestedEndOfDay() {
+        fixture.established().terminate(HIGH, LOW);
+        fixture.poll();
+        fixture.poll();
+        TestClient next = fixture.connect();
+        next.negotiate(HIGH + 1, LOW, TIMESTAMP, FlowType.Idempotent, CLIENT);
+        fixture.poll();
+        next.negotiationResponse();
+        next.terminate(HIGH + 1, LOW);
+        fixture.poll();
+        fixture.poll();
+        FixpSessionState state = fixture.session(CLIENT).state();
+        assertThat(state.isUsed(HIGH, LOW)).isTrue();
+
+        fixture.acceptor.requestEndOfDay();
+        assertThat(state.isUsed(HIGH, LOW)).as("not before the poll").isTrue();
+        assertThat(fixture.acceptor.poll()).as("the cut is work").isPositive();
+
+        assertThat(state.isUsed(HIGH, LOW)).isFalse();
+        assertThat(fixture.acceptor.poll()).as("made once").isZero();
     }
 
     @Test

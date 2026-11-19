@@ -13,6 +13,7 @@ import com.soliscode.market.app.config.DropCopyProperties;
 import com.soliscode.market.app.config.EodProperties;
 import com.soliscode.market.app.config.FeaturesProperties;
 import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.FixpProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.LeaseProperties;
@@ -51,6 +52,7 @@ import com.soliscode.market.app.config.TransportProperties;
         ConfigSourceProperties.class,
         MatchingProperties.class,
         OrderEntryProperties.class,
+        FixpProperties.class,
         MarketDataProperties.class,
         PreTradeProperties.class,
         TransportProperties.class,

@@ -30,6 +30,12 @@ public final class FixpFieldLimits {
     /// The longest Account.
     public static final int ACCOUNT = ExecutionReportEncoder.accountLength();
 
+    /// The longest ClOrdID (T-0439: an order recovered at start-up is checked against it).
+    public static final int CL_ORD_ID = ExecutionReportEncoder.clOrdIdLength();
+
+    /// The longest OrigClOrdID.
+    public static final int ORIG_CL_ORD_ID = ExecutionReportEncoder.origClOrdIdLength();
+
     private FixpFieldLimits() {
     }
 

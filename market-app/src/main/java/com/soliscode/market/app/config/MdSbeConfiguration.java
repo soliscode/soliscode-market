@@ -580,6 +580,8 @@ public class MdSbeConfiguration {
     /// @param inboundStream T-0266: `market.md-sbe.control-plane.inbound-library-stream` (default 11),
     ///        so that two market-data processes on one media driver do not share the engine's streams
     /// @param outboundStream T-0266: `market.md-sbe.control-plane.outbound-library-stream` (default 12)
+    /// @param boundPorts T-0439: where the engine's port is recorded before it binds, so that the binary
+    ///        order-entry port can be checked against it
     /// @return the engine
     @Bean(name = "mdSbeControlPlaneFixEngine", destroyMethod = "")
     @ConditionalOnBean(MediaDriver.class)
@@ -594,10 +596,12 @@ public class MdSbeConfiguration {
             final @Value("${market.md-sbe.control-plane.inbound-library-stream:"
                     + CONTROL_PLANE_INBOUND_STREAM_ID + "}") int inboundStream,
             final @Value("${market.md-sbe.control-plane.outbound-library-stream:"
-                    + CONTROL_PLANE_OUTBOUND_STREAM_ID + "}") int outboundStream) {
+                    + CONTROL_PLANE_OUTBOUND_STREAM_ID + "}") int outboundStream,
+            final BoundPorts boundPorts) {
         final Path logDir = tempArtifacts.newPath("artio-engine-cp");
         logDir.toFile().mkdirs();
         final int port = mdSbeProperties.controlPlane().fix().port();
+        boundPorts.planned(BoundPorts.MD_SBE_CONTROL_PLANE, port);
         final EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")
                 .logFileDir(logDir.toString())

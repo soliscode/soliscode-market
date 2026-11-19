@@ -1039,6 +1039,19 @@ Always active (T-0375). The throttle is wired whatever `market.rate-limit.enable
 
 The order-entry library's poller runs `ArtioMarketAcceptor::throttleDutyCycle` after each poll (`SessionArtioLibraryConfiguration`), which releases and expires queued messages.
 
+### 4.3c-2 FixpConfiguration (T-0439, Feature 042)
+
+`@Profile("session-active")`, `@ConditionalOnProperty(market.order-entry.fixp.enabled=true)`. The binary order-entry acceptor (FIXP 1.1 with SBE application messages, `market-session`'s `session.fixp`), bound from `FixpProperties` (`market.order-entry.fixp.*`, defaults in the tech design's Settings table).
+
+| Bean | From |
+|------|------|
+| `FixpSessions` | The registry's sessions whose `protocol` is `FIXP`, from every source (`@DependsOn` `membershipBootstrap` and `firmConfigLoader`); two whose CompIDs differ only in case refused before either is opened; each `FixpSession.open`ed over the stores: `FixpStores.inMemory` in Topology A (`SINGLE_PROCESS`, or no topology), `FixpStores.mapped` under `market.persistence.session-path` otherwise (refused without one), each sized by `retention.*` and the matching shards (`EodConfiguration.matchingShards`) |
+| `FixpOrderEntry` | `ArtioMarketAcceptor.orderEntrySessions()`, the sessions, one `FixpOrderRequests` over `orderEntryCore()` as requests and the throttle's replies, `SbeReportEncoder::new` |
+| `FixpAcceptor` | `FixpProperties.settings()`, the sessions, a `FixpAuthenticator` over `PasswordAuthenticator` and `AuthFailureThrottler`, `logonGates()`, the venue clock, `System::nanoTime`, `FixpOrderEntry` as handler and listener; closed with the context, after the library poller that polls it |
+| `FixpBinder` | Once the context is refreshed, refuses a port equal to one in `BoundPorts.planned()` (the port each acceptor and server records when it is created: order entry, drop copy, FIX market data, the SBE control plane, and HTTP and a management server on its own port in a web application), then binds, unless `market.session.mode=COLD_SPARE`, whose `SessionColdSpareController` binds it after the FIX order-entry engine when named active (a bind asked for before the refresh waits for it); records the port bound (`BoundPorts.FIXP`, the readiness file's `fixp-port`) |
+
+Elsewhere: the order-entry library poller's `afterPoll` is the throttle's duty cycle then `fixpAcceptor.poll()` (`SessionArtioLibraryConfiguration`); the outbound poller takes the FIXP sinks (`addOrderEntrySinks`: after FIX's by session id, before them by participant and offline) and asks the acceptor for the end-of-day cut beside `DailySequenceReset` (`SessionConfiguration`); the order-entry authentication strategy refuses a FIXP session's Logon on the FIX ports, by the registry's protocol; a FIXP session an operator removes is `FixpAcceptor.remove`d, and the configured FIXP CompIDs are reserved against sessions added at runtime (`FixpConfiguration.bindToMembership`). `FixpSettingsValidator` (`com.soliscode.market.app`), run by `MarketConfigValidator` in every process role, refuses at boot: a FIXP session while `enabled` is false; a FIXP session's `session-type` other than `ORDER_ENTRY`, `rfq-role`, `rfq-cancel-on-disconnect`, `heartbeat-interval` or FIX dialect, and, for one from `market_sessions`, its RFQ columns off their defaults (SET-4, SET-5; `market.sessions.list[]` is not read under the JDBC source); a FIXP session's client CompID shared with another session under another acceptor CompID; with FIXP enabled (sessions or not), `FixpFieldLimits.problems` over the instruments and account names, and an open order of a FIXP session, from the order-context replay, whose ClOrdID, OrigClOrdID or Account does not fit its SBE field (design §5.3).
+
 ---
 
 ### 4.3d DropCopyConfiguration

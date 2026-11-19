@@ -45,6 +45,7 @@ import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.SecurityIdSource;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.TradingMode;
@@ -103,7 +104,7 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("21");
+                .getVersion().getVersion()).isEqualTo("22");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -122,7 +123,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("21");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("22");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -178,6 +179,42 @@ abstract class JdbcSchemaContract {
                     assertThat(s.rfqCancelOnDisconnect()).as("T-0303: V12").isFalse();
                 });
         assertThat(after.findSession("MARKET", "CLIENT-3")).as("removed").isEmpty();
+    }
+
+    /// T-0439 (V22, Feature 042 Rule SET-1): a session is written FIX, the default, and one the
+    /// operator makes FIXP in the table is loaded as FIXP, into the membership and the registry.
+    @Test
+    @DisplayName("a session's protocol is written FIX and loaded as the table holds it")
+    void aSessionsProtocolIsLoadedAsTheTableHoldsIt() throws Exception {
+        InMemoryMembershipService before = new InMemoryMembershipService();
+        try (MembershipJdbcDualWriter writer = new MembershipJdbcDualWriter(ds, Runnable::run, false)) {
+            writer.register(before);
+            before.createFirm(new NewFirmRequest(4, "Delta", false), OPERATOR, "onboard").get();
+            before.addSession(new NewSessionRequest("BIN-4", "MARKET", 4, SessionType.ORDER_ENTRY, Set.of(),
+                    true), OPERATOR, "onboard").get();
+            before.addSession(new NewSessionRequest("FIX-4", "MARKET", 4, SessionType.ORDER_ENTRY, Set.of(),
+                    true), OPERATOR, "onboard").get();
+        }
+        assertThat(text("SELECT protocol FROM market_sessions WHERE target_comp_id = 'BIN-4'")).isEqualTo("FIX");
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("UPDATE market_sessions SET protocol = 'FIXP' WHERE target_comp_id = 'BIN-4'");
+            st.execute("INSERT INTO market_sessions (sender_comp_id, target_comp_id, firm_id, session_type, "
+                    + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, protocol) "
+                    + "VALUES ('MARKET', 'INFRA-BIN', 0, 'ORDER_ENTRY', TRUE, 0, 0, 'FIXP')");
+        }
+
+        InMemoryMembershipService after = new InMemoryMembershipService();
+        SessionRegistry registry = new SessionRegistry();
+        try (Connection conn = ds.getConnection()) {
+            new FirmConfigLoader(after, registry).loadFromJdbc(conn);
+        }
+        assertThat(after.findSession("MARKET", "BIN-4"))
+                .hasValueSatisfying(s -> assertThat(s.protocol()).isEqualTo(SessionProtocol.FIXP));
+        assertThat(after.findSession("MARKET", "FIX-4"))
+                .hasValueSatisfying(s -> assertThat(s.protocol()).isEqualTo(SessionProtocol.FIX));
+        assertThat(registry.findByTargetCompId("INFRA-BIN"))
+                .satisfies(i -> assertThat(i).isNotNull().extracting(SessionRegistry.SessionInfo::protocol)
+                        .isEqualTo(SessionProtocol.FIXP));
     }
 
     /// The RFQ dealer allowlist an operator fills is what a venue on the JDBC source loads.

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -23,6 +24,8 @@ import org.springframework.stereotype.Component;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.InstrumentReference;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.ValidationResult;
@@ -48,6 +51,7 @@ import com.soliscode.market.app.config.ConfigSourceProperties;
 import com.soliscode.market.app.config.DropCopyProperties;
 import com.soliscode.market.app.config.FeatureSetValidator;
 import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.FixpProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.LeaseProperties;
@@ -55,6 +59,7 @@ import com.soliscode.market.app.config.LegacyFeatureAliasResolver;
 import com.soliscode.market.app.config.MarketDataProperties;
 import com.soliscode.market.app.config.MarketTopology;
 import com.soliscode.market.app.config.MatchingProperties;
+import com.soliscode.market.app.config.OeFixProperties;
 import com.soliscode.market.app.config.PersistenceProperties;
 import com.soliscode.market.app.config.PreTradeProperties;
 import com.soliscode.market.app.config.QuiescenceProperties;
@@ -67,6 +72,8 @@ import com.soliscode.market.app.config.TopologyProperties;
 import com.soliscode.market.app.config.TradingScheduleProperties;
 import com.soliscode.market.app.config.TransportProperties;
 import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.SessionRegistry;
 
 /// Validates the per-subsystem market properties during `ApplicationContext`
 /// refresh, after all singleton beans have been instantiated but before any
@@ -117,6 +124,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private @Nullable RfqSettingsValidator rfqSettings;
     /// T-0375: the throttle settings' checks (Feature 027), when wired.
     private @Nullable RateLimitSettingsValidator rateLimitSettings;
+    private @Nullable Supplier<FixpSettingsValidator> fixpSettings;
 
     /// Creates a config validator over the per-subsystem properties roots.
     /// Feature 031 Phase 2: `systemConfigService` supplies the catalog +
@@ -215,6 +223,30 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                 environment);
     }
 
+    /// T-0439: wires Feature 042's start-up checks of the binary order-entry settings
+    /// ([FixpSettingsValidator]), whose refusals are reported with the others. They are made when the
+    /// checks run, once every session source has been loaded and the orders recovered.
+    ///
+    /// @param fixp the binary order-entry settings
+    /// @param firms the configured firms, when bound
+    /// @param oeFix the FIX dialects, when bound
+    /// @param registry the sessions of every source, where the session layer runs
+    /// @param instruments the instruments, where there are any
+    /// @param membership the accounts, where there are any
+    /// @param orders the orders the session layer recovered, where it runs
+    @Autowired(required = false)
+    public void setFixpSettings(final FixpProperties fixp, final ObjectProvider<FirmsProperties> firms,
+                                final ObjectProvider<OeFixProperties> oeFix,
+                                final ObjectProvider<SessionRegistry> registry,
+                                final ObjectProvider<InstrumentService> instruments,
+                                final ObjectProvider<MembershipService> membership,
+                                final ObjectProvider<OrderContextStore> orders) {
+        this.fixpSettings = () -> FixpSettingsValidator.of(fixp, sessions,
+                configSource.source() == ConfigSourceProperties.Source.JDBC, firms.getIfAvailable(),
+                oeFix.getIfAvailable(), registry.getIfAvailable(), instruments.getIfAvailable(),
+                membership.getIfAvailable(), orders.getIfAvailable());
+    }
+
     @Override
     public void afterSingletonsInstantiated() {
         List<String> errors = new ArrayList<>();
@@ -257,6 +289,9 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
         if (rateLimitSettings != null) {
             rateLimitSettings.validate(errors);
+        }
+        if (fixpSettings != null) {
+            fixpSettings.get().validate(errors);
         }
 
         // Warning-only checks

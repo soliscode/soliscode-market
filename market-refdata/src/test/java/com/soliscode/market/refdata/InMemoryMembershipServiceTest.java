@@ -19,7 +19,9 @@ import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.SessionUpdate;
 
@@ -38,6 +40,33 @@ class InMemoryMembershipServiceTest {
             "firm-admin", Set.of("FIRM_ADMIN:1"), "test:firm");
     private final Principal bystander = new Principal(
             "bystander", Set.of(), "test:nobody");
+
+    @Test
+    @DisplayName("T-0439: a session added at runtime may not take a reserved client CompID (a FIXP session's)")
+    void reservedClientCompIdRefused() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "onboarding").get();
+        svc.setReservedClientCompIds("BIN1"::equals);
+        NewSessionRequest bin = new NewSessionRequest("BIN1", "OTHER", 1, SessionType.ORDER_ENTRY, Set.of(), true);
+        assertThat(svc.validateAddSession(bin, operator, "add")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("client CompID BIN1 is a FIXP session's");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.addSession(bin, operator, "add").get())
+                .hasMessageContaining("is a FIXP session's");
+        assertThat(svc.addSession(new NewSessionRequest("FIX1", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(),
+                true), operator, "add").get().targetCompId()).isEqualTo("FIX1");
+    }
+
+    @Test
+    @DisplayName("T-0439: an update keeps the session's protocol, and a session added at runtime is FIX")
+    void updateKeepsTheProtocol() {
+        Session fixp = new Session("BIN1", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(), true, false, 1L, 1L,
+                RfqRole.BOTH, true, SessionProtocol.FIXP);
+        Session updated = InMemoryMembershipService.applyUpdate(fixp, new SessionUpdate(Set.of(3), false), 2L);
+        assertThat(updated.protocol()).isEqualTo(SessionProtocol.FIXP);
+        assertThat(updated.cancelOnDisconnect()).isFalse();
+        assertThat(InMemoryMembershipService.buildSession(new NewSessionRequest("C1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), true), 3L).protocol()).isEqualTo(SessionProtocol.FIX);
+    }
 
     @Test
     @DisplayName("create firm applies and fires listener")

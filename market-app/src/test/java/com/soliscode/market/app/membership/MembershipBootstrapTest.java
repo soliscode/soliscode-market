@@ -2,6 +2,7 @@ package com.soliscode.market.app.membership;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.jspecify.annotations.Nullable;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.SessionsProperties;
@@ -148,6 +150,40 @@ class MembershipBootstrapTest {
         overlay.applySessionRemoved(moved, Principal.SYSTEM, "gone");
         verify(acceptor).disconnectSession("ACCEPTOR", "OE1", "Session removed by " + Principal.SYSTEM.name());
         assertThat(registry.get("ACCEPTOR", "OE1")).isNull();
+    }
+
+    @Test
+    @DisplayName("T-0439: a firm session's protocol is seeded and reaches the registry, FIX when left out")
+    void protocolIsSeeded() {
+        InMemoryMembershipService overlay = new InMemoryMembershipService();
+        SessionRegistry registry = new SessionRegistry();
+        List<SessionsProperties.SessionConfig> configs = List.of(session(null, "FIX1", null),
+                new SessionsProperties.SessionConfig(null, "BIN1", 0, true, null, null, null, null, null, null, null,
+                        SessionProtocol.FIXP));
+        bootstrap(overlay, registry, null, List.of(new FirmsProperties.Firm("F", 3, false, configs)),
+                sessions("ACCEPTOR")).seed();
+
+        assertThat(overlay.findSession("ACCEPTOR", "BIN1")).get().extracting(Session::protocol)
+                .isEqualTo(SessionProtocol.FIXP);
+        assertThat(overlay.findSession("ACCEPTOR", "FIX1")).get().extracting(Session::protocol)
+                .isEqualTo(SessionProtocol.FIX);
+        assertThat(registry.get("ACCEPTOR", "BIN1")).extracting(SessionRegistry.SessionInfo::protocol)
+                .isEqualTo(SessionProtocol.FIXP);
+    }
+
+    @Test
+    @DisplayName("T-0439: a firm session already seeded (from market_sessions) with another protocol, FIXP on "
+            + "either side, refuses start-up")
+    void protocolConflictWithTheTable() {
+        InMemoryMembershipService overlay = new InMemoryMembershipService();
+        overlay.applyFirmCreated(new Firm(3, "F", false, false, 0L, 0L), Principal.SYSTEM);
+        overlay.applySessionAdded(new Session("BIN1", "ACCEPTOR", 3, SessionType.ORDER_ENTRY, Set.of(), true, false,
+                0L, 0L, com.soliscode.market.api.RfqRole.BOTH, true, SessionProtocol.FIXP), Principal.SYSTEM);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> bootstrap(overlay, null, null,
+                List.of(new FirmsProperties.Firm("F", 3, false, List.of(session(null, "BIN1", null)))),
+                sessions("ACCEPTOR")).seed())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ACCEPTOR/BIN1 is declared FIXP and, in market.firms[].sessions[], FIX");
     }
 
     @Test

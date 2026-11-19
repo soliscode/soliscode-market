@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
@@ -36,6 +37,7 @@ import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.TradingState;
@@ -104,6 +106,8 @@ import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.session.TradePairingCoordinator;
+import com.soliscode.market.session.fixp.FixpAcceptor;
+import com.soliscode.market.session.fixp.FixpOrderEntry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.inprocess.InMemoryEventJournal;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
@@ -771,6 +775,29 @@ public class SessionConfiguration {
         });
     }
 
+    /// T-0439 (Feature 042): the outbound poller's day end, and, where binary order entry is enabled,
+    /// the FIXP sessions' sinks (their reports stored offline while a session has no connection
+    /// established) and the FIXP end-of-day cut, made on the acceptor's thread (design §3.5).
+    ///
+    /// @param poller the outbound poller, not yet started
+    /// @param dailySequenceReset the FIX sessions' day end
+    /// @param fixpOrderEntry the FIXP sessions' sinks, or `null`
+    /// @param fixpAcceptor the FIXP acceptor, or `null`
+    static void wireFixp(final ArtioOutboundEventPoller poller, final DailySequenceReset dailySequenceReset,
+            final @Nullable FixpOrderEntry fixpOrderEntry, final @Nullable FixpAcceptor fixpAcceptor) {
+        if (fixpOrderEntry != null) {
+            poller.addOrderEntrySinks(fixpOrderEntry::sink, fixpOrderEntry::sink);
+        }
+        if (fixpAcceptor != null) {
+            poller.setDayEndListener(day -> {
+                dailySequenceReset.onDayEnd(day);
+                fixpAcceptor.requestEndOfDay();
+            });
+        } else {
+            poller.setDayEndListener(dailySequenceReset::onDayEnd);
+        }
+    }
+
     /// T-0129 slice 4b — OE authentication strategy bean (replaces the
     /// QFJ `ForceLogoutIoFilter` MINA filter). Wires the
     /// [PasswordAuthenticator] into Artio's engine-side auth callback so
@@ -780,13 +807,31 @@ public class SessionConfiguration {
     /// T-0280: with the [AuthFailureThrottler], which locks a SenderCompID out after repeated
     /// failures.
     ///
+    /// T-0439 (Feature 042 Rule SET-1): a session configured for FIXP is refused on the FIX ports.
+    ///
     /// @param passwordAuthenticator the credential authenticator
     /// @param authFailureThrottler  the auth-failure lockout
+    /// @param sessionRegistry       the configured sessions and their protocols
     /// @return the OE authentication strategy
     @Bean
     public OrderEntryAuthenticationStrategy orderEntryAuthenticationStrategy(
-            final PasswordAuthenticator passwordAuthenticator, final AuthFailureThrottler authFailureThrottler) {
-        return new OrderEntryAuthenticationStrategy(passwordAuthenticator, authFailureThrottler);
+            final PasswordAuthenticator passwordAuthenticator, final AuthFailureThrottler authFailureThrottler,
+            final SessionRegistry sessionRegistry) {
+        OrderEntryAuthenticationStrategy strategy =
+                new OrderEntryAuthenticationStrategy(passwordAuthenticator, authFailureThrottler);
+        strategy.setOtherProtocol(fixpCompIds(sessionRegistry));
+        return strategy;
+    }
+
+    /// T-0439: whether a client CompID names a session the registry holds as FIXP.
+    ///
+    /// @param sessionRegistry the configured sessions
+    /// @return the test
+    static Predicate<String> fixpCompIds(final SessionRegistry sessionRegistry) {
+        return compId -> {
+            SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
+            return info != null && info.protocol() == SessionProtocol.FIXP;
+        };
     }
 
     /// T-0129 slice 4c2b — qualifier bean for the OE library's
@@ -948,6 +993,9 @@ public class SessionConfiguration {
     /// @param journalLagAlert ADR 045: past how long behind the journal the poller warns
     ///     (`market.session.journal.lag-alert`)
     /// @param environment the venue's configuration
+    /// @param fixpOrderEntry T-0439 (Feature 042): the FIXP sessions' sinks, where binary order entry is
+    ///     enabled
+    /// @param fixpAcceptor T-0439: the FIXP acceptor, told of each end-of-day cut, where it is enabled
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
@@ -972,7 +1020,9 @@ public class SessionConfiguration {
             final ObjectProvider<EventLogCatchUpReader> journalRebuild,
             final ObjectProvider<MeterRegistry> meterRegistry,
             final @Value("${market.session.journal.lag-alert:5s}") Duration journalLagAlert,
-            final Environment environment) {
+            final Environment environment,
+            final @Autowired(required = false) FixpOrderEntry fixpOrderEntry,
+            final @Autowired(required = false) FixpAcceptor fixpAcceptor) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
         ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
@@ -996,7 +1046,7 @@ public class SessionConfiguration {
         // T-0237 (the exchange model): a logged-off participant's reports are kept for its resend
         // request, and the sessions' numbers start again at each end of day.
         poller.setOfflineSessions(offlineSessions::sessionFor);
-        poller.setDayEndListener(dailySequenceReset::onDayEnd);
+        wireFixp(poller, dailySequenceReset, fixpOrderEntry, fixpAcceptor);
         // T-0323: the best bid and ask matching reports, for the pre-trade checks and CINB.
         poller.setBestPriceCache(bestPriceCache);
         wireEventJournal(poller, inMemoryEventJournal.getIfAvailable(), tailerSupplier.getIfAvailable(),

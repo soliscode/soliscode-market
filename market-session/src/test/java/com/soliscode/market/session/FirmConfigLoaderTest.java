@@ -113,6 +113,41 @@ class FirmConfigLoaderTest {
     }
 
     @Test
+    @DisplayName("T-0439: a session's protocol column reads FIX when empty, FIX or FIXP in any case; "
+            + "anything else refuses start-up, naming the session")
+    void protocolColumn() {
+        assertThat(FirmConfigLoader.protocol(null, "C1")).isEqualTo(com.soliscode.market.api.SessionProtocol.FIX);
+        assertThat(FirmConfigLoader.protocol(" ", "C1")).isEqualTo(com.soliscode.market.api.SessionProtocol.FIX);
+        assertThat(FirmConfigLoader.protocol("fixp", "C1")).isEqualTo(com.soliscode.market.api.SessionProtocol.FIXP);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> FirmConfigLoader.protocol("SBE", "C1"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("session C1 has protocol 'SBE'");
+    }
+
+    @Test
+    @DisplayName("T-0439: a session seeded first and declared again with another protocol, FIXP on either side, "
+            + "refuses start-up; the same protocol, or FIX twice, does not")
+    void protocolConflict() {
+        com.soliscode.market.api.Session fixp = new com.soliscode.market.api.Session("BIN1", "MARKET", 1,
+                com.soliscode.market.api.SessionType.ORDER_ENTRY, java.util.Set.of(), true, false, 0L, 0L,
+                com.soliscode.market.api.RfqRole.BOTH, true,
+                com.soliscode.market.api.SessionProtocol.FIXP);
+        com.soliscode.market.api.Session fix = new com.soliscode.market.api.Session("FIX1", "MARKET", 1,
+                com.soliscode.market.api.SessionType.ORDER_ENTRY, java.util.Set.of(), true, false, 0L, 0L,
+                com.soliscode.market.api.RfqRole.BOTH, true,
+                com.soliscode.market.api.SessionProtocol.FIX);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> FirmConfigLoader.refuseProtocolConflict(fixp,
+                com.soliscode.market.api.SessionProtocol.FIX, "market_sessions"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MARKET/BIN1 is declared FIXP and, in market_sessions, FIX");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> FirmConfigLoader.refuseProtocolConflict(fix,
+                com.soliscode.market.api.SessionProtocol.FIXP, "market_sessions"))
+                .isInstanceOf(IllegalStateException.class);
+        FirmConfigLoader.refuseProtocolConflict(fixp, com.soliscode.market.api.SessionProtocol.FIXP, "x");
+        FirmConfigLoader.refuseProtocolConflict(fix, com.soliscode.market.api.SessionProtocol.FIX, "x");
+    }
+
+    @Test
     @DisplayName("load firms seeds membership store")
     void loadFirmsSeedsMembershipStore() throws SQLException {
         stub(java.util.List.of(

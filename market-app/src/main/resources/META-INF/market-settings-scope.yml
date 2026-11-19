@@ -255,6 +255,10 @@ scopes:
     applies: "Every topology and process role of the main venue process (not the market-data relay process)."
   - prefix: market.order-entry
     applies: "Every topology's session-active role, and the readiness report of every main venue process."
+  - prefix: market.order-entry.fixp
+    applies: "Every topology's session-active role (the binary order-entry acceptor, T-0439); read only when market.order-entry.fixp.enabled=true. Its stores are in memory in Topology A and mapped under market.persistence.session-path in Topology B and C."
+  - prefix: market.order-entry.fixp.enabled
+    applies: "Every topology's session-active role; checked at start-up in every process role with the sessions' protocol."
   - prefix: market.persistence
     applies: "Topology B and C (including their _PRIMARY processes) and ROLE_DRIVEN, in the session-active, sequencer-active, sequencer-standby, matching-primary, matching-standby and audit roles; read only when market.persistence.enabled=true."
   - prefix: market.persistence.enabled

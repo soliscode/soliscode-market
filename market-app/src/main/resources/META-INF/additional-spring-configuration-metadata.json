@@ -734,7 +734,7 @@
     },
     {
       "name": "market.firms",
-      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default; and rfq-cancel-on-disconnect (T-0303, Feature 011 Rule DC-2): whether its RFQ quotes are withdrawn when it disconnects, true by default (also the rfq_cancel_on_disconnect column, migration V12, and rfqCancelOnDisconnect on the admin session endpoints). Each firm may set rfq-dealer-firms (T-0311, RQ-11): the ids of the dealer firms its sessions may ask for quotes, by naming them or by asking all; left out or empty, any dealer. A firm id no firm has, or the firm's own, fails start-up. Under market.config.source=JDBC the market_firm_rfq_dealer_firms table holds them."
+      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default; and rfq-cancel-on-disconnect (T-0303, Feature 011 Rule DC-2): whether its RFQ quotes are withdrawn when it disconnects, true by default (also the rfq_cancel_on_disconnect column, migration V12, and rfqCancelOnDisconnect on the admin session endpoints). Each firm may set rfq-dealer-firms (T-0311, RQ-11): the ids of the dealer firms its sessions may ask for quotes, by naming them or by asking all; left out or empty, any dealer. A firm id no firm has, or the firm's own, fails start-up. Under market.config.source=JDBC the market_firm_rfq_dealer_firms table holds them. Each firm session may set protocol (T-0439, Feature 042 SET-1): FIX, the default, on the order-entry FIX port, or FIXP, on the binary order-entry port (market.order-entry.fixp.port); a session is refused on the other protocol's port, and a session added at runtime is FIX. A FIXP session is an order-entry session with neither session-type (other than ORDER_ENTRY), rfq-role, rfq-cancel-on-disconnect, heartbeat-interval nor a FIX dialect (market.oe-fix.dialects); start-up refuses one that sets any (SET-4, SET-5), and two FIXP sessions whose CompIDs differ only in case. The market_sessions table's protocol column (migration V22, default FIX) holds it under market.config.source=JDBC."
     },
     {
       "name": "market.instrument-groups.groups",
@@ -1266,7 +1266,7 @@
     },
     {
       "name": "market.sessions.list",
-      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default; and rfq-cancel-on-disconnect (T-0303): whether its RFQ quotes are withdrawn when it disconnects, true by default."
+      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default; and rfq-cancel-on-disconnect (T-0303): whether its RFQ quotes are withdrawn when it disconnects, true by default. Each session may set protocol (T-0439, Feature 042 SET-1): FIX, the default, on the order-entry FIX port, or FIXP, on the binary order-entry port (market.order-entry.fixp.port); a session is refused on the other protocol's port. A FIXP session is an order-entry session with neither session-type (other than ORDER_ENTRY), rfq-role, rfq-cancel-on-disconnect, heartbeat-interval nor a FIX dialect (market.oe-fix.dialects); start-up refuses one that sets any (SET-4, SET-5)."
     },
     {
       "name": "market.sessions.max-auth-failures",
@@ -1334,6 +1334,102 @@
       "type": "java.time.Duration",
       "defaultValue": "30s",
       "description": "ADR 045: how long an order-entry client may stay behind on its connection before the engine disconnects it, alone; it then recovers by resend at its next logon."
+    },
+    {
+      "name": "market.order-entry.fixp.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "T-0439 (Feature 042 FXS-1): runs the binary order-entry acceptor (FIXP 1.1 with SBE application messages) in the session-active role, for the sessions whose protocol is FIXP. Off, start-up refuses a session configured for FIXP. With it on, start-up refuses a configured symbol, security id or type, or account too long for its SBE field, and an open order of a FIXP session, recovered at a restart, whose ClOrdID, OrigClOrdID or Account is (design §5.3)."
+    },
+    {
+      "name": "market.order-entry.fixp.port",
+      "type": "java.lang.Integer",
+      "defaultValue": 9880,
+      "description": "T-0439 (SET-1): the binary order-entry port; 0 binds a free one, reported in the readiness file (not on a cold spare, which binds only when named active). Start-up is refused when it equals a port another acceptor or server of the process is configured to listen on (order entry, drop copy, FIX market data, the SBE control plane, HTTP, and a management server on its own port)."
+    },
+    {
+      "name": "market.order-entry.fixp.bind-host",
+      "type": "java.lang.String",
+      "defaultValue": "0.0.0.0",
+      "description": "T-0439: the address the binary order-entry acceptor listens on."
+    },
+    {
+      "name": "market.order-entry.fixp.max-frame-bytes",
+      "type": "java.lang.Integer",
+      "defaultValue": 4096,
+      "description": "T-0439: the longest frame taken, SOFH included, 512 to 65,535; a longer one closes the connection without a reply (FXS-2)."
+    },
+    {
+      "name": "market.order-entry.fixp.keepalive.min",
+      "type": "java.time.Duration",
+      "defaultValue": "100ms",
+      "description": "T-0439 (FXS-6): the shortest keepalive interval an Establish may ask for; a shorter one is refused."
+    },
+    {
+      "name": "market.order-entry.fixp.keepalive.max",
+      "type": "java.time.Duration",
+      "defaultValue": "60s",
+      "description": "T-0439 (FXS-6): the longest keepalive interval an Establish may ask for; a longer one is refused."
+    },
+    {
+      "name": "market.order-entry.fixp.negotiate-timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "5s",
+      "description": "T-0439: how long a connection may go without a Negotiate or Establish before it is closed."
+    },
+    {
+      "name": "market.order-entry.fixp.establish-timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "5s",
+      "description": "T-0439: how long a negotiated connection may go without an Establish before it is closed."
+    },
+    {
+      "name": "market.order-entry.fixp.timestamp-skew",
+      "type": "java.time.Duration",
+      "defaultValue": "30s",
+      "description": "T-0439: how far a Negotiate's or Establish's timestamp may be from the venue clock (design §3.2)."
+    },
+    {
+      "name": "market.order-entry.fixp.retransmit.max-count",
+      "type": "java.lang.Integer",
+      "defaultValue": 5000,
+      "description": "T-0439 (RTX-3): the most messages one RetransmitRequest may ask for; more is refused with RetransmitReject."
+    },
+    {
+      "name": "market.order-entry.fixp.retention.max-messages",
+      "type": "java.lang.Long",
+      "defaultValue": 1000000,
+      "description": "T-0439 (RTX-1): the most messages each FIXP session keeps for retransmission, the oldest evicted first; one evicted before it was written is logged at WARN."
+    },
+    {
+      "name": "market.order-entry.fixp.retention.max-bytes",
+      "type": "org.springframework.util.unit.DataSize",
+      "defaultValue": "256MB",
+      "description": "T-0439 (RTX-1): the most bytes each FIXP session's mapped store keeps (Topologies B and C, under market.persistence.session-path/fixp), the oldest evicted first."
+    },
+    {
+      "name": "market.order-entry.fixp.retention.memory-max-bytes",
+      "type": "org.springframework.util.unit.DataSize",
+      "defaultValue": "16MB",
+      "description": "T-0439 (RTX-1): the most message bytes each FIXP session's in-memory store keeps (Topology A), the oldest evicted first; its index (8 bytes per message kept) comes on top, about 5.6 MB at the defaults."
+    },
+    {
+      "name": "market.order-entry.fixp.slow-consumer.max-buffer-bytes",
+      "type": "org.springframework.util.unit.DataSize",
+      "defaultValue": "4MB",
+      "description": "T-0439: the backlog (stored, not yet written) a FIXP connection may have; over it for slow-consumer.timeout, the connection is ended (Terminate, Slow consumer), as market.artio.engine.slow-consumer.* for FIX. What was stored is retransmitted at the next Establish."
+    },
+    {
+      "name": "market.order-entry.fixp.slow-consumer.timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "30s",
+      "description": "T-0439: how long a FIXP connection's backlog may stay over slow-consumer.max-buffer-bytes before the connection is ended."
+    },
+    {
+      "name": "market.order-entry.fixp.reads-per-poll",
+      "type": "java.lang.Integer",
+      "defaultValue": 16,
+      "description": "T-0439: the most frames read per FIXP connection per duty cycle of the order-entry library poller, so that one busy client cannot starve FIX or another client."
     },
     {
       "name": "market.audit.record",

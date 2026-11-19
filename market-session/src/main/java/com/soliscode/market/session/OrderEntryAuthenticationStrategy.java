@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +46,8 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     private volatile BiConsumer<String, Boolean> logonListener = (compId, reset) -> { };
     /// T-0237: the daily sequence resets ([#startsAfresh]).
     private volatile SequenceResets resets = new SequenceResets();
+    /// T-0439: the CompIDs configured for another protocol (Feature 042 Rule SET-1).
+    private volatile Predicate<String> otherProtocol = compId -> false;
 
     /// Creates a strategy backed by the given authenticator and lockout.
     ///
@@ -54,6 +57,15 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
             final AuthFailureThrottler throttlerArg) {
         this.authenticator = authenticatorArg;
         this.throttler = throttlerArg;
+    }
+
+    /// T-0439 (Feature 042 Rule SET-1): sets which CompIDs are configured for another protocol (FIXP),
+    /// whose Logons the FIX port refuses before their password is checked and without counting a
+    /// failure, as the binary port refuses a FIX session's Negotiate.
+    ///
+    /// @param otherProtocolArg whether a CompID is configured for another protocol
+    public void setOtherProtocol(final Predicate<String> otherProtocolArg) {
+        this.otherProtocol = otherProtocolArg;
     }
 
     /// T-0237: sets the daily sequence resets, which decide whether a Logon at 1 continues the
@@ -104,6 +116,11 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
         // Connecting client's CompID is on the Logon's sender side
         // (acceptor sees it as "from client" → `SenderCompID`).
         String senderCompId = senderCompId(logon);
+        if (otherProtocol.test(senderCompId)) {
+            LOG.warn("Rejecting Logon for {}: the session is configured for FIXP, on the binary order-entry port",
+                    senderCompId);
+            return false;
+        }
         if (throttler.isLockedOut(senderCompId)) {
             LOG.warn("Rejecting Logon for {}: locked out after repeated authentication failures", senderCompId);
             return false;

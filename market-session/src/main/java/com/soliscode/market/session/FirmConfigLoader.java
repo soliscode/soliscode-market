@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -17,6 +18,7 @@ import com.soliscode.market.api.MembershipStore;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SessionType;
 
 /// Loads firm and session configuration from a JDBC source at startup.
@@ -86,7 +88,7 @@ public final class FirmConfigLoader {
                 ResultSet rs = stmt.executeQuery(
                         "SELECT sender_comp_id, target_comp_id, firm_id, session_type, allowed_instrument_ids, "
                                 + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, rfq_role, "
-                                + "rfq_cancel_on_disconnect "
+                                + "rfq_cancel_on_disconnect, protocol "
                                 + "FROM market_sessions WHERE NOT removed")) {
             int count = 0;
             while (rs.next()) {
@@ -100,20 +102,24 @@ public final class FirmConfigLoader {
                 RfqRole rfqRole = rfqRole(rs.getString("rfq_role"));
                 // T-0303 (V12): whether its RFQ quotes are withdrawn when it disconnects.
                 boolean rfqCancelOnDisconnect = rs.getBoolean("rfq_cancel_on_disconnect");
+                // T-0439 (V22, Feature 042 Rule SET-1): FIX or FIXP; anything else refuses start-up.
+                SessionProtocol protocol = protocol(rs.getString("protocol"), targetCompId);
 
                 if (firmId > 0) {
                     // Firm-affiliated sessions route through MembershipService
                     // so the SessionRegistry bridge stays in sync with runtime
                     // session mutations. SessionRegistry is populated via the
                     // onSessionAdded listener wired by MembershipBootstrap.
-                    if (membershipService.findSession(senderCompId, targetCompId).isEmpty()) {
+                    Optional<Session> seeded = membershipService.findSession(senderCompId, targetCompId);
+                    seeded.ifPresent(other -> refuseProtocolConflict(other, protocol, "market_sessions"));
+                    if (seeded.isEmpty()) {
                         Session session = new Session(
                                 targetCompId, senderCompId, firmId,
                                 SessionType.valueOf(sessionTypeName),
                                 allowed,
                                 cancelOnDisconnect,
                                 false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"), rfqRole,
-                                rfqCancelOnDisconnect);
+                                rfqCancelOnDisconnect, protocol);
                         membershipService.applySessionAdded(session, Principal.SYSTEM);
                     }
                 } else {
@@ -126,7 +132,8 @@ public final class FirmConfigLoader {
                             allowed,
                             cancelOnDisconnect,
                             rfqRole,
-                            rfqCancelOnDisconnect);
+                            rfqCancelOnDisconnect,
+                            protocol);
                     sessionRegistry.register(info);
                 }
                 count++;
@@ -151,6 +158,42 @@ public final class FirmConfigLoader {
             }
         }
         return Set.copyOf(ids);
+    }
+
+    /// T-0439 (Feature 042 Rule SET-1): the first seeding of a session wins (the firms' YAML or
+    /// `market_sessions`, whichever is loaded first); a second declaration of it whose protocol
+    /// differs, FIXP on either side, refuses start-up instead of being dropped.
+    ///
+    /// @param seeded the session already seeded
+    /// @param protocol the second declaration's protocol
+    /// @param where where the second declaration is
+    /// @throws IllegalStateException if the protocols differ and one is FIXP
+    public static void refuseProtocolConflict(final Session seeded, final SessionProtocol protocol,
+            final String where) {
+        if (seeded.protocol() != protocol
+                && (seeded.protocol() == SessionProtocol.FIXP || protocol == SessionProtocol.FIXP)) {
+            throw new IllegalStateException("session " + seeded.senderCompId() + "/" + seeded.targetCompId()
+                    + " is declared " + seeded.protocol() + " and, in " + where + ", " + protocol
+                    + "; declare it once, with one protocol (Feature 042 SET-1)");
+        }
+    }
+
+    /// T-0439: a session's protocol, `FIX` when the column is empty.
+    ///
+    /// @param name the column's value, or `null`
+    /// @param targetCompId the session's client CompID, for the message
+    /// @return the protocol
+    /// @throws IllegalStateException if it names neither FIX nor FIXP
+    static SessionProtocol protocol(final @Nullable String name, final String targetCompId) {
+        if (name == null || name.isBlank()) {
+            return SessionProtocol.FIX;
+        }
+        try {
+            return SessionProtocol.valueOf(name.trim().toUpperCase(Locale.ROOT));
+        } catch (final IllegalArgumentException e) {
+            throw new IllegalStateException("market_sessions: session " + targetCompId + " has protocol '" + name
+                    + "'; it must be FIX or FIXP", e);
+        }
     }
 
     private static RfqRole rfqRole(final @Nullable String name) {

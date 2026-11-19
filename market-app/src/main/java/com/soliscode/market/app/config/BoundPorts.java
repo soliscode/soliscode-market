@@ -21,8 +21,13 @@ public final class BoundPorts {
     public static final String DROP_COPY = "market.drop-copy.port";
     /// `server.port`: the HTTP server (admin REST API, actuator).
     public static final String HTTP = "server.port";
+    /// `market.order-entry.fixp.port`: the binary order-entry (FIXP) acceptor (T-0439).
+    public static final String FIXP = "market.order-entry.fixp.port";
+    /// `market.md-sbe.control-plane.fix.port`: the SBE market data's FIX control plane (T-0439).
+    public static final String MD_SBE_CONTROL_PLANE = "market.md-sbe.control-plane.fix.port";
 
     private final Map<String, Integer> ports = new ConcurrentHashMap<>();
+    private final Map<String, Integer> planned = new ConcurrentHashMap<>();
 
     /// Creates an empty record.
     public BoundPorts() {}
@@ -51,6 +56,24 @@ public final class BoundPorts {
     public OptionalInt port(final String key) {
         Integer port = ports.get(key);
         return port == null ? OptionalInt.empty() : OptionalInt.of(port);
+    }
+
+    /// T-0439: records the port an acceptor or server of this process is configured to listen on,
+    /// when it is created and before it binds (now, or when the process is named active), so that the
+    /// binary port can be checked against every other port the process binds (Feature 042 Rule
+    /// SET-1).
+    ///
+    /// @param key the port's configuration key
+    /// @param port the configured port (`0` binds a free one, which cannot collide)
+    public void planned(final String key, final int port) {
+        planned.put(key, port);
+    }
+
+    /// T-0439: the ports the process's acceptors and servers are configured to listen on.
+    ///
+    /// @return each port's configuration key and port
+    public Map<String, Integer> planned() {
+        return Map.copyOf(planned);
     }
 
     /// Refuses a port key given as `0` where the process does not bind it at start, and so

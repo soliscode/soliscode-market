@@ -54,19 +54,39 @@ public class SessionColdSpareConfiguration {
     /// @param source the region's active binding
     /// @param oeBinder the order-entry engine's binder (left unbound at start in this mode)
     /// @param replication the session replication, where it is enabled
+    /// @param fixpBinder T-0439 (Feature 042 decision 16): the binary order-entry acceptor's binder, where
+    ///        it is enabled, bound in the same step as the FIX order-entry acceptor
     /// @return the controller
     @Bean(initMethod = "start", destroyMethod = "close")
     public SessionColdSpareController sessionColdSpareController(
             final @Value("${market.session.cold-spare.host-id}") String hostId,
             final SessionBindingSource source,
             final @Qualifier("artioOeEngineBinder") SessionArtioLibraryConfiguration.EngineBinder oeBinder,
-            final ObjectProvider<SessionReplication> replication) {
-        return new SessionColdSpareController(hostId, source, () -> {
+            final ObjectProvider<SessionReplication> replication,
+            final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder) {
+        return new SessionColdSpareController(hostId, source, takeOver(replication, oeBinder, fixpBinder));
+    }
+
+    /// What a cold spare does when named active: takes the active's sessions over (with the session
+    /// replication), binds the FIX order-entry acceptor, then the binary one (T-0439).
+    ///
+    /// @param replication the session replication, where it is enabled
+    /// @param oeBinder the order-entry engine's binder
+    /// @param fixpBinder the binary order-entry acceptor's binder, where it is enabled
+    /// @return the action
+    static Runnable takeOver(final ObjectProvider<SessionReplication> replication,
+            final SessionArtioLibraryConfiguration.EngineBinder oeBinder,
+            final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder) {
+        return () -> {
             SessionReplication r = replication.getIfAvailable();
             if (r != null) {
                 r.takeOver();
             }
             oeBinder.bindWhenLibraryConnected();
-        });
+            FixpConfiguration.FixpBinder fixp = fixpBinder.getIfAvailable();
+            if (fixp != null) {
+                fixp.bind();
+            }
+        };
     }
 }

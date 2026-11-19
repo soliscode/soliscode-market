@@ -38,6 +38,31 @@ class BoundPortsTest {
     }
 
     @Test
+    @DisplayName("T-0439: the binary order-entry port is reported as bound, or as configured where it is enabled")
+    void fixpIsReportedWhereItIsEnabled() {
+        BoundPorts bound = new BoundPorts();
+        assertThat(VenueReadinessConfiguration.ports(bound, environment(Map.of())))
+                .doesNotContain("fixp-port");
+        assertThat(VenueReadinessConfiguration.ports(bound, environment(Map.of("market.order-entry.fixp.enabled",
+                "true")))).endsWith(", fixp-port=9880");
+        bound.bound(BoundPorts.FIXP, 40004);
+        assertThat(VenueReadinessConfiguration.ports(bound, environment(Map.of())))
+                .isEqualTo("order-entry-port=none, market-data-port=none, fixp-port=40004");
+    }
+
+    @Test
+    @DisplayName("T-0439: the ports planned are kept by key, the latest winning, apart from those bound")
+    void plannedPorts() {
+        BoundPorts bound = new BoundPorts();
+        bound.planned(BoundPorts.ORDER_ENTRY, 9876);
+        bound.planned(BoundPorts.HTTP, 8080);
+        bound.planned(BoundPorts.HTTP, 8081);
+        assertThat(bound.planned()).containsExactlyInAnyOrderEntriesOf(Map.of(BoundPorts.ORDER_ENTRY, 9876,
+                BoundPorts.HTTP, 8081));
+        assertThat(bound.port(BoundPorts.ORDER_ENTRY)).isEmpty();
+    }
+
+    @Test
     @DisplayName("port zero is refused where the port is not bound at start naming the key")
     void portZeroIsRefusedWhereThePortIsNotBoundAtStartNamingTheKey() {
         BoundPorts.requireReportable(BoundPorts.ORDER_ENTRY, 0, true, "n/a");

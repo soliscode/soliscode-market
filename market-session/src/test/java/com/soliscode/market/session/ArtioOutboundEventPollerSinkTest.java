@@ -105,6 +105,46 @@ class ArtioOutboundEventPollerSinkTest {
     }
 
     @Test
+    @DisplayName("T-0439: another protocol's sinks: by the order's session id after FIX's; by participant and "
+            + "offline before FIX's, its sink of a participant with no live session being the session held offline")
+    void anotherProtocolsSinks() {
+        Map<Integer, OrderEntrySink> fixpById = new HashMap<>();
+        Map<String, OrderEntrySink> fixpByParticipant = new HashMap<>();
+        poller.addOrderEntrySinks(fixpById::get, fixpByParticipant::get);
+
+        RecordingSink fixpLive = new RecordingSink(OWNER, true);
+        fixpById.put(1, fixpLive);
+        poller.route(event(ExecType.FILL));
+        assertThat(fixpLive.sent).as("by the order's session id").containsExactly("report -1 -1");
+
+        fixpById.clear();
+        RecordingSink fixpAway = new RecordingSink(OWNER, false);
+        fixpByParticipant.put(OWNER, fixpAway);
+        RecordingSink fix = new RecordingSink(OWNER, true);
+        byParticipant.put(OWNER, fix);
+        RecordingSink fixOffline = new RecordingSink(OWNER, false);
+        offline.put(OWNER, fixOffline);
+        poller.route(event(ExecType.FILL));
+        assertThat(fixpAway.sent).as("its configured session, before FIX's").containsExactly("report -1 -1");
+        assertThat(fix.sent).isEmpty();
+        assertThat(fixOffline.sent).as("not FIX's session held offline").isEmpty();
+
+        RecordingSink fixpRefusing = new RecordingSink(OWNER, true);
+        fixpRefusing.result = -1L;
+        fixpById.put(1, fixpRefusing);
+        poller.route(event(ExecType.FILL));
+        assertThat(fixpRefusing.sent).hasSize(1);
+        assertThat(fixpAway.sent).as("a refused report goes to the FIXP session held offline")
+                .containsExactly("report -1 -1", "report -1 -1");
+        assertThat(fixOffline.sent).as("not to FIX's session held offline").isEmpty();
+        fixpById.clear();
+
+        fixpByParticipant.clear();
+        poller.route(event(ExecType.FILL));
+        assertThat(fix.sent).as("a CompID the other protocol has not: FIX's").containsExactly("report -1 -1");
+    }
+
+    @Test
     @DisplayName("a report a live sink refuses goes to the session held offline, unless it is the same session")
     void refusedReportGoesOffline() {
         RecordingSink live = new RecordingSink(OWNER, true);

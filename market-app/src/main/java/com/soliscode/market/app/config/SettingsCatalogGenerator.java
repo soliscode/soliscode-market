@@ -77,6 +77,20 @@ public final class SettingsCatalogGenerator {
     private static final String DEFAULTS = "application.yml";
     private static final String PREFIX = "market.";
     private static final ObjectMapper JSON = JsonMapper.builder().build();
+    /// The catalog's names of the plain types.
+    private static final Map<String, String> TYPE_NAMES = Map.ofEntries(
+            Map.entry("java.lang.String", "string"),
+            Map.entry("java.lang.Integer", "integer"), Map.entry("int", "integer"),
+            Map.entry("java.lang.Long", "long"), Map.entry("long", "long"),
+            Map.entry("java.lang.Double", "decimal"), Map.entry("double", "decimal"),
+            Map.entry("java.math.BigDecimal", "decimal"),
+            Map.entry("java.lang.Boolean", "boolean"), Map.entry("boolean", "boolean"),
+            Map.entry("java.time.Duration", "duration (e.g. 500ms, 30s, 10m, or ISO-8601 PT30S)"),
+            // T-0439: the binary order-entry acceptor's sizes.
+            Map.entry("org.springframework.util.unit.DataSize", "data size (e.g. 512KB, 4MB, 1GB)"),
+            Map.entry("java.time.LocalTime", "time (HH:mm or HH:mm:ss)"),
+            Map.entry("java.time.LocalDate", "date (yyyy-MM-dd)"),
+            Map.entry("java.lang.String[]", "list of strings"));
 
     private SettingsCatalogGenerator() {
     }
@@ -524,20 +538,13 @@ public final class SettingsCatalogGenerator {
         if (cls != null && cls.isEnum()) {
             return "enum";
         }
-        return switch (type) {
-            case "java.lang.String" -> "string";
-            case "java.lang.Integer", "int" -> "integer";
-            case "java.lang.Long", "long" -> "long";
-            case "java.lang.Double", "double", "java.math.BigDecimal" -> "decimal";
-            case "java.lang.Boolean", "boolean" -> "boolean";
-            case "java.time.Duration" -> "duration (e.g. 500ms, 30s, 10m, or ISO-8601 PT30S)";
-            case "java.time.LocalTime" -> "time (HH:mm or HH:mm:ss)";
-            case "java.time.LocalDate" -> "date (yyyy-MM-dd)";
-            case "java.lang.String[]" -> "list of strings";
-            default -> type.startsWith("java.util.List<") || type.startsWith("java.util.Set<")
-                    ? "list of " + elementName(type)
-                    : type.startsWith("java.util.Map<") ? "map" : type;
-        };
+        String named = TYPE_NAMES.get(type);
+        if (named != null) {
+            return named;
+        }
+        return type.startsWith("java.util.List<") || type.startsWith("java.util.Set<")
+                ? "list of " + elementName(type)
+                : type.startsWith("java.util.Map<") ? "map" : type;
     }
 
     private static String elementName(final String type) {

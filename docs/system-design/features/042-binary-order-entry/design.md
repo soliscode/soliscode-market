@@ -440,7 +440,7 @@ the same domain values. What differs is only encoding, and these are all the dif
 | FIX 4.4 | FIXP/SBE | Effect |
 |---------|----------|--------|
 | decimal strings for price and quantity; the venue rejects an inexact one | fixed-point integers at the venue's scale | the "inexact" rejects cannot arise on FIXP |
-| ClOrdID, Account, Symbol, SecurityID of any length | `char[20]`, `char[16]`, `char[16]`, `char[12]` | longer values cannot be sent on FIXP; the venue's configured symbols, security ids and types (`char[16]`) and accounts must fit, and with FIXP enabled the start-up refuses one that does not (`FixpFieldLimits`, T-0433; called at start-up by T-0439). A session's orders entered over FIX can carry longer values (a 30-character ClOrdID); their reports could not be encoded for a FIXP session, so a session's protocol is not changed while it has open orders (T-0439) |
+| ClOrdID, Account, Symbol, SecurityID of any length | `char[20]`, `char[16]`, `char[16]`, `char[12]` | longer values cannot be sent on FIXP; the venue's configured symbols, security ids and types (`char[16]`) and accounts must fit, and with FIXP enabled the start-up refuses one that does not (`FixpFieldLimits`, T-0433; called at start-up by T-0439). A session's orders entered over FIX can carry longer values (a 30-character ClOrdID); their reports could not be encoded for a FIXP session, so a session's protocol is not changed while it has open orders: with FIXP enabled, start-up refuses an open order of a FIXP session, recovered from the order-context log, whose ClOrdID, OrigClOrdID or Account does not fit, naming the session and the order; the orders that fit carry on over FIXP (T-0439, the user's decision of 2026-11-18; the sink's own guard is T-0448) |
 | ExecInst space-separated | one char per value, up to 8 | the same values, the same rejects |
 | MsgSeqNum on every message, PossDupFlag | implicit numbers, Idempotent flow | resend handling by SEQ-3, not by the PossDup takeover |
 | RefSeqNum and RefMsgType of the FIX message | the FIXP number and the template id | the same rejects, referring to FIXP's identifiers |
@@ -464,11 +464,19 @@ settings keep their meaning:
 | RFQ role, RFQ cancel on disconnect | refused (SET-4) |
 | heartbeat interval, FIX dialect | refused (SET-5); FIXP has keepalive bounds instead |
 
+A session is refused on the other protocol's port: a FIXP session's Logon on a FIX port (not
+counted as an authentication failure) and a FIX session's Negotiate on the binary port. The
+protocol is configuration: a session added at runtime is a FIX session, and the binary acceptor's
+sessions are those configured at start-up. Start-up refuses, naming the session: a FIXP session while
+binary order entry is off; one with a role or a FIX setting the table above refuses; and two FIXP
+sessions whose CompIDs differ only in case (their files would share a directory), and a FIXP session's client CompID used by another session under another acceptor CompID. A FIXP session an operator removes at runtime is disconnected (Terminate, `Session removed`) and refused from then on, as a removed FIX session is logged out and refused, its orders left as a removed FIX session's are; a session added at runtime may not take a FIXP session's client CompID.
+
 Venue-wide binary settings: on/off, port and bind address, maximum frame, keepalive bounds,
 negotiate and establish timeouts, timestamp skew, retransmission count limit, retention (count and
 bytes, and Topology A's in-memory bytes), slow-consumer limits, reads per poll. The binary port must
 differ from every other port the process binds (order entry, market data, admin, drop copy), checked
-at start-up. Keys and defaults are in the tech design.
+at start-up against the port each of the process's acceptors and servers is configured to listen on.
+Keys and defaults are in the tech design.
 
 ## 7. Threading
 

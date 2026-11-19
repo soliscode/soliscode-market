@@ -283,6 +283,7 @@ public class ArtioInfrastructureConfiguration {
         if (!properties.marketData().enabled()) {
             return;
         }
+        boundPorts.planned(BoundPorts.MARKET_DATA, mdPort);
         BoundPorts.requireReportable(BoundPorts.MARKET_DATA, mdPort, slotProcess.isBlank(),
                 "a market-data process of a scaled-out layer binds its acceptor only while it holds a slot");
         // T-0270: the port bound (a free one, for 0) is reported for the readiness file.

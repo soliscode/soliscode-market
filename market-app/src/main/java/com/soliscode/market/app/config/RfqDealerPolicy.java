@@ -11,6 +11,7 @@ import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.DealerPolicy;
 import com.soliscode.market.session.SessionRegistry;
@@ -289,7 +290,8 @@ public final class RfqDealerPolicy implements DealerPolicy {
         firmByDealer.clear();
         dealerFirms.clear();
         for (final SessionRegistry.SessionInfo info : sessions.sessions()) {
-            if (info.firmId() > 0 && info.rfqRole().mayQuote()
+            // T-0439: a FIXP session cannot quote (the binary schema carries no RFQ, Feature 042 SET-4).
+            if (info.firmId() > 0 && info.rfqRole().mayQuote() && info.protocol() == SessionProtocol.FIX
                     && info.sessionType() == SessionRegistry.SessionType.ORDER_ENTRY) {
                 dealerFirms.add(info.firmId());
             }

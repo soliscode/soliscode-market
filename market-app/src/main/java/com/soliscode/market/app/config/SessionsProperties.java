@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import com.soliscode.market.api.RfqRole;
+import com.soliscode.market.api.SessionProtocol;
 
 /// `market.sessions.*` FIX session policies (T-0145 — formerly the
 /// `MarketProperties.Sessions` nested record). The nested
@@ -150,6 +151,9 @@ public record SessionsProperties(
     ///        withdrawn when it disconnects; null = `true`
     /// @param rateLimit T-0375 (Feature 027 Rule RL-3): the session's overrides of the throttle's venue
     ///        defaults; null = none
+    /// @param protocol T-0439 (Feature 042 Rule SET-1): the wire protocol the session logs on with, `FIX`
+    ///        on the order-entry FIX port or `FIXP` on the binary port (`market.order-entry.fixp.port`);
+    ///        null = `FIX`
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
@@ -161,12 +165,37 @@ public record SessionsProperties(
             @Nullable Integer marketDataSlot,
             @Nullable RfqRole rfqRole,
             @Nullable Boolean rfqCancelOnDisconnect,
-            @Nullable SessionRateLimitProperties rateLimit
+            @Nullable SessionRateLimitProperties rateLimit,
+            @Nullable SessionProtocol protocol
     ) {
         /// Canonical constructor — `@ConstructorBinding` is required because the record has a
         /// convenience constructor (see `PropertiesBindingTest`).
         @ConstructorBinding
         public SessionConfig { }
+
+        /// Pre-T-0439 convenience constructor (a FIX session).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        /// @param conflationIntervalMillisArg the session's conflation interval, or null
+        /// @param marketDataSlotArg the session's market-data slot, or null
+        /// @param rfqRoleArg the session's RFQ role, or null
+        /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn on disconnect, or null
+        /// @param rateLimitArg the session's throttle overrides, or null
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg,
+                final @Nullable Long conflationIntervalMillisArg, final @Nullable Integer marketDataSlotArg,
+                final @Nullable RfqRole rfqRoleArg, final @Nullable Boolean rfqCancelOnDisconnectArg,
+                final @Nullable SessionRateLimitProperties rateLimitArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, marketDataSlotArg, rfqRoleArg,
+                    rfqCancelOnDisconnectArg, rateLimitArg, null);
+        }
 
         /// Pre-T-0375 convenience constructor (no throttle override).
         ///
@@ -267,6 +296,13 @@ public record SessionsProperties(
         /// @return the flag
         public boolean rfqCancelOnDisconnectOrDefault() {
             return rfqCancelOnDisconnect == null || rfqCancelOnDisconnect;
+        }
+
+        /// T-0439: the session's protocol, `FIX` when not set.
+        ///
+        /// @return the protocol
+        public SessionProtocol protocolOrDefault() {
+            return protocol != null ? protocol : SessionProtocol.FIX;
         }
 
         /// The session's RFQ role, `BOTH` when not set.

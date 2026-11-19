@@ -137,6 +137,25 @@ class OrderEntryAuthenticationStrategyTest {
         assertThat(strategy.authenticate(mockLogon("CLIENT1", "secret"))).as("not locked out").isTrue();
     }
 
+    /// T-0439 (Feature 042 Rule SET-1): a session configured for FIXP is refused on the FIX port, even
+    /// with the right password, without a failure counted, and the logon listener is not told.
+    @Test
+    @DisplayName("SET-1: a FIXP session's CompID is refused on the FIX port, uncounted")
+    void aFixpSessionIsRefusedOnTheFixPort() {
+        PasswordAuthenticator auth = new PasswordAuthenticator();
+        auth.register("BIN1", "secret");
+        AuthFailureThrottler throttler = throttler();
+        OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth, throttler);
+        java.util.List<String> logons = new java.util.ArrayList<>();
+        strategy.setLogonListener((compId, reset) -> logons.add(compId));
+        strategy.setOtherProtocol("BIN1"::equals);
+
+        assertThat(strategy.authenticate(mockLogon("BIN1", "secret"))).isFalse();
+        assertThat(throttler.failureCount("BIN1")).isZero();
+        assertThat(strategy.authenticate(mockLogon("FIX1", null))).as("a FIX session").isTrue();
+        assertThat(logons).containsExactly("FIX1");
+    }
+
     /// The venue's default lockout: 5 failures within 60 s lock out for 300 s.
     private static AuthFailureThrottler throttler() {
         return new AuthFailureThrottler(5, Duration.ofSeconds(60), Duration.ofSeconds(300));
