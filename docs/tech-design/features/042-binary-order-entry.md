@@ -1,7 +1,7 @@
 # Feature Implementation Design: 042 — Binary Order Entry (FIXP + SBE)
 
 > Source: [docs/system-design/features/042-binary-order-entry/](../../system-design/features/042-binary-order-entry/)
-> Status: Design accepted (T-0409, 2026-11-17); implementation in T-0438 (the seams, done), T-0432 (the foundation, done), T-0442 (the acceptor, done), T-0443 (the per-session behaviour and the sink, done), T-0433 (the application messages and the shared core, done), T-0439 (the settings and the wiring, done), T-0434 (the standard client and the system tests, done), T-0449 (the system parity test, done), T-0450 (the benchmark) (T-0432 split twice on 2026-11-18, T-0434 on 2026-11-19, the user's decisions)
+> Status: Design accepted (T-0409, 2026-11-17); implementation in T-0438 (the seams, done), T-0432 (the foundation, done), T-0442 (the acceptor, done), T-0443 (the per-session behaviour and the sink, done), T-0433 (the application messages and the shared core, done), T-0439 (the settings and the wiring, done), T-0434 (the standard client and the system tests, done), T-0449 (the system parity test, done), T-0450 (the benchmark, done) (T-0432 split twice on 2026-11-18, T-0434 on 2026-11-19, the user's decisions)
 > Related ADRs: [ADR 050](../../system-design/system/decisions/050-binary-order-entry-fixp.md), [ADR 036](../../system-design/system/decisions/036-order-entry-fix-dialect-spi.md), [ADR 045](../../system-design/system/decisions/045-outbound-event-journal.md), [ADR 046](../../system-design/system/decisions/046-price-scale.md)
 
 ---
@@ -45,7 +45,7 @@ already on `market-session`'s path (Artio, the RFQ codecs).
 | `market-app` | T-0439: `FixpProperties` (`market.order-entry.fixp`), `FixpConfiguration` (the configured FIXP sessions from the registry, which every session source has filled, over in-memory stores in Topology A and mapped ones under `market.persistence.session-path` otherwise; `FixpOrderEntry` over `orderEntrySessions()` and one `FixpOrderRequests` over `orderEntryCore()` as requests and replies, `SbeReportEncoder::new`; the `FixpAcceptor`; `FixpBinder`), the composed `afterPoll` (`SessionArtioLibraryConfiguration`), the sinks and the end-of-day request (`SessionConfiguration`), the cold spare's bind (`SessionColdSpareConfiguration`), `SessionConfig.protocol`, `BoundPorts.planned` (each acceptor's and server's configured port, recorded at its creation: order entry, drop copy, FIX market data, the SBE control plane, HTTP), `FixpSettingsValidator` (run by `MarketConfigValidator`: SET-1's protocol refusal, SET-4, SET-5, `FixpFieldLimits`, the open orders; `market.sessions.list[]` not read under the JDBC source), the CompID-case refusal (`FixpConfiguration`, before any session is opened), `RfqDealerPolicy` leaving FIXP sessions out of the dealer firms, the readiness file's `fixp-port`, the JDBC column (`market_sessions.protocol`, migration V22, default `FIX`; written by `MembershipJdbcDualWriter`, read by `FirmConfigLoader`). `market-api`: `SessionProtocol`, `Session.protocol` (`null` read as `FIX`, so an admin-broadcast record from before reads as FIX); `market-session`: `SessionRegistry.SessionInfo.protocol`, `OrderEntryAuthenticationStrategy.setOtherProtocol` (the FIX ports refuse a FIXP session's Logon, uncounted). A session added at runtime is FIX: the FIXP acceptor's sessions are those configured at start-up. A FIXP session an operator removes (`MembershipService.onSessionRemoved`, registered by `FixpConfiguration`) is `FixpAcceptor.remove`d: from any thread, it marks the session removed (`FixpSession.isRemoved`), so `FixpEstablishment` refuses its Negotiates and Establishes as an unknown CompID's, and the next poll ends its connection with Terminate (`Session removed`); its orders are left, as a removed FIX session's are (no cancel on disconnect: the removal unregisters it first, as `disconnectSession` marks a FIX one displaced), and its state and store stay for the reports already stored; no session added at runtime may take a configured FIXP session's client CompID (`InMemoryMembershipService.setReservedClientCompIds`), a pair declared FIXP and again in the settings is refused (Codex's reviews), and so is a session the firms' YAML and `market_sessions` both declare with different protocols, FIXP on either side, whichever is seeded first (`FirmConfigLoader.refuseProtocolConflict`, called by both seeders; the stand-in's review, round 5). A client CompID a FIXP session shares with another session, under another acceptor CompID, is refused at start-up, since the FIX ports' refusal and the routing by participant look a session up by its client CompID alone; the field limits are checked whenever FIXP is enabled. |
 | `market-test-support` | `com.soliscode.market.test.fixp`: `FixpTestClient` (a FIXP 1.1 initiator over a plain socket, the venue's numbering checked as the client counts it), `FixpOrder`, `FixpReceived`, `FixpFrameDecoder`; its codecs generated (executions `sbe-generate-client-fixp-session`, `sbe-generate-client-oe-application`) from its own copies of the published FIXP schema and `oe-sbe-v1.xml` in `src/main/sbe` (outside the jar's resources), into `test.fixp.sbe.*.generated`, not from `market-session`'s classes (T-0434). |
 | `market-system-tests` | `FixpOrderEntrySystemTest` (Topology A, profile `topology-a-fixp`, `ForkGroup1Suite`) and `FixpOrderEntryRestartSystemTest` (Topology B, `restart-test` with the `restart-test-fixp` overlay, `ForkGroup3Suite`) (T-0434); `FixpParitySystemTest` (Topology A, profile `topology-a-fixp`, `ForkGroup1Suite`; T-0449). |
-| `market-perf-tests` | `FixpCodecAllocationBenchmark` added to `HotPathAllocationProfilingIT` (T-0433; a `market-session` dependency declared); `FixpVsFixLatencyIT` (both protocols, same harness, T-0450). |
+| `market-perf-tests` | `FixpCodecAllocationBenchmark` added to `HotPathAllocationProfilingIT` (T-0433; a `market-session` dependency declared); `FixpVsFixLatencyIT` and `FixpVsFixLatencyTopologyBIT` (PERF-2, T-0450: both protocols through one harness, `FixpVsFixBenchmark`, profile `fixp-perf`). |
 
 ## Settings
 
@@ -146,7 +146,8 @@ catalog (`settings.md`) gains every key with T-0439.
   and then over FIXP (`FixpTestClient`), each on a session configured alike with its twin
   (FXFPARITY and FXPPARITY, FXFPARCPTY and FXPPARCPTY, the throttled FXFPARTHR and FXPPARTHR):
   new, replace and cancel each accepted and rejected, a mass cancel by security and the cancels it
-  makes, the throttle's reject of a new order and a mass cancel, a fill partial on one side and
+  makes, a mass cancel after a fill, a cancel and a replace that counts and cancels only the orders
+  still open (T-0451, fixed with T-0450), the throttle's reject of a new order and a mass cancel, a fill partial on one side and
   whole on the other. Each report is read as FIX tags, a FIXP one's by its schema's field ids (the
   client's generated decoders, `<name>Id()`), over every field of the venue's schema; the run's
   ClOrdIDs (and the texts quoting them) without their protocol's prefix, quantities and prices as
@@ -154,6 +155,16 @@ catalog (`settings.md`) gains every key with T-0439.
   fixed on 35=9 and 35=r) as tokens numbered in the run's order across its sessions; TransactTime
   and RefSeqNum for presence only. Reports are compared per session and ClOrdID, in arrival order,
   and each scenario asserts its own outcome too (`Run.await` returns the report's fields).
+- **Benchmark (T-0450, PERF-2):** `FixpVsFixLatencyIT` (Topology A) and
+  `FixpVsFixLatencyTopologyBIT` (Topology B) in `market-perf-tests`, package
+  `com.soliscode.market.perf.fixp`, run with `-Dskip.perf.tests=false`. `FixpVsFixHarness` boots
+  the venue with profile `fixp-perf` (one firm: FIX session PVFIX, FIXP session PVFIXP, acceptor
+  PVMARKET) and drives a `Lane` per protocol (`FixLane` over `FixTestClient`, `FixpLane` over
+  `FixpTestClient`) through `FixpVsFixBenchmark`: warm-up, the fixed rate, the stepped rates, the
+  order mix and its checks as design §11.1 says; results to `target/perf/fixp-vs-fix-<topology>.md`.
+  For comparable timings, `FixpTestClient` stamps a message when its frame is read, before
+  decoding it, as `FixTestClient` does, and `FixTestClient` keeps its captured messages in a
+  guarded list rather than a `CopyOnWriteArrayList`, whose every add copied all before it.
 - **Allocation (T-0433):** `FixpCodecAllocationBenchmark` (frame read, decode to views, encode,
   append, cursor write) under `HotPathAllocationProfilingIT`, `< 1 B/op`.
 
@@ -177,4 +188,4 @@ catalog (`settings.md`) gains every key with T-0439.
    the eviction WARN's ExecID, the allocation gate, api-contracts. Done.
 7. T-0434: the standard client, the system tests (TST-1), the silverflash check. Done.
 8. T-0449: the system parity test (TST-2, system). Done.
-9. T-0450: the benchmark, results into design §11.
+9. T-0450: the benchmark. Done. Its recorded results, into design §11: T-0457.

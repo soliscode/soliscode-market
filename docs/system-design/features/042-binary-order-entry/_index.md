@@ -38,6 +38,7 @@ the order-entry library poller's thread, so the order-context store keeps its si
 | T-0434 | The system test with a standard FIXP/SBE client (TST-1), the silverflash check (design §12, question 2) |
 | T-0449 | The system-level parity test, FIX 4.4 against FIXP (TST-2, system; split from T-0434 on 2026-11-19, the user's decision) |
 | T-0450 | The latency and throughput benchmark against FIX 4.4 (PERF-2; split from T-0434 on 2026-11-19) |
+| T-0457 | Recording the PERF-2 benchmark's results in design §11 (split from T-0450 on 2026-11-20, the user's decision) |
 | T-0435 | Follow-up: FIXP sessions survive the session host's loss |
 | T-0436 | Follow-up: SecurityStatus over SBE on FIXP sessions |
 | T-0437 | Follow-up: an allocation-free shared order-entry core, for FIX and FIXP |

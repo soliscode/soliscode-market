@@ -116,7 +116,7 @@ Each criterion is carried by one task (see `_index.md`).
 | | SET-1, SET-4, SET-5 | T-0439 |
 | SBE messages for new order, cancel, replace, mass cancel and execution reports, equal to the FIX 4.4 flow | APP, TST-2 (unit) | T-0433 |
 | The binary path's framing and codecs allocate nothing per message | PERF-1 | T-0433 |
-| A latency and throughput benchmark against FIX 4.4 on the same machine, recorded in the design | PERF-2 | T-0450 |
+| A latency and throughput benchmark against FIX 4.4 on the same machine, recorded in the design | PERF-2 | T-0450, T-0457 |
 | A system test with a standard FIXP/SBE client | TST-1 | T-0434 |
 | The system-level parity test | TST-2 (system) | T-0449 |
 | Feature docs and api-contracts describe it; RELEASES.md "Unreleased" | — | T-0438, T-0432, T-0442, T-0443, T-0439, T-0433, T-0434, T-0449, T-0450 |

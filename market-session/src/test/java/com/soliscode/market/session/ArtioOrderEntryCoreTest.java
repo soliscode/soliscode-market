@@ -87,6 +87,27 @@ class ArtioOrderEntryCoreTest {
     }
 
     @Test
+    @DisplayName("T-0451: a mass cancel counts and cancels only the orders still open, not those cancelled, expired, "
+            + "rejected or filled, whose contexts are kept")
+    void massCancelLeavesClosedOrdersOut() {
+        OrderEntryCoreFixture f = new OrderEntryCoreFixture();
+        f.seedOrder(900L, "O1", "AAPL", 100L);
+        f.seedOrder(901L, "O2", "AAPL", 100L);
+        f.seedOrder(902L, "O3", "AAPL", 100L);
+        f.seedOrder(903L, "O4", "AAPL", 100L);
+        f.seedOrder(904L, "O5", "AAPL", 100L);
+        f.order(901L).setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
+        f.order(902L).setClosedStatus(MutableOrderContext.CLOSED_EXPIRED);
+        f.order(903L).setClosedStatus(MutableOrderContext.CLOSED_REJECTED);
+        f.order(904L).addFill(100L, 1_000_000L);
+
+        f.fix(massCancelAll("M1"), new RecordingRejects());
+
+        assertThat(f.reports()).containsExactly("mass cancel M1 7 7 1 - ");
+        assertThat(f.commands()).containsExactly("cancel 1 1 900", "dispatched 2 900");
+    }
+
+    @Test
     @DisplayName("a cancel the venue cannot queue counts as failed and the report still goes first")
     void massCancelDispatchFails() {
         OrderEntryCoreFixture f = new OrderEntryCoreFixture();

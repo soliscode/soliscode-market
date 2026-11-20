@@ -1,6 +1,9 @@
 package com.soliscode.market.test.fix;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,6 +71,26 @@ class FixTestClientTest {
     }
 
     @Test
+    void capturedMessagesFromAPositionAreThoseAfterItAndEachReportsArrivalIsRecordedBeforeItIsCaptured() {
+        client.start();
+        // the reader releases start() at the Logon before it captures it
+        assertThat(Poller.awaitCondition(() -> !client.capturedMessages().isEmpty(), WAIT.toMillis())).isTrue();
+        int logon = client.capturedMessages().size();
+        venue.send("35=8|11=P1|150=0|");
+        venue.send("35=8|11=P2|150=F|");
+        client.awaitExecReport("P2", WAIT);
+
+        List<FixView> after = client.capturedMessages(logon);
+        assertThat(after).extracting(m -> m.getString(FixTags.CL_ORD_ID)).containsExactly("P1", "P2");
+        assertThat(after).allSatisfy(m -> assertThat(client.arrivalTimeNs(m.getString(FixTags.CL_ORD_ID)))
+                .isPositive());
+        assertThat(client.firstFillArrivalNs("P2")).isPositive();
+        assertThat(client.capturedMessages(logon + 1)).extracting(m -> m.getString(FixTags.CL_ORD_ID))
+                .containsExactly("P2");
+        assertThat(client.capturedMessages(logon + 10)).isEmpty();
+    }
+
+    @Test
     void awaitExecReportWithTypeKeepsTheOthersAndTimesOutWithoutTheType() {
         client.start();
         venue.send("35=8|11=O2|150=0|");
@@ -93,10 +116,30 @@ class FixTestClientTest {
         assertThatThrownBy(() -> client.awaitMessage("Q", Duration.ofMillis(50)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("msgType=Q");
 
-        client.clearCaptured();
+        assertThat(client.clearCaptured()).extracting(FixView::msgType).contains("A", "8", "j");
         client.clearArrivalTimes();
         assertThat(client.capturedMessages()).isEmpty();
         assertThat(client.arrivalTimeNs("O3")).isZero();
+    }
+
+    @Test
+    void anAwaitedMessageIsFoundAmongThoseCapturedAfterAClear() throws Exception {
+        client.start();
+        venue.send("35=8|11=O4|150=0|");
+        venue.send("35=8|11=O5|150=0|");
+        assertThat(Poller.awaitCondition(() -> client.capturedMessages().size() >= 2, WAIT.toMillis())).isTrue();
+        CompletableFuture<FixView> awaited = CompletableFuture.supplyAsync(() -> client.awaitMessage("j", WAIT));
+        // the wait has scanned the two
+        Poller.parkMs(50);
+
+        // as many messages after the clear as were scanned before it, the awaited one among them; a
+        // scan that went by the list's size alone misses it only when no poll falls between the clear
+        // and the second message, so this can pass without the clear count, never fail with it
+        client.clearCaptured();
+        venue.send("35=j|45=2|");
+        venue.send("35=8|11=O6|150=0|");
+
+        assertThat(awaited.get(WAIT.toMillis(), TimeUnit.MILLISECONDS).getInt(45)).isEqualTo(2);
     }
 
     @Test

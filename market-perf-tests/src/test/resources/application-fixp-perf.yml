@@ -1,0 +1,72 @@
+# Overlay of topology-a or topology-b for FixpVsFixLatencyIT and FixpVsFixLatencyTopologyBIT (T-0450,
+# Feature 042 PERF-2): one firm with a FIX 4.4 session (PVFIX) and a FIXP session (PVFIXP) configured
+# alike, the same reference data (the base profile's instruments) for both.
+#
+# Self-match prevention is off for the firm, since each session's crossing buy trades with its own
+# resting sell. The throttle is off and the risk limits out of reach, so that nothing but the venue's
+# speed limits a run; the admin, drop-copy and RFQ paths are off, as they carry nothing here.
+#
+# Distinct CompIDs (PVMARKET / PV*) keep every other perf context's sessions apart.
+market:
+  # T-0280: the tests' clocks and schedules are in UTC (the default is America/New_York).
+  trading-schedule:
+    timezone: UTC
+  order-entry:
+    fixp:
+      enabled: true
+      port: 0
+      bind-host: 127.0.0.1
+  transport:
+    # the venue's own queue sizes (application.yml): the base profiles' 128 and 64 are the system
+    # tests', sized so that their back-pressure cases fill them
+    inbound-queue-capacity: 4096
+    outbound-queue-capacity: 4096
+  matching:
+    # the orders a replace and a cancel act on rest for a spacing (FixpVsFixBenchmark.SPACING)
+    order-state-pool-size: 65536
+  pre-trade:
+    max-resting-orders: 1000000
+  rate-limit:
+    enabled: false
+  risk:
+    max-net-long-position: 1000000000000
+    max-net-short-position: 1000000000000
+    max-gross-position: 1000000000000
+    max-daily-qty: 1000000000000
+    max-daily-notional: 1000000000000000000
+    max-open-exposure: 1000000000000000000
+    max-firm-open-exposure: 1000000000000000000
+    max-order-notional: 1000000000000000000
+  admin:
+    enabled: false
+    fix:
+      enabled: false
+    rest:
+      enabled: false
+  drop-copy:
+    enabled: false
+  rfq:
+    enabled: false
+  firms:
+    - name: "FIXP vs FIX Perf Firm"
+      id: 1
+      smp-enabled: false
+      sessions:
+        - target-comp-id: PVFIX
+          sender-comp-id: PVMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        # FIXP sessions take no heartbeat-interval (SET-5).
+        - target-comp-id: PVFIXP
+          protocol: FIXP
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: PVMARKET
+    # replaces the base profile's infrastructure sessions
+    list:
+      - target-comp-id: PVMDCLIENT
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA

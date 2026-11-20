@@ -521,7 +521,7 @@ public final class OrderContextStore {
     public int countNonTerminal(final int sessionId, final @Nullable String participantCompId) {
         int count = 0;
         for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.leavesQty() > 0 && matchesParticipant(ctx, sessionId, participantCompId)) {
+            if (isOpen(ctx) && matchesParticipant(ctx, sessionId, participantCompId)) {
                 count++;
             }
         }
@@ -538,10 +538,17 @@ public final class OrderContextStore {
     public void enumerateOpenOrders(final int sessionId, final @Nullable String participantCompId,
             final Consumer<MutableOrderContext> consumer) {
         for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.leavesQty() > 0 && matchesParticipant(ctx, sessionId, participantCompId)) {
+            if (isOpen(ctx) && matchesParticipant(ctx, sessionId, participantCompId)) {
                 consumer.accept(ctx);
             }
         }
+    }
+
+    /// T-0451: whether an order is still open: it has leaves, and the venue has not reported it
+    /// cancelled, expired or rejected. A closed order's context keeps its leaves for the retention
+    /// (T-0271), so the leaves alone would count it, and a mass cancel would cancel it again.
+    private static boolean isOpen(final MutableOrderContext ctx) {
+        return ctx.leavesQty() > 0 && ctx.closedStatus() == 0;
     }
 
     private static boolean matchesParticipant(final MutableOrderContext ctx,
@@ -558,7 +565,7 @@ public final class OrderContextStore {
     public int countNonTerminal(final int sessionId) {
         int count = 0;
         for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.sessionId() == sessionId && ctx.leavesQty() > 0) {
+            if (ctx.sessionId() == sessionId && isOpen(ctx)) {
                 count++;
             }
         }
@@ -585,7 +592,7 @@ public final class OrderContextStore {
     /// @param consumer  invoked once per matching open-order context
     public void enumerateOpenOrders(final int sessionId, final Consumer<MutableOrderContext> consumer) {
         for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.sessionId() == sessionId && ctx.leavesQty() > 0) {
+            if (ctx.sessionId() == sessionId && isOpen(ctx)) {
                 consumer.accept(ctx);
             }
         }
@@ -608,7 +615,7 @@ public final class OrderContextStore {
             return;
         }
         for (final MutableOrderContext ctx : cinb.values()) {
-            if ((ctx.execInst() & ExecInstFlags.CINB) != 0 && ctx.leavesQty() > 0) {
+            if ((ctx.execInst() & ExecInstFlags.CINB) != 0 && isOpen(ctx)) {
                 consumer.accept(ctx);
             }
         }
@@ -661,7 +668,7 @@ public final class OrderContextStore {
     public List<Long> orderIdsByTimeInForce(final int tif) {
         var result = new ArrayList<Long>();
         for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.leavesQty() > 0 && ctx.timeInForce() == tif) {
+            if (isOpen(ctx) && ctx.timeInForce() == tif) {
                 result.add(ctx.orderId());
             }
         }

@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 ///        `possRetrans` flag agrees whenever [FixpTestClient#errors] is empty)
 /// @param fields its fields by their schema names, each as text: a character as itself, a price as
 ///        a decimal, a number in decimal; a field the message leaves null or empty is absent
-/// @param receivedNanos when the client read it, [System#nanoTime()]
+/// @param receivedNanos when the client read its frame, before decoding it, [System#nanoTime()]
 public record FixpReceived(Kind kind, long seqNo, boolean possRetrans, Map<String, String> fields,
         long receivedNanos) {
 

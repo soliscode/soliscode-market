@@ -155,6 +155,45 @@ class OrderContextStoreTest {
     }
 
     @Test
+    @DisplayName("T-0451: an order reported cancelled, expired or rejected is not open, though it keeps its leaves")
+    void anOrderReportedClosedIsNotOpenThoughItKeepsItsLeaves() {
+        MutableOrderContext open = participantCtx(301L, "OPEN");
+        MutableOrderContext cancelled = participantCtx(302L, "CXL");
+        MutableOrderContext expired = participantCtx(303L, "EXP");
+        MutableOrderContext rejected = participantCtx(304L, "REJ");
+        store.put(open);
+        store.put(cancelled);
+        store.put(expired);
+        store.put(rejected);
+        cancelled.setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
+        expired.setClosedStatus(MutableOrderContext.CLOSED_EXPIRED);
+        rejected.setClosedStatus(MutableOrderContext.CLOSED_REJECTED);
+        // the closed orders' contexts are kept for the retention, with their leaves (T-0271)
+        store.closed(cancelled, 0L);
+        assertThat(cancelled.leavesQty()).isPositive();
+
+        List<Long> bySession = new ArrayList<>();
+        store.enumerateOpenOrders(1, ctx -> bySession.add(ctx.orderId()));
+        List<Long> byParticipant = new ArrayList<>();
+        // a restarted participant's new session id: matched by its CompID (T-0148)
+        store.enumerateOpenOrders(99, "FIRM1", ctx -> byParticipant.add(ctx.orderId()));
+
+        assertThat(bySession).containsExactly(301L);
+        assertThat(byParticipant).containsExactly(301L);
+        assertThat(store.countNonTerminal(1)).isEqualTo(1);
+        assertThat(store.countNonTerminal(99, "FIRM1")).isEqualTo(1);
+        assertThat(store.snapshotOpenOrderCount(1)).isEqualTo(1);
+        assertThat(store.orderIdsByTimeInForce(0)).containsExactly(301L);
+    }
+
+    private static MutableOrderContext participantCtx(final long orderId, final String clOrdId) {
+        OrderContext immutable = new OrderContext(
+                orderId, clOrdId, 1, 1, 0, 0, 0,
+                10000L, 100L, 0L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", null, "FIRM1");
+    }
+
+    @Test
     @DisplayName("enumerate open orders invokes consumer zero times when session has no orders")
     void enumerateOpenOrdersInvokesConsumerZeroTimesWhenSessionHasNoOrders() {
         store.put(makeCtx(1L, "X", 1));

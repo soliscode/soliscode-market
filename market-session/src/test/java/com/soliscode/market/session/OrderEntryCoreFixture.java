@@ -204,6 +204,18 @@ public final class OrderEntryCoreFixture {
         orderContextStore.put(new MutableOrderContext(immutable, symbol, null, COMP_ID));
     }
 
+    /// Returns a stored order's context.
+    ///
+    /// @param orderId its id
+    /// @return its context
+    public MutableOrderContext order(final long orderId) {
+        MutableOrderContext ctx = orderContextStore.get(orderId);
+        if (ctx == null) {
+            throw new IllegalStateException("no order " + orderId);
+        }
+        return ctx;
+    }
+
     /// Runs a FIX order-entry message as the acceptor does.
     ///
     /// @param message a NewOrderSingle, OrderCancelRequest, OrderCancelReplaceRequest or

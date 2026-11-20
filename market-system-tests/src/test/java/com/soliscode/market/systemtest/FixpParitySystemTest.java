@@ -348,6 +348,39 @@ class FixpParitySystemTest {
     }
 
     @Test
+    @DisplayName("T-0451: a mass cancel after a fill, a cancel and a replace counts and cancels only the orders "
+            + "still open, alike on FIX and FIXP")
+    void massCancelLeavesClosedOrdersOut() {
+        assertParity(run -> {
+            Port p = run.main;
+            // filled first, so that the counterparty's sell meets no other buy of the run
+            p.newOrder(run.id("F"), '1', 3, "60");
+            run.await(p, "F", "8", '0');
+            run.counterparty.newOrder(run.id("FS"), '2', 3, "60");
+            assertThat(run.await(p, "F", "8", 'F')).as("filled whole").containsEntry(39, "2");
+            p.newOrder(run.id("A"), '1', 1, "80");
+            run.await(p, "A", "8", '0');
+            p.cancel(run.id("CA"), run.id("A"), '1');
+            run.await(p, "CA", "8", '4');
+            p.newOrder(run.id("B"), '1', 2, "81");
+            run.await(p, "B", "8", '0');
+            p.replace(run.id("RB"), run.id("B"), '1', 1, "81");
+            run.await(p, "RB", "8", '5');
+            p.newOrder(run.id("O"), '1', 1, "82");
+            run.await(p, "O", "8", '0');
+
+            p.massCancel(run.id("MC"));
+            assertThat(run.await(p, "MC", "r", (char) 0)).as("the replaced order and the open one, no other")
+                    .containsEntry(531, "1").containsEntry(533, "2");
+            run.await(p, "RB", "8", '4');
+            run.await(p, "O", "8", '4');
+            LockSupport.parkNanos(QUIET.toNanos());
+            assertThat(run.reports(p)).as("canceled: the cancel's order once, and the mass cancel's two")
+                    .filteredOn(r -> "8".equals(r.msgType()) && "4".equals(r.fields().get(150))).hasSize(3);
+        });
+    }
+
+    @Test
     @DisplayName("TST-2, THR-2: the throttle rejects a new order and a mass cancel alike on FIX and FIXP")
     void throttleRejects() {
         assertParity(run -> {

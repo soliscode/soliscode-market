@@ -53,6 +53,17 @@ class OrderContextStoreCinbIndexTest {
     }
 
     @Test
+    @DisplayName("T-0451: an order reported cancelled is not given while its context is kept")
+    void anOrderReportedCancelledIsNotGivenWhileItsContextIsKept() {
+        MutableOrderContext open = put(1L, 1, ExecInstFlags.CINB);
+        MutableOrderContext cancelled = put(2L, 1, ExecInstFlags.CINB);
+        cancelled.setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
+        store.closed(cancelled, 0L);
+
+        assertThat(cinbOf(1)).containsExactly(open);
+    }
+
+    @Test
     @DisplayName("an order put again is given once as its new context")
     void anOrderPutAgainIsGivenOnceAsItsNewContext() {
         put(1L, 1, ExecInstFlags.CINB);

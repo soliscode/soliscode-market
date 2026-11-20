@@ -458,11 +458,23 @@ public final class FixpTestClient implements AutoCloseable {
     }
 
     /// Forgets the messages received so far and the errors found in them.
-    public void clearReceived() {
+    ///
+    /// @return what was forgotten: taken under the same lock as the clear, so that a caller misses no
+    ///         message received and no error found between an earlier read and the clear
+    public Cleared clearReceived() {
         synchronized (received) {
+            Cleared cleared = new Cleared(List.copyOf(received), List.copyOf(errors));
             received.clear();
             errors.clear();
+            return cleared;
         }
+    }
+
+    /// What [#clearReceived] forgot.
+    ///
+    /// @param received the messages, in the order received
+    /// @param errors the errors found in them
+    public record Cleared(List<FixpReceived> received, List<String> errors) {
     }
 
     /// The numbering errors found: a venue application message whose header says another number than
@@ -684,13 +696,16 @@ public final class FixpTestClient implements AutoCloseable {
             // the frame alone: a message whose fields overrun its frame is a decoding error, never
             // read from the next frame's bytes
             frame.wrap(view, at, length);
-            record(decoder.decode(frame, 0), connection);
+            // read before it is decoded, as FixTestClient stamps a FIX message, so that the two
+            // clients' timings compare (T-0450)
+            long readNanos = System.nanoTime();
+            record(decoder.decode(frame, 0), connection, readNanos);
             at += length;
         }
         return at;
     }
 
-    private void record(final Decoded decoded, final long connection) {
+    private void record(final Decoded decoded, final long connection, final long readNanos) {
         Kind kind = decoded.kind();
         synchronized (received) {
             if (generation != connection) {
@@ -706,7 +721,7 @@ public final class FixpTestClient implements AutoCloseable {
                 retransmitting = Math.max(0L, retransmitting - 1L);
                 check(decoded, seqNo, possRetrans);
             }
-            received.add(new FixpReceived(kind, seqNo, possRetrans, decoded.fields(), System.nanoTime()));
+            received.add(new FixpReceived(kind, seqNo, possRetrans, decoded.fields(), readNanos));
             received.notifyAll();
         }
         // a Terminate is not closed here: the venue closes, and the reader then sees the end, so

@@ -232,7 +232,11 @@ class FixpTestClientTest {
         client.awaitExecutionReport("N2", 'F', TIMEOUT);
         assertThat(client.errors()).containsExactly("EXECUTION_REPORT numbered 2, counted 1",
                 "EXECUTION_REPORT 2 possRetrans true outside a retransmission");
-        client.clearReceived();
+        FixpTestClient.Cleared cleared = client.clearReceived();
+        assertThat(cleared.errors()).as("the errors forgotten").hasSize(2);
+        assertThat(cleared.received()).as("the messages forgotten, in order").extracting(FixpReceived::kind)
+                .containsExactly(Kind.NEGOTIATION_RESPONSE, Kind.ESTABLISHMENT_ACK, Kind.EXECUTION_REPORT,
+                        Kind.EXECUTION_REPORT);
         assertThat(client.errors()).isEmpty();
         assertThat(client.received()).isEmpty();
     }

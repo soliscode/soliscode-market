@@ -429,7 +429,8 @@ carries no TransactTime, as FIX's 35=9 has none, and the OrderMassCancelReport n
 view has none (FIX's 35=r names the instrument by Symbol alone). One template for every ExecType, as FIX 4.4 has one
 35=8, so the mapping of an event to fields is the FIX path's report builder, unchanged. (B3 and
 iLink 3 split it per ExecType to shrink the message; the venue keeps one so equality holds by
-construction. T-0450's benchmark says whether the split would pay.)
+construction. T-0450's benchmark, §11, measures the one template against FIX, not a split, so
+whether the split would pay is unmeasured.)
 
 ### 5.3 Equality
 
@@ -581,7 +582,66 @@ decision of 2026-11-17).
 - **Allocation**: the binary path's framing and codecs under the JMH allocation profiler, gate
   `< 1 B/op` (PERF-1), as the matching hot path is gated.
 
-Results: recorded here by T-0450 (machine, JVM, topology, rates, the table).
+### 11.1 The harness (T-0450)
+
+The benchmark is `FixpVsFixLatencyIT` (Topology A) and `FixpVsFixLatencyTopologyBIT` (Topology B)
+in the perf tests, one venue per class so that each has its fork's machine to itself. Each boots the
+venue with one firm holding a FIX 4.4 session and a FIXP session configured alike (profile
+`fixp-perf`: the throttle off, the risk limits out of reach, self-match prevention off for the
+firm, the queues between the session layer and matching at the venue's default size), and drives both through the same code:
+
+- **Clients.** Both are plain TCP initiators on the same host as the venue: FIX through the plain
+  FIX test client, FIXP through the standard FIXP client of TST-1. Each builds and encodes a request
+  on the sending thread and stamps a reply as it is read, before decoding it.
+- **Order mix.** A cycle of five requests: a buy that rests, a replace (quantity 2 to 1), a cancel,
+  a sell that rests, a buy that crosses it. The replace acts on the resting buy of an earlier cycle,
+  and the cancel on the replace of an earlier cycle, each sent at least 12 ms (20 ms once the cycles
+  are whole) after the request it follows, so that none is sent while its order's last request is
+  in flight (a cancel of an order whose replace is pending is rejected, on both protocols alike).
+  After each step, untimed mass cancels empty the book: one is sent, and sent again 200 ms later,
+  until its report affects no order, since the venue may refuse some of a mass cancel's cancels when
+  its queue to matching is full.
+- **Timing.** Each request to the read of the first reply naming its ClOrdID, timed twice: from just
+  before it is built, and from the time its schedule gave it. Requests are sent open-loop, each on
+  its schedule; the sender parks until 200 µs before a request's time and spins the rest, so that
+  a park's late wake-up is not counted as the venue's. A sender held up (a pause of the JVM, a
+  socket write that blocks) sends late; the latency from the send leaves the hold-up out, the
+  latency from the schedule keeps it, so the verdicts use the latter. A sender more than 1 s behind
+  its schedule stops there and fails the trial: past saturation, a socket that takes writes only at
+  the venue's pace once stretched a 5-second trial to 80 minutes. The reply must be the one the mix expects (New, Replaced, Canceled, New,
+  New) and each crossing buy must also trade.
+- **Trials.** A trial passes when every request is answered as expected, its sender ends within 5 %
+  of its schedule, and its p99 from the schedule is within 5 ms (N-01's development target). Each
+  rate runs three trials per protocol, the protocols alternating trial by trial; a rate passes when
+  two of its three trials do and none lost a request (a request unanswered, a crossing buy's trade
+  unreported beyond the buys a refused sell leaves with nothing to trade against, or a reply stamped
+  before its request, fails the rate whichever trial it is in), since on the development machine a
+  single pause of 10 to 30 ms decides a lone trial. A passed rate is reported by the median of its
+  passed trials (by p99 from the schedule; of two, the worse), a failed one by the median of all. In
+  the sweep a protocol runs no further trial at a rate once the rate can no longer pass (a request
+  lost, or two trials failed); a rate that can still pass runs all three.
+- **Run.** Each protocol warms for 10 s at 2,000 requests a second, then runs its trials of 10 s at
+  the fixed rate of 1,000 a second, then its trials of 5 s at each of 2,000, 5,000, 10,000, 20,000,
+  50,000 and 100,000 a second until a rate fails. The highest rate passed is the protocol's
+  sustained rate, a lower bound between that rate and the next. The run is made on AC power with
+  the machine held awake (`caffeinate`): an idle sleep freezes the venue mid-step and was the stall
+  behind T-0456. Each topology's run is limited to 20 minutes (a healthy one takes about six), so
+  that a venue that wedges fails the run with its log kept instead of holding the machine.
+- **Asserted.** Nothing received that the mix does not expect (no session reject, no numbering
+  error: on FIX each MsgSeqNum the one after the last, on FIXP the client's checks of each
+  message's number); at the fixed rate, every trial's requests answered as expected and on schedule, and the
+  rate passed, for each protocol. Results are logged and written to
+  `target/perf/fixp-vs-fix-<topology>.md`; rates, durations and trials are system properties
+  (`market.perf.fixp.*`; the rates must ascend).
+
+### 11.2 Results
+
+Not yet recorded: the recorded run is T-0457's. It needs the machine to itself for about
+15 minutes, and T-0450's runs were void: one stalled by an idle sleep (T-0456), one at the system
+tests' 128-slot queues instead of the venue's, and one wedged past saturation in Topology B before
+the run-time bounds of §11.1 stopped such a trial. T-0457 records the machine, the JVM, the power and
+load, both topologies' tables and each protocol's sustained rate here, and the summary in
+`performance-targets.md` §9.
 
 ## 12. Decided questions
 

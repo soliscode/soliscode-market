@@ -476,6 +476,16 @@ Caveats that the §9 dev-B' numbers ship with:
 4. **Cancel-path observation cap.** `SustainedThroughputMultiJvmIT` defaults `P99_THRESHOLD_MS=30` (vs the single-JVM IT's 5 ms) to absorb the first-cancel JIT-deoptim tail spike documented above. This is an observation cap, not the dev-B' SLO target; the dev-B' SLO is still anchored at the §4.3 < 5 ms budget against `newOrder → ack` (which it meets at 1.15 ms p99).
 5. **§4.8 admin-event latency deferred.** See §4.8 note above — needs an admin-FIX/REST harness to inject commands across JVMs.
 
+### §4.3 order-entry hot path over FIXP/SBE — T-0450 benchmark, results with T-0457
+
+Feature 042's benchmark (PERF-2) runs FIX 4.4 and FIXP/SBE through one harness on one venue
+(`FixpVsFixLatencyIT`, `FixpVsFixLatencyTopologyBIT`): a mixed order flow (rest, replace, cancel,
+cross), each request to its first reply, at 1,000 a second and then at rates stepped up to the
+highest with p99 within N-01's 5 ms. Method in
+[Feature 042 design §11.1](../features/042-binary-order-entry/design.md); results, when T-0457
+records them, in §11.2; until they are, the §3 caveat, that the venue's SLOs reflect FIX 4.4 parsing,
+stands for both ports, and the targets above are not changed by the binary port.
+
 ### Market event feed (ADR-037 rule I-7) — T-0194 measurements
 
 ADR-037 rule I-7 requires that the market event feed's production output (`market-event-feed`, the Kafka process, running every projection) causes no regression in the venue's perf gates. T-0194 measured it on the dev host above as **one unattended batch** on 2026-10-01 (`market-perf-tests/scripts/feed-sla-gate.sh`, parsed by `parse-feed-sla.py`; raw logs under `market-perf-tests/target/feed-sla/20261001-130322/`, full report on #194).

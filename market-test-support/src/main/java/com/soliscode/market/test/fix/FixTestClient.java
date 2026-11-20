@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -70,7 +69,11 @@ public class FixTestClient {
     private final AtomicInteger outboundSeqNum = new AtomicInteger(1);
     private final ConcurrentHashMap<String, LinkedBlockingQueue<FixView>> messageQueues =
             new ConcurrentHashMap<>();
-    private final CopyOnWriteArrayList<FixView> capturedMessages = new CopyOnWriteArrayList<>();
+    // guarded by itself: an ArrayList, not a CopyOnWriteArrayList, whose every add copies all the
+    // messages before it, so that a run of many messages does not slow the reader (T-0450)
+    private final List<FixView> capturedMessages = new ArrayList<>();
+    // how many times the captured messages were cleared, guarded by them: a scan of them restarts on a change
+    private int clears;
     private final ConcurrentHashMap<String, Long> arrivalTimesNs = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> firstFillArrivalTimesNs = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> testRequestSendTimesNs = new ConcurrentHashMap<>();
@@ -89,6 +92,9 @@ public class FixTestClient {
     private volatile CountDownLatch logonLatch = new CountDownLatch(1);
     private volatile CountDownLatch logoutLatch = new CountDownLatch(1);
     private final Object writeLock = new Object();
+    // the outbound message's buffer, guarded by writeLock
+    private final byte[] outboundBytes = new byte[OUTBOUND_BUFFER_SIZE];
+    private final MutableAsciiBuffer outboundAscii = new MutableAsciiBuffer(new UnsafeBuffer(outboundBytes));
 
     /// Convenience constructor with [#DEFAULT_HEARTBEAT_INTERVAL_SECONDS].
     ///
@@ -321,28 +327,24 @@ public class FixTestClient {
     }
 
     private void sendInternal(final Encoder encoder) throws IOException {
-        SessionHeaderEncoder header = encoder.header();
-        header.beginString("FIX.4.4");
-        header.senderCompID(senderCompId);
-        header.targetCompID(targetCompId);
-        header.msgSeqNum(outboundSeqNum.getAndIncrement());
-        header.sendingTime(SENDING_TIME_FMT.format(LocalDateTime.now(ZoneOffset.UTC))
-                .getBytes(StandardCharsets.US_ASCII));
-
-        byte[] backing = new byte[OUTBOUND_BUFFER_SIZE];
-        UnsafeBuffer buf = new UnsafeBuffer(backing);
-        MutableAsciiBuffer ascii = new MutableAsciiBuffer(buf);
-        long result = encoder.encode(ascii, 0);
-        int offset = Encoder.offset(result);
-        int length = Encoder.length(result);
-
         Socket s = socket;
         if (s == null) {
             throw new IOException("Socket not connected");
         }
+        // numbered, encoded and written under one lock (T-0450): the heartbeat and reader threads send
+        // too, and a number taken outside it could be written after a later one; and into one buffer,
+        // not one allocated per message
         synchronized (writeLock) {
+            SessionHeaderEncoder header = encoder.header();
+            header.beginString("FIX.4.4");
+            header.senderCompID(senderCompId);
+            header.targetCompID(targetCompId);
+            header.msgSeqNum(outboundSeqNum.getAndIncrement());
+            header.sendingTime(SENDING_TIME_FMT.format(LocalDateTime.now(ZoneOffset.UTC))
+                    .getBytes(StandardCharsets.US_ASCII));
+            long result = encoder.encode(outboundAscii, 0);
             OutputStream out = s.getOutputStream();
-            out.write(backing, offset, length);
+            out.write(outboundBytes, Encoder.offset(result), Encoder.length(result));
             out.flush();
         }
     }
@@ -410,10 +412,23 @@ public class FixTestClient {
     /// @return the first captured message with the given MsgType
     public FixView awaitMessage(final String msgType, final Duration timeout) {
         long deadline = System.currentTimeMillis() + timeout.toMillis();
+        int scanned = 0;
+        int seenClears;
+        synchronized (capturedMessages) {
+            seenClears = clears;
+        }
         while (System.currentTimeMillis() < deadline) {
-            for (final FixView m : capturedMessages) {
-                if (msgType.equals(m.msgType())) {
-                    return m;
+            // each poll scans only what arrived since the last, under the lock and without a copy
+            synchronized (capturedMessages) {
+                if (clears != seenClears) {
+                    seenClears = clears;
+                    scanned = 0;
+                }
+                for (; scanned < capturedMessages.size(); scanned++) {
+                    FixView m = capturedMessages.get(scanned);
+                    if (msgType.equals(m.msgType())) {
+                        return m;
+                    }
                 }
             }
             LockSupport.parkNanos(5_000_000L);
@@ -427,13 +442,35 @@ public class FixTestClient {
     ///
     /// @return a copy of the captured messages
     public List<FixView> capturedMessages() {
-        return new ArrayList<>(capturedMessages);
+        synchronized (capturedMessages) {
+            return new ArrayList<>(capturedMessages);
+        }
+    }
+
+    /// The captured inbound messages from a position on, in arrival order.
+    ///
+    /// @param from how many to skip: the size of an earlier snapshot
+    /// @return a copy of those after it
+    public List<FixView> capturedMessages(final int from) {
+        synchronized (capturedMessages) {
+            return new ArrayList<>(capturedMessages.subList(Math.min(from, capturedMessages.size()),
+                    capturedMessages.size()));
+        }
     }
 
     /// Clears captured messages and the per-ClOrdID correlation queues.
-    public void clearCaptured() {
-        capturedMessages.clear();
+    ///
+    /// @return the messages cleared, in arrival order: taken under the same lock as the clear, so
+    ///         that a caller sees every message captured, none arriving between a read and the clear
+    public List<FixView> clearCaptured() {
+        List<FixView> cleared;
+        synchronized (capturedMessages) {
+            cleared = new ArrayList<>(capturedMessages);
+            capturedMessages.clear();
+            clears++;
+        }
         messageQueues.clear();
+        return cleared;
     }
 
     /// Clears the per-ClOrdID arrival and first-fill arrival timestamps.
@@ -608,18 +645,23 @@ public class FixTestClient {
     }
 
     private void captureInbound(final FixView view, final long nowNs) {
-        capturedMessages.add(view);
         String msgType = view.msgType();
         boolean orderReport = "8".equals(msgType) || "9".equals(msgType);
-        if (!orderReport || !view.isSetField(FixTags.CL_ORD_ID)) {
-            return;
+        String clOrdId = orderReport && view.isSetField(FixTags.CL_ORD_ID) ? view.getString(FixTags.CL_ORD_ID) : null;
+        // stamped before the view is captured, so that a reader of the captured messages finds the
+        // arrival time of each report it sees (T-0450)
+        if (clOrdId != null) {
+            arrivalTimesNs.putIfAbsent(clOrdId, nowNs);
+            if (isFill(view)) {
+                firstFillArrivalTimesNs.putIfAbsent(clOrdId, nowNs);
+            }
         }
-        String clOrdId = view.getString(FixTags.CL_ORD_ID);
-        arrivalTimesNs.putIfAbsent(clOrdId, nowNs);
-        if (isFill(view)) {
-            firstFillArrivalTimesNs.putIfAbsent(clOrdId, nowNs);
+        synchronized (capturedMessages) {
+            capturedMessages.add(view);
         }
-        messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>()).offer(view);
+        if (clOrdId != null) {
+            messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>()).offer(view);
+        }
     }
 
     private static boolean isFill(final FixView view) {
