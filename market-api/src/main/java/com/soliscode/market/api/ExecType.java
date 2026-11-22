@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// Execution type for MatchingEvent. SBE wire values 0-6 are sequential for encoding efficiency.

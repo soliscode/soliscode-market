@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0308 (Feature 011 Rule RK, RQ-8): the risk check the RFQ engine makes on both sides of a trade,

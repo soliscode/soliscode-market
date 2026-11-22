@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0313 (RQ-13, Feature 011 design "Disclosure models"): which RFQ messages name the other side.

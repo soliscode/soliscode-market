@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Per-session dialect resolution for the F-038 FIX market-data plugin subsystem.
 ///
 /// Holds the SenderCompID → `formatId` mapping table and the Logon-time validation

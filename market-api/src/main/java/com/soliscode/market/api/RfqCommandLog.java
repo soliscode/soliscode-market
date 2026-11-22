@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// ADR 048 (T-0306): the RFQ command log. The RFQ engine numbers each command it takes, gap-free

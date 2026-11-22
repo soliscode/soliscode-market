@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api.features;
 
 /// One of the 13 categories that partition the venue feature catalog.

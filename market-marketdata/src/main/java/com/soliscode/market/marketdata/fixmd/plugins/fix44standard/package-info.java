@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// In-tree reference plugin for the standard FIX 4.4 market-data wire format.
 ///
 /// Strangler-fig extraction of F-026's `DeltaEncoder` and `SnapshotEncoder` —

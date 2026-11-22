@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0361 (Feature 011 design "Timers set by the requester and the dealer"): whether a dealer's

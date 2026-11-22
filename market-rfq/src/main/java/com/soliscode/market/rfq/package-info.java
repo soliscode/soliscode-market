@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// RFQ (Request-for-Quote) lifecycle engine for the Electronic Market.
 ///
 /// This module manages multi-dealer and single-dealer quote workflows on a dedicated FIX 4.4

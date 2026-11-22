@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.cluster;
 
 /// ADR 041 — the layout of the messages between the matching cluster and its clients.

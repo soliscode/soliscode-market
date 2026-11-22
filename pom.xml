@@ -12,7 +12,7 @@
     <parent>
         <groupId>com.soliscode</groupId>
         <artifactId>soliscode-parent</artifactId>
-        <version>0.1.9</version>
+        <version>0.1.13</version>
         <relativePath/>
     </parent>
 
@@ -123,7 +123,12 @@
              override Spring Boot's managed log4j. -->
         <log4j2.version>2.25.4</log4j2.version>
         <lmax.disruptor.version>3.4.4</lmax.disruptor.version>
-        <jmh.version>1.37</jmh.version>
+        <!-- T-0459: the parent (since 0.1.11) manages jackson-databind 2.x at this property, and an
+             inherited entry beats the jackson-2-bom Spring Boot imports, so databind alone would
+             move to the parent's 2.23.0 while jackson-core, -annotations and the dataformats stay
+             at Spring Boot's. Kept at Spring Boot 4.1.1's jackson-2-bom.version, so the Jackson 2
+             family (test scope: the embedded Kafka broker, webui-plugin-kafka) is one version. -->
+        <jackson.version>2.21.5</jackson.version>
         <!-- T-0178: postgresql bump for the 2026-06 OWASP sweep (CVE-2026-42198 7.5).
              T-0371: 42.7.14 for CVE-2026-54291 (channel-binding downgrade, CVSS v4 8.2). -->
         <postgresql.version>42.7.14</postgresql.version>
@@ -421,9 +426,8 @@
                 <artifactId>artio-system-tests</artifactId>
                 <version>${artio.version}</version>
                 <scope>test</scope>
-                <!-- T-0371: JMH (GPL-2.0 with the Classpath exception, not yet on the parent's
-                     licence list, soliscode/soliscode-parent#8) comes with Artio's test kit, and no
-                     class of the kit uses it. -->
+                <!-- T-0371: JMH comes with Artio's test kit, and no class of the kit uses it, so it
+                     is kept off the test classpaths. -->
                 <exclusions>
                     <exclusion>
                         <groupId>org.openjdk.jmh</groupId>
@@ -554,16 +558,6 @@
                 <groupId>com.google.errorprone</groupId>
                 <artifactId>error_prone_annotations</artifactId>
                 <version>${error-prone.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.openjdk.jmh</groupId>
-                <artifactId>jmh-core</artifactId>
-                <version>${jmh.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.openjdk.jmh</groupId>
-                <artifactId>jmh-generator-annprocess</artifactId>
-                <version>${jmh.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

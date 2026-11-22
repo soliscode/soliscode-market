@@ -1,0 +1,10 @@
+SolisCode Market
+Copyright 2025 Evan Bergstrom
+
+This product includes software developed by Evan Bergstrom (SolisCode, https://soliscode.com).
+
+This product includes the FIX Trading Community's FIXP 1.1 SBE session schema,
+Copyright FIX Protocol Ltd. (FIX Trading Community)
+(market-session/src/main/resources/sbe/fixp-session.xml and its copy in
+market-test-support/src/main/sbe), licensed under CC BY-ND 4.0; see
+market-session/src/main/resources/sbe/fixp-session.NOTICE.md.

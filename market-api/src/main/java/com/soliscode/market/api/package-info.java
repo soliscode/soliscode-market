@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Shared domain types, interfaces, and enumerations for the Electronic Market system.
 ///
 /// This is the dependency root of the multi-module build. Every other module depends on

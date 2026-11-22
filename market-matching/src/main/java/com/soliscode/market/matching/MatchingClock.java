@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.matching;
 
 /// ADR 041 (T-0092) — the time the matching engine reads for everything that changes its state or

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0314 (RQ-14, Feature 011 design "What losing dealers learn"): what an RFQ's losing dealers are

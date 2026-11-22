@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.session;
 
 /// What the message-rate throttle does with a message over the limit (Feature 027 Rule RL-12).

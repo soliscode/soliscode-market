@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// In-memory reference-data implementations of the `market-api` service
 /// interfaces (T-0144).
 ///

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.audit;
 
 /// T-0309: what the audit recorder writes: a trade record (T-0307) or an RFQ's best-execution record.

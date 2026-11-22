@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// End-of-day processing: position calculation, settlement file generation, and clearing
 /// submission for the Electronic Market.
 ///

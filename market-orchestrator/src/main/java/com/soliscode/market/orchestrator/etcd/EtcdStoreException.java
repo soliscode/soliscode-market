@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.orchestrator.etcd;
 
 /// Thrown by the etcd-backed stores when a read, write or lease call fails: the call was interrupted, timed out,

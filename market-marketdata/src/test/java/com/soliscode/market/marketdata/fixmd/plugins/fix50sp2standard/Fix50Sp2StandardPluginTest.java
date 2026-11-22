@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.marketdata.fixmd.plugins.fix50sp2standard;
 
 import java.nio.charset.StandardCharsets;

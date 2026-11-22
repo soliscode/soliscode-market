@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.marketdata;
 
 /// Frame-typed callback for `RelayChannel.pollFrame` (Feature 026 Rule IMD-12).

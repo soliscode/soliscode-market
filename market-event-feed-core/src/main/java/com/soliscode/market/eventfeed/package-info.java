@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Transport-agnostic core of the market event feed (ADR-037, T-0188).
 ///
 /// The core tails the venue's Chronicle Queues **read-only** — the sequencer

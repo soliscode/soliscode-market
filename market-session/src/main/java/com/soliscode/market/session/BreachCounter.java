@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.session;
 
 /// Counts a session's throttled messages in a rolling window of whole seconds, for disconnection

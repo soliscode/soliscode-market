@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Feature 042 (ADR 050): the venue's own FIXP 1.1 session layer for binary order entry.
 ///
 /// T-0432 lays its foundation:

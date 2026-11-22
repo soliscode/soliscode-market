@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.matching;
 
 /// Value object representing a resting stop or stop-limit order in the `StopList`.

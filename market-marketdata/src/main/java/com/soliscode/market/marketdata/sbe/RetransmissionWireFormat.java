@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.marketdata.sbe;
 
 /// Wire-format constants for the F-037 TCP retransmission protocol.

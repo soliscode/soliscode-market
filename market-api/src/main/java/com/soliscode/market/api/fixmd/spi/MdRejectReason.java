@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api.fixmd.spi;
 
 /// Canonical platform-side reason for rejecting a `MarketDataRequest (35=V)`.

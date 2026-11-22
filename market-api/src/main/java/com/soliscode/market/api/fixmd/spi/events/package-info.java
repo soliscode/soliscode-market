@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Event-argument interfaces handed to [com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin]
 /// body-encoder methods.
 ///

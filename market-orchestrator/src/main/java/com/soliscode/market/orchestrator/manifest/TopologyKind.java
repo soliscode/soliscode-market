@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.orchestrator.manifest;
 
 /// Canonical deployment topology kinds per ADR-027.

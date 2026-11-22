@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.marketdata;
 
 /// T-0266 — the matching cluster record a market-data process is delivering: its shard and its

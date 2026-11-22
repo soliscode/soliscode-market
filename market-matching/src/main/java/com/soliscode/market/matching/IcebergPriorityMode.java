@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.matching;
 
 /// Governs hidden-reserve refill priority after the display clip is exhausted. Feature 023.

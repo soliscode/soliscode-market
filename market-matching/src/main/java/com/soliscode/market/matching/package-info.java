@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// CLOB matching engine, order book, stop list, and instrument lifecycle for the Electronic Market.
 ///
 /// This module is the matching layer. It receives sequenced [com.soliscode.market.api.MatchingCommand]

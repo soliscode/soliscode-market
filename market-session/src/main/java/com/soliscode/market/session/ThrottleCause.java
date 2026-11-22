@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.session;
 
 /// Why the message-rate throttle rejected a message, with the `Text` of its rejection (Feature 027

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0301 (Feature 011 Rule RF-PR): what a session may do in RFQ. A requester asks for quotes

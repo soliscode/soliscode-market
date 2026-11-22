@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.orchestrator.handoff;
 
 /// Snapshot a worker publishes to etcd so the coordinator can drive the

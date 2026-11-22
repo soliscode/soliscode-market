@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.eventfeed.checkpoint;
 
 /// Persists the feed's per-source read positions and its stateful projections' state (ADR-037 §4,

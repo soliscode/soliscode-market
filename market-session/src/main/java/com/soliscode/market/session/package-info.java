@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// FIX 4.4 session layer for the Electronic Market — **Artio runtime**
 /// (T-0153; the pre-Artio QFJ description is preserved in git history).
 ///

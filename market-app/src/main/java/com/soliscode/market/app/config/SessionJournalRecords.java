@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.app.config;
 
 /// T-0269 (ADR 043) — the records of the session journal an active order-entry session process

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.eventfeed.source;
 
 /// A read-only source of venue records (ADR-037 §1): one of the venue's

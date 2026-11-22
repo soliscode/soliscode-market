@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// Arithmetic on a signed 128-bit sum held as two `long`s, `hi` and `lo` (T-0290): an order's

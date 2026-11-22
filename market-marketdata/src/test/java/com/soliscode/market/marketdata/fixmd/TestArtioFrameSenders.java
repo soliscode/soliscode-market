@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.marketdata.fixmd;
 
 /// T-0259 — an [ArtioFrameSender] for unit tests, which have one thread and no library poller:

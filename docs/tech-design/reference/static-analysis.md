@@ -2,7 +2,7 @@
 
 ErrorProne runs as a `javac` plugin and catches a broad class of bugs at compile time. NullAway, layered on top, checks nullness. Nullness annotations come from JSpecify (`org.jspecify.annotations`).
 
-These checks are build gates: a finding fails the compile. They come from the parent POM, `com.soliscode:soliscode-parent:0.1.9` (its `error-prone` profile: ErrorProne 2.52.0, NullAway 0.14.3), which fixes them so that no `-D` switch or child property demotes them; market adds nothing to their configuration. `CLAUDE.md` ("Static-analysis gates") states the policy. This page is the how-to.
+These checks are build gates: a finding fails the compile. They come from the parent POM, `com.soliscode:soliscode-parent:0.1.13` (its `error-prone` profile: ErrorProne 2.52.0, NullAway 0.14.3), which fixes them so that no `-D` switch or child property demotes them; market adds nothing to their configuration. `CLAUDE.md` ("Static-analysis gates") states the policy. This page is the how-to.
 
 ## Scope
 

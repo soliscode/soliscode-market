@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.session.fixp;
 
 /// A request's `execInst` (`char[8]`, one ExecInst value per character, design §5.1) read as the

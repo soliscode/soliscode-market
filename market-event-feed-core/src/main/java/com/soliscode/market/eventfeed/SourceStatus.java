@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.eventfeed;
 
 /// Point-in-time status of one feed source (part of [FeedStatus]).

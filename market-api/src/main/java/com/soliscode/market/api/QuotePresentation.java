@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// When an RFQ's requester is shown the dealers' quotes (T-0303, api-contracts "RFQ over FIX 4.4",

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Off-critical-path admin-event pipeline for the FIX market-data plugin subsystem.
 ///
 /// [SafePluginProxy][com.soliscode.market.marketdata.fixmd.SafePluginProxy] enqueues an

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.test.fix;
 
 /// Read-only tag-based view of a captured FIX 4.4 message, used by

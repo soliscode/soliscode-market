@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Public Service Provider Interface for FIX market-data wire-format plugins (Feature 038).
 ///
 /// Third-party plugin jars implement [com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin]

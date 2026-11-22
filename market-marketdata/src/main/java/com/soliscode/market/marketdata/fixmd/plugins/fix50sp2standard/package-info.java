@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// In-tree reference plugin for the standard FIX 5.0 SP2 market-data wire format
 /// over FIXT.1.1 transport (T-0034 / ADR-034).
 ///

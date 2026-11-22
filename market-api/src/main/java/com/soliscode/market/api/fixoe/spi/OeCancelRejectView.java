@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api.fixoe.spi;
 
 /// Read-only, dialect-agnostic source view of an `OrderCancelReject (35=9)` (F-040

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.test.fix;
 
 /// Numeric FIX 4.4 tag constants used by `market-test-support` and the

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0307 (Feature 011 Rule MD-1, ADR 049): where the RFQ engine tells market data of each RFQ

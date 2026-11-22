@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Command sequencing and durable logging layer for the Electronic Market.
 ///
 /// This module assigns monotonic sequence numbers to inbound commands, writes the durable

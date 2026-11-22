@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.orchestrator.marketdata;
 
 /// T-0266: which market-data process holds a slot of the market-data layer, written by the

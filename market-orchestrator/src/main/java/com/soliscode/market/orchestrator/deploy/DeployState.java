@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.orchestrator.deploy;
 
 /// Per-process state during a rolling deploy, per F-036 design.md §3.2.

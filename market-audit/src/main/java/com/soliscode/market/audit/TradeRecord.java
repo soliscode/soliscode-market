@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.audit;
 
 /// One side of a trade, as audit records it (T-0307, ADR 049): an order-book fill, bust or

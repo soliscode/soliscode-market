@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.api;
 
 /// T-0309 (RQ-9): an immutable [RfqEvent#BEST_EXECUTION] holding its record: what a journal that

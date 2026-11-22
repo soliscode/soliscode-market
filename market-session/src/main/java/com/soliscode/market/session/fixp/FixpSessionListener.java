@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.session.fixp;
 
 /// Told when a configured session's connection is established and when it ends (Feature 042 design

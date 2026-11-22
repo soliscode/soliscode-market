@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.eventfeed;
 
 /// A projection whose in-memory state is saved with the feed's checkpoint (ADR-037 §4, T-0197), so a

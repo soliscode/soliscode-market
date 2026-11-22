@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Spring Boot entry point, dependency injection wiring, and lifecycle management for the
 /// Electronic Market.
 ///

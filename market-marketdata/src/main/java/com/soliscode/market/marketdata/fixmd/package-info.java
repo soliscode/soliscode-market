@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Platform-side implementation of the F-038 FIX market-data plugin SPI.
 ///
 /// Holds the loaded plugin catalogue ([MdFixPluginRegistry]), the hand-rolled isolation

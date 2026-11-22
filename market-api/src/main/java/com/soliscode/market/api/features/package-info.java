@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Venue feature catalog (Feature 034).
 ///
 /// Declarative enumeration of which FIX-protocol features the platform exposes:

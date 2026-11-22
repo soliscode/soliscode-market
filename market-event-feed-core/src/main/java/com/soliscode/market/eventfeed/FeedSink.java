@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.eventfeed;
 
 /// The feed's output interface (ADR-037 §1). The core emits keyed state rows

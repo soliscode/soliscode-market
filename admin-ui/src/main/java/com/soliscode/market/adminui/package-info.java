@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// SolisCode WebUI plugins for the venue admin interface (T-0186, T-0198).
 ///
 /// [com.soliscode.market.adminui.VenueDataSourcePlugin] is the WebUI output of the market event

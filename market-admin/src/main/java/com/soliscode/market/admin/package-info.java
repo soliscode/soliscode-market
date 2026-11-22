@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Operator admin API for the Electronic Market — REST and FIX 4.4 admin session interfaces.
 ///
 /// This module exposes a dual-interface admin surface: Spring `@RestController`s

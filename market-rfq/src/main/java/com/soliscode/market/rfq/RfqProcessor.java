@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.rfq;
 
 import java.util.function.IntPredicate;
@@ -27,11 +31,9 @@ import com.soliscode.market.api.Side;
 /// none live; when every dealer is done the RFQ ends at once (eager expiry), and the end of an RFQ
 /// is told to the requester and to every dealer not done.
 ///
-/// This class is pooled. After reaching a terminal state, `reset()` clears
-/// all fields and the instance is returned to `RfqProcessorPool`.
+/// Pooled: once terminal, `reset()` clears all fields and the instance goes back to `RfqProcessorPool`.
 ///
-/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by
-/// the owning RfqEngine consumer thread.
+/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by the owning RfqEngine consumer thread.
 public class RfqProcessor {
 
     /// T-0342: the refusal of an indicative quote on a request for tradeable quotes.

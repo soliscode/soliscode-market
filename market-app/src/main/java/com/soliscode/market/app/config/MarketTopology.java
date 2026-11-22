@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.app.config;
 
 /// Deployment topology selector bound from `market.topology` (T-0145 —

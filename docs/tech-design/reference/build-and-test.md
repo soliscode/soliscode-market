@@ -73,18 +73,22 @@ shortcuts are now *flags you pass*, not defaults:
 
 ### The parent build (T-0371)
 
-The root POM's parent is `com.soliscode:soliscode-parent:0.1.9`, the shared build of the
+The root POM's parent is `com.soliscode:soliscode-parent:0.1.13`, the shared build of the
 SolisCode libraries (`~/dev/soliscode-parent`, released locally into `~/.m2`; its guide is
 `docs/guide/`, and "What a child adds" in its `docs/design/reference/build-and-test.md` is the
 reference). Each module's parent is still market's root. Market keeps its own `revision`.
 
-**From the parent (0.1.9).** Java 25 (`maven.compiler.release`), every plugin version, the
-managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3 and opentest4j, and
+**From the parent (0.1.13).** Java 25 (`maven.compiler.release`), every plugin version, the
+managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3, opentest4j and (since
+0.1.10) JMH and `exec-maven-plugin`, which market names without a version, HdrHistogram
+(0.1.12), jackson-databind 2.x (0.1.11; market sets `jackson.version` to Spring Boot's
+`jackson-2-bom.version`, 2.21.5, so the Jackson 2 family stays one version), the
+`<organization>` printed in the Javadoc footer, and
 these gates, each fixed in the parent so that no `-D` switch or child property turns it off:
 
 | Gate | Where | What |
 |------|-------|------|
-| Checkstyle (`soliscode-checkstyle`) | `validate`, modules with `src/main/java` or `src/test/java` | `soliscode/checkstyle.xml` from `soliscode-build-tools`, on main and test code; since 0.1.9 also `CyclomaticComplexity` at most 15 (each `case` counted), `NPathComplexity` at most 500 and `MethodLength` at most 200 lines |
+| Checkstyle (`soliscode-checkstyle`) | `validate`, modules with `src/main/java` or `src/test/java` | `soliscode/checkstyle.xml` from `soliscode-build-tools`, on main and test code; since 0.1.9 also `CyclomaticComplexity` at most 15 (each `case` counted), `NPathComplexity` at most 500 and `MethodLength` at most 200 lines; since 0.1.13 `CopyrightHeader`: each `.java` file starts with the block `/*`, ` * Copyright <year> <holder>` (one or more), ` * SPDX-License-Identifier: <id>`, ` */` (market's: `Copyright 2025 Evan Bergstrom`, `Apache-2.0`) |
 | Architecture (`soliscode-architecture`, Surefire) | `prepare-package`, modules with main code (so `mvn test` does not run it, and `-DskipTests` skips it) | since 0.1.9: the ArchUnit rules of `com.soliscode:soliscode-architecture` on the module's main classes, generated packages left out: no package cycles; no `System.out`/`err`; no `java.util.logging`; no `new Throwable`, `Exception` or `RuntimeException`; no field injection; no Joda-Time; no foreign `internal` package; no test frameworks in main code outside a test package (`com.soliscode.market.test..`) |
 | Enforcer (`soliscode-enforcer`) | `validate`, every module | Java 25+, Maven 3.9+, dependency convergence, no `system` scope, no duplicate classes |
 | Coverage minimum (`soliscode-coverage-minimum`) | `validate`, modules with main code | the module sets `jacoco.minimum.coverage` |
@@ -537,7 +541,7 @@ This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backin
 **IntelliJ IDEA setup:**
 
 1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
-2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.9.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.9/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
+2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.13.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.13/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
 3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
 
 ### Test Framework

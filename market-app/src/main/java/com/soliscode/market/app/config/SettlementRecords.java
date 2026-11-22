@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.app.config;
 
 /// Where settlement reads the venue's fills, busts and corrections from (T-0246).

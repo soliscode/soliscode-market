@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Market data broadcast layer for the Electronic Market.
 ///
 /// This module consumes `BookChanged` events from the matching layer, maintains a

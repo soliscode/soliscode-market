@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Admin FIX-to-command translation + per-session handler.
 ///
 /// Classes in this sub-package translate inbound admin FIX messages into

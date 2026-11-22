@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.eventfeed.reference;
 
 /// The venue's admin REST API could not be read for a reference-data resync (T-0189). Transient:

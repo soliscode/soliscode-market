@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.rfq;
 
 /// T-0355 (RQ-21, Feature 011 design "Lists"): how the engine decides and times an RFQ list, from the

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 /// Off-critical-path audit trade records for the Electronic Market (T-0307, ADR 049).
 ///
 /// The recorder writes one record per side of every trade: order-book fills, busts and corrections,

@@ -1,3 +1,7 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package com.soliscode.market.matching;
 
 /// Mutable POJO tracking a single fill in the matching layer's fill index.
