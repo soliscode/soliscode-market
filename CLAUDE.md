@@ -24,6 +24,20 @@ Project skills in `.claude/skills/` load when needed:
 - `release`: makes a local release. It runs only when the user types `/release`.
 - `codex-review`: the design and MR review of every task (see "Tasks"). Both reviewers, the `code-reviewer` agent (`.claude/agents/`) and Codex, review to `.claude/review-standard.md`; Codex reaches it through `AGENTS.md`.
 
+## The soliscode plugin
+
+The Claude Code plugin `soliscode` is pinned to soliscode-parent 0.1.14 in `.claude/settings.json` (T-0461), for its `soliscode:docs` skill, which writes and updates the documentation from the parent's templates. Its session hook adds the shared SolisCode rules to the context; this project's values for them are in `.claude/soliscode-project.md`. If the rules are not in the context, or the hook reports that the plugin does not match the project, stop and tell the user to install it from the root (`claude plugin marketplace add https://gitlab.com/soliscode/soliscode-parent.git#v0.1.14`, then `claude plugin install soliscode@soliscode-0.1.14 --scope project`, then restart). If the hook reports another release loaded (a release also enabled at user scope can load in place of the pin), also run `claude plugin disable soliscode@soliscode-0.1.<that release> --scope local`, which turns it off for this repository only (`.claude/settings.local.json`), and restart. A move of `<parent>` changes the version in `pom.xml`, `.claude/settings.json` (the marketplace's name, its `ref` and the enabled plugin) and `AGENTS.md` in one commit.
+
+This file wins where it departs from the shared rules. It departs from these:
+- **Tasks:** the task workflow reaches GitLab through the GitLab MCP tools, by this project's `gitlab-task` skill; reviewers read an issue, and post to it, with `glab`. The plugin's `soliscode:gitlab-task`, `soliscode:proceed` and `soliscode:commit-and-merge` are not used.
+- **Filing a task:** a novel suite failure is filed as a task of its own with its forensics ("Build and test"), without waiting for the user's ask.
+- **Commits:** `.mcp.json` is committed: it holds the GitLab MCP server the task workflow uses.
+- **Commit only when the user asks:** here, executing a task runs it to the end, its review, its suite, the squash merge and the push ("Finish", below).
+- **Branches and pushes:** the default branch is `master`, not `main`; what is pushed is `master` and what `/release` pushes.
+- **Reviews:** this project's `codex-review` skill and `code-reviewer` agent, to `.claude/review-standard.md`, not `soliscode:codex-review` or the plugin's reviewers.
+- **Performance tests:** the parent's performance gate is not turned on; market's are `market-perf-tests` (see "Build and test").
+- **The approval hook** asks before `-Djacoco.check.skip=true` in a `verify`, which market's list below does not name: the perf-IT commands in `build-and-test.md` (§9, "Performance Testing Across Topologies") prompt. Answering the prompt is the approval, for that command.
+
 ## Tasks (GitLab)
 
 All work is tracked as issues in `soliscode/soliscode-market` (project `82409862`). Issue IID = task number = tag `T-####`. A task's status is its state plus a `workflow::planned`, `workflow::in-progress` or `workflow::blocked` label. Load the `gitlab-task` skill for the procedure. The rules:
@@ -90,7 +104,7 @@ Not routine:
 
 ## Static-analysis gates
 
-The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.13` (`~/dev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code (since 0.1.9 with method limits: cyclomatic complexity 15, NPath 500, length 200; since 0.1.13 a copyright header on every `.java` file, `[CopyrightHeader]`), ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage and, since 0.1.9, each method's missed complexity at most 3, the ArchUnit architecture rules (0.1.9: no package cycles, no `new RuntimeException`, no field injection, no `java.util.logging`, and others; they run at `prepare-package`, so `mvn test` skips them and `-DskipTests` skips them too), the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch narrows it; only the skips it allows (`-DskipTests` for the tests and the architecture rules, `-Djacoco.check.skip=true` for the coverage check) leave one out of a run. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
+The gates come from the parent POM, `com.soliscode:soliscode-parent:0.1.14` (`~/dev/soliscode-parent`, installed in `~/.m2`): Checkstyle on main and test code (since 0.1.9 with method limits: cyclomatic complexity 15, NPath 500, length 200; since 0.1.13 a copyright header on every `.java` file, `[CopyrightHeader]`), ErrorProne and NullAway (every warning fails the compile), Javadoc (doclint `all`), JaCoCo line coverage and, since 0.1.9, each method's missed complexity at most 3, the ArchUnit architecture rules (0.1.9: no package cycles, no `new RuntimeException`, no field injection, no `java.util.logging`, and others; they run at `prepare-package`, so `mvn test` skips them and `-DskipTests` skips them too), the enforcer (dependency convergence, duplicate classes) and the licence gate. The parent fixes each one, so no `-D` switch narrows it; only the skips it allows (`-DskipTests` for the tests and the architecture rules, `-Djacoco.check.skip=true` for the coverage check) leave one out of a run. Market adds its own Checkstyle rules (`config/checkstyle/market-rules.xml`), `ban-kafka-clients` and the OWASP gate. `docs/tech-design/reference/build-and-test.md` ("The parent build") says what comes from where.
 
 Before calling Java work done:
 1. Run `mvn -pl <modules> -am validate compile`, or the gated install.

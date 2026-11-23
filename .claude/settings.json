@@ -6,5 +6,17 @@
       "Bash(*)",
       "Write(*)"
     ]
+  },
+  "enabledPlugins": {
+    "soliscode@soliscode-0.1.14": true
+  },
+  "extraKnownMarketplaces": {
+    "soliscode-0.1.14": {
+      "source": {
+        "source": "git",
+        "url": "https://gitlab.com/soliscode/soliscode-parent.git",
+        "ref": "v0.1.14"
+      }
+    }
   }
 }
