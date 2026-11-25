@@ -73,12 +73,12 @@ shortcuts are now *flags you pass*, not defaults:
 
 ### The parent build (T-0371)
 
-The root POM's parent is `com.soliscode:soliscode-parent:0.1.14`, the shared build of the
+The root POM's parent is `com.soliscode:soliscode-parent:0.1.17`, the shared build of the
 SolisCode libraries (`~/dev/soliscode-parent`, released locally into `~/.m2`; its guide is
 `docs/guide/`, and "What a child adds" in its `docs/design/reference/build-and-test.md` is the
 reference). Each module's parent is still market's root. Market keeps its own `revision`.
 
-**From the parent (0.1.14).** Java 25 (`maven.compiler.release`), every plugin version, the
+**From the parent (0.1.17).** Java 25 (`maven.compiler.release`), every plugin version, the
 managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3, opentest4j and (since
 0.1.10) JMH and `exec-maven-plugin`, which market names without a version, HdrHistogram
 (0.1.12), jackson-databind 2.x (0.1.11; market sets `jackson.version` to Spring Boot's
@@ -284,7 +284,8 @@ mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true install   #
 scripts/release/system-suite.sh                                                # one full suite; records a green result for the tree
 # ... squash-merge each task to master ...
 # then, on /release (on master; the suite runs again only if this tree has no record):
-scripts/release/release.sh --caller-visible /path/to/notes.md
+scripts/release/release.sh --caller-visible /path/to/notes.md --push
+scripts/publish-javadoc.sh 0.1.N                                               # the release's Javadoc to the Pages site (T-0468)
 ```
 
 - `scripts/release/system-suite.sh` runs the full system suite once and, if it ends `Failures: 0, Errors: 0` on a tree with no local changes (outside `.idea/` and `.claude/`), records that in `.git/release-evidence/<tree hash>`. A squash merge whose tree is identical to the task branch's carries the branch's record.
@@ -305,6 +306,18 @@ Tests that start a boot jar find it in the module's `target/` by pattern (`BootJ
 `SettingsCatalogTest` fails the build for a key the code reads that the catalog lacks, a setting without a description or a scope, a key an instrument binds that `market.instruments`' fields do not name, or a `settings.md` that is not the generated page (copy `market-app/target/market-settings.md` over it). A new setting therefore needs its record's `@param`, or an entry in the additional metadata, and a scope; a new key on an instrument needs an entry in `market-settings-fields.yml`.
 
 **Public releases (T-0272).** `release.sh --public` makes a release that a soak run vouches for. It refuses unless a full-length soak run (below) passed on a release whose commit is `HEAD` or at most `--soak-max-commits` (default 10) commits before it. The release is numbered `0.1.N` like any other; its `RELEASES.md` entry says it is public and names the soak run and its results. Every release commit also carries the soak log as it stands (`soak-log.sh`).
+
+### The published Javadoc (T-0468)
+
+Each release's Javadoc is published to the project's GitLab Pages site, `https://soliscode.gitlab.io/soliscode-market/0.1.N/`, with the newest at `/latest/` and an index of every version at the root. The site is members only (Pages access `private`, as the project is), so a reader signs in to GitLab. It is soliscode-parent's design (its `docs/design/reference/documentation.md` §3), with the parent's script and pipeline file used unchanged:
+
+- **`scripts/publish-javadoc.sh 0.1.N`**, run by `/release` once the release is pushed (`.claude/skills/release/`, step 5). It refuses unless the tag exists, no `-D` is set in `MAVEN_OPTS` and the other JVM option variables, `MAVEN_ARGS` is unset, and no other Maven build is running. It refuses a Pages site or package registry that reaches wider than the repository. It builds the tag's site in a temporary worktree with `mvn -B -Drevision=0.1.N -DskipTests -Dmaven.test.skip.exec=true package site`: no unit test, no system suite (`-Dmaven.test.skip.exec` reaches `market-system-tests`, whose POM sets `skipTests` from `skip.system.tests`), and no test run again by the test phase the site's Surefire report forks (soliscode-parent T-0035, the user's decision of 2026-11-23); the release ran them all. The root's aggregate report resolves the modules' jars, test jars included, at `0.1.N` from `~/.m2`, where the release installed them, so the script publishes only a version this machine released or has installed. It stores `target/site/en/apidocs/` as the generic package `javadoc/0.1.N/javadoc.zip` (a stored version is never rebuilt: to replace one, delete the package version in GitLab first), starts the pipeline on the project's default branch, `master`, from which GitLab reads `.gitlab-ci.yml` (soliscode-parent T-0036), runs the project runner for its one job, and then checks the deployed site over HTTP: for a members-only site, that each page redirects a stranger to sign in. `--check 0.1.N` reads the project's settings and the runner's readiness and changes nothing.
+- **What the site leaves out** (the user's decision of 2026-11-24; soliscode-parent T-0037, its `documentation.md` §3.7): the root POM sets `soliscode.javadoc.site.excludePackageNames` to `com.soliscode.market.*.artiogen:com.soliscode.market.*.artiogen.*`, Artio's generated FIX 4.4 codecs in `market-session` and `market-admin` (a package and its subpackages are two entries), and `soliscode.javadoc.site.skippedModules` to `market-test-support,market-perf-tests`, the test-support module (with its own copy of the codecs, `com.soliscode.market.test.fix.standard`) and the benchmarks. With all three copies of the codecs in, the aggregate was 730 MB, and a Pages deployment, which holds every stored version, is capped at 1 GB. The properties reach the site reports alone: the Javadoc gate at `verify` still checks every package of every module.
+- **`.gitlab-ci.yml`**, the pipeline the script starts (§4): it downloads every stored version and deploys them as one site, since a deployment replaces the site.
+- **One-time setup**, done once per project and per publishing machine, each with the user's approval: Pages access members only (`pages_access_level` `private`, the project's setting); Pages' unique domain off, so the URL is the one above; `brew install gitlab-runner`, Docker running, then `scripts/publish-javadoc.sh --register-runner`, which creates a project runner in GitLab, tagged `soliscode-pages` and locked to the project, and registers it in `~/.gitlab-runner/config.toml` as `soliscode-market-82409862-pages-<LocalHostName>` without printing its token. Nothing runs in the background: the script starts the runner for each publish.
+- **A failed publish** does not undo the release: the tag and the artifacts stand. Running the script again skips a stored version.
+- **The site's size** (Codex's review of T-0468, the user's decision of 2026-11-25): each deployment holds every stored version and a second copy of the newest under `/latest/`, and GitLab.com caps a Pages deployment at 1 GB. At about 86 MB a version (2026-11-24, with the exclusions above), the publish fails from about the tenth stored version on, and a rerun deploys the same list and fails again. To recover, delete the oldest `javadoc` package versions in GitLab (Deploy → Package registry): the script reads the version list from the registry, so the next run deploys only what is left. Retention and a size check before deploying are soliscode-parent#41; market takes them by moving `<parent>`.
+- **Limits** (the parent's, stated rather than prevented): publish from one machine at a time, since two publishes at once could deploy the older version list last; and give no one the Guest role, since GitLab lets a Guest read a members-only Pages site though not the private repository.
 
 ### Soak tests (T-0272)
 
@@ -515,7 +528,7 @@ SBE codecs are generated from an XML schema by a Maven plugin configured in `mar
 
 ## 4. CI Pipeline
 
-Not yet documented.
+Every gate runs on the developer's machine (§1, and `scripts/release/` for the suite and releases). GitLab runs one pipeline, `.gitlab-ci.yml` at the root (T-0468): its one job, `pages`, puts the Javadoc that `scripts/publish-javadoc.sh` built and stored together into the Pages site ("The published Javadoc", §1). It builds nothing and runs no gate. Only a pipeline created through the API runs (`workflow:rules`: `CI_PIPELINE_SOURCE == "api"`), so no push, merge request or schedule starts one, and the job is tagged `soliscode-pages`, so only the project runner on the publisher's Mac takes it, never GitLab's instance runners. Both files are soliscode-parent's, installed unchanged by `soliscode:docs` from the tag of market's parent version (`docs/.doc-templates-version`) and replaced, not edited, when market moves `<parent>`. `glab ci lint .gitlab-ci.yml` checks the file before it is committed.
 
 ## 5. Local Development
 
@@ -541,7 +554,7 @@ This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backin
 **IntelliJ IDEA setup:**
 
 1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
-2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.14.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.14/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
+2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.17.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.17/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
 3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
 
 ### Test Framework

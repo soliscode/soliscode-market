@@ -32,6 +32,7 @@
 | Flyway (`flyway-core`) | latest | market-app | Idempotent migrations for `market_config_properties`, `market_instruments`, `market_sessions`, `market_session_instruments` | Apache 2.0 |
 | PostgreSQL driver | latest | market-app (runtime) | Target database for JDBC config source in production | BSD 2-Clause |
 | H2 | latest | All (test scope) | In-memory; loaded with the same Flyway migrations; test scope only | MPL 2.0 / EPL 1.0 |
+| `alpine` (container image) | **3.22.2** | none: `.gitlab-ci.yml` and `publish-javadoc.sh --register-runner` | The image of the `pages` job, which deploys the published Javadoc (T-0468; build-and-test.md, "The published Javadoc"). Not part of the build. | MIT (Alpine's own packages under their licences) |
 
 ## 2. Version Policy
 
@@ -48,6 +49,7 @@
 - **Chronicle Queue** is an optional dependency of `market-matching`; present at runtime only in Topology B/C (controlled by `market.persistence.enabled`).
 - **jetcd** is an optional dependency of `market-matching`; present at runtime only in Topology B/C (controlled by `market.lease.type`). In Topology A the `InMemoryLeaseManager` is used and no etcd connection is established.
 - **Agrona** is a transitive dependency of both SBE and Chronicle Queue; no separate Agrona declaration is needed.
+- **`alpine`** is the one version outside Maven, and it is soliscode-parent's, not market's: the parent pins it in `.gitlab-ci.yml` and in `publish-javadoc.sh`'s `--register-runner` (the runner's default image), both installed unchanged from the parent's tag (its `docs/design/reference/documentation.md` §3.6). It changes only when market moves `<parent>` and `soliscode:docs` installs the new pair; never edit market's copies. The job installs nothing (`busybox` has `wget` and `unzip`).
 
 ## 3. BOM / Parent POM
 

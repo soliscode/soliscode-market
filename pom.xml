@@ -12,7 +12,7 @@
     <parent>
         <groupId>com.soliscode</groupId>
         <artifactId>soliscode-parent</artifactId>
-        <version>0.1.14</version>
+        <version>0.1.17</version>
         <relativePath/>
     </parent>
 
@@ -59,6 +59,14 @@
              jacoco.exec, and a coverage check that passes without checking). A module that
              needs more flags sets this property again, or uses <argLine>@{argLine} ...</argLine>. -->
         <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+
+        <!-- T-0468: what the published Javadoc (publish-javadoc.sh, the root's aggregate site report)
+             leaves out, by the user's decision of 2026-11-24: Artio's generated FIX 4.4 codecs, a
+             package and its subpackages as two entries, and the test-support and benchmark modules
+             (market-test-support carries the third copy of the codecs). The parent's properties
+             (0.1.17); the Javadoc gate at verify still checks all of it. -->
+        <soliscode.javadoc.site.excludePackageNames>com.soliscode.market.*.artiogen:com.soliscode.market.*.artiogen.*</soliscode.javadoc.site.excludePackageNames>
+        <soliscode.javadoc.site.skippedModules>market-test-support,market-perf-tests</soliscode.javadoc.site.skippedModules>
 
         <!-- Dependency versions -->
         <!-- T-0178: Spring Boot patch bump 3.5.13 -> 3.5.15 for the 2026-06 OWASP
