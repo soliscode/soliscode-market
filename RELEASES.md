@@ -5,14 +5,24 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
-## Unreleased
+## 0.1.35 — 2026-11-25
 
-Merged since the last release. The next `/release` uses the caller-visible changes below and
-replaces this section with the release's own.
+Commit `0174d927`. Full system suite: Tests run: 825, Failures: 0, Errors: 0, Skipped: 6.
+
+Install coordinates: `com.soliscode:<module>:0.1.35`; the venue's executable jar is
+`com.soliscode:market-app:0.1.35:jar:boot`.
 
 ### Caller-visible changes
 
 - **FIXT.1.1 market-data sessions log on to a venue in sole-library mode (T-0455).** Since T-0257 the market-data engine hands each accepted session to the market-data library at logon (`market.artio.market-data.sole-library`, default `true`), and the library's session answers the Logon itself. Its reply carried no DefaultApplVerID (1137), so it could not be encoded and the connection was dropped: every FIXT.1.1 market-data Logon to such a venue failed ("Disconnected before session active" at the client), with or without ResetSeqNumFlag (141) = Y, at the first logon and every one after. The library now stamps the session's FIXT application version on the Logons it writes, as the engine already did on its own replies, so the session logs on and takes MarketDataRequests. FIX 4.4 market-data sessions, and venues with `sole-library=false`, are unchanged.
+
+### Settings
+
+No setting added, removed, renamed, or changed in its default.
+
+### Tasks
+
+- T-0455: FIXT.1.1 market-data sessions log on to a venue in sole-library mode. Since T-0257 the MD engine hands each accepted session to the MD library at logon (market.artio.market-data.sole-library, default true), and the library's Session answers the Logon itself, with the library's SessionCustomisationStrategy. Only the engine had MdFixtLogonCustomisationStrategy, so the reply had no DefaultApplVerID (1137), the FIXT LogonEncoder refused it ("Missing Field: DefaultApplVerID") and the connection was dropped: every FIXT.1.1 MD Logon to such a venue failed, with ResetSeqNumFlag=Y (the simulator's report, soliscode/soliscode-simulator#136) and without it (found in review). MdArtioLibraryConfiguration.mdArtioFixLibrary now takes the same strategy (applyLogonCustomisation; absent or null bean, as for FIX 4.4-only venues, keeps Artio's default), which covers every Logon a library-held session writes; the Topology B/C relay gets it through the same configuration. One ApplVerID per MD acceptor stays ADR-034's documented scope. Tests: MdArtioLibraryLogonCustomisationTest; ArtioMarketDataTestClient.resetSeqNumOnLogon (unit-tested) and ArtioVenueSessions.awaitMdReleased; new MarketDataFixt11SoleLibraryLogonSystemTest (ForkGroup3: a standalone sole-library venue, the clients through the order-entry engine's library streams; a reset logon, first and after a disconnect, and a plain logon, each subscribing and checking 1128=9); without the fix both tests fail with "UNABLE_TO_LOGON: Disconnected before session active". A 141=Y test in the Topology A harness passed without the fix (it runs sole-library=false, so the engine writes the reply) and was not kept. Docs: Javadoc of MdFixConfiguration and MdFixtLogonCustomisationStrategy, RELEASES.md Unreleased. No wire, start-up, settings or default changes beyond the fix. MR reviewed by the stand-in in two rounds (round 1: 1 Minor, a FIXT logon without a reset untested and the release note too narrow, confirmed failing without the fix, test added and note widened; 1 Nit, the reconnect race, the reconnect retried; round 2 approved) and by Codex (0.169.0, gpt-6.2-sol) once, approved. Verify of market-app and market-test-support with their dependents green under every gate; gated install green; suite green on the branch (825 tests, 0 failures, 0 errors, 6 skipped).
 
 ## 0.1.34 — 2026-11-25
 
