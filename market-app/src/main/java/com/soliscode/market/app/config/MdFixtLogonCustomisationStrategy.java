@@ -22,7 +22,10 @@ import uk.co.real_logic.artio.session.SessionCustomisationStrategy;
 /// FIXT [LogonEncoder] but does not populate `DefaultApplVerID` itself
 /// (`LogonEncoder.encode` then fails with `Missing Field: DefaultApplVerID`),
 /// so the venue must supply it via the engine's
-/// [SessionCustomisationStrategy]. This strategy sets the venue's negotiated
+/// [SessionCustomisationStrategy]. The MD library is given the same strategy
+/// (T-0455): a session the library holds writes its own Logons, such as the
+/// reply to a `ResetSeqNumFlag (141) = Y` Logon, with the library's strategy,
+/// not the engine's. This strategy sets the venue's negotiated
 /// application version on FIXT reply Logons only; FIX 4.4 reply Logons use a
 /// different (non-FIXT) encoder and are left untouched.
 ///

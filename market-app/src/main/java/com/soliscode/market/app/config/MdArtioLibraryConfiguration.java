@@ -256,6 +256,8 @@ public class MdArtioLibraryConfiguration {
     /// @param acquireHandler       session-acquire handler bean
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
+    /// @param fixtLogonCustomisation T-0455: stamps `DefaultApplVerID` on the FIXT.1.1 Logons this
+    ///        library writes, present when a FIXT.1.1 dialect plugin is loaded
     /// @return the connected library
     @Bean(destroyMethod = "")
     public FixLibrary mdArtioFixLibrary(
@@ -263,7 +265,8 @@ public class MdArtioLibraryConfiguration {
             @Qualifier("mdArtioSessionAcquireHandler")
                     final SessionAcquireHandler acquireHandler,
             final AeronClientTerminationGuard guard,
-            final ArtioTempArtifacts tempArtifacts) {
+            final ArtioTempArtifacts tempArtifacts,
+            final ObjectProvider<MdFixtLogonCustomisationStrategy> fixtLogonCustomisation) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
@@ -300,12 +303,29 @@ public class MdArtioLibraryConfiguration {
         // T-0199: talk to this engine on its own library streams, never the Artio defaults.
         cfg.inboundLibraryStream(engine.configuration().inboundLibraryStream());
         cfg.outboundLibraryStream(engine.configuration().outboundLibraryStream());
+        applyLogonCustomisation(cfg, fixtLogonCustomisation.getIfAvailable());
 
         guard.protect(cfg, "md-library");
         FixLibrary library = FixLibrary.connect(cfg);
         libRef[0] = library;
         LOG.info("MD Artio FixLibrary launched: libraryId={}", library.libraryId());
         return library;
+    }
+
+    /// T-0455: the library's FIXT.1.1 Logon customisation, the engine's own. A session acquired by
+    /// the library writes its Logons itself (the reply to a `ResetSeqNumFlag=Y` Logon among them),
+    /// with the library's strategy, not the engine's; without `DefaultApplVerID (1137)` the FIXT
+    /// `LogonEncoder` refuses the reply and the connection is dropped.
+    ///
+    /// @param cfg the library's configuration
+    /// @param fixtCustomisation stamps `DefaultApplVerID` on FIXT.1.1 Logons, present when a FIXT.1.1
+    ///        dialect plugin is loaded; without it the library keeps Artio's default
+    static void applyLogonCustomisation(final LibraryConfiguration cfg,
+            final @Nullable MdFixtLogonCustomisationStrategy fixtCustomisation) {
+        if (fixtCustomisation != null) {
+            cfg.sessionCustomisationStrategy(fixtCustomisation);
+            LOG.info("MD Artio FixLibrary: FIXT.1.1 Logon DefaultApplVerID customisation registered");
+        }
     }
 
     /// Background thread that drives `library.poll(...)` so Artio can

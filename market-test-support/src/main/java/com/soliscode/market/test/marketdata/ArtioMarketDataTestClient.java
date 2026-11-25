@@ -106,6 +106,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// Set via [#enableFixt11] before [#start].
     private volatile @Nullable String fixtDefaultApplVerId;
 
+    /// T-0455: when true, the Logon carries `ResetSeqNumFlag (141) = Y`. Off by default.
+    /// Set via [#resetSeqNumOnLogon] before [#start].
+    private volatile boolean resetSeqNumOnLogon;
+
     /// T-0216: when true, subscription requests list `MDEntryType=2 (Trade)` after Bid and
     /// Offer. Off by default; [#clearCaptured] turns it off again.
     private volatile boolean requestTrades;
@@ -207,6 +211,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         this.fixtDefaultApplVerId = defaultApplVerId;
     }
 
+    /// T-0455: has this client's Logon carry `ResetSeqNumFlag (141) = Y`, as a client may on
+    /// every logon, so the venue answers with a reset Logon of its own. Call before [#start].
+    public void resetSeqNumOnLogon() {
+        this.resetSeqNumOnLogon = true;
+    }
+
     /// Boots the `FixLibrary`, awaits its handshake with the MD engine,
     /// and initiates the FIX session. Blocks up to 20s for the round-trip
     /// Logon.
@@ -301,14 +311,16 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     /// The session to initiate; on a FIXT.1.1 session with the FIXT.1.1 dictionary, so the
-    /// initiator frames BeginString=FIXT.1.1 and uses the FIXT LogonEncoder.
+    /// initiator frames BeginString=FIXT.1.1 and uses the FIXT LogonEncoder; with
+    /// `ResetSeqNumFlag=Y` where [#resetSeqNumOnLogon] asked for it (T-0455).
     ///
     /// @return the session's configuration
     SessionConfiguration sessionConfiguration() {
         SessionConfiguration.Builder sessionBuilder = SessionConfiguration.builder()
                 .address(host, port)
                 .senderCompId(senderCompId)
-                .targetCompId(targetCompId);
+                .targetCompId(targetCompId)
+                .resetSeqNum(resetSeqNumOnLogon);
         if (fixtDefaultApplVerId != null) {
             sessionBuilder.fixDictionary(FixDictionaryImpl.class);
         }

@@ -319,6 +319,11 @@ class ArtioMarketDataTestClientTest {
         LibraryConfiguration fixt = client.libraryConfiguration(Path.of("/tmp/mon"));
         assertThat(fixt.sessionCustomisationStrategy()).isNotSameAs(fix44.sessionCustomisationStrategy());
         assertThat(client.sessionConfiguration().fixDictionary()).isNotEqualTo(session44.fixDictionary());
+
+        // T-0455: ResetSeqNumFlag=Y only where asked for.
+        assertThat(session44.resetSeqNum()).isFalse();
+        client.resetSeqNumOnLogon();
+        assertThat(client.sessionConfiguration().resetSeqNum()).isTrue();
     }
 
     @Test

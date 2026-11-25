@@ -88,6 +88,28 @@ public final class ArtioVenueSessions {
         }
     }
 
+    /// T-0455: waits for the venue in `venueContext` to hold no active market-data session
+    /// `acceptorCompId` → `clientCompId`, as after the client disconnects, so a client logging on
+    /// again with that CompID is not taken for the old session.
+    ///
+    /// @param venueContext the Spring context running the venue's market-data acceptor
+    /// @param acceptorCompId the venue's acceptor CompID
+    /// @param clientCompId the client's CompID
+    /// @param timeout how long to wait
+    /// @throws IllegalStateException if the context has no MD Artio library, or the session is
+    ///         still active when the wait ends
+    public static void awaitMdReleased(final ConfigurableApplicationContext venueContext,
+            final String acceptorCompId, final String clientCompId, final Duration timeout) {
+        MdArtioSessions sessions = venueContext.getBeanProvider(MdArtioSessions.class).getIfAvailable();
+        if (sessions == null) {
+            throw new IllegalStateException("No MD Artio library (MdArtioSessions) in the venue context");
+        }
+        if (!Poller.awaitUntil(() -> !sessions.isAcquired(acceptorCompId, clientCompId), timeout, POLL)) {
+            throw new IllegalStateException("Venue still holds market-data session " + acceptorCompId
+                    + "->" + clientCompId + waitEnd(timeout));
+        }
+    }
+
     /// How a wait that did not succeed ended: interrupted, or out of time.
     private static String waitEnd(final Duration timeout) {
         return Thread.currentThread().isInterrupted() ? " (interrupted while waiting)" : " within " + timeout;

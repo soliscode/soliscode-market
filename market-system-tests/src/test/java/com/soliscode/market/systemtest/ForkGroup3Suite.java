@@ -131,6 +131,7 @@ import org.junit.platform.suite.api.Suite;
         MarketDataManyInstrumentsSystemTest.class,
         PostLogonOrderSystemTest.class,
         MarketDataSessionSettingsSystemTest.class,
+        MarketDataFixt11SoleLibraryLogonSystemTest.class,
         VenueWorkDirSystemTest.class
 })
 public class ForkGroup3Suite {

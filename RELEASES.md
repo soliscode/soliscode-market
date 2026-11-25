@@ -5,6 +5,15 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **FIXT.1.1 market-data sessions log on to a venue in sole-library mode (T-0455).** Since T-0257 the market-data engine hands each accepted session to the market-data library at logon (`market.artio.market-data.sole-library`, default `true`), and the library's session answers the Logon itself. Its reply carried no DefaultApplVerID (1137), so it could not be encoded and the connection was dropped: every FIXT.1.1 market-data Logon to such a venue failed ("Disconnected before session active" at the client), with or without ResetSeqNumFlag (141) = Y, at the first logon and every one after. The library now stamps the session's FIXT application version on the Logons it writes, as the engine already did on its own replies, so the session logs on and takes MarketDataRequests. FIX 4.4 market-data sessions, and venues with `sole-library=false`, are unchanged.
+
 ## 0.1.34 — 2026-11-25
 
 Commit `b7754b0c`. Full system suite: Tests run: 823, Failures: 0, Errors: 0, Skipped: 6.

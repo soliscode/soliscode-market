@@ -375,9 +375,11 @@ public class MdFixConfiguration {
     /// T-0034 / ADR-034 — acceptor-side `DefaultApplVerID (1137)` customisation
     /// for FIXT.1.1 Logon replies. Created only when at least one FIXT.1.1 plugin
     /// is loaded; the value is that plugin's `ApplVerID`. Consumed by
-    /// `ArtioInfrastructureConfiguration.artioFixEngine` (the MD engine). Returns
-    /// `null` (no bean) when the venue runs no FIXT.1.1 dialect, leaving the MD
-    /// engine without any session customisation (FIX 4.4-only behaviour).
+    /// `ArtioInfrastructureConfiguration.artioFixEngine` (the MD engine) and, since
+    /// T-0455, by `MdArtioLibraryConfiguration.mdArtioFixLibrary` (the MD library,
+    /// which writes the Logons of the sessions it holds). Returns `null` (no bean)
+    /// when the venue runs no FIXT.1.1 dialect, leaving the MD engine and library
+    /// without any session customisation (FIX 4.4-only behaviour).
     ///
     /// @param registry the plugin registry (source of loaded FIXT manifests)
     /// @return the FIXT Logon customisation strategy, or `null` if no FIXT plugin
