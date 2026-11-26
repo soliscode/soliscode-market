@@ -24,6 +24,7 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.ParticipantIdWriter;
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
@@ -219,6 +220,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// reference it registered with. T-0129 slice 4c2g — fully migrated
     /// to Artio (`Session.trySend` consumer path).
     private final ConcurrentHashMap<String, Session> dropCopySessions = new ConcurrentHashMap<>();
+
+    /// T-0456: the last inbound message taken on each order-entry session, kept across the
+    /// library's reconnects.
+    private final ReceivedSequenceNumbers receivedSequenceNumbers = new ReceivedSequenceNumbers();
+
+    /// T-0456: what the order-entry library reads just after a stall, held until it is known
+    /// whether the engine took the sessions back.
+    private final LibraryStallHold stallHold = new LibraryStallHold();
 
     // --- Lifecycle gates ---
 
@@ -898,6 +907,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     @Override
     public Action onDisconnect(final int libraryId, final Session session, final DisconnectReason reason) {
+        // T-0456: messages held after a stall came before the disconnect, and are taken first.
+        if (receivedSequenceNumbers.tracks(libraryId)) {
+            stallHold.release(session.id(), this::takeHeld);
+        }
         CompositeKey ck = session.compositeKey();
         String compositeKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
 
@@ -1034,8 +1047,20 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     @Override
     public void onTimeout(final int libraryId, final Session session) {
-        // No-op for now — Artio's session-level timeout handling fires this; the
-        // venue's own monotonic heartbeat-budget enforcement is at a different layer.
+        // Artio fires this when the library reconnects and the engine had taken the session back.
+        // T-0456: during a hold after a stall, that is the engine's announcement, which the library
+        // ignores while it reconnects.
+        if (receivedSequenceNumbers.tracks(libraryId)) {
+            stallHold.takenBack(session.id());
+        }
+    }
+
+    /// T-0456: the order-entry library has connected to its engine, or lost it: a hold after a
+    /// stall does not end while it is disconnected ([LibraryStallHold]).
+    ///
+    /// @param connected whether it is connected
+    public void libraryConnected(final boolean connected) {
+        stallHold.libraryConnected(connected);
     }
 
     @Override
@@ -1050,19 +1075,38 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                              final int libraryId, final Session session, final int sequenceIndex,
                              final long messageType, final long timestampInNs, final long position,
                              final OnMessageInfo messageInfo) {
+        boolean replayed = messageInfo != null && messageInfo.status() == MessageStatus.CATCHUP_REPLAY;
+        if (!replayed && receivedSequenceNumbers.tracks(libraryId)
+                && stallHold.holds(System.nanoTime(), RealTime.millis())) {
+            // T-0456: nothing is recorded during the hold, so a replay starts before what is held.
+            if (!isSessionLevel(messageType)) {
+                stallHold.hold(session, libraryId, sequenceIndex, messageType, buffer, offset, length,
+                        session.awaitingResend());
+            }
+            return Action.CONTINUE;
+        }
         // T-0261: Artio hands the session layer's messages (Heartbeat, Logout, ...) to this handler
         // too, after it has dealt with them itself. They are not the venue's to answer: before,
         // each was logged at WARN as unsupported, and on a drop-copy session answered with a 35=j.
-        if (isSessionLevel(messageType)) {
-            return Action.CONTINUE;
+        if (!isSessionLevel(messageType)) {
+            onApplicationMessage(buffer, offset, length, session, sequenceIndex, messageType, messageInfo);
         }
+        // T-0456: recorded once taken, so that the message's own replay check sees what came before it.
+        recordReceived(buffer, offset, length, libraryId, session, sequenceIndex, replayed);
+        return Action.CONTINUE;
+    }
+
+    /// An application message taken: when it arrives, or when a hold after a stall ends (T-0456).
+    private void onApplicationMessage(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final int sequenceIndex, final long messageType,
+            final @Nullable OnMessageInfo messageInfo) {
         String compositeKey = orderEntryKey(session, messageType);
         if (compositeKey == null) {
-            return Action.CONTINUE;
+            return;
         }
         Integer intSessionId = intSessionIdByCompositeKey.get(compositeKey);
         if (intSessionId == null) {
-            return Action.CONTINUE;
+            return;
         }
 
         // T-0375 (Feature 027): what the session's queue releases goes ahead of this message.
@@ -1084,15 +1128,38 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
         }
         if (replayNotTaken(session, messageType, messageInfo, compositeKey)) {
-            return Action.CONTINUE;
+            return;
         }
+        inboundContext.replayedRepeat = messageInfo != null
+                && messageInfo.status() == MessageStatus.CATCHUP_REPLAY
+                && ReceivedSequenceNumbers.msgSeqNum(buffer, offset, length)
+                <= receivedSequenceNumbers.highestTaken(session.id(), sequenceIndex);
         try {
             gateAndDispatch(buffer, offset, length, session, messageType, intSessionId, compositeKey, throttled);
         } catch (final RuntimeException e) {
             LOG.error("onMessage failure on session {} msgType={}",
                     compositeKey, Long.toHexString(messageType), e);
         }
-        return Action.CONTINUE;
+    }
+
+    /// T-0456: records a message as taken. One that arrives while Artio waits for the client to fill
+    /// a gap is not the last taken (those before it are not taken yet), only the highest. A message
+    /// replayed by the engine as it hands the session over is (Artio's session numbers are already
+    /// past it), when the session is logged on.
+    private void recordReceived(final DirectBuffer buffer, final int offset, final int length, final int libraryId,
+            final Session session, final int sequenceIndex, final boolean replayed) {
+        // A replay to a session that is not logged on is not taken (replayNotTaken).
+        if (replayed && session.state() != SessionState.ACTIVE) {
+            return;
+        }
+        int msgSeqNum = ReceivedSequenceNumbers.msgSeqNum(buffer, offset, length);
+        if (replayed) {
+            receivedSequenceNumbers.receivedReplayed(libraryId, session.id(), sequenceIndex, msgSeqNum);
+        } else if (session.awaitingResend()) {
+            receivedSequenceNumbers.receivedPastAGap(libraryId, session.id(), sequenceIndex, msgSeqNum);
+        } else {
+            receivedSequenceNumbers.received(libraryId, session.id(), sequenceIndex, msgSeqNum);
+        }
     }
 
     /// The order-entry composite key of the session an application message came on, registering
@@ -1186,7 +1253,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         int firmId = info != null ? info.firmId() : 0;
         ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
         SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
-        if (inboundContext.possDup && isOrderRequest(messageType)
+        if ((inboundContext.possDup || inboundContext.replayedRepeat) && isOrderRequest(messageType)
                 && takenOverResend(messageType, buffer, offset, length, intSessionId, firmId, participantCompId,
                         rejectCallback, compositeKey)) {
             return;
@@ -1335,14 +1402,56 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
+    /// T-0456: the last inbound message taken on each order-entry session.
+    ///
+    /// @return the record, kept for the library's next hand-over of a session
+    public ReceivedSequenceNumbers receivedSequenceNumbers() {
+        return receivedSequenceNumbers;
+    }
+
+    /// T-0456: the order-entry engine has announced a session to the library: during the hold after
+    /// a stall, it took the session back, so what was held for it is dropped ([LibraryStallHold]).
+    ///
+    /// @param sessionId the session's id
+    public void sessionAnnounced(final long sessionId) {
+        stallHold.takenBack(sessionId);
+    }
+
     /// T-0375 (Feature 027): one duty cycle of the message-rate throttle, run by the order-entry
     /// library's poller after each poll: queued messages are released or expire, and the venue's
     /// logouts asked from other threads are made.
     ///
     /// @return the work done
     public int throttleDutyCycle() {
+        int work = stallDutyCycle(System.nanoTime(), RealTime.millis());
         ArtioThrottle t = throttle;
-        return t != null ? t.dutyCycle() : 0;
+        return t != null ? work + t.dutyCycle() : work;
+    }
+
+    /// T-0456: the hold's part of the duty cycle: once a hold after a stall has passed, what it held
+    /// is taken or dropped ([LibraryStallHold]).
+    ///
+    /// @param nowNanos the monotonic time
+    /// @param nowEpochMs the wall-clock time (the engine's clock for its library timeout; the
+    ///        monotonic one stops while the host sleeps)
+    /// @return the messages taken or dropped
+    int stallDutyCycle(final long nowNanos, final long nowEpochMs) {
+        return stallHold.dutyCycle(nowNanos, nowEpochMs, this::takeHeld);
+    }
+
+    /// T-0456: takes a message held after a stall, the engine having kept the session.
+    private void takeHeld(final LibraryStallHold.Held message) {
+        DirectBuffer buffer = message.buffer();
+        onApplicationMessage(buffer, 0, buffer.capacity(), message.session(), message.sequenceIndex(),
+                message.messageType(), null);
+        int msgSeqNum = ReceivedSequenceNumbers.msgSeqNum(buffer, 0, buffer.capacity());
+        if (message.pastAGap()) {
+            receivedSequenceNumbers.receivedPastAGap(message.libraryId(), message.session().id(),
+                    message.sequenceIndex(), msgSeqNum);
+        } else {
+            receivedSequenceNumbers.received(message.libraryId(), message.session().id(), message.sequenceIndex(),
+                    msgSeqNum);
+        }
     }
 
     /// A FIX session's side of the throttle ([ArtioThrottle]): it processes released messages and
@@ -1448,6 +1557,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// ([OrphanOrders]) is taken from its resend: its context is the resend, its id the one it had,
     /// and it is not sent to the matching cluster again.
     ///
+    /// T-0456: so is one the engine replays as it hands the session over, at or below the highest
+    /// message taken: the replay may start before requests already taken.
+    ///
     /// @return whether the request was dealt with (and must not be dispatched)
     private boolean takenOverResend(final long messageType, final DirectBuffer buffer, final int offset,
             final int length, final int intSessionId, final int firmId, final String participantCompId,
@@ -1458,7 +1570,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         final OrphanOrders kept = orphans;
         if (orderContextStore.isClOrdIdUsed(clOrdId) || (kept != null && kept.wasApplied(clOrdId))) {
-            LOG.info("Resent request ClOrdID={} on {} was already taken: not applied again", clOrdId, compositeKey);
+            LOG.info("Resent or replayed request ClOrdID={} on {} was already taken: not applied again", clOrdId,
+                    compositeKey);
             return true;
         }
         if (kept == null || messageType != MSG_TYPE_NEW_ORDER_SINGLE) {

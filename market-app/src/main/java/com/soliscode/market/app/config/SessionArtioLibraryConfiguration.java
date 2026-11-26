@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
@@ -312,7 +313,7 @@ public class SessionArtioLibraryConfiguration {
             final AeronClientTerminationGuard guard,
             final ArtioTempArtifacts tempArtifacts) {
         return connectLibrary("dc", engine, acquireHandler, tempArtifacts,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard, null, null);
     }
 
     /// Background poll thread driving the DC library.
@@ -341,6 +342,7 @@ public class SessionArtioLibraryConfiguration {
     ///                 arrives for an existing composite key
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
+    /// @param requests T-0456: the library's requests for the sessions the engine announces
     /// @return connected library
     @Bean(destroyMethod = "")
     public FixLibrary artioOeLibrary(
@@ -348,8 +350,24 @@ public class SessionArtioLibraryConfiguration {
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
             final AeronClientTerminationGuard guard,
-            final ArtioTempArtifacts tempArtifacts) {
-        return connectLibrary("oe", engine, acquireHandler, tempArtifacts, guard);
+            final ArtioTempArtifacts tempArtifacts,
+            @Qualifier("artioOeSessionRequests") final LibrarySessionRequests requests) {
+        FixLibrary library = connectLibrary("oe", engine, acquireHandler, tempArtifacts,
+                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard, requests, acceptor::libraryConnected);
+        acceptor.receivedSequenceNumbers().library(library.libraryId());
+        return library;
+    }
+
+    /// T-0456: the order-entry library's requests for the sessions its engine announces: each is
+    /// asked for with a replay from just after the last message taken, and the engine's answer is
+    /// acted on ([LibrarySessionRequests]).
+    ///
+    /// @param acceptor OE acceptor, which records the last message taken on each session
+    /// @return the requests
+    @Bean
+    public LibrarySessionRequests artioOeSessionRequests(
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
+        return new LibrarySessionRequests(acceptor.receivedSequenceNumbers(), acceptor::sessionAnnounced);
     }
 
     /// Background poll thread driving the OE library. T-0375: after each poll it runs the
@@ -362,6 +380,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param fixpAcceptor T-0439 (Feature 042 decision 3): the binary order-entry acceptor, polled after
     ///        the throttle's duty cycle on this thread, where it is enabled; the graceful finish waits for
     ///        the throttle's queue, and the order-context store keeps one mutator (ADR 050 §4)
+    /// @param requests T-0456: the library's session requests, whose answers are acted on here
     /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MdArtioLibraryConfiguration.LibraryPoller artioOeLibraryPoller(
@@ -369,13 +388,16 @@ public class SessionArtioLibraryConfiguration {
             final ArtioProperties properties,
             final AeronClientTerminationGuard guard,
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
-            final @Autowired(required = false) FixpAcceptor fixpAcceptor) {
+            final @Autowired(required = false) FixpAcceptor fixpAcceptor,
+            @Qualifier("artioOeSessionRequests") final LibrarySessionRequests requests) {
+        IntSupplier afterPoll = oeAfterPoll(acceptor, fixpAcceptor);
         return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs(),
-                oeAfterPoll(acceptor, fixpAcceptor)).guardedBy(guard, "oe-library");
+                () -> requests.poll(library) + afterPoll.getAsInt()).guardedBy(guard, "oe-library");
     }
 
     /// What the order-entry library poller runs after each poll: the throttle's duty cycle, then, where
-    /// binary order entry is enabled, the FIXP acceptor's poll (T-0439).
+    /// binary order entry is enabled, the FIXP acceptor's poll (T-0439). (The session requests' answers,
+    /// T-0456, are acted on before these.)
     ///
     /// @param acceptor the FIX order-entry acceptor
     /// @param fixpAcceptor the FIXP acceptor, or `null`
@@ -684,16 +706,10 @@ public class SessionArtioLibraryConfiguration {
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
                                               final SessionAcquireHandler acquireHandler,
                                               final ArtioTempArtifacts tempArtifacts,
-                                              final AeronClientTerminationGuard guard) {
-        return connectLibrary(roleTag, engine, acquireHandler, tempArtifacts,
-                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard);
-    }
-
-    private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
-                                              final SessionAcquireHandler acquireHandler,
-                                              final ArtioTempArtifacts tempArtifacts,
                                               final int inboundStreamId, final int outboundStreamId,
-                                              final AeronClientTerminationGuard guard) {
+                                              final AeronClientTerminationGuard guard,
+                                              final @Nullable LibrarySessionRequests requests,
+                                              final @Nullable Consumer<Boolean> connected) {
         final FixLibrary[] libRef = new FixLibrary[1];
         // T-0325: only an engine that logs its inbound messages can replay them (drop copy does not).
         final boolean replayFromLogon = engine.configuration().logInboundMessages();
@@ -705,10 +721,21 @@ public class SessionArtioLibraryConfiguration {
             // acquire and sees the same composite-key collision.
             LOG.info("Session-layer Artio[{}] session exists at engine: id={} {}->{}",
                     roleTag, sessionId, localCompId, remoteCompId);
-            requestSession(libRef[0], sessionId, replayFromLogon, logonReceivedSequenceNumber, logonSequenceIndex);
+            if (requests != null && libRef[0] != null) {
+                requests.request(libRef[0], sessionId, replayFromLogon, logonReceivedSequenceNumber,
+                        logonSequenceIndex);
+            } else {
+                requestSession(libRef[0], sessionId, replayFromLogon, logonReceivedSequenceNumber,
+                        logonSequenceIndex);
+            }
+        };
+        // T-0456: the order-entry library's requests count each hand-over of a session.
+        SessionAcquireHandler acquire = requests == null ? acquireHandler : (session, info) -> {
+            requests.acquired(session);
+            return acquireHandler.onSessionAcquired(session, info);
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
-                .sessionAcquireHandler(acquireHandler)
+                .sessionAcquireHandler(acquire)
                 .sessionExistsHandler(existsHandler)
                 .libraryAeronChannels(List.of("aeron:ipc"));
         // T-0355: the library encodes what its sessions send into a buffer of its own; it is the engine's
@@ -725,12 +752,19 @@ public class SessionArtioLibraryConfiguration {
                     public void onConnect(final FixLibrary library) {
                         LOG.info("Session-layer Artio[{}] FixLibrary connected: libraryId={}",
                                 roleTag, library.libraryId());
+                        if (connected != null) {
+                            connected.accept(Boolean.TRUE);
+                        }
                     }
 
                     @Override
                     public void onDisconnect(final FixLibrary library) {
                         LOG.info("Session-layer Artio[{}] FixLibrary disconnected: libraryId={}",
                                 roleTag, library.libraryId());
+                        // T-0456: the order-entry acceptor's hold after a stall waits for the reconnect.
+                        if (connected != null) {
+                            connected.accept(Boolean.FALSE);
+                        }
                     }
                 });
         cfg.aeronContext().aeronDirectoryName(engine.configuration().aeronContext().aeronDirectoryName());
@@ -748,7 +782,9 @@ public class SessionArtioLibraryConfiguration {
     /// at once. The engine logs every inbound message (T-0237), so the library asks for what arrived
     /// since the Logon to be replayed to it as it takes the session: nothing sent in that window is
     /// lost. (Before, NO_MESSAGE_REPLAY dropped it without a reject; T-0155 had no inbound log to
-    /// replay from.)
+    /// replay from.) The order-entry library asks through [LibrarySessionRequests] (T-0456), which
+    /// replays a session handed back after a reconnect from the last message taken, not the Logon,
+    /// and acts on the engine's answer; this is the drop-copy library's request.
     ///
     /// @param current the library, `null` before it is connected
     /// @param sessionId the session's id

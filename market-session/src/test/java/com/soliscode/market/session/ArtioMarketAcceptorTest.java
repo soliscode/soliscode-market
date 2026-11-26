@@ -403,6 +403,191 @@ class ArtioMarketAcceptorTest {
         assertThat(newOrdersTranslated(translator)).as("live messages are Artio's to check").isEqualTo(1);
     }
 
+    /// T-0456: the last message taken on a session is recorded for the library's next hand-over:
+    /// one replayed by the engine, and one that arrives in order, but not one that arrives while
+    /// Artio waits for the client to fill a gap.
+    @Test
+    @DisplayName("the last message taken on a session is recorded, not one past a gap")
+    void theLastMessageTakenOnASessionIsRecordedNotOnePastAGap() {
+        ArtioFixTranslator translator = translatorMock();
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 133L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 5);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(133L, 0)).isEqualTo(5);
+
+        when(session.awaitingResend()).thenReturn(true);
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 9);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(133L, 0)).as("past a gap").isEqualTo(5);
+        deliverOrder(handler, session, TARGET, MessageStatus.CATCHUP_REPLAY, 7);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(133L, 0)).as("replayed").isEqualTo(7);
+        assertThat(newOrdersTranslated(translator)).isEqualTo(3);
+    }
+
+    /// T-0456: what the order-entry library reads just after a stall is held, then taken when the
+    /// engine has not announced the session again meanwhile.
+    @Test
+    @DisplayName("an order read after a stall is held, then taken")
+    void anOrderReadAfterAStallIsHeldThenTaken() {
+        ArtioFixTranslator translator = translatorMock();
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 134L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        long now = System.nanoTime();
+        handler.stallDutyCycle(now - 2 * LibraryStallHold.STALL_NANOS, 0L);
+
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 5);
+        deliver(handler, session, '0');
+        assertThat(newOrdersTranslated(translator)).as("held").isZero();
+        assertThat(handler.receivedSequenceNumbers().lastReceived(134L, 0)).as("not recorded while held")
+                .isEqualTo(ReceivedSequenceNumbers.NONE);
+
+        assertThat(handler.stallDutyCycle(now + 2 * LibraryStallHold.HOLD_NANOS, 0L)).as("a poll read them")
+                .isZero();
+        assertThat(handler.stallDutyCycle(now + 2 * LibraryStallHold.HOLD_NANOS + 1, 0L)).isEqualTo(1);
+        assertThat(newOrdersTranslated(translator)).isEqualTo(1);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(134L, 0)).isEqualTo(5);
+    }
+
+    /// T-0456: a message held while Artio waited for the client to fill a gap before it is, once
+    /// taken, the highest message taken, not the last: a later replay starts before the gap.
+    @Test
+    @DisplayName("an order held past a gap is recorded as the highest taken, not the last")
+    void anOrderHeldPastAGapIsRecordedAsTheHighestTakenNotTheLast() {
+        ArtioFixTranslator translator = translatorMock();
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 139L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 4);
+        long now = System.nanoTime();
+        handler.stallDutyCycle(now - 2 * LibraryStallHold.STALL_NANOS, 0L);
+        when(session.awaitingResend()).thenReturn(true);
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 9);
+        when(session.awaitingResend()).thenReturn(false);
+
+        handler.stallDutyCycle(now + 2 * LibraryStallHold.HOLD_NANOS, 0L);
+        handler.stallDutyCycle(now + 2 * LibraryStallHold.HOLD_NANOS + 1, 0L);
+        assertThat(newOrdersTranslated(translator)).isEqualTo(2);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(139L, 0)).isEqualTo(4);
+        assertThat(handler.receivedSequenceNumbers().highestTaken(139L, 0)).isEqualTo(9);
+    }
+
+    /// T-0456: the library ignores the engine's announcement while it reconnects; on its reconnect
+    /// Artio times out the session the engine took, which counts as the announcement.
+    @Test
+    @DisplayName("an order held after a stall is dropped when its session times out on the reconnect")
+    void anOrderHeldAfterAStallIsDroppedWhenItsSessionTimesOutOnTheReconnect() {
+        ArtioFixTranslator translator = translatorMock();
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 140L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        long now = System.nanoTime();
+        handler.stallDutyCycle(now - 2 * LibraryStallHold.STALL_NANOS, 0L);
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 5);
+        handler.libraryConnected(false);
+        handler.stallDutyCycle(now + 1, 0L);
+        assertThat(handler.stallDutyCycle(now + 2 * LibraryStallHold.MAX_HOLD_NANOS, 0L)).as("disconnected").isZero();
+
+        handler.onTimeout(2, session);
+        handler.onTimeout(1, session);
+        handler.libraryConnected(true);
+        assertThat(handler.stallDutyCycle(now + 2 * LibraryStallHold.MAX_HOLD_NANOS + 1, 0L)).isEqualTo(1);
+        assertThat(newOrdersTranslated(translator)).isZero();
+    }
+
+    /// T-0456: when the engine announces the session during the hold it took it back, and replays
+    /// what was held as it hands it over: the held order is dropped.
+    @Test
+    @DisplayName("an order held after a stall is dropped when the engine took its session back")
+    void anOrderHeldAfterAStallIsDroppedWhenTheEngineTookItsSessionBack() {
+        ArtioFixTranslator translator = translatorMock();
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 135L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        long now = System.nanoTime();
+        handler.stallDutyCycle(now - 2 * LibraryStallHold.STALL_NANOS, 0L);
+
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 5);
+        handler.sessionAnnounced(135L);
+        handler.stallDutyCycle(now + 2 * LibraryStallHold.HOLD_NANOS, 0L);
+        assertThat(handler.stallDutyCycle(now + 2 * LibraryStallHold.HOLD_NANOS + 1, 0L)).isEqualTo(1);
+
+        assertThat(newOrdersTranslated(translator)).isZero();
+        assertThat(handler.receivedSequenceNumbers().lastReceived(135L, 0)).isEqualTo(ReceivedSequenceNumbers.NONE);
+        assertThat(handler.throttleDutyCycle()).as("nothing held now").isZero();
+    }
+
+    /// T-0456: a disconnect read during the hold follows the orders held for its session: they are
+    /// taken first, as they arrived.
+    @Test
+    @DisplayName("an order held after a stall is taken before its session's disconnect")
+    void anOrderHeldAfterAStallIsTakenBeforeItsSessionsDisconnect() {
+        ArtioFixTranslator translator = translatorMock();
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translator);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 136L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        handler.stallDutyCycle(System.nanoTime() - 2 * LibraryStallHold.STALL_NANOS, 0L);
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 5);
+        assertThat(newOrdersTranslated(translator)).as("held").isZero();
+
+        handler.onDisconnect(1, session, DisconnectReason.REMOTE_DISCONNECT);
+        assertThat(newOrdersTranslated(translator)).as("taken ahead of the disconnect").isEqualTo(1);
+    }
+
+    /// T-0456: a replayed message the session does not take (it is not logged on) is not recorded.
+    @Test
+    @DisplayName("a replayed order not taken is not recorded")
+    void aReplayedOrderNotTakenIsNotRecorded() {
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translatorMock());
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 137L);
+        handler.onSessionStart(session);
+        when(session.state()).thenReturn(SessionState.DISCONNECTED);
+        deliverOrder(handler, session, TARGET, MessageStatus.CATCHUP_REPLAY, 8);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(137L, 0)).isEqualTo(ReceivedSequenceNumbers.NONE);
+    }
+
+    /// T-0456: a replayed order at or below the highest message taken may be one taken already (a
+    /// replay may start before messages taken while Artio waited for a gap to be filled): with its
+    /// ClOrdID used, it is not taken again. One above it is new, and goes on to the translator's
+    /// duplicate check, which refuses a used ClOrdID with a reject.
+    @Test
+    @DisplayName("a replayed order already taken is not taken again, a new one with a used ClOrdID goes on")
+    void aReplayedOrderAlreadyTakenIsNotTakenAgain() {
+        ArtioFixTranslator translator = translatorMock();
+        OrderContextStore store = mock(OrderContextStore.class);
+        when(store.isClOrdIdUsed("C1")).thenReturn(true);
+        ArtioMarketAcceptor handler = acceptorWith(translator, store);
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 138L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        when(session.awaitingResend()).thenReturn(true);
+        deliverOrder(handler, session, TARGET, MessageStatus.OK, 9);
+        assertThat(newOrdersTranslated(translator)).as("taken past a gap").isEqualTo(1);
+        when(session.awaitingResend()).thenReturn(false);
+        assertThat(handler.receivedSequenceNumbers().highestTaken(138L, 0)).isEqualTo(9);
+        assertThat(handler.receivedSequenceNumbers().lastReceived(138L, 0)).isEqualTo(ReceivedSequenceNumbers.NONE);
+
+        deliverOrder(handler, session, TARGET, MessageStatus.CATCHUP_REPLAY, 9);
+        assertThat(newOrdersTranslated(translator)).as("its replay").isEqualTo(1);
+        deliverOrder(handler, session, TARGET, MessageStatus.CATCHUP_REPLAY, 10);
+        assertThat(newOrdersTranslated(translator)).as("a new one, to its duplicate check").isEqualTo(2);
+    }
+
     private static long newOrdersTranslated(final ArtioFixTranslator translator) {
         return org.mockito.Mockito.mockingDetails(translator).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("translateNewOrder")).count();
@@ -410,7 +595,12 @@ class ArtioMarketAcceptorTest {
 
     private static void deliverOrder(final ArtioMarketAcceptor handler, final Session session, final String from,
                                      final MessageStatus status) {
-        byte[] message = ("8=FIX.4.4\u00019=5\u000135=D\u000149=" + from + "\u000156=" + SENDER
+        deliverOrder(handler, session, from, status, 2);
+    }
+
+    private static void deliverOrder(final ArtioMarketAcceptor handler, final Session session, final String from,
+                                     final MessageStatus status, final int seqNum) {
+        byte[] message = ("8=FIX.4.4\u00019=5\u000135=D\u000134=" + seqNum + "\u000149=" + from + "\u000156=" + SENDER
                 + "\u000111=C1\u000155=AAPL\u000154=1\u000138=1\u000140=2\u000144=1\u000110=000\u0001")
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         handler.onMessage(new UnsafeBuffer(message), 0, message.length, 1, session, 0, 'D', 0L, 0L,
@@ -418,9 +608,13 @@ class ArtioMarketAcceptorTest {
     }
 
     private ArtioMarketAcceptor acceptorTranslatingWith(final ArtioFixTranslator translator) {
+        return acceptorWith(translator, mock(OrderContextStore.class));
+    }
+
+    private ArtioMarketAcceptor acceptorWith(final ArtioFixTranslator translator, final OrderContextStore store) {
         return new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
-                mock(OrderContextStore.class), mock(SessionDispatcher.class),
+                store, mock(SessionDispatcher.class),
                 mock(Transport.class), mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
                 translator, mock(ArtioExecutionReportBuilder.class),

@@ -63,6 +63,83 @@ engine still logs nothing and acquires with `NO_MESSAGE_REPLAY`;
 `SOLE_LIBRARY` is ruled out because the in-JVM test clients join the
 engine as libraries.)
 
+**After the library is timed out (T-0456):** when the order-entry
+library does not poll for the engine's reply timeout (10 s; a host that
+sleeps, a long pause), the engine times it out, takes its sessions back
+at the library's last outbound position, and goes on reading and logging
+what their clients send. When the library reconnects the engine
+announces each session again, and the library asks for it:
+
+- *From where.* `ArtioMarketAcceptor` records the last inbound message
+  taken on each session, its sequence index and `MsgSeqNum`
+  (`ReceivedSequenceNumbers`, the order-entry library's only), across
+  reconnects; a message that arrives while Artio waits for the client to
+  fill a gap is not recorded, nor is a replayed one the session does not
+  take. `LibrarySessionRequests` (market-app) asks for the replay from
+  just after it, also when it is before the session's new Logon (the
+  client logged on again while the engine held the session, and what it
+  sent before was never taken), or from the Logon when nothing is
+  recorded in the Logon's sequence index. (Before, every hand-over asked
+  from the Logon, so a replay after a reconnect would have taken every
+  order since then twice.)
+- *The answer.* `LibrarySessionRequests` reads the engine's reply on the
+  library's poller. `MISSING_MESSAGES` (the engine handed the session
+  over but could not replay all of it: in the report its archive client
+  had been closed) has the venue send the client a `ResendRequest` from
+  just after the last message the replay delivered (recorded apart: the
+  engine resumes the session as it answers, so live messages may be
+  taken before the answer is read) up to the session's last received
+  number at the hand-over, the end of what the engine held (what came
+  after is live, taken or held, and a resent message other than an
+  order is not told from a new one);
+  the client's resent orders carry `PossDupFlag=Y`, so one already taken
+  is not taken again.
+  The ResendRequest is tried once per poll (a send that waited out
+  back-pressure would stop the poller) until it is sent, while the
+  session is held and logged on (a WARN after 10 s), for the range worked
+  out when the answer was first acted on (a later hand-over of the
+  session does not change it, and its replay, after the live messages
+  taken since, does not cover it). The library
+  waits 15 s for the answer, longer than the engine's catch-up may run. A
+  request that fails is logged and made again when the engine announces
+  the session after the next reconnect. One with no answer in time is
+  watched for 60 s as well: the engine may still hand the session over
+  (its catch-up first waits for its index), and if the session is handed
+  to the library meanwhile (counted by the order-entry library's acquire
+  handler: Artio may hand back the same session object), the client is
+  asked for the rest as for `MISSING_MESSAGES`.
+- *What the library reads just after the stall.* The engine had
+  forwarded messages before it timed the library out; taken then, their
+  orders would go to matching and their reports, sent after the
+  engine's takeover, nowhere. So the first application message read 2 s
+  or more after the poller's last duty cycle starts a hold
+  (`LibraryStallHold`): what arrives is copied, not taken or recorded.
+  The gap is the larger on the monotonic clock and on the wall clock (the
+  engine times the library out on the wall clock; the monotonic one stops
+  while the host sleeps). The hold lasts 1 s and until a poll reads
+  nothing (the engine's announcement of a session it took back follows
+  what it forwarded), 5 s at most while messages keep coming. At its end,
+  the messages held for a session before the engine announced it are
+  dropped (the engine replays them as it hands the session over); the
+  others, those held after the announcement among them (the engine
+  forwards nothing while it holds a session, so they came after the
+  hand-back, which after a whole-process pause can come within the
+  hold), are taken in order. A session's disconnect read during the hold
+  takes its held messages first, by the same rule. The library ignores
+  the engine's announcements while it reconnects; on its reconnect Artio
+  times out each session the engine took (`SessionHandler.onTimeout`),
+  which counts as the announcement, and a hold does not end while the
+  library is disconnected.
+- *Not fixed:* the library learns of its timeout only a reply timeout
+  after it wakes, and what the venue sends on its sessions until then
+  is dropped by the engine with no gap the client can see (T-0469).
+  And the client's live messages are taken while it resends what the
+  engine could not replay, so a cancel can come before the order it
+  cancels, as with any inbound gap today, and the gap the venue asked the
+  client to fill is not kept open across a second stall (T-0470). A
+  replayed order the throttle queues loses its replay flag, and is
+  answered a second time with a duplicate-ClOrdID reject (T-0471).
+
 ## 4. Threading Model
 
 | Thread | Owner | Work |

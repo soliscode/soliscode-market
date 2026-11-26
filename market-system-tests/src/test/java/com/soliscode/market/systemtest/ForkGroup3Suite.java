@@ -130,6 +130,7 @@ import org.junit.platform.suite.api.Suite;
         MarketDataScaleSystemTest.class,
         MarketDataManyInstrumentsSystemTest.class,
         PostLogonOrderSystemTest.class,
+        LibraryTimeoutOrderSystemTest.class,
         MarketDataSessionSettingsSystemTest.class,
         MarketDataFixt11SoleLibraryLogonSystemTest.class,
         VenueWorkDirSystemTest.class

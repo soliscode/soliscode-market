@@ -5,6 +5,15 @@ Renumbered on 2026-10-20 (T-0268): these releases were made as `1.0.N` and are n
 Each release is installed in the local Maven repository as `0.1.N` and tagged `v0.1.N`.
 See docs/tech-design/reference/build-and-test.md, "Releases".
 
+## Unreleased
+
+Merged since the last release. The next `/release` uses the caller-visible changes below and
+replaces this section with the release's own.
+
+### Caller-visible changes
+
+- **Orders sent while the venue's order-entry library is stalled are processed, once (T-0456).** When the library did not poll for longer than the order-entry engine's reply timeout (10 s: in the report, the host had gone to sleep), the engine held the session meanwhile and, when the library came back, handed it over with a replay of what the client had sent. Three things went wrong: the replay was asked from the session's Logon, so every order since then would have been taken a second time; a replay the engine could not make (its archive client had been closed by the pause) left what it held unprocessed and unanswered, and the session went on (36,791 orders in the report); and orders the library read just after the pause went to matching but their acknowledgements were never delivered. Now the replay starts after the last message the venue took (also when the client has logged on again meanwhile); when the engine cannot make it, the venue sends the client a `ResendRequest` for the rest, which a client must answer as FIX requires (its resent orders carry `PossDupFlag=Y`, and one the venue already took is not taken again); and what the library reads after a pause of 2 s or more (on the wall clock, so a host's sleep counts) is held, for 1 to 5 s, until it is known whether the engine took the session back. The venue logs each at WARN. Nothing changes for a venue whose library keeps polling. Not fixed here: a report the venue sends on such a session in the window, about 10 s, between the engine taking it back and the library reconnecting (a fill of a resting order, say) is still lost without a gap the client can see (T-0469); and while the client resends what the engine could not replay, its live messages are taken first, as after any inbound gap, and that gap is not kept open across a second stall (T-0470); and a replayed order the throttle queues is answered a second time with a duplicate-ClOrdID reject (T-0471).
+
 ## 0.1.35 — 2026-11-25
 
 Commit `0174d927`. Full system suite: Tests run: 825, Failures: 0, Errors: 0, Skipped: 6.

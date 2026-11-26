@@ -35,6 +35,12 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     @Nullable String expectedSender;
     boolean senderMismatch;
     boolean possDup;
+    /// T-0456: the message was replayed by the engine as it handed the session over, and is at or
+    /// below the highest message taken: it may be one taken already (a replay starts after the last
+    /// message taken in order, and those read while Artio waited for a gap to be filled are taken
+    /// past it), so it is taken once at most, like a resent one. A replay of a message above it is
+    /// new, and goes on to the translator's checks (a used ClOrdID is refused there).
+    boolean replayedRepeat;
     @Nullable String origClOrdId;
     @Nullable String symbol;
     /// T-0375: the RFQ ids a throttle reject names (BusinessRejectRefID).
@@ -52,6 +58,7 @@ final class InboundOrderContext implements OtfMessageAcceptor {
         massCancelRequestType = 0;
         side = 0;
         possDup = false;
+        replayedRepeat = false;
         expectedSender = null;
         senderMismatch = false;
     }

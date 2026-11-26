@@ -360,6 +360,17 @@ public final class SessionOutboundWriter {
         return position;
     }
 
+    /// T-0456: serialized `Session.trySend(Encoder)`, tried once: for a caller on a library's poll
+    /// thread that must not block it (a back-pressured [#send] retries for up to 10 s, the engine's
+    /// library reply timeout), and tries again at its next poll.
+    ///
+    /// @param session the Artio session
+    /// @param encoder the populated encoder (owned by the calling thread)
+    /// @return the Aeron position; negative on failure
+    public static long sendOnce(final Session session, final Encoder encoder) {
+        return trySend(session, encoder);
+    }
+
     /// ADR 045: whether a send was refused for a reason that clears (the publication is
     /// back-pressured, or an administrative action is in progress), so it is sent again.
     ///
