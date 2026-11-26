@@ -84,6 +84,8 @@ public final class LibrarySessionRequests {
 
     private final ReceivedSequenceNumbers received;
     private final LongConsumer announced;
+    /// T-0469: told of each session the engine answers it does not know.
+    private LongConsumer unknown = id -> { };
     private final long watchNanos;
     private final long resendNanos;
     private final List<Pending> pending = new ArrayList<>();
@@ -109,6 +111,14 @@ public final class LibrarySessionRequests {
         this.announced = announcedArg;
         this.watchNanos = watchNanosArg;
         this.resendNanos = resendNanosArg;
+    }
+
+    /// T-0469: sets what is told of each session the engine answers it does not know: it will not be
+    /// handed back (the acceptor's sends no longer wait for it, `ArtioMarketAcceptor#sessionNotHandedBack`).
+    ///
+    /// @param unknownArg told of the session's id
+    public void onUnknownSession(final LongConsumer unknownArg) {
+        this.unknown = unknownArg;
     }
 
     /// The engine has handed a session to the library (the library's acquire handler): Artio has
@@ -197,6 +207,10 @@ public final class LibrarySessionRequests {
                     p.replayFrom == FixLibrary.NO_MESSAGE_REPLAY || askForTheRest(library, p, status);
             default -> {
                 LOG.warn("Session {} not handed to the library: {}", p.sessionId, status);
+                // T-0469: the engine no longer has it (its client disconnected meanwhile).
+                if (status == SessionReplyStatus.UNKNOWN_SESSION) {
+                    unknown.accept(p.sessionId);
+                }
                 yield true;
             }
         };

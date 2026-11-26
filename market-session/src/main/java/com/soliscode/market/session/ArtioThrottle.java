@@ -35,6 +35,8 @@ final class ArtioThrottle {
     /// The sessions with messages queued, poller thread only.
     private final List<Entry> active = new ArrayList<>();
     private final ConcurrentLinkedQueue<Runnable> requests = new ConcurrentLinkedQueue<>();
+    /// T-0469: venue logouts waiting until their session's answers can be sent (poller thread only).
+    private final List<VenueLogout> deferredLogouts = new ArrayList<>();
     /// The head of a queue, handed to a session's host; poller thread only.
     private final QueuedRequest head = new QueuedRequest();
 
@@ -81,6 +83,8 @@ final class ArtioThrottle {
         metrics.unregister(e.ctx.sessionKey());
         requests.add(() -> {
             active.remove(e);
+            // T-0469: a venue logout waiting for the session is not made on its next connection.
+            deferredLogouts.removeIf(r -> r.e() == e);
             int n = e.ctx.queue().size();
             if (n > 0) {
                 e.ctx.queue().clear();
@@ -164,7 +168,7 @@ final class ArtioThrottle {
     ///
     /// @return the work done (messages released, expired or rejected)
     int dutyCycle() {
-        int work = runRequests();
+        int work = deferredLogouts() + runRequests();
         if (active.isEmpty()) {
             return work;
         }
@@ -200,12 +204,55 @@ final class ArtioThrottle {
         if (e == null) {
             return false;
         }
-        requests.add(() -> {
-            e.ctx.markDisconnecting();
-            rejectQueued(e);
-            logout(e, logout);
-        });
+        requests.add(() -> venueLogout(new VenueLogout(intSessionId, e, logout)));
         return true;
+    }
+
+    /// A venue logout asked for, made on the poller thread.
+    ///
+    /// @param intSessionId the session's venue-internal id
+    /// @param e the session's entry
+    /// @param logout sends the `Logout`
+    private record VenueLogout(int intSessionId, Entry e, LongSupplier logout) { }
+
+    /// Makes a venue logout: the session's queued messages are rejected, in order, then the `Logout`
+    /// is sent. T-0469: while its answers cannot be sent ([ThrottleHost#sendable]: the engine may hold
+    /// the session) it waits, its queue untouched, and is made at a later duty cycle.
+    private void venueLogout(final VenueLogout request) {
+        Entry e = request.e();
+        // At once, so that nothing queued is released meanwhile: the queue is the logout's to reject.
+        e.ctx.markDisconnecting();
+        if (!e.host.sendable()) {
+            deferredLogouts.add(request);
+            return;
+        }
+        rejectQueued(e);
+        logout(e, request.logout());
+    }
+
+    /// T-0469: makes the venue logouts that waited and can be made now.
+    private int deferredLogouts() {
+        if (deferredLogouts.isEmpty()) {
+            return 0;
+        }
+        int made = 0;
+        for (int i = deferredLogouts.size() - 1; i >= 0; i--) {
+            VenueLogout request = deferredLogouts.get(i);
+            if (bySessionId.get(request.intSessionId()) != request.e()) {
+                // Its session has gone (its disconnection drops it too).
+                deferredLogouts.remove(i);
+            } else if (request.e().host.sendable()) {
+                deferredLogouts.remove(i);
+                try {
+                    venueLogout(request);
+                } catch (final RuntimeException ex) {
+                    // As for every request: one session's failure must not stop the poller.
+                    LOG.error("Rate limit: a venue logout of {} failed", request.e().ctx.sessionKey(), ex);
+                }
+                made++;
+            }
+        }
+        return made;
     }
 
     /// Sends a `Logout` once. Artio retries a back-pressured `logoutAndDisconnect` itself (the session
@@ -270,7 +317,7 @@ final class ArtioThrottle {
     private int drain(final Entry e) {
         SessionRateLimitContext ctx = e.ctx;
         ThrottleQueue queue = ctx.queue();
-        if (queue.isEmpty() || ctx.disconnecting()) {
+        if (queue.isEmpty() || ctx.disconnecting() || !e.host.sendable()) {
             return 0;
         }
         int work = 0;

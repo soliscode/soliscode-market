@@ -70,6 +70,43 @@ class PublicationLocksTest {
         assertThat(locksUnderTest.lockFor(kept)).as("a publication in use keeps its lock").isSameAs(keptLock);
     }
 
+    /// T-0469: a lock records its gate and the thread that polled its library; both reach the
+    /// publication (the gate through its library, an ended thread through its task), and neither may
+    /// keep it from being collected.
+    @Test
+    @DisplayName("a publication whose lock has a gate and a poll thread is still collected")
+    void aPublicationWithAGateAndAPollThreadIsStillCollected() throws InterruptedException {
+        WeakReference<Object> gone = gateAndPollThenDrop();
+        assertThat(locksUnderTest.size()).isEqualTo(1);
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline && (gone.get() != null || locksUnderTest.size() != 0)) {
+            System.gc();
+            Thread.onSpinWait();
+        }
+
+        assertThat(gone.get()).as("the publication is collected").isNull();
+        assertThat(locksUnderTest.size()).as("its lock is removed").isZero();
+    }
+
+    private WeakReference<Object> gateAndPollThenDrop() throws InterruptedException {
+        Object publication = new Object();
+        PublicationLocks.PublicationLock lock = locksUnderTest.lockFor(publication);
+        lock.gate(session -> {
+            Reference.reachabilityFence(publication);
+            return session;
+        });
+        Thread poller = new Thread(() -> {
+            lock.poller(Thread.currentThread());
+            Reference.reachabilityFence(publication);
+        });
+        poller.start();
+        poller.join();
+        assertThat(lock.polledBy(poller)).isTrue();
+        assertThat(lock.polledBy(Thread.currentThread())).isFalse();
+        return new WeakReference<>(publication);
+    }
+
     @Test
     @DisplayName("a key equals itself and a key for the same live publication, and nothing else")
     void aKeyEqualsItselfAndAKeyForTheSamePublication() {

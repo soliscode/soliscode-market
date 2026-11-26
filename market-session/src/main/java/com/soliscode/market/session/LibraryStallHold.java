@@ -26,7 +26,9 @@ import uk.co.real_logic.artio.session.Session;
 /// did, and the library reads them when it polls again; taken then, their orders would go to
 /// matching and their answers nowhere (#456). So the first application message read after a stall
 /// ([#STALL_NANOS] since the poller's last duty cycle) starts a hold: it and those after it are
-/// copied here, not taken.
+/// copied here, not taken. So does the duty cycle that sees the stall, when nothing was read
+/// (T-0469): the venue's sends wait for the hold's end ([LibraryTakeoverGate]), by when the engine's
+/// announcements of the sessions it took back have been read.
 ///
 /// **The stall** is the larger of the gaps on the monotonic clock and on the wall clock: the engine
 /// times the library out on the wall clock, and the monotonic clock does not advance while the host
@@ -102,6 +104,13 @@ final class LibraryStallHold {
     private boolean holding;
     private boolean libraryDisconnected;
 
+    /// T-0469: whether a hold after a stall is in progress.
+    ///
+    /// @return whether one is
+    boolean holding() {
+        return holding;
+    }
+
     /// The library has connected to its engine, or lost it.
     ///
     /// @param connected whether it is connected
@@ -115,6 +124,15 @@ final class LibraryStallHold {
     /// @param nowEpochMs the wall-clock time
     /// @return whether to hold it
     boolean holds(final long nowNanos, final long nowEpochMs) {
+        startOnStall(nowNanos, nowEpochMs);
+        if (holding) {
+            readSinceDutyCycle = true;
+        }
+        return holding;
+    }
+
+    /// Starts a hold if the poller has stalled since its last duty cycle.
+    private void startOnStall(final long nowNanos, final long nowEpochMs) {
         if (!holding && lastDutyCycleNanos != 0L) {
             long stalled = Math.max(nowNanos - lastDutyCycleNanos,
                     TimeUnit.MILLISECONDS.toNanos(nowEpochMs - lastDutyCycleEpochMs));
@@ -125,10 +143,6 @@ final class LibraryStallHold {
                         + "whether the engine took its sessions back", TimeUnit.NANOSECONDS.toMillis(stalled));
             }
         }
-        if (holding) {
-            readSinceDutyCycle = true;
-        }
-        return holding;
     }
 
     /// Holds a message.
@@ -196,6 +210,9 @@ final class LibraryStallHold {
     /// @param taker takes a message
     /// @return the messages taken or dropped
     int dutyCycle(final long nowNanos, final long nowEpochMs, final Taker taker) {
+        // T-0469: a stall starts a hold even when nothing was read: the venue's sends wait for its end
+        // ([LibraryTakeoverGate]), by when the engine's announcements of what it took back are read.
+        startOnStall(nowNanos, nowEpochMs);
         lastDutyCycleNanos = nowNanos;
         lastDutyCycleEpochMs = nowEpochMs;
         if (!holding) {

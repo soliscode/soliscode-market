@@ -16,6 +16,16 @@ public interface ThrottleHost {
     /// @param request the message
     void process(QueuedRequest request);
 
+    /// T-0469: whether what the throttle releases or expires for the session may be answered now. The
+    /// poller sends the answers itself and cannot wait: while the engine may hold the session (the
+    /// order-entry library stalled, [LibraryTakeoverGate]) its queue is kept, and drained once the
+    /// session is the library's again.
+    ///
+    /// @return whether to drain the session's queue now
+    default boolean sendable() {
+        return true;
+    }
+
     /// Sends the throttle's rejection of a message, for its type (Rule RL-6).
     ///
     /// @param request the message

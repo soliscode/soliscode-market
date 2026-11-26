@@ -7,6 +7,8 @@ package com.soliscode.market.session;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.DisplayName;
@@ -78,6 +80,84 @@ class ArtioThrottleTest {
         throttle.dutyCycle();
         assertThat(events).endsWith("released G:4");
         assertThat(ctx.queue().isEmpty()).isTrue();
+    }
+
+    /// T-0469: the throttle's answers are sent on the poller, which cannot wait while the engine may
+    /// hold the session: its queue is kept, neither released nor expired, until it can be answered.
+    @Test
+    @DisplayName("a session whose answers cannot be sent now keeps its queue until they can")
+    void aSessionWhoseAnswersCannotBeSentKeepsItsQueue() {
+        venue.setQueueMaxWaitMillis(1);
+        arrive("D", "1");
+        arrive("D", "2");
+        host.sendable = false;
+        refill();
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+        throttle.dutyCycle();
+        assertThat(events).containsExactly("processed D:1");
+        assertThat(ctx.queue().size()).isEqualTo(1);
+
+        host.sendable = true;
+        throttle.dutyCycle();
+        assertThat(events).hasSize(2);
+        assertThat(ctx.queue().isEmpty()).isTrue();
+    }
+
+    /// T-0469 (Codex's review): a venue logout of a session whose answers cannot be sent now waits,
+    /// its queue untouched, and is made once they can, rejecting what is queued before the Logout.
+    @Test
+    @DisplayName("a venue logout of a session whose answers cannot be sent now waits until they can")
+    void aVenueLogoutWaitsUntilTheSessionsAnswersCanBeSent() {
+        arrive("D", "1");
+        arrive("D", "2");
+        host.sendable = false;
+        int[] logouts = new int[1];
+        assertThat(throttle.requestVenueLogout(7, () -> ++logouts[0])).isTrue();
+        throttle.dutyCycle();
+        throttle.dutyCycle();
+        assertThat(logouts[0]).as("not while the engine may hold the session").isZero();
+        assertThat(ctx.queue().size()).as("its queue untouched").isEqualTo(1);
+
+        host.sendable = true;
+        throttle.dutyCycle();
+        assertThat(logouts[0]).isEqualTo(1);
+        assertThat(events).as("the queued order rejected first")
+                .anyMatch(ev -> ev.startsWith("reject ") && ev.contains("D:2"));
+        assertThat(ctx.queue().isEmpty()).isTrue();
+    }
+
+    /// T-0469 (Codex's review): a waiting venue logout freezes the queue at once, and is dropped at
+    /// the session's disconnection, so that it does not log out the client's next connection.
+    @Test
+    @DisplayName("a waiting venue logout freezes the queue and is dropped at the disconnection")
+    void aWaitingVenueLogoutFreezesTheQueueAndIsDroppedAtTheDisconnection() {
+        arrive("D", "1");
+        arrive("D", "2");
+        host.sendable = false;
+        int[] logouts = new int[1];
+        assertThat(throttle.requestVenueLogout(7, () -> ++logouts[0])).isTrue();
+        throttle.dutyCycle();
+        assertThat(ctx.disconnecting()).as("marked at once").isTrue();
+
+        throttle.unregister(7);
+        throttle.dutyCycle();
+        host.sendable = true;
+        throttle.dutyCycle();
+        assertThat(logouts[0]).as("dropped with the session").isZero();
+    }
+
+    /// T-0469 (Codex's review): a waiting venue logout that fails does not stop the poller.
+    @Test
+    @DisplayName("a waiting venue logout that fails does not stop the duty cycle")
+    void aWaitingVenueLogoutThatFailsDoesNotStopTheDutyCycle() {
+        arrive("D", "1");
+        host.sendable = false;
+        assertThat(throttle.requestVenueLogout(7, () -> {
+            throw new IllegalStateException("send failed");
+        })).isTrue();
+        throttle.dutyCycle();
+        host.sendable = true;
+        assertThat(throttle.dutyCycle()).as("it ran, and failed inside").isPositive();
     }
 
     @Test
@@ -325,6 +405,12 @@ class ArtioThrottleTest {
     private final class Host implements ThrottleHost {
         /// The protocol and FIXP number of each FIXP request released or rejected.
         private final List<String> origins = new ArrayList<>();
+        private boolean sendable = true;
+
+        @Override
+        public boolean sendable() {
+            return sendable;
+        }
 
         @Override
         public void process(final QueuedRequest request) {

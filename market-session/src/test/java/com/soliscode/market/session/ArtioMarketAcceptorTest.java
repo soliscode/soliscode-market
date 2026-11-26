@@ -528,6 +528,75 @@ class ArtioMarketAcceptorTest {
         assertThat(handler.throttleDutyCycle()).as("nothing held now").isZero();
     }
 
+    /// T-0469: the venue's sends on a session wait from when the engine takes it back (its
+    /// announcement of a session the library holds, or Artio's timeout of it on the reconnect) until
+    /// it hands it back or the session disconnects; a session the library does not hold yet (a new
+    /// logon) is not waited for.
+    @Test
+    @DisplayName("sends on a session wait from its takeover until its hand-back or its disconnect")
+    void sendsOnASessionWaitFromItsTakeoverUntilItsHandBackOrDisconnect() {
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translatorMock());
+        handler.receivedSequenceNumbers().library(1);
+        Session session = mockSession(SENDER, TARGET, 141L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        handler.onSessionStart(session);
+        LibraryTakeoverGate gate = handler.takeoverGate();
+
+        handler.sessionAnnounced(999L);
+        assertThat(gate.isTaken(999L, System.nanoTime())).as("a new logon's announcement").isFalse();
+        handler.sessionAnnounced(141L);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("announced while the library holds it").isTrue();
+        handler.sessionHandedBack(141L);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("handed back").isFalse();
+
+        handler.onTimeout(2, session);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("another library's timeout").isFalse();
+        handler.onTimeout(1, session);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("timed out on the reconnect").isTrue();
+        handler.onDisconnect(1, session, DisconnectReason.REMOTE_DISCONNECT);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("disconnected").isFalse();
+
+        handler.sessionAnnounced(141L);
+        handler.sessionNotHandedBack(141L);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("the engine does not know it").isFalse();
+
+        // A session the library holds offline (T-0237) is not the engine's to take.
+        when(session.state()).thenReturn(SessionState.DISCONNECTED);
+        handler.onTimeout(1, session);
+        assertThat(gate.isTaken(141L, System.nanoTime())).as("held offline").isFalse();
+    }
+
+    /// T-0469: a send that waited goes on the object registered for the session now, if it is the
+    /// same library's; otherwise on the one it was given.
+    @Test
+    @DisplayName("a send that waited goes on the session registered now, if it is the same library's")
+    void aSendThatWaitedGoesOnTheSessionRegisteredNow() {
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translatorMock());
+        Session session = mockSession(SENDER, TARGET, 142L);
+        when(session.state()).thenReturn(SessionState.ACTIVE);
+        assertThat(handler.heldSession(session)).as("none registered").isSameAs(session);
+        handler.onSessionStart(session);
+        assertThat(handler.heldSession(session)).as("registered").isSameAs(session);
+        // A mock has no publication, so another object stands for another library.
+        Session other = mockSession(SENDER, TARGET, 142L);
+        assertThat(handler.heldSession(other)).as("another library's").isSameAs(other);
+    }
+
+    /// T-0469: the gate sees the hold after a stall from the acceptor's duty cycle.
+    @Test
+    @DisplayName("the duty cycle tells the gate of a hold after a stall")
+    void theDutyCycleTellsTheGateOfAHoldAfterAStall() {
+        ArtioMarketAcceptor handler = acceptorTranslatingWith(translatorMock());
+        long now = System.nanoTime();
+        long epoch = System.currentTimeMillis();
+        handler.stallDutyCycle(now - 2 * LibraryStallHold.STALL_NANOS, epoch);
+        handler.stallDutyCycle(now, epoch);
+        assertThat(handler.takeoverGate().sendable(1L, now, epoch)).as("during the hold").isFalse();
+        handler.stallDutyCycle(now + LibraryStallHold.HOLD_NANOS, epoch);
+        assertThat(handler.takeoverGate().sendable(1L, now + LibraryStallHold.HOLD_NANOS, epoch))
+                .as("after it").isTrue();
+    }
+
     /// T-0456: a disconnect read during the hold follows the orders held for its session: they are
     /// taken first, as they arrived.
     @Test

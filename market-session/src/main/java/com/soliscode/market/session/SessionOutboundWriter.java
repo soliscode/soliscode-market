@@ -13,6 +13,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
 
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,11 +94,54 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 ///     returned unmodified to the caller — every caller decides its own
 ///     policy (T-0150 reject/rollback for dispatch paths, WARN for
 ///     fire-and-forget streams).
+///
+/// ## Gated sends (T-0469)
+///
+/// A library's sessions may be gated ([#gate]): [#send(Session, Encoder)] and [#sendNextInSequence]
+/// first wait for the library's [SendGate], outside the send lock, and send on the session it gives
+/// back. The order-entry library's gate holds the venue's messages while its engine may hold the
+/// sessions ([LibraryTakeoverGate]): what the library sends then, the engine drops. A send from the
+/// thread polling the library never waits (the gate opens only through its polls).
 public final class SessionOutboundWriter {
+
+    /// T-0469: what a send on a gated library's session waits for before it is made.
+    @FunctionalInterface
+    public interface SendGate {
+
+        /// Whether a message may be sent on `session` now, without waiting: checked again under the
+        /// send lock, just before the message is written, after [#await].
+        ///
+        /// @param session the session the caller sends on
+        /// @return whether it may
+        default boolean open(final Session session) {
+            return true;
+        }
+
+        /// How long a send waits at most: one whose wait has lasted this long is made, whatever
+        /// [#open] says.
+        ///
+        /// @return the bound, in nanoseconds
+        default long waitBoundNanos() {
+            return Long.MAX_VALUE;
+        }
+
+        /// Waits until a message may be sent on `session`.
+        ///
+        /// @param session the session the caller sends on
+        /// @return the session to send on: `session`, or the object the library holds for it now
+        ///     (Artio may hand a session back to the library as a new object)
+        Session await(Session session);
+    }
 
     /// T-0343: the result of a send refused because the message does not fit the session's
     /// encoding buffer. Negative, like Aeron's refusals, and not retried.
     static final long MESSAGE_TOO_LARGE = -100L;
+
+    /// T-0469: the result of an attempt the gate refused when checked again under the send lock (it
+    /// closed after the wait): nothing was sent, and the send waits again.
+    private static final long GATED = -101L;
+    /// T-0469: an attempt not checked against the gate again under the lock.
+    private static final long NO_RECHECK = Long.MIN_VALUE;
 
     private static final VarHandle SESSION_PUBLICATION;
     private static final VarHandle LIBRARY_POLLER;
@@ -183,7 +227,8 @@ public final class SessionOutboundWriter {
     /// @param fragmentLimit the poll fragment limit
     /// @return the work count from `FixLibrary.poll`
     public static int poll(final FixLibrary library, final int fragmentLimit) {
-        ReentrantLock lock = lockFor(publicationLock(library));
+        PublicationLocks.PublicationLock lock = lockFor(publicationLock(library));
+        lock.poller(Thread.currentThread());
         lock.lock();
         try {
             return library.poll(fragmentLimit);
@@ -328,8 +373,57 @@ public final class SessionOutboundWriter {
         }
     }
 
-    private static ReentrantLock lockFor(final Object publication) {
+    private static PublicationLocks.PublicationLock lockFor(final Object publication) {
         return LOCKS.lockFor(publication);
+    }
+
+    /// T-0469: gates the sends on `library`'s sessions: each waits for `gate` first ([SendGate]).
+    ///
+    /// @param library the Artio library
+    /// @param gate what its sessions' sends wait for; `null` for nothing. Held weakly: the caller
+    ///     keeps it for as long as the library's sessions are gated
+    public static void gate(final FixLibrary library, final @Nullable SendGate gate) {
+        gatePublication(publicationLock(library), gate);
+    }
+
+    /// Gates the sends on the sessions of a publication (or the object standing for it).
+    static void gatePublication(final Object publication, final @Nullable SendGate gate) {
+        lockFor(publication).gate(gate);
+    }
+
+    /// Marks the calling thread as the one polling a publication's library, as [#poll] does.
+    static void polledBy(final Object publication) {
+        lockFor(publication).poller(Thread.currentThread());
+    }
+
+    /// T-0469: whether two sessions belong to the same library: they share its publication, and so
+    /// its send lock.
+    ///
+    /// @param one a session
+    /// @param other another
+    /// @return whether they do
+    public static boolean sameLibrary(final Session one, final Session other) {
+        return lockFor(publicationLock(one)) == lockFor(publicationLock(other));
+    }
+
+    /// T-0469: whether the gate of a library is open now, for a send under its lock that began to
+    /// wait at `waitStart`: also when the wait has lasted its bound (the send is made then).
+    private static boolean open(final PublicationLocks.PublicationLock lock, final Session session,
+            final long waitStart) {
+        SendGate gate = lock.gate();
+        // An interrupted sender does not wait (nor would its wait: the loop would spin).
+        return gate == null || lock.polledBy(Thread.currentThread()) || gate.open(session)
+                || System.nanoTime() - waitStart >= gate.waitBoundNanos() || Thread.currentThread().isInterrupted();
+    }
+
+    /// T-0469: waits for the gate of `session`'s library, unless the caller polls that library.
+    private static Session gated(final Session session) {
+        PublicationLocks.PublicationLock lock = lockFor(publicationLock(session));
+        SendGate gate = lock.gate();
+        if (gate == null || lock.polledBy(Thread.currentThread())) {
+            return session;
+        }
+        return gate.await(session);
     }
 
     /// Serialized `Session.trySend(Encoder)` (on the library's publication).
@@ -339,6 +433,8 @@ public final class SessionOutboundWriter {
     /// ADR 045: a send the library's publication refuses for a reason that clears is retried,
     /// for up to 10 s, so that a report is not lost to back-pressure.
     ///
+    /// T-0469: on a gated library's session it first waits for the gate ([#gate]).
+    ///
     /// T-0343: a message too large for the session's encoding buffer is refused and logged, not
     /// thrown: Artio throws `IndexOutOfBoundsException` from the encode, before the message takes a
     /// sequence number, and thrown on a library's poll thread it would stop every session of the
@@ -347,15 +443,28 @@ public final class SessionOutboundWriter {
     /// @return the Aeron position; negative on failure (back-pressure that lasted the retry bound,
     ///     the session cannot send, or [#MESSAGE_TOO_LARGE])
     public static long send(final Session session, final Encoder encoder) {
-        long position = trySend(session, encoder);
-        if (!retryable(position)) {
-            return position;
-        }
-        long deadline = System.nanoTime() + RETRY_NANOS;
-        RETRIED.incrementAndGet();
-        while (retryable(position) && System.nanoTime() - deadline < 0) {
+        long waitStart = System.nanoTime();
+        Session target = gated(session);
+        long position = trySend(target, encoder, waitStart);
+        long deadline = 0L;
+        while (position == GATED || retryable(position)) {
+            if (position == GATED) {
+                // T-0469: the gate closed between the wait and the lock (a pause there): wait again,
+                // and check again, until it opens or the wait's bound has passed.
+                target = gated(target);
+                position = trySend(target, encoder, waitStart);
+                continue;
+            }
+            if (deadline == 0L) {
+                deadline = System.nanoTime() + RETRY_NANOS;
+                RETRIED.incrementAndGet();
+            } else if (System.nanoTime() - deadline >= 0) {
+                break;
+            }
             LockSupport.parkNanos(RETRY_PARK_NANOS);
-            position = trySend(session, encoder);
+            // T-0469: the library may have stalled meanwhile: each attempt checks the gate again.
+            target = gated(target);
+            position = trySend(target, encoder, waitStart);
         }
         return position;
     }
@@ -368,7 +477,7 @@ public final class SessionOutboundWriter {
     /// @param encoder the populated encoder (owned by the calling thread)
     /// @return the Aeron position; negative on failure
     public static long sendOnce(final Session session, final Encoder encoder) {
-        return trySend(session, encoder);
+        return trySend(session, encoder, NO_RECHECK);
     }
 
     /// ADR 045: whether a send was refused for a reason that clears (the publication is
@@ -387,10 +496,13 @@ public final class SessionOutboundWriter {
         return RETRIED.get();
     }
 
-    private static long trySend(final Session session, final Encoder encoder) {
-        ReentrantLock lock = lockFor(publicationLock(session));
+    private static long trySend(final Session session, final Encoder encoder, final long waitStart) {
+        PublicationLocks.PublicationLock lock = lockFor(publicationLock(session));
         lock.lock();
         try {
+            if (waitStart != NO_RECHECK && !open(lock, session, waitStart)) {
+                return GATED;
+            }
             long position;
             try {
                 position = session.trySend(encoder);
@@ -446,29 +558,42 @@ public final class SessionOutboundWriter {
     /// @param frame the message, framed by this call with the next sequence number
     /// @param messageType Artio packed message type
     /// ADR 045: retried as [#send(Session, Encoder)] is; each attempt frames the message again, with
-    /// the session's next number.
+    /// the session's next number. T-0469: it waits for a gated library's gate first, as that does.
     ///
     /// @return the Aeron position; negative on failure (the number is then unused)
     public static long sendNextInSequence(final Session session, final SequencedFrame frame,
             final long messageType) {
-        long position = trySendNextInSequence(session, frame, messageType);
-        if (!retryable(position)) {
-            return position;
-        }
-        long deadline = System.nanoTime() + RETRY_NANOS;
-        RETRIED.incrementAndGet();
-        while (retryable(position) && System.nanoTime() - deadline < 0) {
+        long waitStart = System.nanoTime();
+        Session target = gated(session);
+        long position = trySendNextInSequence(target, frame, messageType, waitStart);
+        long deadline = 0L;
+        while (position == GATED || retryable(position)) {
+            if (position == GATED) {
+                target = gated(target);
+                position = trySendNextInSequence(target, frame, messageType, waitStart);
+                continue;
+            }
+            if (deadline == 0L) {
+                deadline = System.nanoTime() + RETRY_NANOS;
+                RETRIED.incrementAndGet();
+            } else if (System.nanoTime() - deadline >= 0) {
+                break;
+            }
             LockSupport.parkNanos(RETRY_PARK_NANOS);
-            position = trySendNextInSequence(session, frame, messageType);
+            target = gated(target);
+            position = trySendNextInSequence(target, frame, messageType, waitStart);
         }
         return position;
     }
 
     private static long trySendNextInSequence(final Session session, final SequencedFrame frame,
-            final long messageType) {
-        ReentrantLock lock = lockFor(publicationLock(session));
+            final long messageType, final long waitStart) {
+        PublicationLocks.PublicationLock lock = lockFor(publicationLock(session));
         lock.lock();
         try {
+            if (waitStart != NO_RECHECK && !open(lock, session, waitStart)) {
+                return GATED;
+            }
             final int seqNum = session.lastSentMsgSeqNum() + 1;
             frame.frame(seqNum);
             long position = session.trySend(frame.buffer(), frame.offset(), frame.length(), seqNum, messageType);

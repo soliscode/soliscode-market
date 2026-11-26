@@ -22,9 +22,14 @@ import org.jspecify.annotations.Nullable;
 ///
 /// A lookup of an existing entry does not allocate: it probes the map with the calling thread's
 /// reusable key.
+///
+/// T-0469: each lock also carries what the publication's sends wait for ([PublicationLock#gate]) and
+/// the id of the thread that last polled its library ([PublicationLock#polledBy]), which never waits.
+/// Neither keeps the publication: the gate is held weakly, and the thread by its id (a thread keeps
+/// its task, which reaches the library, after it ends).
 final class PublicationLocks {
 
-    private final ConcurrentHashMap<Key, ReentrantLock> locks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Key, PublicationLock> locks = new ConcurrentHashMap<>();
     private final ReferenceQueue<Object> cleared = new ReferenceQueue<>();
     private final ThreadLocal<Probe> probes = ThreadLocal.withInitial(Probe::new);
 
@@ -32,10 +37,10 @@ final class PublicationLocks {
     ///
     /// @param publication the publication (or the object standing for it)
     /// @return its lock
-    ReentrantLock lockFor(final Object publication) {
+    PublicationLock lockFor(final Object publication) {
         Probe probe = probes.get();
         probe.set(publication);
-        ReentrantLock lock;
+        PublicationLock lock;
         try {
             lock = locks.get(probe);
         } finally {
@@ -45,7 +50,7 @@ final class PublicationLocks {
             return lock;
         }
         expunge();
-        return locks.computeIfAbsent(new WeakKey(publication, cleared), key -> new ReentrantLock(true));
+        return locks.computeIfAbsent(new WeakKey(publication, cleared), key -> new PublicationLock());
     }
 
     /// Returns the number of locks held, after removing those of publications since collected.
@@ -59,6 +64,44 @@ final class PublicationLocks {
     private void expunge() {
         for (Reference<?> ref = cleared.poll(); ref != null; ref = cleared.poll()) {
             locks.remove((WeakKey) ref);
+        }
+    }
+
+    /// A publication's fair send lock, with what its sends wait for (T-0469).
+    static final class PublicationLock extends ReentrantLock {
+        private static final long serialVersionUID = 1L;
+
+        /// What a send on the publication waits for before it is made; `null` while the library's
+        /// sessions are not gated. Held weakly (its owner keeps it): a gate reaches its library, and
+        /// so the publication, which a strong value would keep from being collected with it.
+        private transient volatile @Nullable WeakReference<SessionOutboundWriter.SendGate> gate;
+        /// The id of the thread that last polled the publication's library (`-1` for none): its sends
+        /// never wait, since the gate opens only through its polls. Thread ids are not reused.
+        private transient volatile long poller = -1L;
+
+        PublicationLock() {
+            super(true);
+        }
+
+        SessionOutboundWriter.@Nullable SendGate gate() {
+            WeakReference<SessionOutboundWriter.SendGate> ref = gate;
+            return ref == null ? null : ref.get();
+        }
+
+        void gate(final SessionOutboundWriter.@Nullable SendGate gateArg) {
+            this.gate = gateArg == null ? null : new WeakReference<>(gateArg);
+        }
+
+        /// Whether the calling thread is the one that last polled the publication's library.
+        boolean polledBy(final Thread thread) {
+            return poller == thread.threadId();
+        }
+
+        void poller(final Thread thread) {
+            long id = thread.threadId();
+            if (poller != id) {
+                poller = id;
+            }
         }
     }
 

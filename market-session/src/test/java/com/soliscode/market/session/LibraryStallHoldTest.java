@@ -52,6 +52,21 @@ class LibraryStallHoldTest {
         assertThat(hold.holds(START + 1, wokenEpoch)).as("the monotonic clock stood still").isTrue();
     }
 
+    /// T-0469: the venue's sends wait for the hold's end, by when the engine's announcements of the
+    /// sessions it took back are read, so a stall starts a hold even when nothing is read.
+    @Test
+    @DisplayName("a stall starts a hold at the duty cycle even when nothing was read")
+    void aStallStartsAHoldAtTheDutyCycleEvenWhenNothingWasRead() {
+        cycle(START);
+        assertThat(hold.holding()).isFalse();
+        assertThat(cycle(STALLED)).isZero();
+        assertThat(hold.holding()).as("the stall seen at the duty cycle").isTrue();
+        assertThat(cycle(STALLED + LibraryStallHold.HOLD_NANOS - 1)).isZero();
+        assertThat(hold.holding()).as("not before the hold's least").isTrue();
+        assertThat(cycle(STALLED + LibraryStallHold.HOLD_NANOS)).isZero();
+        assertThat(hold.holding()).as("nothing read: the hold ends").isFalse();
+    }
+
     @Test
     @DisplayName("after a stall the messages are held until the backlog has drained, then taken in order")
     void afterAStallTheMessagesAreHeldUntilTheBacklogHasDrainedThenTakenInOrder() {

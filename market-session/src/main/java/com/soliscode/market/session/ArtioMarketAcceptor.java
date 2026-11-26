@@ -229,6 +229,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// whether the engine took the sessions back.
     private final LibraryStallHold stallHold = new LibraryStallHold();
 
+    /// T-0469: what the venue sends on the order-entry sessions waits for while the engine may hold
+    /// them ([LibraryTakeoverGate]).
+    private final LibraryTakeoverGate takeoverGate = new LibraryTakeoverGate(this::heldSession);
+
     // --- Lifecycle gates ---
 
     /// The logon-time admission gates, shared with the other order-entry protocols (Feature 042).
@@ -608,7 +612,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // T-0375 (Feature 027 Rule RL-17): its queued messages are rejected first, on the poller thread.
         Integer intId = intSessionIdByCompositeKey.get(compositeKey);
         if (throttle == null || intId == null
-                || !throttle.requestVenueLogout(intId, () -> SessionOutboundWriter.logoutAndDisconnect(session))) {
+                || !throttle.requestVenueLogout(intId,
+                        // T-0469: made later if the engine holds the session: on the object held then.
+                        () -> SessionOutboundWriter.logoutAndDisconnect(heldSession(session)))) {
             SessionOutboundWriter.logoutAndDisconnect(session);
         }
         return true;
@@ -910,6 +916,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // T-0456: messages held after a stall came before the disconnect, and are taken first.
         if (receivedSequenceNumbers.tracks(libraryId)) {
             stallHold.release(session.id(), this::takeHeld);
+            // T-0469: what is sent on the session no longer waits for the engine to hand it back.
+            takeoverGate.released(session.id());
         }
         CompositeKey ck = session.compositeKey();
         String compositeKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
@@ -1052,6 +1060,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // ignores while it reconnects.
         if (receivedSequenceNumbers.tracks(libraryId)) {
             stallHold.takenBack(session.id());
+            // T-0469: what is sent on it waits until the engine hands it back. Not a session the
+            // library held offline (T-0237): the engine does not take those back.
+            if (session.state() != SessionState.DISCONNECTED) {
+                takeoverGate.takenBack(session.id(), System.nanoTime());
+            }
         }
     }
 
@@ -1415,6 +1428,43 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param sessionId the session's id
     public void sessionAnnounced(final long sessionId) {
         stallHold.takenBack(sessionId);
+        // T-0469: the engine announces a session the library holds only once it has taken it back.
+        if (compositeKeyByArtioId.containsKey(sessionId)) {
+            takeoverGate.takenBack(sessionId, System.nanoTime());
+        }
+    }
+
+    /// T-0469: the order-entry engine has handed a session to the library, which has registered it:
+    /// what the venue sends on it goes ([LibraryTakeoverGate]).
+    ///
+    /// @param sessionId the session's id
+    public void sessionHandedBack(final long sessionId) {
+        takeoverGate.handedBack(sessionId);
+    }
+
+    /// T-0469: the order-entry engine has answered that it does not know a session the library asked
+    /// for (its client disconnected meanwhile): what the venue sends on it no longer waits for it.
+    ///
+    /// @param sessionId the session's id
+    public void sessionNotHandedBack(final long sessionId) {
+        takeoverGate.released(sessionId);
+    }
+
+    /// T-0469: what the venue's sends on the order-entry sessions wait for, gated by the library's
+    /// configuration (`SessionOutboundWriter.gate`).
+    ///
+    /// @return the gate
+    public LibraryTakeoverGate takeoverGate() {
+        return takeoverGate;
+    }
+
+    /// T-0469: the object registered now for a session: Artio hands a session the engine took back
+    /// to the library as a new object. The same one when none is registered, or the one registered is
+    /// another library's (drop copy's session ids overlap order entry's).
+    Session heldSession(final Session session) {
+        String key = compositeKeyByArtioId.get(session.id());
+        Session held = key == null ? null : sessionByCompositeKey.get(key);
+        return held != null && SessionOutboundWriter.sameLibrary(held, session) ? held : session;
     }
 
     /// T-0375 (Feature 027): one duty cycle of the message-rate throttle, run by the order-entry
@@ -1436,7 +1486,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///        monotonic one stops while the host sleeps)
     /// @return the messages taken or dropped
     int stallDutyCycle(final long nowNanos, final long nowEpochMs) {
-        return stallHold.dutyCycle(nowNanos, nowEpochMs, this::takeHeld);
+        int work = stallHold.dutyCycle(nowNanos, nowEpochMs, this::takeHeld);
+        takeoverGate.dutyCycle(nowNanos, nowEpochMs, stallHold.holding());
+        return work;
     }
 
     /// T-0456: takes a message held after a stall, the engine having kept the session.
@@ -1463,6 +1515,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         FixThrottleHost(final Session sessionArg, final int intSessionIdArg) {
             this.session = sessionArg;
             this.intSessionId = intSessionIdArg;
+        }
+
+        @Override
+        public boolean sendable() {
+            // T-0469: the throttle's answers are sent on the poller, which cannot wait for the gate.
+            return !stallHold.holding() && !takeoverGate.isTaken(session.id(), System.nanoTime());
         }
 
         @Override

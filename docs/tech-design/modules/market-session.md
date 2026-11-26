@@ -130,10 +130,58 @@ announces each session again, and the library asks for it:
   times out each session the engine took (`SessionHandler.onTimeout`),
   which counts as the announcement, and a hold does not end while the
   library is disconnected.
-- *Not fixed:* the library learns of its timeout only a reply timeout
-  after it wakes, and what the venue sends on its sessions until then
-  is dropped by the engine with no gap the client can see (T-0469).
-  And the client's live messages are taken while it resends what the
+- *What the venue sends meanwhile (T-0469).* The library learns of its
+  timeout only a reply timeout after it wakes, and until the engine
+  hands a session back it drops what the library sends on it, and the
+  session carries on from the engine's numbers with no gap the client
+  can see: a fill made then was never reported. So the library's
+  sessions are gated (`SessionOutboundWriter.gate`,
+  `LibraryTakeoverGate`): `send` and `sendNextInSequence` first wait,
+  outside the send lock, while the poller has not run a duty cycle for
+  2 s (on either clock: whether the engine will time the library out is
+  not known yet), while a hold after a stall is in progress (it now
+  starts at the duty cycle that sees the stall, even when nothing is
+  read, so that the engine's announcements are read before it ends),
+  and, for a session the engine took back (it announced a session the
+  acceptor has registered, or Artio timed it out on the reconnect),
+  until it is handed back (the acquire handler, once the acceptor has
+  registered it), it disconnects (also as Artio reports it on the
+  reconnect), the engine answers the library's request for it with
+  `UNKNOWN_SESSION` (its client went meanwhile), or 60 s pass (then it is
+  forgotten). A session the library held offline (T-0237) is not
+  waited for: the engine does not take those. A send that waited goes on the object
+  registered for the session now: Artio hands a session back to a
+  reconnected library as a new `Session`, and disables the old one, so a
+  send on a disabled object, waited or not, also goes on the one
+  registered now. Each sending thread's messages keep their order (there
+  is none between threads, as for every send). The gate is held weakly
+  by the publication's lock, so a closed venue's library can be
+  collected. A send waits 60 s at most, on
+  the monotonic clock, and not once the sender is interrupted (WARN; at
+  shutdown the senders' pollers interrupt them, since the venue does not
+  close the library). Every attempt, a back-pressure retry among them,
+  waits for the gate and checks it again under the send lock, just
+  before the message is written (a pause between the wait and the
+  lock): if it has closed again, the send waits and checks again, until
+  the gate opens, its 60 s have passed since it began to wait, the
+  library is closed or the sender is interrupted. (A retry after back-pressure waits for the gate
+  afresh, so a message the engine both holds and back-pressures may
+  wait twice.) A session
+  waited for 60 s is forgotten with a WARN. The thread polling the library never waits
+  (the gate opens only through its polls): it is recorded at each poll;
+  the throttle, whose answers it sends, keeps a session's queue while
+  the hold lasts or the session is taken back, and a venue logout of
+  such a session (its queued messages rejected, then the Logout) waits
+  too: the session is marked disconnecting at once, so nothing queued is
+  released meanwhile, and the logout is made on the session object held
+  then; a disconnection drops it, so the client's next connection is not
+  logged out. Senders hold no lock
+  while they wait. A stall of the poller alone (its thread blocked, the
+  rest of the process running) now stops the venue's messages too,
+  which before kept the library alive at the engine (each counts as a
+  heartbeat): past the reply timeout the engine then takes the sessions
+  back, and the inbound and outbound rules above see them through.
+- *Not fixed:* the client's live messages are taken while it resends what the
   engine could not replay, so a cancel can come before the order it
   cancels, as with any inbound gap today, and the gap the venue asked the
   client to fill is not kept open across a second stall (T-0470). A

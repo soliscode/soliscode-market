@@ -12,6 +12,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.LongConsumer;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -32,6 +33,7 @@ import com.soliscode.market.session.DailySequenceReset;
 import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.SequenceResets;
+import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.fixp.FixpAcceptor;
 
 import io.aeron.CommonContext;
@@ -44,6 +46,7 @@ import uk.co.real_logic.artio.library.LibraryConfiguration;
 import uk.co.real_logic.artio.library.LibraryConnectHandler;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionExistsHandler;
+import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 import uk.co.real_logic.artio.validation.PersistenceLevel;
 import uk.co.real_logic.artio.validation.SessionPersistenceStrategy;
@@ -313,7 +316,7 @@ public class SessionArtioLibraryConfiguration {
             final AeronClientTerminationGuard guard,
             final ArtioTempArtifacts tempArtifacts) {
         return connectLibrary("dc", engine, acquireHandler, tempArtifacts,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard, null, null);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard, null, null, null);
     }
 
     /// Background poll thread driving the DC library.
@@ -353,8 +356,12 @@ public class SessionArtioLibraryConfiguration {
             final ArtioTempArtifacts tempArtifacts,
             @Qualifier("artioOeSessionRequests") final LibrarySessionRequests requests) {
         FixLibrary library = connectLibrary("oe", engine, acquireHandler, tempArtifacts,
-                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard, requests, acceptor::libraryConnected);
+                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard, requests, acceptor::libraryConnected,
+                acceptor::sessionHandedBack);
         acceptor.receivedSequenceNumbers().library(library.libraryId());
+        // T-0469: the venue's sends on the sessions wait while the engine may hold them.
+        acceptor.takeoverGate().closedWhen(library::isClosed);
+        SessionOutboundWriter.gate(library, acceptor.takeoverGate());
         return library;
     }
 
@@ -367,7 +374,11 @@ public class SessionArtioLibraryConfiguration {
     @Bean
     public LibrarySessionRequests artioOeSessionRequests(
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
-        return new LibrarySessionRequests(acceptor.receivedSequenceNumbers(), acceptor::sessionAnnounced);
+        LibrarySessionRequests requests =
+                new LibrarySessionRequests(acceptor.receivedSequenceNumbers(), acceptor::sessionAnnounced);
+        // T-0469: a session the engine does not know is not waited for.
+        requests.onUnknownSession(acceptor::sessionNotHandedBack);
+        return requests;
     }
 
     /// Background poll thread driving the OE library. T-0375: after each poll it runs the
@@ -709,7 +720,8 @@ public class SessionArtioLibraryConfiguration {
                                               final int inboundStreamId, final int outboundStreamId,
                                               final AeronClientTerminationGuard guard,
                                               final @Nullable LibrarySessionRequests requests,
-                                              final @Nullable Consumer<Boolean> connected) {
+                                              final @Nullable Consumer<Boolean> connected,
+                                              final @Nullable LongConsumer handedBack) {
         final FixLibrary[] libRef = new FixLibrary[1];
         // T-0325: only an engine that logs its inbound messages can replay them (drop copy does not).
         final boolean replayFromLogon = engine.configuration().logInboundMessages();
@@ -730,9 +742,14 @@ public class SessionArtioLibraryConfiguration {
             }
         };
         // T-0456: the order-entry library's requests count each hand-over of a session.
+        // T-0469: then, once the session is registered, what waited for it is sent.
         SessionAcquireHandler acquire = requests == null ? acquireHandler : (session, info) -> {
             requests.acquired(session);
-            return acquireHandler.onSessionAcquired(session, info);
+            SessionHandler handler = acquireHandler.onSessionAcquired(session, info);
+            if (handedBack != null) {
+                handedBack.accept(session.id());
+            }
+            return handler;
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
                 .sessionAcquireHandler(acquire)

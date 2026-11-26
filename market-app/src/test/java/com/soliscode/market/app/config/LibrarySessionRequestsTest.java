@@ -97,6 +97,21 @@ class LibrarySessionRequestsTest {
         assertThat(requests.poll(library)).isZero();
     }
 
+    /// T-0469: a session the engine does not know will not be handed back: the acceptor is told, so
+    /// its sends stop waiting for it. A refusal for another reason (the library timed out) is not.
+    @Test
+    @DisplayName("a session the engine does not know is reported as not handed back")
+    void aSessionTheEngineDoesNotKnowIsReportedAsNotHandedBack() {
+        List<Long> unknown = new ArrayList<>();
+        requests.onUnknownSession(unknown::add);
+        ask(reply(Reply.State.COMPLETED, SessionReplyStatus.UNKNOWN_LIBRARY));
+        requests.poll(library);
+        assertThat(unknown).as("the library refused").isEmpty();
+        ask(reply(Reply.State.COMPLETED, SessionReplyStatus.UNKNOWN_SESSION));
+        requests.poll(library);
+        assertThat(unknown).containsExactly(SESSION_ID);
+    }
+
     @Test
     @DisplayName("a session handed over with messages missing has the client asked for the rest")
     void aSessionHandedOverWithMessagesMissingHasTheClientAskedForTheRest() {
