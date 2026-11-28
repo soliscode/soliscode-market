@@ -124,7 +124,7 @@ final class ArtioRfqListTranslator {
         }
 
         // 2. Each line's own checks, collected.
-        LineRefusal[] refusals = new LineRefusal[count];
+        @Nullable LineRefusal[] refusals = new @Nullable LineRefusal[count];
         long[] expiries = new long[count];
         int valid = lineRefusals(a, count, instruments, instrumentRefusals, sent, sessionId, firmId, refusals,
                 expiries, rejectCallback);
@@ -150,7 +150,7 @@ final class ArtioRfqListTranslator {
     /// @return the list, or `null` when its QuoteReqID was taken meanwhile
     private RfqIds.@Nullable RfqList openList(final QuoteRequestAcceptor a, final int sessionId,
                                               final String senderCompId, final int count, final int[] instruments,
-                                              final LineRefusal[] refusals, final int[] lineSides) {
+                                              final @Nullable LineRefusal[] refusals, final int[] lineSides) {
         int[] lineInstruments = new int[lineSides.length];
         int n = 0;
         for (int i = 0; i < count; i++) {
@@ -228,7 +228,7 @@ final class ArtioRfqListTranslator {
     /// @return the valid lines, or 0 when the list was answered here
     private int lineRefusals(final QuoteRequestAcceptor a, final int count, final int[] instruments,
                              final String[] instrumentRefusals, final List<String> sent, final int sessionId,
-                             final int firmId, final LineRefusal[] refusals, final long[] expiries,
+                             final int firmId, final @Nullable LineRefusal[] refusals, final long[] expiries,
                              final ArtioFixTranslator.RejectionCallback rejectCallback) {
         String quoteReqId = a.quoteReqId();
         int valid = 0;
@@ -256,7 +256,8 @@ final class ArtioRfqListTranslator {
     /// The command for a list that opened, its refused lines held to be sent after it ([#pending]).
     private RfqCommand listCommand(final QuoteRequestAcceptor a, final int sessionId, final int firmId,
                                    final RfqIds.RfqList list, final int count, final int[] instruments,
-                                   final int[] lineSides, final LineRefusal[] refusals, final long[] expiries) {
+                                   final int[] lineSides, final @Nullable LineRefusal[] refusals,
+                                   final long[] expiries) {
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(1)
                 .sessionId(sessionId)

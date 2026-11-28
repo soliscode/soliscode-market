@@ -94,9 +94,12 @@ version="0.1.${n}"
 previous="${last:+v0.1.${last}}"
 echo "release: ${version} from $(git rev-parse --short HEAD) (tree ${tree})"
 
+# T-0475: since parent 0.1.19 this install also runs the integration tests (Failsafe does not
+# read -DskipTests), the @Tag("release") ones among them; a failure names its log.
+install_log="$(mktemp -t market-release-install.XXXXXX)"
 mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true -Drevision="${version}" install \
-    > "$(mktemp -t market-release-install.XXXXXX)" 2>&1 \
-    || { echo "release: the gated install with -Drevision=${version} failed" >&2; exit 1; }
+    > "$install_log" 2>&1 \
+    || { echo "release: the gated install with -Drevision=${version} failed (log: ${install_log})" >&2; exit 1; }
 
 # T-0277: what changed in the published settings catalog since the previous release.
 settings_new="market-app/target/classes/META-INF/market-settings.json"

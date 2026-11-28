@@ -5,6 +5,7 @@
 package com.soliscode.market.transport.chronicle;
 
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import net.openhft.chronicle.bytes.Bytes;
@@ -49,7 +50,7 @@ public final class ChronicleRfqCommandLog implements RfqCommandLog, AutoCloseabl
     public synchronized void append(final long seqNo, final long timestampMs, final RfqCommand command) {
         int length = codec.encode(command, seqNo, timestampMs, encodeBuffer, 0);
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            dc.wire().bytes().write(encodeBuffer.byteArray(), 0, length);
+            Objects.requireNonNull(dc.wire()).bytes().write(encodeBuffer.byteArray(), 0, length);
         }
     }
 

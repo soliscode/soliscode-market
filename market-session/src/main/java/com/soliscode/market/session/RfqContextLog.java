@@ -5,6 +5,7 @@
 package com.soliscode.market.session;
 
 import java.nio.file.Path;
+import java.util.Objects;
 
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
@@ -49,7 +50,7 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
             return;
         }
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_RFQ);
             b.writeLong(rfq.rfqId());
             b.writeInt(rfq.instrumentId());
@@ -66,7 +67,7 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
             return;
         }
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_QUOTE);
             b.writeLong(quote.quoteId());
             b.writeLong(quote.rfqId());
@@ -81,7 +82,7 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
             return;
         }
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_RESPONSE);
             b.writeLong(ref);
             b.writeUtf8(quoteRespId);
@@ -94,7 +95,7 @@ public final class RfqContextLog implements RfqIds.ContextLog, AutoCloseable {
             return;
         }
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_LIST);
             b.writeLong(list.listId());
             b.writeByte((byte) (list.wholeListInvitation() ? 1 : 0));

@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 import net.openhft.chronicle.queue.ChronicleQueue;
@@ -138,7 +139,7 @@ public final class ChronicleFeedSource<R> implements FeedSource<R> {
                 return false;
             }
             long index = dc.index();
-            R record = decoder.decode(dc.wire().bytes());
+            R record = decoder.decode(Objects.requireNonNull(dc.wire()).bytes());
             position = index;
             if (record != null) {
                 handler.onRecord(record, index);

@@ -17,6 +17,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -61,6 +62,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Subscriber arbitration is a client-library concern per F-037 design.md
 /// §7; the {@link SeqArbitrator} is a reference implementation embedded
 /// in the test, not a production class.
+@Tag("release")
 class SbeMdAbIT {
 
     private static final String IPC_CHANNEL_A = "aeron:ipc";

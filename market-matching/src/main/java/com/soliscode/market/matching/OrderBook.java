@@ -5,6 +5,7 @@
 package com.soliscode.market.matching;
 
 import java.util.ArrayDeque;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 
 import org.jspecify.annotations.Nullable;
@@ -26,7 +27,7 @@ public final class OrderBook {
     // true for bids
     private final boolean invertedKeys;
     /// T-0266: a level's orders, copied for [#depthSnapshot]; grows with the deepest level.
-    private OrderEntry[] levelScratch = new OrderEntry[16];
+    private @Nullable OrderEntry[] levelScratch = new OrderEntry[16];
 
     /// Creates an order book side.
     ///
@@ -300,12 +301,12 @@ public final class OrderBook {
             ArrayDeque<OrderEntry> deque = levels.valueAt(i);
             int size = deque.size();
             if (size > levelScratch.length) {
-                levelScratch = new OrderEntry[Math.max(size, levelScratch.length * 2)];
+                levelScratch = new @Nullable OrderEntry[Math.max(size, levelScratch.length * 2)];
             }
-            OrderEntry[] entries = deque.toArray(levelScratch);
+            @Nullable OrderEntry[] entries = deque.toArray(levelScratch);
             long qty = 0;
             for (int e = 0; e < size; e++) {
-                OrderEntry entry = entries[e];
+                OrderEntry entry = Objects.requireNonNull(entries[e]);
                 qty += entry.displayQty() > 0 ? entry.displayQty() : entry.quantity();
                 entries[e] = null;
             }

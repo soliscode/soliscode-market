@@ -5,6 +5,7 @@
 package com.soliscode.market.transport.chronicle;
 
 import java.nio.file.Path;
+import java.util.Objects;
 
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
@@ -51,7 +52,7 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
     public synchronized long append(final RfqEvent event) {
         int length = codec.encode(event, encodeBuffer, 0);
         try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-            dc.wire().bytes().write(encoded, 0, length);
+            Objects.requireNonNull(dc.wire()).bytes().write(encoded, 0, length);
             return dc.index();
         }
     }

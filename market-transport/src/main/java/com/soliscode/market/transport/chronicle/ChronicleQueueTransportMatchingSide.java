@@ -6,6 +6,7 @@ package com.soliscode.market.transport.chronicle;
 
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import net.openhft.chronicle.bytes.Bytes;
@@ -89,7 +90,7 @@ public final class ChronicleQueueTransportMatchingSide<C, E> implements Transpor
         encodeBuffer.clear();
         int len = ((Codec) codec).encodeEvent(maybeEvent, encodeBuffer, 0);
         try (DocumentContext dc = eventsAppender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
+            Bytes<?> bytes = Objects.requireNonNull(dc.wire()).bytes();
             bytes.write(encodeBuffer.array(), 0, len);
         }
         return true;

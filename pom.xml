@@ -12,7 +12,7 @@
     <parent>
         <groupId>com.soliscode</groupId>
         <artifactId>soliscode-parent</artifactId>
-        <version>0.1.17</version>
+        <version>0.1.19</version>
         <relativePath/>
     </parent>
 
@@ -53,12 +53,17 @@
     <properties>
         <!-- market's own version; the parent's revision is the parent's -->
         <revision>0.1-SNAPSHOT</revision>
-        <!-- T-0371: the test JVMs' flags, for Surefire and Failsafe. A property, not a plain
+        <!-- T-0371: the test JVMs' flags, for Surefire (argLine) and Failsafe (below). A property, not a plain
              <argLine> in the plugins' configuration: JaCoCo's prepare-agent puts its agent in
              front of this property's value, and a plain <argLine> would drop the agent (no
              jacoco.exec, and a coverage check that passes without checking). A module that
              needs more flags sets this property again, or uses <argLine>@{argLine} ...</argLine>. -->
-        <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+        <market.test.jvm.flags>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED</market.test.jvm.flags>
+        <argLine>${market.test.jvm.flags}</argLine>
+        <!-- T-0475: the same flags for the parent's Failsafe execution (0.1.19), whose argLine is
+             -Dsoliscode.failsafe=true and this property: integration tests run without JaCoCo's
+             agent, and the coverage guard refuses ${argLine} in Failsafe's configuration. -->
+        <soliscode.failsafe.argLine>${market.test.jvm.flags}</soliscode.failsafe.argLine>
 
         <!-- T-0468: what the published Javadoc (publish-javadoc.sh, the root's aggregate site report)
              leaves out, by the user's decision of 2026-11-24: Artio's generated FIX 4.4 codecs, a
@@ -82,9 +87,14 @@
              tomcat-embed-core 11.0.22 fail the OWASP gate (2026-09 NVD data, CVSS up
              to 9.8); 4.1.1 carries spring 7.0.9 / tomcat 11.0.24. -->
         <spring.boot.version>4.1.1</spring.boot.version>
+        <!-- T-0475: Spring Boot 4.1.1's spring-framework.version, for the spring-core entry below. -->
+        <spring.framework.version>7.0.9</spring.framework.version>
         <jctools.version>4.0.5</jctools.version>
-        <sbe.version>1.37.1</sbe.version>
-        <agrona.version>2.4.0</agrona.version>
+        <!-- T-0475: artio-codecs 0.177 asks for sbe-tool 1.38.1, and it, aeron-client 1.51.0 and
+             artio for agrona 2.4.1; requireUpperBoundDeps (parent 0.1.19) refuses older pins.
+             1.38.1 generates the same codecs from market's schemas as 1.37.1. -->
+        <sbe.version>1.38.1</sbe.version>
+        <agrona.version>2.4.1</agrona.version>
         <aeron.version>1.51.0</aeron.version>
         <!-- T-0120 / T-0121: Artio FIX engine. Artio 0.177 targets Aeron
              1.51.0 upstream. Aeron version bumped from 1.47.5 → 1.51.0
@@ -109,7 +119,10 @@
              to protobuf 3.25.8 (no protobuf-4 jump), so protobuf is bumped to
              3.25.8 to match — both API-compatible within the same major line. -->
         <grpc.version>1.82.0</grpc.version>
-        <protobuf.version>3.25.8</protobuf.version>
+        <!-- T-0475: 3.25.9, which grpc-protobuf 1.83.1 (Spring Boot 4.1.1's grpc-bom, imported
+             ahead of the one above) asks for; the enforcer's requireUpperBoundDeps (parent 0.1.19)
+             refuses an older pin. -->
+        <protobuf.version>3.25.9</protobuf.version>
         <!-- T-0178: force patched Netty for the 2026-06 OWASP sweep
              (netty-transport 4.1.132 → CVE-2026-42581 9.8 + 9 more). Netty arrives
              transitively via grpc-netty and Spring/reactor-netty; the netty-bom is
@@ -120,6 +133,10 @@
              T-0184: 4.2.18.Final for the 2026-09 netty-transport CVE batch
              (CVE-2026-56817 9.8 and others); Boot 4.1.1 itself manages 4.2.17. -->
         <netty.version>4.2.18.Final</netty.version>
+        <!-- T-0475: vertx-core 4.5.36 asks for netty-tcnative-classes 2.0.85.Final, and netty-bom
+             4.2.18 manages 2.0.84; pinned below, since requireUpperBoundDeps (parent 0.1.19)
+             refuses the older one. Drop this once the netty-bom manages >= this version. -->
+        <netty.tcnative.version>2.0.85.Final</netty.tcnative.version>
         <!-- T-0184: embedded Tomcat override. Boot 4.1.1 manages 11.0.24, which the OWASP gate
              flags (2026-09 NVD: CVE-2026-65905 / CVE-2026-65637 9.8, CVE-2026-68525 /
              CVE-2026-65182 9.1, and others). Tomcat publishes no BOM, so the three embed
@@ -128,15 +145,24 @@
         <tomcat.version>11.0.26</tomcat.version>
         <!-- T-0178: log4j 2.x bump for the 2026-06 OWASP sweep (CVE-2026-34478/
              34479/34480/34481 on log4j-api 7.5). Imported as a BOM below to
-             override Spring Boot's managed log4j. -->
-        <log4j2.version>2.25.4</log4j2.version>
+             override Spring Boot's managed log4j. T-0475: 2.25.5, which Spring Boot 4.1.1's
+             spring-boot-starter-logging asks for (requireUpperBoundDeps, parent 0.1.19). -->
+        <log4j2.version>2.25.5</log4j2.version>
         <lmax.disruptor.version>3.4.4</lmax.disruptor.version>
+        <!-- T-0475: the parent's ArchUnit (1.5.1, test scope through soliscode-architecture) asks
+             for slf4j-api 2.0.19, and Spring Boot 4.1.1 manages 2.0.18, which the enforcer's
+             requireUpperBoundDeps (parent 0.1.19) refuses. Imported as a BOM below, ahead of
+             Spring Boot's. Drop this once Boot manages >= this version. -->
+        <slf4j.version>2.0.19</slf4j.version>
         <!-- T-0459: the parent (since 0.1.11) manages jackson-databind 2.x at this property, and an
              inherited entry beats the jackson-2-bom Spring Boot imports, so databind alone would
              move to the parent's 2.23.0 while jackson-core, -annotations and the dataformats stay
              at Spring Boot's. Kept at Spring Boot 4.1.1's jackson-2-bom.version, so the Jackson 2
-             family (test scope: the embedded Kafka broker, webui-plugin-kafka) is one version. -->
-        <jackson.version>2.21.5</jackson.version>
+             family (test scope: the embedded Kafka broker, webui-plugin-kafka) is one version.
+             T-0475: 2.21.8, which vertx-core 4.5.36 asks for (requireUpperBoundDeps, parent 0.1.19);
+             the jackson-bom is imported at this version ahead of Spring Boot's, so the family
+             stays one version. -->
+        <jackson.version>2.21.8</jackson.version>
         <!-- T-0178: postgresql bump for the 2026-06 OWASP sweep (CVE-2026-42198 7.5).
              T-0371: 42.7.14 for CVE-2026-54291 (channel-binding downgrade, CVSS v4 8.2). -->
         <postgresql.version>42.7.14</postgresql.version>
@@ -193,6 +219,46 @@
                 <version>${log4j2.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <!-- T-0475: SLF4J ahead of Spring Boot's (see slf4j.version). -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-bom</artifactId>
+                <version>${slf4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- T-0475: Jackson 2 ahead of Spring Boot's (see jackson.version). -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-tcnative-classes</artifactId>
+                <version>${netty.tcnative.version}</version>
+            </dependency>
+
+            <!-- T-0475: parent 0.1.19 bans commons-logging, which spring-core 7 depends on. Excluded
+                 here, the one entry every Spring module's spring-core resolves through, and
+                 org.slf4j:jcl-over-slf4j (below, and runtime in each Spring module) carries the
+                 org.apache.commons.logging API to SLF4J (the user's decision of 2026-11-28).
+                 Kept at Spring Boot 4.1.1's spring-framework.version; requireUpperBoundDeps fails
+                 if a Boot bump leaves it behind. -->
+            <dependency>
+                <groupId>org.springframework</groupId>
+                <artifactId>spring-core</artifactId>
+                <version>${spring.framework.version}</version>
+                <exclusions>
+                    <exclusion>
+                        <groupId>commons-logging</groupId>
+                        <artifactId>commons-logging</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
 
             <!-- T-0184: patched embedded Tomcat (see tomcat.version). -->
@@ -600,13 +666,6 @@
                         -->
                         <parameters>true</parameters>
                     </configuration>
-                </plugin>
-                <!-- The parent manages Surefire, not Failsafe. Failsafe (the *IT, *SoakIT and perf
-                     tests) runs at the parent's Surefire version, its twin. -->
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-failsafe-plugin</artifactId>
-                    <version>${maven-surefire-plugin.version}</version>
                 </plugin>
                 <plugin>
                     <groupId>uk.co.real-logic</groupId>

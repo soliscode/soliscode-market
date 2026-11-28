@@ -5,7 +5,7 @@ This project's instructions are written for Claude Code and apply to every agent
 - [`CLAUDE.md`](CLAUDE.md): the build and the gates, the test policy, the design constraints, the conventions, and the task workflow (GitLab issues; issue #N is task T-N).
 - [`.claude/review-standard.md`](.claude/review-standard.md): how a change is reviewed here, by you and by the `code-reviewer` agent alike. It says what to review against, what to look for, and how to report.
 - [`.claude/skills/`](.claude/skills/): the procedures (`gitlab-task`, `codex-review`, `release`) and the FIX specification reference (`fix-protocol`).
-- `~/.claude/plugins/marketplaces/soliscode-0.1.17/claude-plugin/rules.md`: the rules every SolisCode project shares, from the Claude Code plugin `soliscode`, pinned to soliscode-parent 0.1.17 in `.claude/settings.json`, with this project's values in [`.claude/soliscode-project.md`](.claude/soliscode-project.md). Where `CLAUDE.md` departs from them (it names each departure), `CLAUDE.md` wins; reviews here follow `.claude/review-standard.md`, not the plugin's.
+- `~/.claude/plugins/marketplaces/soliscode-0.1.19/claude-plugin/rules.md`: the rules every SolisCode project shares, from the Claude Code plugin `soliscode`, pinned to soliscode-parent 0.1.19 in `.claude/settings.json`, with this project's values in [`.claude/soliscode-project.md`](.claude/soliscode-project.md). Where `CLAUDE.md` departs from them (it names each departure), `CLAUDE.md` wins; reviews here follow `.claude/review-standard.md`, not the plugin's.
 - [`docs/system-design/`](docs/system-design/): the system design (constitution, architecture, ADRs, API contracts) and the feature docs. [`docs/tech-design/`](docs/tech-design/) holds the Java design.
 
 When reviewing:

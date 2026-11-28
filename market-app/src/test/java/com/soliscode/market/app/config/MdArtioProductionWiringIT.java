@@ -81,6 +81,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// socket carrying the requested symbol. Verifies the end-to-end production
 /// wiring before the QFJ acceptor is retired in Step 5.
 @Tag("integration")
+@Tag("release")
 final class MdArtioProductionWiringIT {
 
     private static final char SOH = '';

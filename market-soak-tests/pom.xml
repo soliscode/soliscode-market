@@ -83,15 +83,16 @@
                     <skip>true</skip>
                 </configuration>
             </plugin>
-            <!-- Failsafe runs *SoakIT, one fresh JVM each, only when skip.soak.tests=false. -->
+            <!-- Failsafe runs the soak tests (*SoakIT, the only ITs SoakMembershipTest allows here),
+                 one fresh JVM each, only when skip.soak.tests=false: the parent's
+                 soliscode-integration-test execution (0.1.19), which selects **/*IT.java, with this
+                 configuration (T-0475; the module's own execution and includes are gone, so they
+                 run once). -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <skipITs>${skip.soak.tests}</skipITs>
-                    <includes>
-                        <include>**/*SoakIT.java</include>
-                    </includes>
                     <forkCount>1</forkCount>
                     <reuseForks>false</reuseForks>
                     <forkedProcessExitTimeoutInSeconds>120</forkedProcessExitTimeoutInSeconds>
@@ -102,14 +103,6 @@
                         <market.soak.repository>${settings.localRepository}</market.soak.repository>
                     </systemPropertyVariables>
                 </configuration>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>integration-test</goal>
-                            <goal>verify</goal>
-                        </goals>
-                    </execution>
-                </executions>
             </plugin>
         </plugins>
     </build>

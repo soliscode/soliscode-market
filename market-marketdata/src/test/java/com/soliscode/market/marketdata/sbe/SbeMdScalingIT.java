@@ -18,6 +18,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.slf4j.Logger;
@@ -63,6 +64,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// **Transport.** Aeron IPC — same rationale as `SbeMdLatencyIT`: IPC
 /// is a tight lower bound on the production UDP-multicast path, and
 /// runs anywhere (no NIC / IGMP requirement).
+@Tag("release")
 class SbeMdScalingIT {
 
     private static final Logger LOG = LoggerFactory.getLogger(SbeMdScalingIT.class);

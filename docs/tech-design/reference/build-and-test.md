@@ -54,17 +54,30 @@ adds several more on the first run). This is the authoritative pre-merge / CI bu
 
 The parent fixes its gates, so `-Dcheckstyle.skip`, `-Dmaven.javadoc.skip`,
 `-Denforcer.skip` and `-Derrorprone.severity` no longer do anything; the switches
-that remain are `-DskipTests`, `-Dskip.system.tests`, `-Djacoco.check.skip` and
-`-Ddependency-check.skip`.
+that remain are `-DskipTests`, `-DskipITs`, `-Dskip.system.tests`, `-Djacoco.check.skip` and
+`-Ddependency-check.skip`. Since parent 0.1.19 (T-0475) `-DskipTests` no longer skips the
+integration tests: Failsafe 3.6.1 reads `skipITs` alone, so a command that runs no tests passes
+both.
 
 **Fast path — opt OUT of the slow/strict stages explicitly.** The speed
 shortcuts are now *flags you pass*, not defaults:
 
 | Goal | Command | Drops |
 |------|---------|-------|
-| Quick gated install (compile, Checkstyle, ErrorProne, Javadoc; no tests, architecture rules, coverage or CVE scan) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Ddependency-check.skip=true install` | tests, architecture rules, system tests, coverage check, OWASP scan |
+| Quick gated install (compile, Checkstyle, ErrorProne, Javadoc; no tests, architecture rules, coverage or CVE scan) | `mvn -DskipTests -DskipITs -Dskip.system.tests=true -Djacoco.check.skip=true -Ddependency-check.skip=true install` | tests, integration tests, architecture rules, system tests, coverage check, OWASP scan |
 | Per-module unit iteration | `mvn -pl <module> test -Djacoco.check.skip=true` | coverage check, other modules |
-| Every gate on the touched modules and their dependents (task close, T-0429) | `mvn -pl <modules> -amd verify -Dskip.system.tests=true -Ddependency-check.skip=true` | upstream modules (read from `~/.m2`, so install them first or add `-am`), system tests, OWASP scan; runs the architecture rules and the coverage check (line and per-method), which neither row above runs |
+| Every gate on the touched modules and their dependents (task close, T-0429) | `mvn -pl <modules> -amd verify -P soliscode-merge -Dskip.system.tests=true -Ddependency-check.skip=true` | upstream modules (read from `~/.m2`, so install them first or add `-am`), system tests, OWASP scan, the `release`-tagged integration tests; runs the architecture rules, the coverage check (line and per-method) and the untagged integration tests, which neither row above runs. The parent's merge category (0.1.19, T-0475) cannot install: it fails at `install` with nothing installed |
+
+**Integration tests (`*IT`, parent 0.1.19, T-0475).** The parent's Failsafe execution,
+`soliscode-integration-test`, runs every module's `**/*IT.java` after the unit tests, with
+`soliscode.failsafe.argLine` (market sets it to the test JVMs' flags, `market.test.jvm.flags`,
+without JaCoCo's agent: integration tests do not count for coverage). A JUnit tag says where
+each runs: untagged in the merge category and in a plain `verify` or `install`;
+`@Tag("release")` in a plain `verify` or `install` only, which in market's routine is
+`release.sh`'s install (the ten ITs of market-marketdata, market-app and market-test-support,
+by the user's decision of 2026-11-28); `@Tag("on-demand")` only with `-P soliscode-on-demand`, which runs every integration test, the `release` and on-demand ones too.
+Modules keep their own switches on top: `skip.perf.tests`, `skip.soak.tests` and
+`skip.container.tests` (each `true` by default) skip the parent's execution in their module.
 
 > Note: `market-system-tests` binds its surefire `skipTests` to
 > `${skip.system.tests}` (not the global `skipTests`), so the system suite
@@ -73,16 +86,16 @@ shortcuts are now *flags you pass*, not defaults:
 
 ### The parent build (T-0371)
 
-The root POM's parent is `com.soliscode:soliscode-parent:0.1.17`, the shared build of the
+The root POM's parent is `com.soliscode:soliscode-parent:0.1.19`, the shared build of the
 SolisCode libraries (`~/dev/soliscode-parent`, released locally into `~/.m2`; its guide is
 `docs/guide/`, and "What a child adds" in its `docs/design/reference/build-and-test.md` is the
 reference). Each module's parent is still market's root. Market keeps its own `revision`.
 
-**From the parent (0.1.17).** Java 25 (`maven.compiler.release`), every plugin version, the
+**From the parent (0.1.19).** Java 25 (`maven.compiler.release`), every plugin version, the
 managed versions of JUnit, AssertJ, JSpecify, commons-lang3, commons-math3, opentest4j and (since
 0.1.10) JMH and `exec-maven-plugin`, which market names without a version, HdrHistogram
-(0.1.12), jackson-databind 2.x (0.1.11; market sets `jackson.version` to Spring Boot's
-`jackson-2-bom.version`, 2.21.5, so the Jackson 2 family stays one version), the
+(0.1.12), jackson-databind 2.x (0.1.11; market sets `jackson.version` to 2.21.8, which vertx-core asks for, and imports the
+`jackson-bom` at it ahead of Spring Boot's, so the Jackson 2 family stays one version), the
 `<organization>` printed in the Javadoc footer, and
 these gates, each fixed in the parent so that no `-D` switch or child property turns it off:
 
@@ -90,13 +103,14 @@ these gates, each fixed in the parent so that no `-D` switch or child property t
 |------|-------|------|
 | Checkstyle (`soliscode-checkstyle`) | `validate`, modules with `src/main/java` or `src/test/java` | `soliscode/checkstyle.xml` from `soliscode-build-tools`, on main and test code; since 0.1.9 also `CyclomaticComplexity` at most 15 (each `case` counted), `NPathComplexity` at most 500 and `MethodLength` at most 200 lines; since 0.1.13 `CopyrightHeader`: each `.java` file starts with the block `/*`, ` * Copyright <year> <holder>` (one or more), ` * SPDX-License-Identifier: <id>`, ` */` (market's: `Copyright 2025 Evan Bergstrom`, `Apache-2.0`) |
 | Architecture (`soliscode-architecture`, Surefire) | `prepare-package`, modules with main code (so `mvn test` does not run it, and `-DskipTests` skips it) | since 0.1.9: the ArchUnit rules of `com.soliscode:soliscode-architecture` on the module's main classes, generated packages left out: no package cycles; no `System.out`/`err`; no `java.util.logging`; no `new Throwable`, `Exception` or `RuntimeException`; no field injection; no Joda-Time; no foreign `internal` package; no test frameworks in main code outside a test package (`com.soliscode.market.test..`) |
-| Enforcer (`soliscode-enforcer`) | `validate`, every module | Java 25+, Maven 3.9+, dependency convergence, no `system` scope, no duplicate classes |
+| Enforcer (`soliscode-enforcer`) | `validate`, every module | Java 25+, Maven 3.9+, dependency convergence, no `system` scope, no duplicate classes; since 0.1.19 `requireUpperBoundDeps` (no dependency older than one asking for it, every scope), no `LATEST`, `RELEASE` or version range, and banned artifacts: `commons-logging`, Log4j 1.x, JUnit 4 and Vintage, Joda-Time, the `javax.*` EE APIs that moved to `jakarta.*` |
 | Coverage minimum (`soliscode-coverage-minimum`) | `validate`, modules with main code | the module sets `jacoco.minimum.coverage` |
-| Licences (`soliscode-license`) | `validate`, modules with Java | every dependency, every scope, under an OSI-approved licence |
-| ErrorProne 2.52.0 + NullAway 0.14.3 (`default-compile`) | `compile`, modules with an empty `.errorprone` file | main code only; every warning fails the compile; NullAway at ERROR over `com.soliscode` |
+| Licences (`soliscode-license`) | `validate`, modules with Java | every dependency, every scope, under an OSI-approved licence; since 0.1.19 (`soliscode-license-shipped`) the `compile`, `runtime` and `system` ones under none of the 20 strong-copyleft licences (GPL, AGPL, OSL and others) |
+| ErrorProne 2.52.0 + NullAway 0.14.3 (`default-compile`) | `compile`, modules with an empty `.errorprone` file | main code only; every warning fails the compile; NullAway at ERROR over `com.soliscode`, since 0.1.19 in JSpecify mode (generic type arguments and array contents too: `@Nullable T[]` for an array whose elements may be `null`, `Function<A, @Nullable B>`; Chronicle's `DocumentContext.wire()` is `@Nullable`) |
 | Javadoc (`soliscode-javadoc`) | `verify` | doclint `all`, warnings fail, `protected` members and up, generated packages included but for JMH's `jmh_generated` |
 | JaCoCo (`soliscode-prepare-agent`, `soliscode-coverage-report`, `soliscode-coverage-check`) | the agent at `initialize` in every module (it only sets `argLine`); the report and check at `verify`, modules with main code | BUNDLE **line** coverage at least `jacoco.minimum.coverage`, over every class but those in a package named `generated`, `artiogen` or `jmh_generated` (SBE, Artio and JMH output; the parent's `excludes`, 0.1.6); since 0.1.9 also each **method's missed complexity** (JaCoCo `COMPLEXITY`, `MISSEDCOUNT`) at most 3, in every module with main code, lambdas counted as methods; `-Djacoco.check.skip=true` skips the check alone |
 | Surefire | `test` | runs `**/*Test.java` only, with the JUnit tree reporter |
+| Failsafe 3.6.1 (`soliscode-integration-test`, since 0.1.19) | `integration-test`, `verify`, modules with `src/test/java` | `**/*IT.java` by tag (above); its `argLine` is `-Dsoliscode.failsafe=true ${soliscode.failsafe.argLine}`, and the coverage guard refuses `@{argLine}`, `${argLine}` or JaCoCo's agent in Failsafe's configuration |
 | Gate guard (`soliscode-guard*`, enforcer) | `validate`, every module | fails the build, naming the gate, when market's own configuration or a property changes one: a gate plugin's version or dependencies, its phase, or a setting that narrows it (JaCoCo `includes`/`excludes`, Checkstyle suppressions, Javadoc package excludes, ErrorProne options that turn a check off, a Surefire `argLine` without `@{argLine}`). The parent's "What a child cannot change" has the full list. |
 
 The parent also flattens the installed POMs (`${revision}` resolved) and needs
@@ -108,12 +122,14 @@ in Maven's own JVM, without forking.
 | What | Why |
 |------|-----|
 | Dependency versions and BOMs (Netty, Log4j, Tomcat, Spring Boot, WebUI, gRPC, …), with `chronicle-core`, `guava` and `asm` managed to one version each | the parent's dependency convergence; each pin's comment gives the two versions it settles |
+| `commons-logging` excluded from `spring-core` (one managed entry at Spring Boot's `spring-framework.version`) and from `kafka_2.13`, with `jcl-over-slf4j` at runtime in market-admin, -app, -orchestrator and -event-feed (T-0475, the user's decision of 2026-11-28); SLF4J, Jackson 2, protobuf, netty-tcnative, sbe-tool, Agrona and Log4j at the versions their users ask for | the enforcer's banned artifacts and `requireUpperBoundDeps` (parent 0.1.19) |
 | `javax.annotation-api` excluded from `vertx-grpc`; JMH excluded from `artio-system-tests`; `log4j-slf4j2-impl` dropped from `market-perf-tests` and `market-container-tests` | the licence gate (no class uses the first two) and duplicate classes (two SLF4J bindings) |
 | `market-rules` Checkstyle execution: `config/checkstyle/market-rules.xml` | market's own rules, beside the parent's: `NoDirectWallClock` (T-0218), layer isolation (`LayerIsolation*`: the main code of market-session, -matching, -rfq and -marketdata imports only market-api and its own packages), `NoSpringAnnotationsOutsideApp`, no `javax.inject`, `UniqueProperties` |
 | `market-rules-it` invoker execution (root only, `integration-test`) | the rules' test: each build under `config/checkstyle/rules-it` breaks one rule and must fail on it (its `postbuild.groovy` checks), and `market-orchestrator` is a control that must pass |
 | `ban-kafka-clients` enforcer execution | ADR 037 rule I-1 (`kafka.ban.skip` only in market-event-feed and the system tests) |
 | OWASP `dependency-check` aggregate at `verify`, `failBuildOnCVSS=7`, `config/owasp/dependency-check-suppressions.xml` | the parent's check is advisory and on request only |
-| compiler `parameters=true`; Spring Boot plugin (`includeOptional`); Failsafe at the parent's Surefire version; SBE tool | Spring 7 handler names (T-0193), the boot jars, the `*IT` / `*SoakIT` / perf tests |
+| compiler `parameters=true`; Spring Boot plugin (`includeOptional`); SBE tool | Spring 7 handler names (T-0193), the boot jars, the SBE codecs |
+| `soliscode.failsafe.argLine`: the test JVMs' flags (`market.test.jvm.flags`, shared with `argLine`); Failsafe's own executions gone from admin-ui, -orchestrator, -perf-tests and -soak-tests, whose plugin-level configuration now applies to the parent's (T-0475) | the integration tests' JVM, without JaCoCo's agent; each `*IT` runs once |
 | the `argLine` property: the test JVMs' flags | JaCoCo's agent is put in front of it; a module with more flags sets the property again or writes `<argLine>@{argLine} …</argLine>` (as market-system-tests does), never a plain `<argLine>`, which would drop the agent |
 | `.errorprone` in every module with main code, `jacoco.minimum.coverage` in each | the parent's ErrorProne profile and coverage gate |
 
@@ -131,7 +147,7 @@ cancel or narrow it.
 ### System-test invocations (T-0154)
 
 The full suite (~120 classes, 484 tests) requires an installed reactor first
-(`mvn -DskipTests -Djacoco.check.skip=true install`). Two invocations exist —
+(`mvn -DskipTests -DskipITs -Dskip.system.tests=true -Djacoco.check.skip=true install`). Two invocations exist —
 pick by purpose:
 
 | Mode | Command | When |
@@ -280,7 +296,7 @@ Every build installs `0.1-SNAPSHOT` unless told otherwise: the poms take their v
 A **release** is a build of `master` installed as `0.1.N` and tagged `v0.1.N`. Since T-0284 a release is made only on request, through the `/release` command (`.claude/skills/release/`), not after every merge. It covers every task merged since the previous tag. The release commit and its tag are pushed to origin (`--push`, since 0.1.30); the artifacts stay local, installed in `~/.m2` and never deployed to a remote repository. (T-0268: versions starting `1.` are kept for public releases. The first thirteen releases were made as `1.0.N` and renumbered `0.1.N` on 2026-10-20, with N unchanged and each rebuilt from its original commit.) The steps `/release` follows:
 
 ```bash
-mvn -o -DskipTests -Djacoco.check.skip=true -Dskip.system.tests=true install   # gated install (on each task branch)
+mvn -o -DskipTests -DskipITs -Djacoco.check.skip=true -Dskip.system.tests=true install   # gated install (on each task branch)
 scripts/release/system-suite.sh                                                # one full suite; records a green result for the tree
 # ... squash-merge each task to master ...
 # then, on /release (on master; the suite runs again only if this tree has no record):
@@ -309,14 +325,14 @@ Tests that start a boot jar find it in the module's `target/` by pattern (`BootJ
 
 ### The published Javadoc (T-0468)
 
-Each release's Javadoc is published to the project's GitLab Pages site, `https://soliscode.gitlab.io/soliscode-market/0.1.N/`, with the newest at `/latest/` and an index of every version at the root. The site is members only (Pages access `private`, as the project is), so a reader signs in to GitLab. It is soliscode-parent's design (its `docs/design/reference/documentation.md` §3), with the parent's script and pipeline file used unchanged:
+Each release's Javadoc is published to the project's GitLab Pages site, `https://soliscode.gitlab.io/soliscode-market/0.1.N/`, with the newest at `/latest/` (a redirect to `/0.1.N/`) and an index of the versions deployed at the root: the newest three (`soliscode.javadoc.site.versions`, the parent's default; market sets none). The site is members only (Pages access `private`, as the project is), so a reader signs in to GitLab. It is soliscode-parent's design (its `docs/design/reference/documentation.md` §3), with the parent's script and pipeline file used unchanged:
 
 - **`scripts/publish-javadoc.sh 0.1.N`**, run by `/release` once the release is pushed (`.claude/skills/release/`, step 5). It refuses unless the tag exists, no `-D` is set in `MAVEN_OPTS` and the other JVM option variables, `MAVEN_ARGS` is unset, and no other Maven build is running. It refuses a Pages site or package registry that reaches wider than the repository. It builds the tag's site in a temporary worktree with `mvn -B -Drevision=0.1.N -DskipTests -Dmaven.test.skip.exec=true package site`: no unit test, no system suite (`-Dmaven.test.skip.exec` reaches `market-system-tests`, whose POM sets `skipTests` from `skip.system.tests`), and no test run again by the test phase the site's Surefire report forks (soliscode-parent T-0035, the user's decision of 2026-11-23); the release ran them all. The root's aggregate report resolves the modules' jars, test jars included, at `0.1.N` from `~/.m2`, where the release installed them, so the script publishes only a version this machine released or has installed. It stores `target/site/en/apidocs/` as the generic package `javadoc/0.1.N/javadoc.zip` (a stored version is never rebuilt: to replace one, delete the package version in GitLab first), starts the pipeline on the project's default branch, `master`, from which GitLab reads `.gitlab-ci.yml` (soliscode-parent T-0036), runs the project runner for its one job, and then checks the deployed site over HTTP: for a members-only site, that each page redirects a stranger to sign in. `--check 0.1.N` reads the project's settings and the runner's readiness and changes nothing.
 - **What the site leaves out** (the user's decision of 2026-11-24; soliscode-parent T-0037, its `documentation.md` §3.7): the root POM sets `soliscode.javadoc.site.excludePackageNames` to `com.soliscode.market.*.artiogen:com.soliscode.market.*.artiogen.*`, Artio's generated FIX 4.4 codecs in `market-session` and `market-admin` (a package and its subpackages are two entries), and `soliscode.javadoc.site.skippedModules` to `market-test-support,market-perf-tests`, the test-support module (with its own copy of the codecs, `com.soliscode.market.test.fix.standard`) and the benchmarks. With all three copies of the codecs in, the aggregate was 730 MB, and a Pages deployment, which holds every stored version, is capped at 1 GB. The properties reach the site reports alone: the Javadoc gate at `verify` still checks every package of every module.
-- **`.gitlab-ci.yml`**, the pipeline the script starts (§4): it downloads every stored version and deploys them as one site, since a deployment replaces the site.
+- **`.gitlab-ci.yml`** and **`scripts/pages-site.sh`**, the pipeline the script starts (§4) and its one job's work (v0.1.19, T-0475): it downloads the versions the script names, the newest three stored, points `latest/` at the newest, and deploys them as one site, since a deployment replaces the site; it refuses a site over 10^9 bytes or 200,000 entries before GitLab does (a warning above 80%).
 - **One-time setup**, done once per project and per publishing machine, each with the user's approval: Pages access members only (`pages_access_level` `private`, the project's setting); Pages' unique domain off, so the URL is the one above; `brew install gitlab-runner`, Docker running, then `scripts/publish-javadoc.sh --register-runner`, which creates a project runner in GitLab, tagged `soliscode-pages` and locked to the project, and registers it in `~/.gitlab-runner/config.toml` as `soliscode-market-82409862-pages-<LocalHostName>` without printing its token. Nothing runs in the background: the script starts the runner for each publish.
 - **A failed publish** does not undo the release: the tag and the artifacts stand. Running the script again skips a stored version.
-- **The site's size** (Codex's review of T-0468, the user's decision of 2026-11-25): each deployment holds every stored version and a second copy of the newest under `/latest/`, and GitLab.com caps a Pages deployment at 1 GB. At about 86 MB a version (2026-11-24, with the exclusions above), the publish fails from about the tenth stored version on, and a rerun deploys the same list and fails again. To recover, delete the oldest `javadoc` package versions in GitLab (Deploy → Package registry): the script reads the version list from the registry, so the next run deploys only what is left. Retention and a size check before deploying are soliscode-parent#41; market takes them by moving `<parent>`.
+- **The site's size** (Codex's review of T-0468; retention and the size check from soliscode-parent#41, taken with parent 0.1.19 in T-0475): GitLab.com caps a Pages deployment at 1 GB. Each deployment holds the newest three stored versions, about 86 MB each (2026-11-24, with the exclusions above), and `latest/` is a redirect, not a copy. Older versions stay in the package registry but leave the site, so a link to an older `/0.1.N/` stops working. `scripts/pages-site.sh` measures the site in the job and refuses one over the caps, saying what to change.
 - **Limits** (the parent's, stated rather than prevented): publish from one machine at a time, since two publishes at once could deploy the older version list last; and give no one the Guest role, since GitLab lets a Guest read a members-only Pages site though not the private repository.
 
 ### Soak tests (T-0272)
@@ -330,7 +346,7 @@ Four kinds of test, by what they answer and when they run:
 | Perf (`market-perf-tests`) | how fast, against the targets? | minutes | on demand | nothing |
 | Soak (`market-soak-tests`) | does it hold up over time (heap, disk, handles, drift)? | hours | weekly, and before a public release | public releases (`release.sh --public`) |
 
-**The module.** `market-soak-tests` holds the soak tests (`*SoakIT`) and nothing else holds one: `SoakMembershipTest`, which runs in every build, fails on a `*Soak*` source or a `soak` package anywhere else, and on an integration test in the module not named `*SoakIT` (failsafe would not select it). The module depends on no other module of the build. A soak test runs a **released** venue, as a caller does: the boot jar of `market.soak.version` from the local Maven repository (`-Dmarket.soak.jar=<path>` runs an unreleased jar instead, which counts for no release). Every build skips the soak tests (`skip.soak.tests`, default `true`).
+**The module.** `market-soak-tests` holds the soak tests (`*SoakIT`) and nothing else holds one: `SoakMembershipTest`, which runs in every build, fails on a `*Soak*` source or a `soak` package anywhere else, and on an integration test in the module not named `*SoakIT` (the name that marks a soak test; since parent 0.1.19 Failsafe selects every `*IT`, T-0475). The module depends on no other module of the build. A soak test runs a **released** venue, as a caller does: the boot jar of `market.soak.version` from the local Maven repository (`-Dmarket.soak.jar=<path>` runs an unreleased jar instead, which counts for no release). Every build skips the soak tests (`skip.soak.tests`, default `true`).
 
 **A test** has a short length (about 20 minutes, to check a change) and a full one (what a release is judged on); `-Dmarket.soak.length=short|full`, and `-Dmarket.soak.minutes` overrides both. Its pass rule is in its code, agreed when it is written. Its evidence goes to `market-soak-tests/target/soak/<time>-<test>/`: `run.properties` (release, jar, length, JVM, machine), `load.csv` (the machine's load average each minute), what the test writes, and `result.properties` (verdict, reason, measurements).
 
@@ -554,7 +570,7 @@ This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backin
 **IntelliJ IDEA setup:**
 
 1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
-2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.17.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.17/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
+2. Configure it with both rulesets: Preferences → Tools → Checkstyle → add the parent's `soliscode/checkstyle.xml` (from `soliscode-build-tools-0.1.19.jar` in `~/.m2/repository/com/soliscode/soliscode-build-tools/0.1.19/`, or `~/dev/soliscode-parent/soliscode-build-tools/src/main/resources/soliscode/checkstyle.xml`) and market's `config/checkstyle/market-rules.xml` → make both active → enable "Scan Test Sources".
 3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
 
 ### Test Framework
@@ -759,21 +775,25 @@ The two "Persistence" / no-relay-hop rows are diagnostic — they isolate the di
 
 ### How
 
+After the gated install, without `-am`: since parent 0.1.19 every module with tests has the
+parent's Failsafe execution, and with `-am` the first upstream module, finding no test that
+matches `-Dit.test`, stops the build ("No tests matching pattern", T-0475).
+
 ```bash
 # Single topology, single IT
-mvn -pl market-perf-tests -am verify -Dskip.perf.tests=false \
+mvn -pl market-perf-tests verify -Dskip.perf.tests=false \
     -Dit.test='MarketDataLatencyTopologyBRelayIT' \
     -Djacoco.check.skip=true \
     -Dmarket.perf.latency-taps=true
 
 # All five new T-0126 ITs in one run
-mvn -pl market-perf-tests -am verify -Dskip.perf.tests=false \
+mvn -pl market-perf-tests verify -Dskip.perf.tests=false \
     -Dit.test='MarketDataLatencyTopologyBRelayIT,MarketDataLatencyTopologyCIT,MarketDataThroughputTopologyBIT,MarketDataThroughputTopologyBRelayIT,MarketDataThroughputTopologyCIT' \
     -Djacoco.check.skip=true \
     -Dmarket.perf.latency-taps=true
 ```
 
-The `PERF md.*` log lines are stable across runs and can be parsed out of `target/failsafe-reports/*.txt` for cross-topology tables. The perf-report template at `docs/tech-design/artio-migration/perf-report.md` includes a topology axis as of T-0126; reuse that table shape for future MD perf reports.
+The `PERF md.*` log lines are stable across runs and can be parsed out of the build's output for cross-topology tables (market-perf-tests turns Failsafe's console output back on, which parent 0.1.19 turns off; each class's `TEST-*.xml` in `target/failsafe-reports/` holds them too, in `system-out`). The perf-report template at `docs/tech-design/artio-migration/perf-report.md` includes a topology axis as of T-0126; reuse that table shape for future MD perf reports.
 
 ### Strategic-decision artifacts
 

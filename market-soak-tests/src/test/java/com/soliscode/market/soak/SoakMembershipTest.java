@@ -21,8 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// - A Java source outside this module named `*Soak*`, or in a `soak` package, fails it: a soak
 ///   test belongs here.
-/// - An integration test here (`*IT`) not named `*SoakIT` fails it: failsafe selects only
-///   `*SoakIT`, so it would never run.
+/// - An integration test here (`*IT`) not named `*SoakIT` fails it: the name marks a soak test, so
+///   that a soak run is known by its classes (Failsafe runs every `*IT` here since parent 0.1.19).
 class SoakMembershipTest {
 
     private static final Path MODULE = Path.of("").toAbsolutePath();
@@ -58,7 +58,7 @@ class SoakMembershipTest {
                     .filter(n -> n.endsWith("IT.java") && !n.endsWith("SoakIT.java"))
                     .forEach(unselected::add);
         }
-        assertThat(unselected).as("integration tests not named *SoakIT (failsafe would never run them)").isEmpty();
+        assertThat(unselected).as("integration tests not named *SoakIT (a soak test is named *SoakIT)").isEmpty();
     }
 
     @Test

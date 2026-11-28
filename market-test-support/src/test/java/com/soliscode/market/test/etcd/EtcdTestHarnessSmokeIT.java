@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 
@@ -38,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `brew install etcd` (macOS) or `apt install etcd-server` (Debian /
 /// Ubuntu); CI runners install in the workflow setup step. See
 /// `docs/tech-design/reference/build-and-test.md` for details.
+@Tag("release")
 class EtcdTestHarnessSmokeIT {
 
     @Test

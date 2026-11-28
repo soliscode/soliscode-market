@@ -14,6 +14,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// concerns that the publication/subscription contract doesn't change;
 /// switching `aeron:ipc` for `aeron:udp?endpoint=...` is a config
 /// substitution. AC-10 perf measurement (M7) does use UDP multicast.
+@Tag("release")
 class AeronChannelBindingIT {
 
     private static final String IPC_CHANNEL = "aeron:ipc";
@@ -122,13 +124,13 @@ class AeronChannelBindingIT {
         assertThat(received.templateId)
                 .isEqualTo(SnapshotFullRefreshDecoder.TEMPLATE_ID);
         assertThat(received.schemaId).isEqualTo(200);
-        assertThat(received.version).isEqualTo(1);
+        assertThat(received.version).isEqualTo(SnapshotFullRefreshDecoder.SCHEMA_VERSION);
 
         // Snapshot body fields
         SnapshotFullRefreshDecoder dec =
                 new SnapshotFullRefreshDecoder();
         dec.wrap(received.payload, MessageHeaderDecoder.ENCODED_LENGTH,
-                received.blockLength, 1);
+                received.blockLength, SnapshotFullRefreshDecoder.SCHEMA_VERSION);
         assertThat(dec.seqNum()).isEqualTo(1L);
         assertThat(dec.instrumentId()).isEqualTo(42);
         assertThat(dec.lastBookSeqNo()).isEqualTo(7L);
@@ -136,16 +138,16 @@ class AeronChannelBindingIT {
         var bids = dec.bids();
         assertThat(bids.count()).isEqualTo(2);
         bids.next();
-        assertThat(bids.price()).isEqualTo(100_0000L);
+        assertThat(bids.price().mantissa()).isEqualTo(100_0000L);
         bids.next();
-        assertThat(bids.price()).isEqualTo(99_0000L);
+        assertThat(bids.price().mantissa()).isEqualTo(99_0000L);
 
         var asks = dec.asks();
         assertThat(asks.count()).isEqualTo(2);
         asks.next();
-        assertThat(asks.price()).isEqualTo(101_0000L);
+        assertThat(asks.price().mantissa()).isEqualTo(101_0000L);
         asks.next();
-        assertThat(asks.price()).isEqualTo(102_0000L);
+        assertThat(asks.price().mantissa()).isEqualTo(102_0000L);
     }
 
     @Test
@@ -165,7 +167,7 @@ class AeronChannelBindingIT {
             SnapshotFullRefreshDecoder dec =
                     new SnapshotFullRefreshDecoder();
             dec.wrap(rec.payload, MessageHeaderDecoder.ENCODED_LENGTH,
-                    rec.blockLength, 1);
+                    rec.blockLength, SnapshotFullRefreshDecoder.SCHEMA_VERSION);
             seqNums[i] = dec.seqNum();
         }
         assertThat(seqNums).containsExactly(1L, 2L, 3L);

@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.matching;
 
+import java.util.Objects;
+
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptAppender;
@@ -114,7 +116,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
         }
         ExcerptAppender appender = appenderLocal.get();
         try (DocumentContext dc = appender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
+            Bytes<?> bytes = Objects.requireNonNull(dc.wire()).bytes();
             bytes.writeInt(event.eventType());
             bytes.writeLong(event.orderId());
             bytes.writeInt(event.execType());
@@ -233,7 +235,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
     void appendFence(final long lastSeqNo, final String marker) {
         ExcerptAppender appender = appenderLocal.get();
         try (DocumentContext dc = appender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
+            Bytes<?> bytes = Objects.requireNonNull(dc.wire()).bytes();
             bytes.writeInt(MatchingRecoveryCoordinator.RECOVERY_FENCE_EVENT_TYPE);
             bytes.writeLong(0L); // orderId
             bytes.writeInt(0);   // execType
@@ -273,7 +275,7 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
                     if (!dc.isPresent()) {
                         return scan;
                     }
-                    if (readTail(dc.wire().bytes(), scan)) {
+                    if (readTail(Objects.requireNonNull(dc.wire()).bytes(), scan)) {
                         return scan;
                     }
                 }

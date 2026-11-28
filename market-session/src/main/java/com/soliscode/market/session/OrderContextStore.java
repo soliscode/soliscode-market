@@ -942,7 +942,7 @@ public final class OrderContextStore {
             int n = orderIds.length * 2;
             long[] ids = new long[n];
             long[] ts = new long[n];
-            String[] cl = new String[n];
+            @Nullable String[] cl = new @Nullable String[n];
             for (int i = 0; i < size; i++) {
                 int from = (head + i) % orderIds.length;
                 ids[i] = orderIds[from];

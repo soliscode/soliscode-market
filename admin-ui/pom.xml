@@ -227,6 +227,9 @@
             <!-- Integration tests run at `verify`, after `package`, so a packaging IT can open the
                  jar that was actually built. A unit test would run before the jar exists. The root
                  POM only pins failsafe's version, so the goals must be bound here or no IT runs. -->
+            <!-- T-0475: the parent's soliscode-integration-test execution (0.1.19) runs the *IT
+                 classes, with this configuration; this module's own execution is gone, so
+                 they run once. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
@@ -237,15 +240,6 @@
                         <solis.action.spi.version>${solis.action.spi.version}</solis.action.spi.version>
                     </systemPropertyVariables>
                 </configuration>
-                <executions>
-                    <execution>
-                        <id>default-integration-test</id>
-                        <goals>
-                            <goal>integration-test</goal>
-                            <goal>verify</goal>
-                        </goals>
-                    </execution>
-                </executions>
             </plugin>
         </plugins>
     </build>

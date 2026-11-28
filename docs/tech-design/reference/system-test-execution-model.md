@@ -22,7 +22,7 @@ in a dedicated stage.
 ```bash
 # 1. Install the reactor so the system tests run against the built jars.
 #    (jacoco check is skipped here only; coverage gating runs in its own stage.)
-mvn -DskipTests -Djacoco.check.skip=true install
+mvn -DskipTests -DskipITs -Dskip.system.tests=true -Djacoco.check.skip=true install
 
 # 2. Run the full system-test suite.
 mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.check.skip=true

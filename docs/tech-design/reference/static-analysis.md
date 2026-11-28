@@ -2,7 +2,7 @@
 
 ErrorProne runs as a `javac` plugin and catches a broad class of bugs at compile time. NullAway, layered on top, checks nullness. Nullness annotations come from JSpecify (`org.jspecify.annotations`).
 
-These checks are build gates: a finding fails the compile. They come from the parent POM, `com.soliscode:soliscode-parent:0.1.17` (its `error-prone` profile: ErrorProne 2.52.0, NullAway 0.14.3), which fixes them so that no `-D` switch or child property demotes them; market adds nothing to their configuration. `CLAUDE.md` ("Static-analysis gates") states the policy. This page is the how-to.
+These checks are build gates: a finding fails the compile. They come from the parent POM, `com.soliscode:soliscode-parent:0.1.19` (its `error-prone` profile: ErrorProne 2.52.0, NullAway 0.14.3, in JSpecify mode since 0.1.19), which fixes them so that no `-D` switch or child property demotes them; market adds nothing to their configuration. `CLAUDE.md` ("Static-analysis gates") states the policy. This page is the how-to.
 
 ## Scope
 
@@ -36,6 +36,9 @@ Fix the nullability contract. In production code, never suppress NullAway (`@Sup
 | The value is always set before use, but NullAway can't prove it | Give it a default at the declaration (`private String clOrdId = "";`). Don't mark a required value `@Nullable`. |
 | A `@Nullable` reference that is known to be non-null at this point | Use `Objects.requireNonNull(ref)`: it tells NullAway and checks at run time |
 | A JMH `@State` field set in `@Setup` | Copy the initializer to the declaration |
+| JSpecify mode (0.1.19): an array that holds or is cleared to `null` (a scratch array, a slot table) | Annotate the element type: `private @Nullable Order[] slots = new @Nullable Order[16];` (`Order @Nullable []` is an array that may itself be `null`) |
+| JSpecify mode: a generic type argument whose nullability differs (`ToIntFunction<@Nullable String>` passed where `ToIntFunction<String>` is expected) | Make the two agree, at the declaration that is too narrow |
+| Chronicle's `DocumentContext.wire()`, `@Nullable` (non-null on a writing document and on a reading one that `isPresent()`) | `Objects.requireNonNull(dc.wire())` |
 
 Placement: `@Nullable` goes immediately before the type, after the modifiers (`private volatile @Nullable SessionID id;`), not before them.
 

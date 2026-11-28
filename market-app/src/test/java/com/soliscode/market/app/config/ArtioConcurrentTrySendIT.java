@@ -98,6 +98,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Tagged `integration` so it doesn't run in the default fast `mvn test`
 /// loop; the Artio engine+library stack takes ~2s to bring up.
 @Tag("integration")
+@Tag("release")
 final class ArtioConcurrentTrySendIT {
 
     private static final char SOH = '';

@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.sequencer;
 
+import java.util.Objects;
+
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptAppender;
@@ -49,7 +51,7 @@ public final class SequencerLogWriter implements AutoCloseable {
     /// @param payloadLength  number of bytes to copy from `payload` starting at offset 0
     public void append(final long sequenceNumber, final DirectBuffer payload, final int payloadLength) {
         try (DocumentContext dc = appender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
+            Bytes<?> bytes = Objects.requireNonNull(dc.wire()).bytes();
             bytes.writeLong(sequenceNumber);
             bytes.write(payload.byteArray(), 0, payloadLength);
         }

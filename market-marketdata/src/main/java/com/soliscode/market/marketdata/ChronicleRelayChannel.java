@@ -5,6 +5,7 @@
 package com.soliscode.market.marketdata;
 
 import java.nio.file.Path;
+import java.util.Objects;
 
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
@@ -103,7 +104,7 @@ public final class ChronicleRelayChannel implements RelayChannel {
                     + " length=" + length + " body.length=" + body.length);
         }
         try (DocumentContext dc = appender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
+            Bytes<?> bytes = Objects.requireNonNull(dc.wire()).bytes();
             bytes.writeByte(frameType);
             bytes.writeInt(instrumentId);
             bytes.writeLong(seq);

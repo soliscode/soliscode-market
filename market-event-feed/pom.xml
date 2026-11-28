@@ -62,12 +62,27 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
+        <!-- T-0475: spring-core's org.apache.commons.logging API, to SLF4J (commons-logging is
+             excluded in the root POM; parent 0.1.19 bans it). -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jcl-over-slf4j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
 
         <!-- Test scope: an in-JVM single-node KRaft broker (EmbeddedKafkaBroker), no Docker. -->
         <dependency>
             <groupId>org.apache.kafka</groupId>
             <artifactId>kafka_2.13</artifactId>
             <scope>test</scope>
+            <!-- T-0475: commons-validator's commons-logging, banned by parent 0.1.19; the
+                 org.apache.commons.logging API comes from jcl-over-slf4j. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.kafka</groupId>

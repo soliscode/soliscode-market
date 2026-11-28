@@ -24,6 +24,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -65,6 +66,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Scenarios run on Aeron IPC so the test exercises the real Aeron
 /// publication / subscription path end-to-end without needing
 /// multicast networking.
+@Tag("release")
 class SbeMdRecoveryIT {
 
     private static final String FORMAT_ID = SbeDefaultPlugin.FORMAT_ID;

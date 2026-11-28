@@ -5,6 +5,7 @@
 package com.soliscode.market.sequencer;
 
 import java.nio.ByteBuffer;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import net.openhft.chronicle.queue.ChronicleQueue;
@@ -82,7 +83,7 @@ public final class SequencerLogReplayer implements CommandLogReplayer {
                     break;
                 }
 
-                var bytes = dc.wire().bytes();
+                var bytes = Objects.requireNonNull(dc.wire()).bytes();
                 long seqNo = bytes.readLong();
 
                 if (seqNo < startSeqNo) {
@@ -140,7 +141,7 @@ public final class SequencerLogReplayer implements CommandLogReplayer {
                 if (!dc.isPresent()) {
                     break;
                 }
-                var bytes = dc.wire().bytes();
+                var bytes = Objects.requireNonNull(dc.wire()).bytes();
                 long seqNo = bytes.readLong();
                 if (seqNo < startSeqNo) {
                     continue;

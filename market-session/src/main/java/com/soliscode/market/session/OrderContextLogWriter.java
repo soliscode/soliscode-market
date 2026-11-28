@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.session;
 
+import java.util.Objects;
+
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptAppender;
@@ -72,7 +74,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param ctx the context to persist
     public void appendPut(final MutableOrderContext ctx) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_PUT);
             writePutFields(b, ctx);
         }
@@ -83,7 +85,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param orderId the server-assigned order identifier
     public void appendRemove(final long orderId) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_REMOVE);
             b.writeLong(orderId);
         }
@@ -95,7 +97,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param newClOrdId the replacement client order identifier
     public void appendUpdateClOrdId(final long orderId, final String newClOrdId) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_UPDATE_CLORDID);
             b.writeLong(orderId);
             b.writeUtf8(newClOrdId);
@@ -108,7 +110,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param ctx the context, with its new terms
     public void appendReplace(final MutableOrderContext ctx) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_REPLACE);
             writePutFields(b, ctx);
         }
@@ -124,7 +126,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param request the request
     public void appendRequest(final long orderId, final MutableOrderContext.PendingRequest request) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_REQUEST);
             b.writeLong(orderId);
             b.writeBoolean(request.cancelReplace());
@@ -154,7 +156,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param refused whether the request was undone (refused, or its dispatch failed)
     public void appendRequestEnd(final long orderId, final String requestClOrdId, final boolean refused) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_REQUEST_END);
             b.writeLong(orderId);
             b.writeUtf8(requestClOrdId);
@@ -172,7 +174,7 @@ public final class OrderContextLogWriter implements AutoCloseable {
     /// @param asOf the journal position the state is as of
     public void appendFillState(final MutableOrderContext ctx, final long asOf) {
         try (DocumentContext dc = appender().writingDocument()) {
-            Bytes<?> b = dc.wire().bytes();
+            Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
             b.writeByte(RECORD_FILL_STATE);
             b.writeLong(ctx.orderId());
             b.writeLong(ctx.cumQty());

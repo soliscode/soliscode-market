@@ -170,7 +170,7 @@ public class RfqEngine {
     private final LineView lineView = new LineView();
     /// T-0355: per line of the list being decided, its processor (`null` when the engine refused the
     /// line before claiming one) and its refusal; grown only when a longer list is first seen.
-    private RfqProcessor[] listProcessors = new RfqProcessor[16];
+    private @Nullable RfqProcessor[] listProcessors = new RfqProcessor[16];
     private int[] listReasons = new int[16];
     private String[] listTexts = new String[16];
     /// T-0355: the dealers invited to some line of a list whose dealers get one QuoteRequest, in the
@@ -996,7 +996,7 @@ public class RfqEngine {
     private void ensureListScratch(final int lines) {
         if (listProcessors.length < lines) {
             int size = Math.max(lines, listProcessors.length * 2);
-            listProcessors = new RfqProcessor[size];
+            listProcessors = new @Nullable RfqProcessor[size];
             listReasons = new int[size];
             listTexts = new String[size];
         }

@@ -15,6 +15,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
@@ -51,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// subscriber's dedup-by-seqNum logic is straightforward (last
 /// delivered seqNum + 1 = deliver, else drop) and is exercised in
 /// the SbeMdAbIT scenario that simulates A-stream drops.
+@Tag("release")
 class AeronChannelBindingAbIT {
 
     private static final String IPC_CHANNEL_A = "aeron:ipc";

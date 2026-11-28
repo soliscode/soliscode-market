@@ -188,11 +188,20 @@
 
             <!-- Failsafe: runs *IT.java during the integration-test phase.
                  Gated by skip.perf.tests (default: true). -->
+            <!-- T-0475: the parent's soliscode-integration-test execution (0.1.19) runs the perf
+                 ITs with this configuration (skip.perf.tests still skips them); this module's
+                 own execution is gone, so they run once. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <skipITs>${skip.perf.tests}</skipITs>
+                    <!-- T-0475: the tests' output on Maven's console, which the parent's Failsafe
+                         configuration (0.1.19) turns off: feed-sla-gate.sh and the perf reports
+                         read the PERF lines from the build log. -->
+                    <consoleOutputReporter>
+                        <disable>false</disable>
+                    </consoleOutputReporter>
                     <!-- Fork a fresh JVM per test class so QFJ test-client static
                          state (SharedClients in IncrementalTopologyASystemTest)
                          and the QFJ global session registry do not leak across
@@ -226,14 +235,6 @@
                          arithmetic is unit-tested under
                          MdArtioFixFramerTest. -->
                 </configuration>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>integration-test</goal>
-                            <goal>verify</goal>
-                        </goals>
-                    </execution>
-                </executions>
             </plugin>
             <!-- Builds the runtime classpath into property bench.cp so exec:exec
                  can reference it explicitly (exec-maven-plugin %classpath does

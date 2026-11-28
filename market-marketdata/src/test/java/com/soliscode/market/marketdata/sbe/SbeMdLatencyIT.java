@@ -16,6 +16,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +60,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// **Output (stable format).**
 ///   `PERF md-sbe.push n=N rate=Rs/s`
 ///   `PERF md-sbe.push latency_us p50=X p95=X p99=X p99.9=X max=X`
+@Tag("release")
 class SbeMdLatencyIT {
 
     private static final Logger LOG = LoggerFactory.getLogger(SbeMdLatencyIT.class);

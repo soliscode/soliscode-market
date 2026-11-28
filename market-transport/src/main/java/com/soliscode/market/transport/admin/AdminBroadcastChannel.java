@@ -5,6 +5,7 @@
 package com.soliscode.market.transport.admin;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import net.openhft.chronicle.bytes.Bytes;
@@ -163,7 +164,7 @@ public final class AdminBroadcastChannel implements AutoCloseable {
         public long publish(final byte[] bytes, final int offset, final int length) {
             ExcerptAppender appender = queue.acquireAppender();
             try (DocumentContext dc = appender.writingDocument()) {
-                Bytes<?> b = dc.wire().bytes();
+                Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
                 b.write(bytes, offset, length);
             }
             return appender.lastIndexAppended();
@@ -175,7 +176,7 @@ public final class AdminBroadcastChannel implements AutoCloseable {
                 if (!dc.isPresent()) {
                     return false;
                 }
-                Bytes<?> b = dc.wire().bytes();
+                Bytes<?> b = Objects.requireNonNull(dc.wire()).bytes();
                 int remaining = (int) b.readRemaining();
                 if (remaining > scratch.length) {
                     throw new IllegalStateException(

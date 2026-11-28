@@ -155,7 +155,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0307: an account's name (Account, 1), from the venue's id; `null` when unknown.
     private volatile IntFunction<@Nullable String> accountNames = id -> null;
     /// T-0313: a participant's firm from its CompID, 0 for a session with no firm.
-    private volatile ToIntFunction<String> firmOfCompId = compId -> 0;
+    private volatile ToIntFunction<@Nullable String> firmOfCompId = compId -> 0;
     /// T-0313: the counterparties named that map to no CompID, each warned of once.
     private final Set<Integer> unknownCounterparties = ConcurrentHashMap.newKeySet();
 
@@ -362,7 +362,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// for the Parties (453) a message names it in.
     ///
     /// @param firms a participant's firm id from its CompID, 0 for a session with no firm
-    public void setFirms(final ToIntFunction<String> firms) {
+    public void setFirms(final ToIntFunction<@Nullable String> firms) {
         this.firmOfCompId = firms;
     }
 

@@ -164,7 +164,7 @@ public final class MatchingInstruments {
     /// @param instrumentId the instrument
     /// @return the processor, or `null`
     public @Nullable InstrumentProcessor processor(final int instrumentId) {
-        InstrumentProcessor[] table = byInstrument;
+        @Nullable InstrumentProcessor[] table = byInstrument;
         return instrumentId >= 0 && instrumentId < table.length ? table[instrumentId] : null;
     }
 
@@ -214,7 +214,7 @@ public final class MatchingInstruments {
     /// writes its book and trading state as market data ([InstrumentProcessor#refreshMarketData]), in
     /// instrument order, so that every member of a matching cluster writes the same records.
     public void refreshMarketData() {
-        InstrumentProcessor[] table = byInstrument;
+        @Nullable InstrumentProcessor[] table = byInstrument;
         for (int id = 0; id < table.length; id++) {
             InstrumentProcessor processor = table[id];
             if (processor != null && !shadows.contains(id) && !retired.contains(id)) {
@@ -479,7 +479,7 @@ public final class MatchingInstruments {
         // Its orders, stops and book entries go back to the shard's pools, without events: they live
         // on in the other shard.
         processor.orderManager.reset(processor.matchingEngine);
-        InstrumentProcessor[] table = byInstrument.clone();
+        @Nullable InstrumentProcessor[] table = byInstrument.clone();
         table[instrumentId] = null;
         byInstrument = table;
         InstrumentProcessor[] remaining = new InstrumentProcessor[all.length - 1];
@@ -637,7 +637,7 @@ public final class MatchingInstruments {
         if (hook != null) {
             hook.accept(processor);
         }
-        InstrumentProcessor[] table = byInstrument;
+        @Nullable InstrumentProcessor[] table = byInstrument;
         if (instrumentId >= table.length) {
             table = Arrays.copyOf(table, Math.max(instrumentId + 1, table.length * 2));
         } else {

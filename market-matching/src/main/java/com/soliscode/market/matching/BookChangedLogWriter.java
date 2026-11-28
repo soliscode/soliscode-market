@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.matching;
 
+import java.util.Objects;
+
 import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptAppender;
@@ -56,7 +58,7 @@ public final class BookChangedLogWriter implements AutoCloseable {
     /// @return the Chronicle Queue index, or -1 on failure
     public long append(final BookChanged event) {
         try (DocumentContext dc = appender.writingDocument()) {
-            Bytes<?> bytes = dc.wire().bytes();
+            Bytes<?> bytes = Objects.requireNonNull(dc.wire()).bytes();
             bytes.writeInt(event.instrumentId());
             int bidCount = event.bidLevelCount();
             int askCount = event.askLevelCount();
