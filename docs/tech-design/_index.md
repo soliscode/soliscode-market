@@ -32,7 +32,8 @@ Java/Spring/Maven implementation design. Content here translates the language-ag
 
 | File | Contents |
 |------|----------|
-| [modules/market-api.md](modules/market-api.md) | Shared domain types and interfaces; annotation-free; the compile-time root all other modules depend on |
+| [modules/market-plugin-api.md](modules/market-plugin-api.md) | The plugin interfaces and the core types they use, versioned on their own (ADR 051, T-0413); loading plugins from `market.plugins.directory` |
+| [modules/market-api.md](modules/market-api.md) | Shared domain types and interfaces; annotation-free; over market-plugin-api, the compile-time root the other modules depend on |
 | [modules/market-transport.md](modules/market-transport.md) | Transport and Codec implementations: queue wrappers, Chronicle Queue, Aeron IPC/UDP, SBE and text encoding |
 | [modules/market-sequencer.md](modules/market-sequencer.md) | Command sequencing, monotonic sequence number assignment, durable command log, SequenceNumberStore |
 | [modules/market-session.md](modules/market-session.md) | FIX session lifecycle, FIX↔domain translation, pre-trade validation, OrderContextStore, event-log catch-up, quiescence |

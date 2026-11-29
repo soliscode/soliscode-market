@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>market-plugin-api</artifactId>
+    <!-- T-0413 (ADR 051): the plugin API's own semantic version, independent of market's 0.1.N.
+         It changes only by the rule in ADR 051 §2; the root POM's market-plugin-api.version names
+         the same version (PluginApiVersionTest checks both against PluginApiVersion.CURRENT). -->
+    <version>1.1.0</version>
+    <packaging>jar</packaging>
+
+    <description>The plugin interfaces (FIX order-entry dialects, FIX market-data formats) and the core
+        types they use, versioned on their own (ADR 051). A plugin compiles against this alone.</description>
+
+    <!-- Opted into ErrorProne via .errorprone marker file (see parent pom error-prone profile). -->
+
+    <properties>
+        <!-- T-0413: line coverage (the parent's counter), measured 0.7643, rounded down -->
+        <jacoco.minimum.coverage>0.76</jacoco.minimum.coverage>
+    </properties>
+
+    <dependencies>
+        <!-- JSpecify @Nullable / @NonNull annotations interpreted by NullAway -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+        <!-- ErrorProne @Immutable annotation; consumed by ImmutableEnumChecker. -->
+        <dependency>
+            <groupId>com.google.errorprone</groupId>
+            <artifactId>error_prone_annotations</artifactId>
+        </dependency>
+        <!-- Test dependencies -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <testResources>
+            <!-- Only the version file is filtered: the signature lists are copied as they are. -->
+            <testResource>
+                <directory>src/test/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>plugin-api-version.properties</include>
+                </includes>
+            </testResource>
+            <testResource>
+                <directory>src/test/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>plugin-api-version.properties</exclude>
+                </excludes>
+            </testResource>
+        </testResources>
+    </build>
+
+</project>

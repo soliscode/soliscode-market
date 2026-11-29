@@ -249,6 +249,8 @@ scopes:
     applies: "Only market.topology=ROLE_DRIVEN, in the session-active and admin-active roles; read only when market.transport.matching-channel.type=CLUSTER and market.migration.etcd-endpoints is set."
 
   # --- market.oe-fix, order-entry, persistence, pre-trade, quiescence -----------------------------------------
+  - prefix: market.plugins
+    applies: "Every topology and process role of the main venue process, which reads it at start-up whatever else is enabled, and the market-data relay process when market.md-fix.enabled=true."
   - prefix: market.oe-fix
     applies: "Every topology and process role of the main venue process (not the market-data relay process); read only when market.oe-fix.enabled is true (the default)."
   - prefix: market.oe-fix.enabled

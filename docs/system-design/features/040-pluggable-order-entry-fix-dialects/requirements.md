@@ -174,10 +174,11 @@ matching dispatch path, or the Artio session protocol handling.
 
 ### Module / Isolation (MOD)
 
-#### Rule MOD-1 — SPI lives in `market-api`
+#### Rule MOD-1 — SPI lives in the plugin API artifact
 The SPI interface, manifest, neutral views, and capabilities MUST live in
-`market-api` (`com.soliscode.market.api.fixoe.spi`); plugin authors compile only
-against `market-api`.
+`market-plugin-api` (`com.soliscode.market.api.fixoe.spi`), which `market-api`
+depends on; plugin authors compile only against `market-plugin-api` (ADR 051,
+T-0413; before it, the SPI was in `market-api` itself).
 
 #### Rule MOD-2 — `market-session` stays Spring-free
 Registry, plugins, and framer live in `market-session`; Spring wiring
@@ -192,11 +193,12 @@ descriptor, and a config mapping — no changes to `market-matching`,
 ### Deployment & Lifecycle (DEP)
 
 #### Rule DEP-1 — `ServiceLoader` discovery on the venue classpath
-Plugins (in-tree and third-party) MUST be discovered via `ServiceLoader` on the
-venue's primary classloader. A third-party plugin is deployed by placing its jar
-on that classpath — either rebuilt into the venue (`BOOT-INF/lib`) or dropped into
-an external directory loaded via Spring Boot `PropertiesLauncher` `loader.path`.
-The plugin author MUST compile only against `market-api`.
+Plugins (in-tree and third-party) MUST be discovered via `ServiceLoader` over the
+venue's class path and its plugin directory. A third-party plugin is deployed by
+rebuilding it into the venue (`BOOT-INF/lib`) or by placing its jar in the directory
+named by `market.plugins.directory`. The plugin author MUST compile only against the
+published plugin API, `market-plugin-api`, and declare the version it was built
+against (ADR 051, T-0413; before it, `market-api` and Spring Boot's `loader.path`).
 
 #### Rule DEP-2 — Identical plugin jars across all venue processes
 Every process in a venue (primary + each standby, across all topologies) MUST load

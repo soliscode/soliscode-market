@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.api;
 
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -36,7 +37,7 @@ import org.jspecify.annotations.Nullable;
 public final class SortedLongKeyMap<V> {
 
     private final long[] keys;
-    private final Object[] values;
+    private final @Nullable Object[] values;
     private final int capacity;
     private int size;
 
@@ -179,7 +180,7 @@ public final class SortedLongKeyMap<V> {
         if (size == 0) {
             throw new IllegalStateException("Map is empty");
         }
-        return (V) values[0];
+        return (V) Objects.requireNonNull(values[0]);
     }
 
     /// Returns the key at the given index (0 = smallest key).
@@ -203,7 +204,7 @@ public final class SortedLongKeyMap<V> {
         if (index < 0 || index >= size) {
             throw new IndexOutOfBoundsException("Index " + index + " out of bounds for size " + size);
         }
-        return (V) values[index];
+        return (V) Objects.requireNonNull(values[index]);
     }
 
     /// Iterates all entries in ascending key order using a primitive index loop.

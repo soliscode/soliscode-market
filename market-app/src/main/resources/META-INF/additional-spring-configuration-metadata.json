@@ -861,7 +861,7 @@
     },
     {
       "name": "market.md-fix.plugins",
-      "description": "per-plugin entries keyed by plugin id. Empty: every market-data format plugin on the class path is loaded with no settings."
+      "description": "per-plugin entries keyed by plugin id. Empty: every market-data format plugin on the class path or in market.plugins.directory is loaded with no settings."
     },
     {
       "name": "market.md-sbe.default-plugin.retransmission.arena-bytes",
@@ -879,7 +879,11 @@
     },
     {
       "name": "market.oe-fix.plugins",
-      "description": "per-plugin settings, keyed by format id. Unset: every order-entry dialect plugin on the class path is loaded with no settings."
+      "description": "per-plugin settings, keyed by format id. Unset: every order-entry dialect plugin on the class path or in market.plugins.directory is loaded with no settings."
+    },
+    {
+      "name": "market.plugins.directory",
+      "description": "Directory of plugin jars, a file-system path (T-0413, ADR 051): at start-up every *.jar directly in it is put on one class loader, child of the venue's, through which the FIX order-entry and market-data plugins are discovered with those on the class path. A plugin must declare a plugin API version this venue loads (market-plugin-api: the same major version, a minor no newer). Start-up fails if the directory does not exist or cannot be read, if a jar in it cannot be opened, or if a jar's manifest has a Class-Path. Unset: plugins are loaded from the class path only. Every process of a venue must be given the same jars."
     },
     {
       "name": "market.persistence.command-log-path",

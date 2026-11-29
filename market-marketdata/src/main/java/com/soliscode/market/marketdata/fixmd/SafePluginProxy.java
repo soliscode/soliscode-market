@@ -113,6 +113,11 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
     }
 
     @Override
+    public String pluginApiVersion() {
+        return delegate.pluginApiVersion();
+    }
+
+    @Override
     public InputStream dictionarySource() throws IOException {
         return delegate.dictionarySource();
     }

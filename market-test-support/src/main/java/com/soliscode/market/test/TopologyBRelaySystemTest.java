@@ -5,9 +5,14 @@
 package com.soliscode.market.test;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
@@ -18,11 +23,13 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.MarketDataRelayApplication;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
 import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
+import com.soliscode.market.test.marketdata.DirectoryOnlyMdPlugin;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
 import io.aeron.driver.MediaDriver;
@@ -139,9 +146,14 @@ public abstract class TopologyBRelaySystemTest {
         Files.createDirectories(relayDir);
         Path adminBroadcastDir = Path.of(ADMIN_BROADCAST_DIR_BASE);
         Files.createDirectories(adminBroadcastDir);
+        // T-0413: the relay's plugin directory (bootRelay), holding one jar that declares a market-data
+        // plugin no class-path service file declares, so the relay's registry has it only by
+        // discovering the directory.
+        Path pluginDir = Files.createDirectories(Path.of(SHARED_RELAY_DIR_BASE + "-plugins"));
+        writeServiceJar(pluginDir.resolve("directory-only-md.jar"));
 
         primaryContext = bootPrimary(relayDir, adminBroadcastDir);
-        relayContext = bootRelay(relayDir, adminBroadcastDir);
+        relayContext = bootRelay(relayDir, adminBroadcastDir, pluginDir);
 
         // Open the primary's session layer so FIX Logon is accepted.
         // MarketStateManager is gated CLOSED at startup — mirrors the
@@ -267,8 +279,18 @@ public abstract class TopologyBRelaySystemTest {
                 "--market.admin.broadcast.park-nanos-on-idle=100000");
     }
 
+    /// Writes a jar holding only a service file that names [DirectoryOnlyMdPlugin].
+    private static void writeServiceJar(final Path jar) throws IOException {
+        try (OutputStream file = Files.newOutputStream(jar); JarOutputStream out = new JarOutputStream(file)) {
+            out.putNextEntry(new JarEntry("META-INF/services/" + MdFixFormatPlugin.class.getName()));
+            out.write((DirectoryOnlyMdPlugin.class.getName() + "\n").getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+    }
+
     private static ConfigurableApplicationContext bootRelay(final Path relayDir,
-                                                             final Path adminBroadcastDir) {
+                                                             final Path adminBroadcastDir,
+                                                             final Path pluginDir) {
         SpringApplication app = new SpringApplication(MarketDataRelayApplication.class);
         app.setAdditionalProfiles("topology-b-relay");
         app.setWebApplicationType(WebApplicationType.NONE);
@@ -278,6 +300,9 @@ public abstract class TopologyBRelaySystemTest {
                 "--market.market-data.relay-channel.chronicle.path=" + relayDir,
                 "--market.admin.broadcast.mode=TAILER",
                 "--market.admin.broadcast.log-path=" + adminBroadcastDir,
-                "--market.admin.broadcast.park-nanos-on-idle=100000");
+                "--market.admin.broadcast.park-nanos-on-idle=100000",
+                // T-0413: the relay builds a FIX market-data plugin registry from the class path and
+                // this directory (MarketDataRelayTopologySystemTest checks DirectoryOnlyMdPlugin is in it).
+                "--market.plugins.directory=" + pluginDir);
     }
 }

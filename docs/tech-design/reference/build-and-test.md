@@ -385,7 +385,8 @@ Its output goes to `../market-soak.log`. On a machine with a GitLab runner, a sc
 
 ```mermaid
 graph TD
-    market_refdata["market-refdata"] --> market_api["market-api"]
+    market_api["market-api"] --> market_plugin_api["market-plugin-api"]
+    market_refdata["market-refdata"] --> market_api
     market_transport["market-transport"] --> market_api
     market_session["market-session"] --> market_api
     market_sequencer["market-sequencer"] --> market_api
@@ -439,7 +440,8 @@ graph TD
 
 | Module | Depends On (compile) | Description |
 |--------|----------------------|-------------|
-| `market-api` | (none) | Shared domain types and interfaces — the dependency root |
+| `market-plugin-api` | (none) | The plugin interfaces (FIX order-entry dialects, FIX market-data formats) and the ten core types they use, versioned on their own (1.1.0; ADR 051, T-0413): what a plugin built outside the venue compiles against. The dependency root |
+| `market-api` | market-plugin-api | Shared domain types and interfaces; re-exports the plugin API's types under their old packages (T-0413) |
 | `market-refdata` | market-api | In-memory reference-data implementations of the api service interfaces (membership, instruments, instrument groups, system config, effective-config resolution). Wired by `market-app`; business modules use it at test scope only (T-0144) |
 | `market-transport` | market-api | Transport and codec implementations |
 | `market-session` | market-api | FIX session layer |
@@ -461,7 +463,7 @@ graph TD
 | `market-soak-tests` | none (runs a released venue jar) | Soak tests (`*SoakIT`): long runs against a release. Gated behind `-Dskip.soak.tests=false`; run by `scripts/release/soak-suite.sh` (T-0272) |
 | `market-coverage` | market-system-tests | Jacoco aggregation module |
 
-`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, and `market-eod` depend only on `market-api` at compile scope. They never reference a `Transport`, `Codec`, or reference-data implementation — those are injected by `market-app` at startup. This is the compile-time enforcement of the layer-decoupling rule.
+`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, and `market-eod` depend only on `market-api` at compile scope (and, through it, `market-plugin-api`, T-0413). They never reference a `Transport`, `Codec`, or reference-data implementation — those are injected by `market-app` at startup. This is the compile-time enforcement of the layer-decoupling rule.
 
 `market-sequencer` is the sole business-logic exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly via `SequencerLogTransport` (see [ADR 010](../../system-design/system/decisions/010-sequencer.md)).
 

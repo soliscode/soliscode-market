@@ -20,6 +20,7 @@ import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.CancelDecoder;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.MassCancelDecoder;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.OrderDecoder;
@@ -78,6 +79,14 @@ public final class Fix44OeStandardPlugin implements OeFixFormatPlugin {
     @Override
     public OePluginManifest manifest() {
         return MANIFEST;
+    }
+
+    /// Returns [PluginApiVersion#CURRENT]: the in-tree plugin is built with the venue (ADR 051).
+    ///
+    /// @return the plugin API version this plugin was built against
+    @Override
+    public String pluginApiVersion() {
+        return PluginApiVersion.CURRENT;
     }
 
     @Override

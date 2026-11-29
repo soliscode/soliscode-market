@@ -21,6 +21,7 @@ import com.soliscode.market.api.fixmd.spi.events.SecurityStatusEvent;
 import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.marketdata.fixmd.reject.MdRejectReasonValues;
 
 /// Shared base for the in-tree "standard" FIX market-data dialect plugins
@@ -111,6 +112,14 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
 
     /// Creates the base plugin. No construction-time state beyond zero-initialized fields.
     protected AbstractStandardMdFormatPlugin() {
+    }
+
+    /// Returns [PluginApiVersion#CURRENT]: the in-tree plugin is built with the venue (ADR 051).
+    ///
+    /// @return the plugin API version this plugin was built against
+    @Override
+    public String pluginApiVersion() {
+        return PluginApiVersion.CURRENT;
     }
 
     @Override

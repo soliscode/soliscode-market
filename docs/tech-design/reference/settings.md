@@ -361,7 +361,7 @@ The keys each item of `market.instruments` may set (`market.instruments[*].<key>
 | `market.md-fix.frame-queue.capacity` | integer | `1024` |  | Bound wherever market.md-fix is bound, but no component reads it. | ring capacity in slots |
 | `market.md-fix.plugin-degraded.consecutive-failures` | integer | `3` |  | Every topology and process role, including the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml). | number of failures within `windowSeconds` that triggers a `MD-PLUGIN-DEGRADED` admin event |
 | `market.md-fix.plugin-degraded.window-seconds` | integer | `1` |  | Every topology and process role, including the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml). | sliding-window length in seconds |
-| `market.md-fix.plugins` | map | `{}` |  | Every topology and process role, including the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml). | per-plugin entries keyed by plugin id. Empty: every market-data format plugin on the class path is loaded with no settings. |
+| `market.md-fix.plugins` | map | `{}` |  | Every topology and process role, including the market-data relay process; read only when market.md-fix.enabled=true (set in application.yml). | per-plugin entries keyed by plugin id. Empty: every market-data format plugin on the class path or in market.plugins.directory is loaded with no settings. |
 
 ## `market.md-sbe`
 
@@ -411,7 +411,7 @@ The keys each item of `market.instruments` may set (`market.instruments[*].<key>
 | `market.oe-fix.default-dialect` | string | `fix.4.4.oe.standard` |  | Every topology and process role of the main venue process (not the market-data relay process); read only when market.oe-fix.enabled is true (the default). | the format id used by a session with no entry in `dialects` |
 | `market.oe-fix.dialects` | map | `{}` |  | Every topology and process role of the main venue process (not the market-data relay process); read only when market.oe-fix.enabled is true (the default). | per-session dialect binding: SenderCompID to format id. Unset: every order-entry session uses market.oe-fix.default-dialect. |
 | `market.oe-fix.enabled` | boolean | `true` |  | Every topology and process role of the main venue process (not the market-data relay process). | whether the order-entry dialect registry is built (order entry needs it) |
-| `market.oe-fix.plugins` | map | `{}` |  | Every topology and process role of the main venue process (not the market-data relay process); read only when market.oe-fix.enabled is true (the default). | per-plugin settings, keyed by format id. Unset: every order-entry dialect plugin on the class path is loaded with no settings. |
+| `market.oe-fix.plugins` | map | `{}` |  | Every topology and process role of the main venue process (not the market-data relay process); read only when market.oe-fix.enabled is true (the default). | per-plugin settings, keyed by format id. Unset: every order-entry dialect plugin on the class path or in market.plugins.directory is loaded with no settings. |
 
 ## `market.order-entry`
 
@@ -445,6 +445,12 @@ The keys each item of `market.instruments` may set (`market.instruments[*].<key>
 | `market.persistence.session-path` | string | — |  | Every topology's session-active role; not read when market.session.replication.enabled=true. | Directory where the order-entry FIX engine keeps its sessions (and daily sequence resets) across restarts. Unset: they go in working files that are not kept. Ignored when session replication is enabled, which keeps them in its archive. |
 | `market.persistence.snapshot-interval-seconds` | integer | `300` |  | Topology B and C (including their _PRIMARY processes) and ROLE_DRIVEN, in the session-active, sequencer-active, sequencer-standby, matching-primary, matching-standby and audit roles; read only when market.persistence.enabled=true. | snapshot interval in seconds; 0 or less means the default, 300. |
 | `market.persistence.snapshot-path` | string | — |  | Topology B and C (including their _PRIMARY processes) and ROLE_DRIVEN, in the session-active, sequencer-active, sequencer-standby, matching-primary, matching-standby and audit roles; read only when market.persistence.enabled=true. | path to snapshots. Required when market.persistence.enabled=true; start-up fails without it. |
+
+## `market.plugins`
+
+| Setting | Type | Default | Runtime | Applies to | Description |
+|---|---|---|---|---|---|
+| `market.plugins.directory` | string | — |  | Every topology and process role of the main venue process, which reads it at start-up whatever else is enabled, and the market-data relay process when market.md-fix.enabled=true. | Directory of plugin jars, a file-system path (T-0413, ADR 051): at start-up every *.jar directly in it is put on one class loader, child of the venue's, through which the FIX order-entry and market-data plugins are discovered with those on the class path. A plugin must declare a plugin API version this venue loads (market-plugin-api: the same major version, a minor no newer). Start-up fails if the directory does not exist or cannot be read, if a jar in it cannot be opened, or if a jar's manifest has a Class-Path. Unset: plugins are loaded from the class path only. Every process of a venue must be given the same jars. |
 
 ## `market.pre-trade`
 

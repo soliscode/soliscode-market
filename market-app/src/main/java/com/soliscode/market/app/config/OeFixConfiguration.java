@@ -4,20 +4,20 @@
  */
 package com.soliscode.market.app.config;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.ServiceLoader;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.app.plugin.PluginClassLoader;
+import com.soliscode.market.app.plugin.PluginClassLoaderConfiguration;
+import com.soliscode.market.app.plugin.PluginDiscovery;
 import com.soliscode.market.session.OeOutboundSender;
 import com.soliscode.market.session.fixoe.OeFixPluginRegistry;
 
@@ -40,10 +40,9 @@ import com.soliscode.market.session.fixoe.OeFixPluginRegistry;
 /// Thread safety: Spring calls the bean methods once, on the startup thread.
 @Configuration
 @EnableConfigurationProperties(OeFixProperties.class)
+@Import(PluginClassLoaderConfiguration.class)
 @ConditionalOnProperty(name = "market.oe-fix.enabled", havingValue = "true", matchIfMissing = true)
 public class OeFixConfiguration {
-
-    private static final Logger LOG = LoggerFactory.getLogger(OeFixConfiguration.class);
 
     /// Creates the configuration.
     public OeFixConfiguration() {
@@ -52,19 +51,17 @@ public class OeFixConfiguration {
     /// Builds and starts the order-entry dialect registry.
     ///
     /// @param properties the `market.oe-fix` settings
+    /// @param pluginClassLoader the class path and the plugin directory (T-0413)
     /// @return the started registry
     /// @throws IllegalStateException if a plugin or the configuration is invalid (boot fails)
     @Bean(destroyMethod = "stop")
-    public OeFixPluginRegistry oeFixPluginRegistry(final OeFixProperties properties) {
-        List<OeFixFormatPlugin> plugins = new ArrayList<>();
+    public OeFixPluginRegistry oeFixPluginRegistry(final OeFixProperties properties,
+                                                   final PluginClassLoader pluginClassLoader) {
+        List<OeFixFormatPlugin> plugins = PluginDiscovery.discover(OeFixFormatPlugin.class, pluginClassLoader,
+                p -> p.manifest().formatId(), OeFixFormatPlugin::pluginApiVersion, properties::isPluginEnabled);
         Map<String, Map<String, String>> pluginConfig = new HashMap<>();
-        for (final OeFixFormatPlugin plugin : ServiceLoader.load(OeFixFormatPlugin.class)) {
+        for (final OeFixFormatPlugin plugin : plugins) {
             String formatId = plugin.manifest().formatId();
-            if (!properties.isPluginEnabled(formatId)) {
-                LOG.info("OE FIX plugin '{}' is disabled by configuration", formatId);
-                continue;
-            }
-            plugins.add(plugin);
             pluginConfig.put(formatId, properties.pluginConfig(formatId));
         }
         OeFixPluginRegistry registry = new OeFixPluginRegistry(plugins, pluginConfig);

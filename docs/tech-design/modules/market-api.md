@@ -4,6 +4,8 @@
 
 **Package:** `com.soliscode.market.api`
 
+> **T-0413 (ADR 051).** The plugin interfaces (`com.soliscode.market.api.fixoe.spi`, `com.soliscode.market.api.fixmd.spi` and `.events`) and the ten core types they use (`Session`, `SessionType`, `SessionProtocol`, `RfqRole`, `InstrumentReference`, `SecurityIdSource`, `PriceScale`, `FillEvent`, `BookDelta`, `BookChanged`) moved, under the same packages, to [`market-plugin-api`](market-plugin-api.md), on which this module depends; they are documented there, and change only under its version rule. What this page says of them otherwise still describes them.
+
 ---
 
 ## 1. Module Constraints
@@ -11,7 +13,7 @@
 | Constraint | Rationale |
 |-----------|-----------|
 | Annotation-free | No Spring, no QuickFIX/J, no SBE, no Agrona annotations. All framework wiring happens in `market-app`. |
-| Dependency-free | No Maven dependency on any other `market-*` module or third-party library (except the JDK). This is the dependency root. |
+| Dependency-free | No Maven dependency on any `market-*` module but `market-plugin-api` (T-0413), nor on a third-party library beyond the annotations (`jspecify`, `error_prone_annotations`). |
 | Interfaces over classes | All cross-module contracts are expressed as interfaces. Concrete implementations belong in consuming modules — the in-memory reference-data services live in `market-refdata` (T-0144). Sanctioned exceptions, all cross-layer and allocation-free: `SortedLongKeyMap` (appears in the `AuctionStrategy` contract), `PollIdle`, `ExecInstFlags`, `FeatureRejectText`, `PegConfig`, `GroupableField`, `ConfigValidationException`. |
 | Minimal surface area | Only types genuinely required by multiple modules are included. Module-internal types stay in their module. |
 | No SBE-generated types | SBE flyweight encoders/decoders are generated in `market-transport`. `market-api` defines the logical accessor interfaces that flyweight and POJO implementations both satisfy. |

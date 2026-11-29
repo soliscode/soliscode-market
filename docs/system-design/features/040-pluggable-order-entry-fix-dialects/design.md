@@ -245,9 +245,10 @@ How a third-party codebase ships an order-entry dialect and how the venue loads
 it. Mirrors F-038's deployment model; the exact packaging-guide specifics are
 deferred to tech-design (a `third-party-plugin-guide.md`), as F-038 did.
 
-### 10.1 Authoring (compile-only dependency on `market-api`)
-A plugin author depends **only** on `market-api` (the SPI module) at `provided`
-scope — they get `OeFixFormatPlugin`, `OePluginManifest`, the neutral views, and
+### 10.1 Authoring (compile-only dependency on `market-plugin-api`)
+A plugin author depends **only** on `market-plugin-api` (the versioned SPI artifact,
+ADR 051; `market-api` before T-0413) at `provided` scope, and overrides
+`pluginApiVersion()` with `PluginApiVersion.CURRENT` — they get `OeFixFormatPlugin`, `OePluginManifest`, the neutral views, and
 `OeCapabilities`, never the engine. They implement the plugin, ship a FIX
 dictionary XML as a classpath resource (`dictionarySource()`), and add a
 `ServiceLoader` descriptor to their jar:
@@ -258,21 +259,21 @@ com.acme.fixoe.AcmeFix44OePlugin
 ```
 
 ### 10.2 Deployment onto the venue classpath
-Discovery is `ServiceLoader.load(OeFixFormatPlugin.class)` on the venue's
-**primary classloader** (mirroring `MdFixConfiguration.discoverPlugins()`), so the
-plugin jar must be on that classpath. `market-app` is a Spring Boot **fat jar**
+Discovery is `ServiceLoader.load(OeFixFormatPlugin.class, …)` over the venue's
+class path and its plugin directory (ADR 051), so the plugin jar must be in one of them. `market-app` is a Spring Boot **fat jar**
 (`spring-boot-maven-plugin repackage`), which gives two supported routes:
 
 - **(a) Rebuild-in** — add the plugin jar as a `market-app` dependency and rebuild;
   it lands in `BOOT-INF/lib` and the default `JarLauncher` discovers it. Simplest;
   appropriate for venue-vendored dialects.
-- **(b) Drop-in directory (no rebuild)** — launch via Spring Boot's
-  `PropertiesLauncher` with `loader.path=plugins/` (e.g. `-Dloader.path=plugins/`)
-  and place the plugin jar (plus its non-platform transitive deps) in `plugins/`.
-  `ServiceLoader` then discovers it without rebuilding the venue. This is the
-  true third-party drop-in path. **Note:** the default fat-jar `JarLauncher` does
-  **not** scan an external dir; selecting `PropertiesLauncher` (a repackage-layout
-  choice) is the enabling step and is a tech-design deliverable.
+- **(b) Drop-in directory (no rebuild)** — name a directory in `market.plugins.directory`
+  and place the plugin jar (plus its non-platform transitive deps) in it; at start-up
+  the venue puts every `*.jar` there on one class loader, child of its own, and
+  discovers the plugins through it. The plugin compiles against the published
+  `market-plugin-api` artifact alone, and declares the plugin API version it was
+  built against; the venue loads it only if that version is compatible with its own.
+  This is the third-party drop-in path ([ADR 051](../../system/decisions/051-plugin-api-artifact.md),
+  T-0413, which replaced the `PropertiesLauncher` route sketched here before).
 
 ### 10.3 Enablement & configuration
 The operator enables and binds the dialect via the `market.oe-fix.*` namespace
@@ -326,8 +327,8 @@ plugin.
   standby could not reproduce the primary's wire output after failover. Enforcing
   jar parity across hosts is an operator-deployment concern (out of design scope),
   same as F-038.
-- **Classloader isolation (v1)** — discovery uses the venue's primary classloader;
-  there is no per-plugin classloader, so two plugins with conflicting transitive
+- **Classloader isolation (v1)** — discovery uses the venue's class loader and one
+  class loader for the whole plugin directory (ADR 051); there is no per-plugin classloader, so two plugins with conflicting transitive
   dependencies could collide. v1 relies on tightly-controlled in-tree plugins plus
   operator vetting of third-party jars; a per-plugin classloader is a future
   extension, not in scope.

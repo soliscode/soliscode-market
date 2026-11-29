@@ -180,8 +180,9 @@ views, reusable encode buffers), preserving the hot-path constraint.
   mapping** — no changes to `market-matching`, `market-sequencer`, or the platform
   session machinery (NFR N-08).
 - **Deployment & boot lifecycle** follow F-038's model — `ServiceLoader` discovery
-  on the venue's primary classloader (third-party jars deployed via rebuild-in or a
-  Spring Boot `PropertiesLauncher` `loader.path` drop-in dir), fail-fast boot
+  over the venue's class path and its plugin directory (third-party jars deployed via
+  rebuild-in or the `market.plugins.directory` drop-in directory, compiled against the
+  published `market-plugin-api` artifact: ADR 051, T-0413), fail-fast boot
   validation, the all-processes-identical-jars invariant for failover dictionary
   parity, and the single-classloader caveat. See F-040 `design.md` §10; the exact
   packaging guide is a tech-design deliverable.

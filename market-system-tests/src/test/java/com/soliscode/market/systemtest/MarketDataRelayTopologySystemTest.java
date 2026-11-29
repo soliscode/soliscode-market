@@ -11,10 +11,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.marketdata.fixmd.MdFixPluginRegistry;
 import com.soliscode.market.test.TopologyBRelaySystemTest;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.marketdata.DirectoryOnlyMdPlugin;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatIncremental;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,6 +60,14 @@ class MarketDataRelayTopologySystemTest extends TopologyBRelaySystemTest {
     /// Queue, is polled and decoded by the relay's `RelayFramePollLoop`,
     /// and is fanned out to the incremental subscriber connected to the
     /// relay's FIX market-data acceptor.
+    @Test
+    @DisplayName("the relay discovers a market-data plugin in its plugin directory")
+    void theRelayDiscoversAMarketDataPluginInItsPluginDirectory() {
+        // T-0413: only the jar in the relay's market.plugins.directory declares this plugin.
+        assertThat(relayContext().getBean(MdFixPluginRegistry.class).knownFormatIds())
+                .contains(DirectoryOnlyMdPlugin.FORMAT_ID);
+    }
+
     @Test
     @DisplayName("incremental subscribe receives initial snapshot then delta across relay split")
     void incrementalSubscribeReceivesInitialSnapshotThenDeltaAcrossRelaySplit()

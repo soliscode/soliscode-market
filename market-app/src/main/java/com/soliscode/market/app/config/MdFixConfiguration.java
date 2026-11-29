@@ -4,13 +4,11 @@
  */
 package com.soliscode.market.app.config;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Optional;
-import java.util.ServiceLoader;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -23,9 +21,13 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
+import com.soliscode.market.app.plugin.PluginClassLoader;
+import com.soliscode.market.app.plugin.PluginClassLoaderConfiguration;
+import com.soliscode.market.app.plugin.PluginDiscovery;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.DictionaryMerger;
 import com.soliscode.market.marketdata.fixmd.FrameSlotWriterPool;
@@ -50,6 +52,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 /// F-026's direct path without any plugin discovery.
 @Configuration
 @EnableConfigurationProperties(MdFixProperties.class)
+@Import(PluginClassLoaderConfiguration.class)
 @ConditionalOnProperty(name = "market.md-fix.enabled", havingValue = "true")
 public class MdFixConfiguration {
 
@@ -113,7 +116,7 @@ public class MdFixConfiguration {
         return new DictionaryMerger();
     }
 
-    /// Discovers `MdFixFormatPlugin` providers via `ServiceLoader` and builds the
+    /// Discovers `MdFixFormatPlugin` providers (`PluginDiscovery`, T-0413) and builds the
     /// per-plugin catalogue.
     ///
     /// @param merger      the dictionary merger
@@ -121,6 +124,7 @@ public class MdFixConfiguration {
     /// @param queue       the admin-event queue
     /// @param writer      the admin-event writer
     /// @param properties  the FIX MD properties tree
+    /// @param pluginClassLoader the class path and the plugin directory (T-0413)
     /// @return the started registry
     @Bean(destroyMethod = "stop")
     public MdFixPluginRegistry mdFixPluginRegistry(
@@ -128,16 +132,18 @@ public class MdFixConfiguration {
             final MdFixMetrics metrics,
             final AdminEventQueue queue,
             final AdminEventWriterThread writer,
-            final MdFixProperties properties) {
+            final MdFixProperties properties,
+            final PluginClassLoader pluginClassLoader) {
 
         // T-0034: boot-time format enablement (ADR-034). Every format on the
         // classpath is discovered, but only enabled ones are activated, so a venue
         // can run FIX 4.4 only, FIX 5.0 SP2 only, or both. A format is enabled
         // unless its per-plugin config sets `enabled=false`
         // (`market.md-fix.plugins.<formatId>.config.enabled`).
-        final List<MdFixFormatPlugin> plugins = discoverPlugins().stream()
-                .filter(p -> isFormatEnabled(p.manifest().formatId(), properties))
-                .toList();
+        // T-0413: through the plugin class loader, the class path and market.plugins.directory.
+        final List<MdFixFormatPlugin> plugins = PluginDiscovery.discover(MdFixFormatPlugin.class,
+                pluginClassLoader, p -> p.manifest().formatId(), MdFixFormatPlugin::pluginApiVersion,
+                formatId -> isFormatEnabled(formatId, properties));
         final Map<String, Map<String, String>> pluginConfig = new HashMap<>();
         properties.plugins().forEach((id, entry) -> pluginConfig.put(id, entry.config()));
 
@@ -502,13 +508,5 @@ public class MdFixConfiguration {
         }
         final String enabled = entry.config().get("enabled");
         return enabled == null || !"false".equalsIgnoreCase(enabled.trim());
-    }
-
-    private static List<MdFixFormatPlugin> discoverPlugins() {
-        final List<MdFixFormatPlugin> result = new ArrayList<>();
-        for (final MdFixFormatPlugin plugin : ServiceLoader.load(MdFixFormatPlugin.class)) {
-            result.add(plugin);
-        }
-        return result;
     }
 }

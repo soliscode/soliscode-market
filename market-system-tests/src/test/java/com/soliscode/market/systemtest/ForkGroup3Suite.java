@@ -134,7 +134,8 @@ import org.junit.platform.suite.api.Suite;
         LibraryTimeoutReportSystemTest.class,
         MarketDataSessionSettingsSystemTest.class,
         MarketDataFixt11SoleLibraryLogonSystemTest.class,
-        VenueWorkDirSystemTest.class
+        VenueWorkDirSystemTest.class,
+        ExternalPluginSystemTest.class
 })
 public class ForkGroup3Suite {
 

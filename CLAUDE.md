@@ -127,7 +127,7 @@ How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 
 ## Design constraints
 
-- **Layer isolation.** `market-session`, `-matching`, `-rfq` and `-marketdata` depend only on `market-api` at compile scope, never on transport, codec or refdata implementations. All injection happens in `market-app`. `market-sequencer` may also use `market-transport`, since it wraps Chronicle Queue (ADR 010). The authoritative graph is in `build-and-test.md` §2.
+- **Layer isolation.** `market-session`, `-matching`, `-rfq` and `-marketdata` depend only on `market-api` at compile scope (and, through it, `market-plugin-api`), never on transport, codec or refdata implementations. All injection happens in `market-app`. `market-sequencer` may also use `market-transport`, since it wraps Chronicle Queue (ADR 010). The authoritative graph is in `build-and-test.md` §2.
 - **Spring stays in the composition modules:** `market-app` (all DI wiring), `market-admin` (its REST/JMX surface only), and the standalone apps `market-orchestrator` and `market-event-feed`. Every other module has zero Spring imports.
 - **The hot path doesn't allocate.** The path from inbound queue through matching to outbound must not allocate per order. Use pools and pre-allocated buffers.
 - **Single-threaded per instrument.** Each instrument's `OrderBook` and `StopList` belong to one `InstrumentProcessor`, so no locking is needed.
@@ -138,7 +138,8 @@ How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 
 | Module | Responsibility |
 |--------|----------------|
-| `market-api` | Shared domain types and interfaces: the dependency root |
+| `market-plugin-api` | The plugin interfaces and the ten core types they use, with a semantic version of their own (1.1.0, ADR 051): the dependency root. A change to them follows ADR 051's rule and its signature lists. |
+| `market-api` | Shared domain types and interfaces, over `market-plugin-api` |
 | `market-refdata` | In-memory reference data (membership, instruments, groups, system config). Wired by `market-app`; business modules use it at test scope only. |
 | `market-transport` | `Transport` and `Codec` implementations (in-process, SBE, text, Aeron, Chronicle), plus the event journal |
 | `market-session` | FIX session layer: Artio, FIX↔command translation, `OrderContextStore`, pre-trade checks |

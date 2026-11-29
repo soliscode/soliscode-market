@@ -40,7 +40,7 @@ The system-design layer is structurally complete; the [tech-design](../../../tec
 
 **Cross-cutting impact:**
 
-- New SPI surface in `market-api` (`com.soliscode.market.api.fixmd.spi.*`): plugin authors depend only on `market-api`, consistent with how all shared interfaces (`Transport`, `Codec`, `MatchingEngine`) live there today.
+- New SPI surface (`com.soliscode.market.api.fixmd.spi.*`): plugin authors depend only on `market-plugin-api`, the SPI's own versioned artifact, which `market-api` depends on (ADR 051, T-0413; this feature first put the SPI in `market-api`).
 - New components in `market-marketdata`: `MdFixPluginRegistry`, `MdFixEventDispatcher`, `SafePluginProxy`, `DictionaryMerger`, `Fix44StandardPlugin` (strangler-extracted), `AdminEventQueue` + `AdminEventWriterThread` (T19).
 - New component in `market-session`: `SessionDialectResolver` (extends F-005's session-establishment hook).
 - New Spring wiring in `market-app`: `MdFixProperties` `@ConfigurationProperties` record + actuator info contributors for `md.fix.plugins` and `md.fix.sessions`.
