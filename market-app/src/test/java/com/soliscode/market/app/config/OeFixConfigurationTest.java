@@ -6,13 +6,18 @@ package com.soliscode.market.app.config;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -21,11 +26,35 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.FeatureSetHolder;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PegTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
+import com.soliscode.market.api.fixoe.spi.OeCapabilities;
+import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OePluginManifest;
+import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.api.fixoe.spi.OeRequestSink;
+import com.soliscode.market.api.fixoe.spi.OeStartupContext;
 import com.soliscode.market.app.plugin.PluginClassLoader;
 import com.soliscode.market.app.plugin.TestOePlugins;
 import com.soliscode.market.session.OeOutboundSender;
 import com.soliscode.market.session.fixoe.OeFixPluginRegistry;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,6 +68,8 @@ class OeFixConfigurationTest {
     /// The venue's class path only: no plugin directory.
     private static final PluginClassLoader CLASS_PATH =
             PluginClassLoader.open(null, OeFixConfigurationTest.class.getClassLoader());
+    private static final String OTHER = "test.fix.4.4.oe";
+    private static final String FIXT = "test.fix.5.0sp2.oe";
 
     private final OeFixConfiguration configuration = new OeFixConfiguration();
 
@@ -103,8 +134,64 @@ class OeFixConfigurationTest {
         assertThat(registry.knownFormatIds()).contains("fix.4.4.oe.standard");
         OeFixFormatPlugin defaultPlugin = configuration.defaultOeFixPlugin(registry, properties);
         assertThat(defaultPlugin.manifest().formatId()).isEqualTo("fix.4.4.oe.standard");
-        OeOutboundSender sender = configuration.oeOutboundSender(defaultPlugin);
-        assertThat(sender).isNotNull();
+        OeSessionDialects dialects = configuration.oeSessionDialects(registry, properties, features(false));
+        OeOutboundSender sender = configuration.oeOutboundSender(dialects);
+        assertThat(sender.dialects()).isSameAs(dialects);
+        assertThat(dialects.defaultDialect().formatId()).isEqualTo("fix.4.4.oe.standard");
+    }
+
+    // ---------------------------------------------------------------- T-0181 dialects
+
+    @Test
+    @DisplayName("the session dialects negotiate as the feature set has it at start-up")
+    void theSessionDialectsNegotiateAsTheFeatureSetHasItAtStartUp() {
+        OeFixProperties properties = bind(Map.of("market.oe-fix.dialects.MAPPED", OTHER));
+        OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(OTHER, "FIX.4.4", null));
+
+        OeSessionDialects on = configuration.oeSessionDialects(registry, properties, features(true));
+        OeSessionDialects off = configuration.oeSessionDialects(registry, properties, features(false));
+
+        assertThat(on.negotiation()).isTrue();
+        assertThat(on.onLogon("MAPPED", "FIX.4.4", null, 1L)).isNull();
+        on.onAcquired(1L, "MAPPED", 1L, "FIX.4.4");
+        assertThat(on.forSession(1L).formatId()).isEqualTo(OTHER);
+        assertThat(off.negotiation()).isFalse();
+        off.onAcquired(1L, "MAPPED", 1L, "FIX.4.4");
+        assertThat(off.forSession(1L).formatId()).isEqualTo("fix.4.4.oe.standard");
+    }
+
+    @Test
+    @DisplayName("a default dialect with no session dictionary stops the start-up; a mapping to one is warned of")
+    void aDefaultDialectWithNoSessionDictionaryStopsTheStartUp() {
+        OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(FIXT, "FIXT.1.1", "9"));
+
+        assertThatThrownBy(() -> configuration.oeSessionDialects(registry,
+                bind(Map.of("market.oe-fix.default-dialect", FIXT)), features(true)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("market.oe-fix.default-dialect")
+                .hasMessageContaining("FIXT.1.1");
+        OeSessionDialects mapped = configuration.oeSessionDialects(registry,
+                bind(Map.of("market.oe-fix.dialects.FIXTCLIENT", FIXT)), features(true));
+        assertThat(mapped.onLogon("FIXTCLIENT", "FIXT.1.1", null, 2L)).isNotNull();
+        assertThat(OeFixConfiguration.SESSION_BEGIN_STRING).isEqualTo("FIX.4.4");
+    }
+
+    private static OeFixPluginRegistry started(final OeFixFormatPlugin... plugins) {
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(plugins), Map.of());
+        registry.start();
+        return registry;
+    }
+
+    private static FeatureSetHolder features(final boolean negotiation) {
+        return new FeatureSetHolder(new MarketFeatureSet(EnumSet.noneOf(OrderTypeFeature.class),
+                EnumSet.noneOf(TifFeature.class), EnumSet.noneOf(SideFeature.class),
+                EnumSet.noneOf(PegTypeFeature.class), EnumSet.noneOf(ExecInstFeature.class),
+                EnumSet.noneOf(MassOpFeature.class), EnumSet.noneOf(QuoteFeature.class),
+                EnumSet.noneOf(CrossMultilegFeature.class), EnumSet.noneOf(PostTradeFeature.class),
+                EnumSet.noneOf(MarketDataFeature.class), EnumSet.noneOf(PreTradeFeature.class),
+                negotiation ? EnumSet.of(SessionLayerFeature.OE_DIALECT_NEGOTIATION)
+                        : EnumSet.noneOf(SessionLayerFeature.class),
+                EnumSet.noneOf(AuxChannelFeature.class)));
     }
 
     @Test
@@ -188,5 +275,62 @@ class OeFixConfigurationTest {
     private static OeFixProperties bind(final Map<String, String> source) {
         return new Binder(new MapConfigurationPropertySource(source))
                 .bindOrCreate("market.oe-fix", OeFixProperties.class);
+    }
+
+    /// The standard FIX 4.4 dialect under another format id and `BeginString`.
+    private static final class Renamed implements OeFixFormatPlugin {
+        private final OeFixFormatPlugin base = new Fix44OeStandardPlugin();
+        private final OePluginManifest manifest;
+
+        Renamed(final String formatId, final String beginString, final @Nullable String applVerId) {
+            this.manifest = new OePluginManifest(formatId, 1, beginString, Optional.empty(),
+                    Optional.ofNullable(applVerId), 0);
+        }
+
+        @Override
+        public OePluginManifest manifest() {
+            return manifest;
+        }
+
+        @Override
+        public InputStream dictionarySource() throws IOException {
+            return base.dictionarySource();
+        }
+
+        @Override
+        public OeCapabilities capabilities() {
+            return base.capabilities();
+        }
+
+        @Override
+        public void start(final OeStartupContext ctx) throws Exception {
+            base.start(ctx);
+        }
+
+        @Override
+        public void stop() throws Exception {
+            base.stop();
+        }
+
+        @Override
+        public boolean decodeApplicationMessage(final long msgType, final byte[] buf, final int offset,
+                final int length, final OeRequestSink sink) {
+            return base.decodeApplicationMessage(msgType, buf, offset, length, sink);
+        }
+
+        @Override
+        public int encodeExecutionReportBody(final OeExecReportView view, final byte[] out, final int offset) {
+            return base.encodeExecutionReportBody(view, out, offset);
+        }
+
+        @Override
+        public int encodeOrderCancelRejectBody(final OeCancelRejectView view, final byte[] out, final int offset) {
+            return base.encodeOrderCancelRejectBody(view, out, offset);
+        }
+
+        @Override
+        public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
+            return base.encodeBusinessRejectBody(view, out, offset);
+        }
     }
 }

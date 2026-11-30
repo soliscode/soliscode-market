@@ -73,7 +73,7 @@
 | market-api (`com.soliscode.market.api.features`) | `PostTradeFeature` | Enum: `ALLOCATION`, `CONFIRMATION`, `MULTI_LEG_TRADE_CAPTURE` (all unimplemented T-0033) |
 | market-api (`com.soliscode.market.api.features`) | `MarketDataFeature` | Enum: `SNAPSHOT` (implemented); `INCREMENTAL` (implemented Feature 026); `SECURITY_STATUS`, `TRADING_SESSION_STATUS`, `LULD_STATUS` (unimplemented T-0035) |
 | market-api (`com.soliscode.market.api.features`) | `PreTradeFeature` | Enum: `SELF_MATCH_PREVENTION` (unimplemented T-0027); `SHORT_SALE_PRICE_TEST` (unimplemented T-0026); `PRICE_BAND`, `POSITION_LIMITS`, `DAILY_VOLUME_LIMITS`, `OPEN_EXPOSURE_LIMITS`, `RATE_LIMITING`, `DUPLICATE_CLORDID_CHECK` (implemented); `WASH_TRADE_PREVENTION` (unimplemented T-0027) |
-| market-api (`com.soliscode.market.api.features`) | `SessionLayerFeature` | Enum: `RESEND_REQUEST`, `CANCEL_ON_DISCONNECT`, `MULTI_SESSION_PER_FIRM` (implemented); `PASSWORD_EXPIRY`, `TLS`, `FIXT_1_1` (unimplemented T-0034) |
+| market-api (`com.soliscode.market.api.features`) | `SessionLayerFeature` | Enum: `RESEND_REQUEST`, `CANCEL_ON_DISCONNECT`, `MULTI_SESSION_PER_FIRM`, `OE_DIALECT_NEGOTIATION` (implemented); `PASSWORD_EXPIRY`, `TLS`, `FIXT_1_1` (unimplemented T-0034) |
 | market-api (`com.soliscode.market.api.features`) | `AuxChannelFeature` | Enum: `DROP_COPY`, `ADMIN_FIX`, `ADMIN_REST` (all implemented; today's `market.drop-copy.enabled` / `market.admin.{fix,rest}.enabled` are deprecation aliases) |
 
 ### market-transport — Transport and codec implementations

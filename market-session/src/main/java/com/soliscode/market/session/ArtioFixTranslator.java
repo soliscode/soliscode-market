@@ -125,7 +125,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private final ExecInstCancelReplacePolicy execInstCancelReplacePolicy;
     private final RejectCodeMapper rejectCodeMapper;
     // F-040: the order-entry dialect that decodes 35=D/F/G/q into the views this class validates.
-    private final OeFixFormatPlugin oePlugin;
+    private OeFixFormatPlugin oePlugin; // T-0181: the current message's session's ([#dialect])
     private final DecodedRequest decoded = new DecodedRequest();
     private byte[] inboundCopy = new byte[0];
     /// T-0301: the RFQ ids, the clients' own and the venue's (at most [#RFQ_MAPPINGS] RFQs
@@ -1751,6 +1751,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
     // ==================================================================
     // F-040 dialect decode
     // ==================================================================
+
+    /// T-0181 (Rule NEG-3): the dialect of the session whose message is translated next (poll thread).
+    ///
+    /// @param plugin the session's dialect plugin
+    public void dialect(final OeFixFormatPlugin plugin) {
+        this.oePlugin = plugin;
+    }
 
     /// Runs the dialect plugin's decode over the inbound message and returns the view it
     /// produced. The view is the plugin's reusable instance: valid until the next decode.

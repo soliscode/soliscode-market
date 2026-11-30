@@ -159,6 +159,25 @@ final class OeRejectSender {
         MutableOeRejectView reject = new MutableOeRejectView();
         reject.set(refMsgType, businessRejectReason, reason);
         final long pos = oeSender.sendBusinessReject(session, reject);
+        warnIfBackPressured(pos, session);
+    }
+
+    /// T-0181: sends a drop-copy session's `BusinessMessageReject (35=j)` (380 = 3) in the default
+    /// dialect: drop-copy session ids overlap the order-entry sessions', so its dialect is never
+    /// looked up by id.
+    ///
+    /// @param session the drop-copy session
+    /// @param messageType the refused message's type
+    /// @param reason the `Text (58)`
+    void sendDropCopyBusinessMessageReject(final Session session, final long messageType, final String reason) {
+        MutableOeRejectView reject = new MutableOeRejectView();
+        reject.set(ArtioMarketAcceptor.msgTypeToString(messageType), BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE,
+                reason);
+        warnIfBackPressured(oeSender.sendBusinessReject(session, reject, oeSender.dialects().defaultDialect()),
+                session);
+    }
+
+    private static void warnIfBackPressured(final long pos, final Session session) {
         if (pos < 0L) {
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
                     pos, session.compositeKey());

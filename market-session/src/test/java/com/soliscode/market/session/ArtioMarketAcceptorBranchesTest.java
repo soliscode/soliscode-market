@@ -55,6 +55,8 @@ import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.builder.SecurityDefinitionEncoder;
 import com.soliscode.market.session.artiogen.builder.SecurityListEncoder;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -110,6 +112,7 @@ class ArtioMarketAcceptorBranchesTest {
         registry.register(new SessionRegistry.SessionInfo(SENDER, "DC1", 7,
                 SessionRegistry.SessionType.DROP_COPY, Set.of(), false));
         when(translator.rfqIds()).thenReturn(new RfqIds(16));
+        when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix44OeStandardPlugin()));
         when(translator.rfqLists()).thenReturn(mock(ArtioRfqListTranslator.class));
         when(dispatcher.dispatch(any())).thenReturn(true);
         when(rfq.send(any())).thenReturn(true);
@@ -864,6 +867,7 @@ class ArtioMarketAcceptorBranchesTest {
         when(key.remoteCompId()).thenReturn(target);
         Session session = mock(Session.class);
         when(session.compositeKey()).thenReturn(key);
+        when(session.beginString()).thenReturn("FIX.4.4");
         when(session.id()).thenReturn(id);
         when(session.state()).thenReturn(state);
         return session;

@@ -150,7 +150,8 @@ reusable encode + frame buffers outbound, matching the MD encoders.
 - **`OrderEntryLogonAuthenticationStrategy`** composes the existing password
   `OrderEntryAuthenticationStrategy` with `resolver.resolveAtLogon(senderCompId,
   beginString, defaultApplVerId)` (NEG-1/NEG-2). Password fail **or** dialect
-  mismatch → `Logout(35=5)` + `Text(58)`.
+  mismatch → `Logout(35=5)` + `Text(58)`. *As built (§6.1): a credential failure closes the
+  connection silently, as before; only a dialect mismatch gets the `Logout` and its `Text`.*
 - The resolved `formatId` → plugin index is bound to the session at Logon (NEG-3);
   `ArtioMarketAcceptor` looks it up per message.
 - The order-entry Artio engine registers the **session** dictionaries
@@ -160,6 +161,239 @@ reusable encode + frame buffers outbound, matching the MD encoders.
 - Per-message `ApplVerID(1128)` validation for FIXT sessions (NEG-4) reuses the MD
   `ApplVerIdValidator` pattern.
 - Gated by a `SessionLayerFeature` flag (NEG-5); off ⇒ today's FIX-4.4-only path.
+
+### 6.1 As built (T-0181)
+
+**The switch (NEG-5).** By the user's decision a new value,
+`SessionLayerFeature.OE_DIALECT_NEGOTIATION`, listed in `market.features.session-layer`, switches
+order-entry negotiation on; `FIXT_1_1` stays the market-data path's. By the user's decision the venue
+reads it **once, at start-up**: a reload of the feature catalog that changes it is logged with a WARN
+saying it takes effect at the next start. So every Logon and every hand-over in a process sees the
+same switch, and a spare resolves a session as its Logon was resolved when the two processes started
+with the same value. A change takes effect in each process at its own next start, a spare among them:
+in Topologies B and C a change persisted to the broadcast log or JDBC is read by a spare started after
+it while the active runs the old value, so after a failover clients negotiate the new setting (each
+process is self-consistent; reports already sent are resent as archived). Until then the spare may
+report in its own setting's dialect: a fill routed while it takes a session over offline, before the
+client logs on again, is encoded and kept for resend in the dialect the spare resolves, which is the
+client's only if the two processes started with the same value. Persisting each session's format id
+for the spare would close that, and was weighed against the start-up read and not chosen. A reloadable
+switch would let a spare's takeover, which has only the switch and the mapping to go by, bind a
+dialect other than the one the client negotiated, with nothing to catch it when the two share a
+`BeginString`.
+- Off, every order-entry session is bound to `market.oe-fix.default-dialect`. A Logon whose
+  `BeginString` is not the default dialect's is refused silently, with Artio's plain reject. Today
+  Artio's library disconnects such a Logon at its `BeginString` check, so the client sees the same
+  thing: no Logon reply and a closed connection. It matters from T-0182, which registers a FIXT.1.1
+  session dictionary (below) that would otherwise let a FIXT.1.1 Logon through to a FIX 4.4 dialect.
+- On, the Logon is resolved as below.
+- The platform-full baseline (`application-features-full.yml`) lists the value, so the system suite
+  runs with negotiation on and its FIX 4.4 sessions reach the default dialect through the resolver.
+- With the switch off, a `market.oe-fix.dialects` entry is still validated at boot, and a WARN says it
+  has no effect.
+
+**One resolver class, two instances (NEG-1).** `SessionDialectResolver` checks a dialect's identity,
+its `BeginString` and its `ApplVerID`, not a market-data manifest: its manifest lookup returns a
+dialect identity (format id, `BeginString`, optional `ApplVerID`), which each side builds from its own
+manifest type. Order entry has its own instance, seeded from `market.oe-fix.dialects` and
+`default-dialect` at boot and fixed for the process's life; the admin path's runtime mapping changes
+still apply to the market-data instance only.
+
+**Logon (NEG-1, NEG-2).** `OrderEntryLogonAuthenticationStrategy` (`market-app`) is the order-entry
+engine's strategy. The drop-copy engine keeps the password strategy alone. One password-strategy
+instance serves both engines, and the spare sets its T-0269 Logon listener on it, so the listener is
+split from the checks: the password strategy gains `checkCredentials(logon)` (the checks, no listener)
+and `logonAccepted(logon)` (the listener). Its own `authenticate`, which the drop-copy engine calls, is
+the two in turn, as today. The order-entry strategy calls `checkCredentials`, then the dialect, then
+`logonAccepted`. In `authenticateAsync`, on the engine's framer thread:
+1. The password strategy's checks run first and unchanged: a CompID configured for FIXP, a locked-out
+   CompID, the password, with failures counted as before. A failure is refused as today (plain
+   `reject()`, no Logout and no Text), by the user's decision, which amends NEG-2: only a dialect
+   refusal carries a `Text`. The password comes first so an unauthenticated client learns nothing of
+   the venue's dialects.
+2. Then the dialect. With the switch off, the `BeginString` check above, refused with a plain
+   `reject()`. With it on, `resolveAtLogon(SenderCompID, BeginString, DefaultApplVerID)`, then the
+   dictionary refusal (below); a refusal is sent through
+   `reject(Encoder, linger)` as a `Logout (35=5)` whose `Text (58)` is the resolver's reason
+   (`BEGINSTRING_MISMATCH: expected=FIX.4.4 received=FIXT.1.1`, …), and the connection is closed
+   after a linger of 1 s. Artio's framer encodes the reject on a later duty cycle, so each reject
+   builds a new encoder (a Logon is not the hot path). The encoder is chosen by the Logon's
+   `BeginString` alone: a FIXT.1.1 Logon is answered with the FIXT.1.1 session codecs'
+   `LogoutEncoder` (`8=FIXT.1.1`), though no FIXT.1.1 dictionary is registered, because a
+   FIXT.1.1 client drops a Logout with another `BeginString` unread; any other is answered with FIX
+   4.4's, its header's `BeginString` set to the Logon's. So a FIX.4.2 Logon, which Artio decodes
+   with the FIX 4.4 dictionary until T-0183, is answered `8=FIX.4.2` (a FIX 4.2 `Logout` has the same
+   fields).
+3. Only a Logon that passes both is reported to the Logon listener (T-0269) and accepted. The format id
+   it resolved is recorded for the Logon's connection (below).
+
+**A dialect needs its session dictionary.** A session's application messages and its session
+protocol must speak one version, so a dialect is accepted only if the order-entry engine has a
+session dictionary for its `BeginString`. In T-0181 the engine has one, Artio's default (FIX 4.4),
+and the venue reads that dictionary's `BeginString` from Artio rather than writing it down. The
+registry already loads a plugin of another `BeginString` (a third party's FIX 4.2 or FIXT.1.1), and
+the messages not behind the SPI (below) are written in FIX 4.4. So in T-0181:
+- a Logon from a CompID whose dialect (mapped, or the default) has a `BeginString` with no session
+  dictionary, and is the Logon's own `BeginString`, is refused with a `Logout` whose `Text (58)` is
+  `UNSUPPORTED_DIALECT: <BeginString> order entry (<formatId>) is not supported`, before the
+  resolver's checks. Without a FIXT.1.1 dictionary a FIXT.1.1 Logon is decoded with the FIX 4.4
+  session codecs, which do not read `DefaultApplVerID`, so the resolver's ApplVerID check would
+  wrongly say it is absent. Any other Logon goes to the resolver (a FIXT.1.1 or FIX.4.2 Logon to a
+  FIX 4.4 dialect gets `BEGINSTRING_MISMATCH`), and one it binds to a dialect with no dictionary is
+  refused the same way;
+- a `market.oe-fix.dialects` entry naming such a dialect is logged with a WARN at start-up;
+- a `default-dialect` with no session dictionary fails start-up;
+- at an acquisition without a Logon (rule 3, below), a resolved dialect must have the session's
+  `BeginString`, which Artio takes from a registered dictionary, so it cannot be one of these;
+- the order-entry engine registers no other session dictionary, so a FIXT.1.1 or FIX.4.2 Logon is
+  decoded with the FIX 4.4 dictionary as today, and nothing stamps the Logon reply's
+  `DefaultApplVerID`.
+T-0182 adds the FIXT.1.1 dictionary with its dialect, stamps 1137 from the dialect resolved for each
+connection (not one venue-wide value, as the market-data acceptor's), and brings the other messages
+under the dialect; T-0183 adds the FIX 4.2 dictionary. The binding, the framing and the `ApplVerID`
+check below already serve a FIXT.1.1 dialect, and are unit tested with one.
+
+**Binding (NEG-3).** `OeSessionDialects` (`market-session` `fixoe`) holds each order-entry session's
+dialect by Artio session id: the plugin, its `BeginString` and `ApplVerID` bytes for the framer, its
+capabilities, and the `Text` of its unsupported-message reject, precomputed.
+- **A Logon without a hand-over.** A Logon that reaches a session the library already holds (a
+  spare's session taken over offline, `SessionTakeover`) is not a second acquisition: Artio's library
+  calls `onSessionStart` for it, on the poll thread, before any message after the Logon. There the
+  acceptor takes the Logon record of `session.connectionId()` and binds it, first, as at an
+  acquisition. Rule 3 bound the same dialect at the takeover, since the switch and the mapping are
+  fixed; taking the record keeps the binding the Logon's even if they were not. A sequence reset while
+  connected, which also calls `onSessionStart`, finds no record of its connection and keeps the
+  binding. A session re-bound at a Logon keeps the reports sent to it before in the dialect they were
+  sent in: a resend request returns them as archived, and only reports made after the Logon use the
+  new dialect.
+- **Order-entry sessions only.** The drop-copy library shares the acquire handler, and drop-copy
+  session ids overlap order-entry's (as for `ReceivedSequenceNumbers`, T-0456). An Artio `Session`
+  does not say which library holds it, so the order-entry library's acquire wrapper (`market-app`,
+  beside T-0456's `LibrarySessionRequests`) marks each session it hands over, by id and object.
+  `onSessionAcquired` and `onSessionStart` bind only a session so marked, and the lazy registration
+  (below) only for a message from the order-entry library (`onMessage`'s library id, as
+  `ReceivedSequenceNumbers` tells it). No other thread writes the table. The marks are a concurrent
+  map by session id, written on the order-entry poll thread and read on both poll threads; each
+  acquisition replaces its id's entry, so they are bounded by the participants, and the acceptor holds
+  the session objects as its other session maps already do. A drop-copy session's
+  replies (its `35=j`) are sent with the default dialect explicitly, never looked up by id.
+- **What it binds.** At `onSessionAcquired`, first, before `OfflineSessions.onAcquired` and
+  `registerSession`, so that no report to the session can go out in another dialect:
+  1. the Logon record of `session.connectionId()` is taken (removed) and bound; else
+  2. a binding this process already holds for the id is kept unchanged. This covers a hand-back
+     after a library stall and a session's re-acquisition while held offline: the session keeps the
+     dialect it logged on with. The default dialect is held as no entry (so the table is never
+     copied for it), and a session on the default is resolved again, to the same dialect; else
+  3. with no binding in this process (a session held at start-up, a spare's first takeover), the
+     dialect is resolved with `resolveFormatId`, or the default with the switch off: what the
+     session's Logon resolved, in any process of the venue configured alike. It must have
+     the `BeginString` of `session.beginString()`, which Artio takes from the session's FIX
+     dictionary. If it does not, which can only follow a restart with a changed mapping, the venue
+     logs an ERROR. It then binds the default dialect, which matches the dictionary of every
+     session before T-0182, and logs out a session that is connected, with that reason. A session
+     held disconnected keeps its reports in the default dialect until its next Logon.
+- **Early messages.** A message can reach the library before `onSessionAcquired` (the engine answers
+  the Logon, then hands the session over; the acceptor registers such a session lazily, in
+  `orderEntryKey`). The lazy registration binds first too, by the same rules, before the message is
+  checked or decoded.
+- **The Logon record.** It is a concurrent map by connection id of the format id, written on the
+  engine's framer thread and taken on the library poll thread. Each connection touches only its own
+  record: Artio authenticates a second Logon of a CompID before it refuses it as a duplicate, and
+  that Logon's record never reaches the first connection's session. The strategy's
+  `onDisconnect(sessionId, connectionId, reason)`, which Artio calls when any authenticated connection
+  closes, refused ones among them, removes the record of that connection.
+- **Threads and visibility.** The table is copy-on-write: the order-entry poll thread is its only
+  writer, and it publishes each new table with a volatile write. The three sending threads read it
+  without a lock or an allocation. A binding is never removed: a session held offline gets its
+  reports in its dialect. An id with no binding uses the default dialect.
+
+**Inbound (NEG-3, NEG-4, DEC-4).** `onApplicationMessage`, which every order path passes through (the
+throttle's release and the takeover's replay among them), looks the session's dialect up once and
+hands it to the translator, which decodes with it. Both run on the library poll thread.
+- **Unsupported message type.** The capability check sits beside the Feature 034 catalog gate, in the
+  same place and with the same `msgTypeStr`, and runs after it: a message type the venue's catalog
+  refuses keeps its catalog reject. An order-entry message type (`D`, `F`, `G`, `q`) the dialect does
+  not declare in `OeCapabilities.inboundMsgTypes()` is answered with a `BusinessMessageReject (35=j)`,
+  `BusinessRejectReason (380) = 3` (unsupported message type), and the dialect's precomputed
+  `Text (58)`, `Unsupported message type for dialect <formatId>`. It is not decoded.
+- **ApplVerID.** On a session bound to a FIXT.1.1 dialect, a header `ApplVerID (1128)` other than the
+  dialect's is answered with a `Reject (35=3)`, `RefTagID (371) = 1128` and
+  `SessionRejectReason (373) = 18`, and the message is dropped (DIC-4). This is
+  `OeApplVerIdValidator`, after the pattern of `MdApplVerIdValidator`.
+
+**Outbound (NEG-3).** `OeOutboundSender` serves every dialect. Each send looks the session's dialect
+up in `OeSessionDialects`, has its plugin encode the body, and frames it with the dialect's
+`BeginString` and, for FIXT.1.1, its `ApplVerID`. The body buffer is sized for the largest
+`maxBodyBytes` loaded. A drop-copy reply names the default dialect (above).
+
+**Session keys (NEG-6).**
+- **Key prefix.** The acceptor's `"<BeginString>:SENDER->TARGET"` key is composed from
+  `session.beginString()`, for order-entry and drop-copy sessions alike. The binding check above makes
+  it the bound dialect's `BeginString` for every order-entry session but one logged out for a
+  mismatch.
+- **Disconnect.** `onDisconnect` and the order-entry key lookups use the key stored for the Artio id
+  at registration (`compositeKeyByArtioId`), not one rebuilt from the session, so a session whose
+  dialect changes across a re-logon leaves no stale entry.
+- **Lookups by CompIDs.** `isSessionRegistered` and `disconnectSession`, which have the CompIDs alone,
+  try each `BeginString` the registry has loaded.
+- **Literals that stay.** No `"FIX.4.4"` literal is left on the order-entry path but these:
+  - the FIX 4.4 plugin's own manifest;
+  - `InstrumentDiscovery`'s size measurement, which measures a generated FIX 4.4 security list;
+  - Artio's generated encoders;
+  - `OeArtioFixFramer`'s FIX 4.4 convenience overload, which only the parity tests use.
+
+**Not changed here.** The messages not behind the SPI (`35=r`, `35=f`, the security list, RFQ and drop
+copy, §3.1) are still written by Artio's generated FIX 4.4 encoders. That is right for every
+FIX.4.4-family dialect, which is all a session can be bound to before T-0182 (a dialect needs its
+session dictionary, above); T-0182 brings them under the FIXT.1.1 dialect or rejects them there.
+
+**Documents updated with the build.**
+- ADR 036: Amendment 2 (T-0181), for the switch, the key's source, the dictionaries and the
+  credential refusal kept silent (NEG-2's as-built note).
+- Feature 034 `requirements.md` §2.12: the new value.
+- `api-contracts.md`, "FIX Protocol Messages": the order-entry Logon refusal and its `58` tokens, the
+  `380=3` for a dialect's unsupported message, and `373=18` on the order-entry port.
+- `java-conventions.md` and `build-and-test.md`: their session-layer value lists.
+- `settings.md`, the `market.features.session-layer` row (reloadable but for this value, read at
+  start-up), and Feature 039's requirements, where runtime reconfiguration is described.
+- `market-session.md`: the binding, the sender and the keys.
+- `RELEASES.md` Unreleased: the new value (read at start-up), the baseline's change and the wire
+  refusals.
+
+**Tests.**
+- **Unit tests.**
+  - The strategy: the password before the dialect; the Logout's text in each codec family; the
+    listener only on success; the switch off, and its `BeginString` refusal; a new encoder per
+    reject.
+  - The binding table: the Logon record taken; an existing binding kept at a no-Logon hand-over; the
+    resolved fallback and its mismatch; the default; two Logons of one CompID on two connections, the
+    second refused, each binding only its own; a record dropped when its connection closes.
+  - The lazy registration of a message before the acquisition binds the Logon's dialect; a
+    drop-copy message on an unregistered drop-copy session, or a session not marked by the
+    order-entry library, writes no binding.
+  - A reload that changes the switch is logged and changes nothing.
+  - A Logon reaching a session held without a second acquisition re-binds it at `onSessionStart` to a
+    different format id with the same `BeginString`; a reset while connected keeps the binding.
+  - The acceptor: a drop-copy acquisition with an order-entry session's id leaves its binding alone;
+    the binding is written before the session is held or registered.
+  - The capability and `ApplVerID` rejects, with a FIXT.1.1 stub manifest; the per-dialect framing;
+    the keys.
+- **System test.** `OeDialectNegotiationSystemTest`, in a fork group, loads a second FIX.4.4-family
+  stub dialect from the plugin directory, as `ExternalPluginSystemTest` does. The stub declares no
+  `35=q`, marks the `Text` of its reports, and decodes a lower-case `Symbol (55)` (it upper-cases it
+  before the standard decode), which the default dialect would refuse as an unknown instrument: so a
+  mapped sender's `55=aapl` order acknowledged shows its inbound decode went through the stub.
+  - A sender mapped to it round-trips an order through it while an unmapped sender's order goes
+    through the default.
+  - Its mass cancel is answered `380=3`.
+  - It logs off, its order is filled while it is held offline (T-0237), and on its next Logon the
+    resent report carries the stub's marker.
+  - A FIXT.1.1 Logon from a sender bound to a FIX.4.4 dialect is refused with a `Logout` that
+    starts `8=FIXT.1.1` and carries `58=BEGINSTRING_MISMATCH: …`.
+- **Unit tests of the dictionary refusal:** a FIXT.1.1 Logon decoded with the FIX 4.4 codecs (no
+  `DefaultApplVerID`), from a CompID mapped to a FIXT.1.1 dialect, and a FIX.4.2 Logon from one
+  mapped to a FIX.4.2 dialect, get `UNSUPPORTED_DIALECT`; a `default-dialect` of either fails
+  start-up; a FIX.4.2 refusal's `Logout` starts `8=FIX.4.2`.
 
 ## 7. Strangler-fig migration (FIX 4.4)
 

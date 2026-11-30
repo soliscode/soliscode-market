@@ -50,6 +50,26 @@ class InboundOrderContextTest {
     }
 
     @Test
+    @DisplayName("an ApplVerID is kept, compared with a dialect's, and cleared by a reset")
+    void anApplVerIdIsKeptComparedAndCleared() {
+        byte[] nine = "9".getBytes(StandardCharsets.US_ASCII);
+        assertThat(ctx.applVerIdDiffers(nine)).as("none sent").isFalse();
+
+        field(InboundOrderContext.TAG_APPL_VER_ID, "9");
+        assertThat(ctx.applVerIdDiffers(nine)).isFalse();
+        assertThat(ctx.applVerIdDiffers("8".getBytes(StandardCharsets.US_ASCII))).isTrue();
+
+        ctx.reset();
+        field(InboundOrderContext.TAG_APPL_VER_ID, "9-and-much-longer-than-any");
+        assertThat(ctx.applVerIdTooLong).isTrue();
+        assertThat(ctx.applVerIdDiffers(nine)).as("too long matches none").isTrue();
+
+        ctx.reset();
+        assertThat(ctx.applVerIdLength).isZero();
+        assertThat(ctx.applVerIdTooLong).isFalse();
+    }
+
+    @Test
     @DisplayName("an empty side or mass cancel type keeps none")
     void anEmptySideOrMassCancelTypeKeepsNone() {
         field(InboundOrderContext.TAG_SIDE, "");

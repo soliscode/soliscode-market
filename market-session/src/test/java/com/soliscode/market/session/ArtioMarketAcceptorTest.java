@@ -20,6 +20,7 @@ import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.Reply;
@@ -38,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -311,7 +313,10 @@ class ArtioMarketAcceptorTest {
         deliver(handler, dropCopy, 'D');     // a NewOrderSingle on a drop-copy session
 
         ArgumentCaptor<OeRejectView> rejects = ArgumentCaptor.forClass(OeRejectView.class);
-        verify(sender, org.mockito.Mockito.times(2)).sendBusinessReject(any(), rejects.capture());
+        OeSessionDialects.Dialect defaultDialect = sender.dialects().defaultDialect();
+        verify(sender).sendBusinessReject(eq(orderEntry), rejects.capture());
+        // T-0181: a drop-copy session's reject names the default dialect: its id may be an order-entry one's.
+        verify(sender).sendBusinessReject(eq(dropCopy), rejects.capture(), eq(defaultDialect));
         assertThat(rejects.getAllValues()).extracting(r -> r.refMsgType().toString())
                 .containsExactly("B", "D");
     }
@@ -712,7 +717,15 @@ class ArtioMarketAcceptorTest {
                 /* topologyA */ true, new java.util.concurrent.ConcurrentHashMap<>(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 /* participantIdAllocator */ null,
-                sender);
+                withDialects(sender));
+    }
+
+    /// T-0181: a mocked sender still has the sessions' dialects.
+    private static OeOutboundSender withDialects(final OeOutboundSender sender) {
+        if (org.mockito.Mockito.mockingDetails(sender).isMock()) {
+            when(sender.dialects()).thenReturn(OeSessionDialects.single(new Fix44OeStandardPlugin()));
+        }
+        return sender;
     }
 
     private static void deliver(final ArtioMarketAcceptor handler, final Session session, final char type) {
@@ -728,6 +741,7 @@ class ArtioMarketAcceptorTest {
 
         Session session = mock(Session.class);
         when(session.compositeKey()).thenReturn(key);
+        when(session.beginString()).thenReturn("FIX.4.4");
         when(session.id()).thenReturn(sessionId);
         // logoutAndDisconnect returns long position; tests don't read it.
         when(session.logoutAndDisconnect()).thenReturn(0L);

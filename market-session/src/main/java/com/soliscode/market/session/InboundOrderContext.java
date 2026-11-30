@@ -5,6 +5,7 @@
 package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import org.jspecify.annotations.Nullable;
 
@@ -28,6 +29,9 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     static final int TAG_QUOTE_REQ_ID = 131;
     static final int TAG_QUOTE_ID = 117;
     static final int TAG_MASS_CANCEL_REQUEST_TYPE = 530;
+    static final int TAG_APPL_VER_ID = 1128;
+    static final int TAG_MSG_SEQ_NUM = 34;
+    private static final int APPL_VER_ID_CAPACITY = 16;
 
     @Nullable String clOrdId;
     /// T-0325: the participant the message should come from, and whether its SenderCompID is
@@ -48,6 +52,13 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     @Nullable String quoteId;
     char massCancelRequestType;
     int side;
+    /// T-0181: the header's `ApplVerID (1128)`, copied in place; `applVerIdLength` 0 when absent. A
+    /// longer value keeps its first bytes and `applVerIdTooLong` (it matches no dialect's).
+    final byte[] applVerId = new byte[APPL_VER_ID_CAPACITY];
+    int applVerIdLength;
+    boolean applVerIdTooLong;
+    /// T-0181: the message's `MsgSeqNum (34)`, 0 if not read: what a session reject of it refers to.
+    int msgSeqNum;
 
     void reset() {
         clOrdId = null;
@@ -61,6 +72,21 @@ final class InboundOrderContext implements OtfMessageAcceptor {
         replayedRepeat = false;
         expectedSender = null;
         senderMismatch = false;
+        applVerIdLength = 0;
+        applVerIdTooLong = false;
+        msgSeqNum = 0;
+    }
+
+    /// T-0181: whether the message carried an `ApplVerID (1128)` other than `expected`.
+    ///
+    /// @param expected the session dialect's application version
+    /// @return `true` if one is present and differs
+    boolean applVerIdDiffers(final byte[] expected) {
+        if (applVerIdLength == 0) {
+            return false;
+        }
+        return applVerIdTooLong || !Arrays.equals(applVerId, 0, applVerIdLength, expected, 0,
+                expected.length);
     }
 
     @Override
@@ -110,6 +136,12 @@ final class InboundOrderContext implements OtfMessageAcceptor {
                 if (length > 0) {
                     side = buffer.getByte(offset);
                 }
+            }
+            case TAG_MSG_SEQ_NUM -> msgSeqNum = buffer.getNatural(offset, offset + length);
+            case TAG_APPL_VER_ID -> {
+                applVerIdLength = Math.min(length, APPL_VER_ID_CAPACITY);
+                applVerIdTooLong = length > APPL_VER_ID_CAPACITY;
+                buffer.getBytes(offset, applVerId, 0, applVerIdLength);
             }
             default -> { /* ignored */ }
         }

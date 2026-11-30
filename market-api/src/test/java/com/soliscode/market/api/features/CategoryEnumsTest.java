@@ -196,7 +196,9 @@ class CategoryEnumsTest {
                 SessionLayerFeature.MULTI_SESSION_PER_FIRM,
                 // T-0034 / ADR-034: FIXT.1.1 logon negotiation now wired on the
                 // market-data acceptor.
-                SessionLayerFeature.FIXT_1_1);
+                SessionLayerFeature.FIXT_1_1,
+                // T-0181: order-entry dialect negotiation (Feature 040 Rule NEG-5).
+                SessionLayerFeature.OE_DIALECT_NEGOTIATION);
         assertUnimplemented("T-0034", SessionLayerFeature.PASSWORD_EXPIRY,
                 SessionLayerFeature.TLS);
     }

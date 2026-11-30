@@ -1566,7 +1566,7 @@ The `market.features` block is the venue's declarative capability statement — 
 | `market.features.post-trade`          | list of enum names | Subset of `{ALLOCATION, CONFIRMATION, MULTI_LEG_TRADE_CAPTURE}` |
 | `market.features.market-data`         | list of enum names | Subset of `{SNAPSHOT, INCREMENTAL, SECURITY_STATUS, TRADING_SESSION_STATUS, LULD_STATUS}`. Today's `market.market-data.incremental.enabled` is the deprecation alias for `INCREMENTAL` |
 | `market.features.pre-trade`           | list of enum names | Subset of `{SELF_MATCH_PREVENTION, SHORT_SALE_PRICE_TEST, PRICE_BAND, POSITION_LIMITS, DAILY_VOLUME_LIMITS, OPEN_EXPOSURE_LIMITS, RATE_LIMITING, DUPLICATE_CLORDID_CHECK, WASH_TRADE_PREVENTION}`. Disabling a pre-trade behaviour silently skips that engine step (no member-visible reject) |
-| `market.features.session-layer`       | list of enum names | Subset of `{RESEND_REQUEST, CANCEL_ON_DISCONNECT, PASSWORD_EXPIRY, TLS, FIXT_1_1, MULTI_SESSION_PER_FIRM}` |
+| `market.features.session-layer`       | list of enum names | Subset of `{RESEND_REQUEST, CANCEL_ON_DISCONNECT, PASSWORD_EXPIRY, TLS, FIXT_1_1, MULTI_SESSION_PER_FIRM, OE_DIALECT_NEGOTIATION}` |
 | `market.features.auxiliary-channels`  | list of enum names | Subset of `{DROP_COPY, ADMIN_FIX, ADMIN_REST}`. Today's `market.drop-copy.enabled` and `market.admin.{fix,rest}.enabled` are the deprecation aliases |
 
 **Boot-time validation.** `MarketConfigValidator` enforces inter-feature dependency rules (e.g. `INCREMENTAL ⇒ SNAPSHOT`, `MASS_QUOTE ⇒ RFQ`, `LULD_STATUS ⇒ SECURITY_STATUS`) at startup. The full dependency-rule table is in [Feature 034 requirements.md §4](../features/034-feature-catalog/requirements.md). Violations are FATAL with a one-sentence remediation.

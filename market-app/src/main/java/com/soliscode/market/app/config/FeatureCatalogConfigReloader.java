@@ -8,6 +8,10 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.features.AuxChannelFeature;
 import com.soliscode.market.api.features.CrossMultilegFeature;
@@ -38,9 +42,13 @@ import com.soliscode.market.api.features.TifFeature;
 /// to the session thread on its next feature check.
 public final class FeatureCatalogConfigReloader {
 
+    private static final Logger LOG = LoggerFactory.getLogger(FeatureCatalogConfigReloader.class);
+
     private final SystemConfigService systemConfigService;
     private final FeatureCatalogKeys keys;
     private final FeatureSetHolder holder;
+    /// T-0181: order-entry dialect negotiation as it was at start-up, which it stays.
+    private final boolean negotiationAtStartUp;
 
     /// Creates a reloader binding the feature-catalog keys to the holder.
     ///
@@ -53,6 +61,7 @@ public final class FeatureCatalogConfigReloader {
         this.systemConfigService = systemConfigServiceArg;
         this.keys = keysArg;
         this.holder = holderArg;
+        this.negotiationAtStartUp = holderArg.supports(SessionLayerFeature.OE_DIALECT_NEGOTIATION);
     }
 
     /// Subscribes change listeners for all 13 feature-catalog keys.
@@ -77,7 +86,24 @@ public final class FeatureCatalogConfigReloader {
                 parse(FeatureCategory.PRE_TRADE, PreTradeFeature.class),
                 parse(FeatureCategory.SESSION_LAYER, SessionLayerFeature.class),
                 parse(FeatureCategory.AUXILIARY_CHANNELS, AuxChannelFeature.class));
+        warnIfStartUpOnly(negotiationAtStartUp, next);
         holder.update(next);
+    }
+
+    /// T-0181: order-entry dialect negotiation is read at start-up only (Feature 040 Rule NEG-5), so a
+    /// reload that leaves it otherwise than at start-up is said to wait for the next start.
+    ///
+    /// @return the WARN logged, or `null` if none
+    static @Nullable String warnIfStartUpOnly(final boolean atStartUp, final MarketFeatureSet next) {
+        boolean now = next.supports(SessionLayerFeature.OE_DIALECT_NEGOTIATION);
+        if (now == atStartUp) {
+            return null;
+        }
+        String warning = "market.features.session-layer: OE_DIALECT_NEGOTIATION " + (now ? "added" : "removed")
+                + " takes effect at the next start; order-entry dialect negotiation stays "
+                + (atStartUp ? "on" : "off") + " until then";
+        LOG.warn(warning);
+        return warning;
     }
 
     private <E extends Enum<E>> EnumSet<E> parse(final FeatureCategory category,

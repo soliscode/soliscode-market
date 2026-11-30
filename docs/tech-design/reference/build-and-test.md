@@ -632,7 +632,7 @@ market:
                          OPEN_EXPOSURE_LIMITS, RATE_LIMITING, DUPLICATE_CLORDID_CHECK]
     quote-management:   [RFQ]              # legacy market.rfq.enabled is the deprecation alias
     auxiliary-channels: [DROP_COPY, ADMIN_REST]
-    session-layer:      [RESEND_REQUEST, CANCEL_ON_DISCONNECT, MULTI_SESSION_PER_FIRM]
+    session-layer:      [RESEND_REQUEST, CANCEL_ON_DISCONNECT, MULTI_SESSION_PER_FIRM, OE_DIALECT_NEGOTIATION]
   instruments:
     - id: 1
       symbol: AAPL

@@ -41,6 +41,7 @@ import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventSink;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -333,7 +334,7 @@ public class MdFixConfiguration {
         return new SessionDialectResolver(
                 properties.dialects(),
                 formatId -> registry.knownFormatIds().contains(formatId)
-                        ? Optional.of(manifestFor(registry, formatId))
+                        ? Optional.of(DialectIdentity.of(manifestFor(registry, formatId)))
                         : Optional.empty(),
                 properties.hasDefaultDialect() ? properties.defaultDialect() : null);
     }

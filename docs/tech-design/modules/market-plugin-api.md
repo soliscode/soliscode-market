@@ -91,7 +91,7 @@ Types (kind, modifiers, generic supertypes and type parameters, and for a sealed
 
 `PluginApiCompatibility.check(formatId, plugin)` runs on every enabled plugin before it reaches its registry: it calls `pluginApiVersion()` (a `LinkageError` is refused as above), parses it and `PluginApiVersion.CURRENT` as three non-negative integers, and throws `IllegalStateException` (start-up fails) unless the majors are equal and the declared minor is at most the current one. The message names the format id, the plugin class, its jar (its code source), the declared version and the venue's. Each plugin loaded is logged at INFO with its format id, jar and declared version, and at WARN if it came from the plugin directory and declares 1.0.0 (a plugin built against 1.1.0 or later that forgot the override looks the same).
 
-Order entry gives every session the default dialect until T-0181 (`OeFixConfiguration`'s class comment); an order-entry plugin from the directory is used by naming it in `market.oe-fix.default-dialect`.
+An order-entry plugin from the directory is used by naming it in `market.oe-fix.default-dialect`, or, with `OE_DIALECT_NEGOTIATION`, by mapping a session to it in `market.oe-fix.dialects` (T-0181, `OeFixConfiguration`'s class comment).
 
 ## 4. Tests
 

@@ -4,9 +4,8 @@
  */
 package com.soliscode.market.session;
 
-import java.nio.charset.StandardCharsets;
-
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,9 +13,10 @@ import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
-import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.session.fixoe.OeArtioFixFramer;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionDialects.Dialect;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
@@ -26,8 +26,10 @@ import uk.co.real_logic.artio.session.Session;
 /// header and trailer, and the frame goes out through [SessionOutboundWriter], which assigns
 /// the sequence number and sends under the session's send lock.
 ///
-/// One instance serves every session bound to its plugin. Each sending thread has its own body
-/// buffer and framer, so the three threads that send order-entry messages (the Artio library
+/// T-0181 (Rule NEG-3): one instance serves every dialect. Each send looks the session's dialect up
+/// in [OeSessionDialects]: its plugin encodes the body, and the frame carries its `BeginString`
+/// and, for FIXT.1.1, its `ApplVerID`. Each sending thread has its own body buffer and framer, so
+/// the three threads that send order-entry messages (the Artio library
 /// poll thread, the outbound event poller and the mass-cancel timeout thread) never share
 /// state, and a send allocates nothing.
 ///
@@ -44,22 +46,30 @@ public final class OeOutboundSender {
     private static final long MSG_TYPE_BUSINESS_MESSAGE_REJECT = 'j';
     private static final int FRAME_OVERHEAD_BYTES = 512;
 
-    private final OeFixFormatPlugin plugin;
-    private final byte[] beginStringPrefix;
-    private final byte[] applVerId;
-    private final int bodyCapacity;
+    private final OeSessionDialects dialects;
     private final ThreadLocal<SendState> state;
 
-    /// Creates a sender for one dialect.
+    /// Creates a sender for every session's dialect.
+    ///
+    /// @param dialectsArg the sessions' dialects
+    public OeOutboundSender(final OeSessionDialects dialectsArg) {
+        this.dialects = dialectsArg;
+        final int bodyCapacity = dialectsArg.maxBodyBytes();
+        this.state = ThreadLocal.withInitial(() -> new SendState(bodyCapacity));
+    }
+
+    /// Creates a sender for one dialect, which every session uses.
     ///
     /// @param pluginArg the dialect plugin that encodes the message bodies
     public OeOutboundSender(final OeFixFormatPlugin pluginArg) {
-        this.plugin = pluginArg;
-        OePluginManifest manifest = pluginArg.manifest();
-        this.beginStringPrefix = ("8=" + manifest.beginString()).getBytes(StandardCharsets.US_ASCII);
-        this.applVerId = manifest.applVerId().orElse("").getBytes(StandardCharsets.US_ASCII);
-        this.bodyCapacity = manifest.maxBodyBytes() > 0 ? manifest.maxBodyBytes() : 8 * 1024;
-        this.state = ThreadLocal.withInitial(() -> new SendState(bodyCapacity, beginStringPrefix, applVerId));
+        this(OeSessionDialects.single(pluginArg));
+    }
+
+    /// Returns the sessions' dialects.
+    ///
+    /// @return the dialects
+    public OeSessionDialects dialects() {
+        return dialects;
     }
 
     /// Encodes and sends an `ExecutionReport`.
@@ -82,9 +92,11 @@ public final class OeOutboundSender {
     ///         plugin could not encode it
     public long sendExecutionReport(final Session session, final OeExecReportView view, final boolean possResend) {
         SendState s = state.get();
+        Dialect d = s.use(dialects.forSession(session.id()));
         s.framer.possResend(possResend);
         try {
-            return send(session, s, plugin.encodeExecutionReportBody(view, s.body, 0), MSG_TYPE_EXECUTION_REPORT);
+            return send(session, s, d.plugin().encodeExecutionReportBody(view, s.body, 0),
+                    MSG_TYPE_EXECUTION_REPORT);
         } finally {
             s.framer.possResend(false);
         }
@@ -98,7 +110,9 @@ public final class OeOutboundSender {
     ///         plugin could not encode it
     public long sendOrderCancelReject(final Session session, final OeCancelRejectView view) {
         SendState s = state.get();
-        return send(session, s, plugin.encodeOrderCancelRejectBody(view, s.body, 0), MSG_TYPE_ORDER_CANCEL_REJECT);
+        Dialect d = s.use(dialects.forSession(session.id()));
+        return send(session, s, d.plugin().encodeOrderCancelRejectBody(view, s.body, 0),
+                MSG_TYPE_ORDER_CANCEL_REJECT);
     }
 
     /// Encodes and sends a `BusinessMessageReject`.
@@ -108,15 +122,28 @@ public final class OeOutboundSender {
     /// @return the Aeron position; negative on backpressure/failure; [#ENCODE_FAILED] if the
     ///         plugin could not encode it
     public long sendBusinessReject(final Session session, final OeRejectView view) {
+        return sendBusinessReject(session, view, dialects.forSession(session.id()));
+    }
+
+    /// Encodes and sends a `BusinessMessageReject` in a given dialect: the default one for a
+    /// drop-copy session, whose ids overlap the order-entry sessions' (T-0181).
+    ///
+    /// @param session the Artio session
+    /// @param view the reject's content
+    /// @param dialect the dialect to encode it in
+    /// @return the Aeron position; negative on backpressure/failure; [#ENCODE_FAILED] if the
+    ///         plugin could not encode it
+    public long sendBusinessReject(final Session session, final OeRejectView view, final Dialect dialect) {
         SendState s = state.get();
-        return send(session, s, plugin.encodeBusinessRejectBody(view, s.body, 0),
+        Dialect d = s.use(dialect);
+        return send(session, s, d.plugin().encodeBusinessRejectBody(view, s.body, 0),
                 MSG_TYPE_BUSINESS_MESSAGE_REJECT);
     }
 
     private long send(final Session session, final SendState s, final int bodyLength, final long messageType) {
         if (bodyLength <= 0) {
             LOG.error("Order-entry dialect {} could not encode MsgType={} for session={}",
-                    plugin.manifest().formatId(), (char) messageType, session.compositeKey());
+                    s.dialect, (char) messageType, session.compositeKey());
             return ENCODE_FAILED;
         }
         CompositeKey key = session.compositeKey();
@@ -142,17 +169,24 @@ public final class OeOutboundSender {
         private final byte[] sender = new byte[COMP_ID_CAPACITY];
         private final byte[] target = new byte[COMP_ID_CAPACITY];
         private final OeArtioFixFramer framer;
-        private final byte[] beginStringPrefix;
-        private final byte[] applVerId;
+        private byte[] beginStringPrefix = new byte[0];
+        private byte[] applVerId = new byte[0];
+        private @Nullable Dialect dialect;
         private int bodyLength;
         private int senderLength;
         private int targetLength;
 
-        SendState(final int bodyCapacity, final byte[] beginStringPrefixArg, final byte[] applVerIdArg) {
+        SendState(final int bodyCapacity) {
             this.body = new byte[bodyCapacity];
             this.framer = new OeArtioFixFramer(bodyCapacity + FRAME_OVERHEAD_BYTES + 2 * COMP_ID_CAPACITY);
-            this.beginStringPrefix = beginStringPrefixArg;
-            this.applVerId = applVerIdArg;
+        }
+
+        /// Frames this send in the dialect's `BeginString` and `ApplVerID`.
+        Dialect use(final Dialect d) {
+            dialect = d;
+            beginStringPrefix = d.beginStringPrefix();
+            applVerId = d.applVerId();
+            return d;
         }
 
         @Override

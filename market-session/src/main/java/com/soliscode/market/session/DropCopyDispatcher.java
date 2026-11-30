@@ -74,7 +74,9 @@ public final class DropCopyDispatcher {
         this.queueCapacity = queueCapacityArg;
     }
 
-    /// T-0307: the composite key of a drop-copy session, as the acceptor builds it at logon.
+    /// T-0307: the composite key of a drop-copy session, as the acceptor builds it at logon. T-0181:
+    /// the acceptor takes the `BeginString` from the session; the drop-copy engine has Artio's FIX 4.4
+    /// session dictionary alone, so it is `FIX.4.4`, written here.
     ///
     /// @param localCompId the venue's CompID (the session's SenderCompID)
     /// @param remoteCompId the client's CompID

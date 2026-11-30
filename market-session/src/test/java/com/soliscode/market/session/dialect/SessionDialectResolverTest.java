@@ -34,7 +34,7 @@ final class SessionDialectResolverTest {
         assertThat(result).isInstanceOf(ResolutionResult.BoundTo.class);
         final ResolutionResult.BoundTo bound = (ResolutionResult.BoundTo) result;
         assertThat(bound.formatId()).isEqualTo("fix.4.4.standard");
-        assertThat(bound.manifest()).isSameAs(FIX44);
+        assertThat(bound.manifest()).isEqualTo(DialectIdentity.of(FIX44));
     }
 
     @Test
@@ -311,8 +311,8 @@ final class SessionDialectResolverTest {
             final Map<String, String> mapping,
             final Map<String, PluginManifest> manifests,
             final String defaultFormatId) {
-        final Function<String, Optional<PluginManifest>> lookup =
-                formatId -> Optional.ofNullable(manifests.get(formatId));
+        final Function<String, Optional<DialectIdentity>> lookup =
+                formatId -> Optional.ofNullable(manifests.get(formatId)).map(DialectIdentity::of);
         return new SessionDialectResolver(mapping, lookup, defaultFormatId);
     }
 }

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
+import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 
 import uk.co.real_logic.artio.decoder.AbstractLogonDecoder;
@@ -38,8 +39,8 @@ final class MdLogonAuthenticationStrategyTest {
     private final SessionDialectResolver resolver = new SessionDialectResolver(
             Map.of("MD44", "fix.4.4.standard", "FIXTMD", "fix.5.0sp2.standard"),
             formatId -> switch (formatId) {
-                case "fix.4.4.standard" -> Optional.of(FIX44);
-                case "fix.5.0sp2.standard" -> Optional.of(FIX50SP2);
+                case "fix.4.4.standard" -> Optional.of(DialectIdentity.of(FIX44));
+                case "fix.5.0sp2.standard" -> Optional.of(DialectIdentity.of(FIX50SP2));
                 default -> Optional.empty();
             },
             "fix.4.4.standard");

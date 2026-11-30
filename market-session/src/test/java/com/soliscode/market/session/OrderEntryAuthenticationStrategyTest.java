@@ -38,6 +38,23 @@ class OrderEntryAuthenticationStrategyTest {
     }
 
     @Test
+    @DisplayName("the credential checks alone do not tell the Logon listener; logonAccepted does")
+    void theCredentialChecksAloneDoNotTellTheLogonListener() {
+        PasswordAuthenticator auth = new PasswordAuthenticator();
+        auth.register("CLIENT1", "secret");
+        OrderEntryAuthenticationStrategy strategy = new OrderEntryAuthenticationStrategy(auth, throttler());
+        java.util.List<String> told = new java.util.ArrayList<>();
+        strategy.setLogonListener((compId, reset) -> told.add(compId));
+        AbstractLogonDecoder logon = mockLogon("CLIENT1", "secret");
+
+        assertThat(strategy.checkCredentials(logon)).isTrue();
+        assertThat(told).isEmpty();
+
+        strategy.logonAccepted(logon);
+        assertThat(told).containsExactly("CLIENT1");
+    }
+
+    @Test
     @DisplayName("rejects when password wrong")
     void rejectsWhenPasswordWrong() {
         PasswordAuthenticator auth = new PasswordAuthenticator();

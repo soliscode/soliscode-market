@@ -15,11 +15,11 @@ import org.springframework.boot.actuate.info.Info;
 
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
-import com.soliscode.market.api.fixmd.spi.PluginManifest;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriptionRegistry;
 import com.soliscode.market.marketdata.fixmd.SessionState;
 import com.soliscode.market.marketdata.fixmd.SessionStateHolder;
 import com.soliscode.market.marketdata.fixmd.SubscriberSnapshot;
+import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -93,7 +93,7 @@ final class MdSessionsInfoContributorTest {
     }
 
     private static SessionDialectResolver newResolver(final Map<String, String> mappings) {
-        final Function<String, Optional<PluginManifest>> lookup = id -> Optional.empty();
+        final Function<String, Optional<DialectIdentity>> lookup = id -> Optional.empty();
         return new SessionDialectResolver(mappings, lookup, null);
     }
 }

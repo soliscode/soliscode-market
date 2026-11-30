@@ -16,6 +16,8 @@ import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
@@ -57,6 +59,23 @@ class OeRejectSenderTest {
         assertThat(er.side()).isEqualTo(2);
         assertThat(er.text().toString()).isEqualTo("Too big");
         assertThat(er.ordRejReason()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("a drop-copy session's business reject is sent in the default dialect")
+    void aDropCopySessionsBusinessRejectIsSentInTheDefaultDialect() {
+        OeSessionDialects dialects = OeSessionDialects.single(new Fix44OeStandardPlugin());
+        when(oe.dialects()).thenReturn(dialects);
+        when(oe.sendBusinessReject(any(), any(), any())).thenReturn(-1L); // backpressure: logged only
+
+        sender.sendDropCopyBusinessMessageReject(session, 'D', "Not on drop copy");
+
+        ArgumentCaptor<OeRejectView> reject = ArgumentCaptor.forClass(OeRejectView.class);
+        verify(oe).sendBusinessReject(org.mockito.ArgumentMatchers.eq(session), reject.capture(),
+                org.mockito.ArgumentMatchers.same(dialects.defaultDialect()));
+        assertThat(reject.getValue().refMsgType().toString()).isEqualTo("D");
+        assertThat(reject.getValue().businessRejectReason()).isEqualTo(3);
+        assertThat(reject.getValue().text().toString()).isEqualTo("Not on drop copy");
     }
 
     @Test

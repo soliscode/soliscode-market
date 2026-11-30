@@ -55,8 +55,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   [PluginApiVersion#CURRENT].
 ///
 /// Each plugin delegates to the standard FIX 4.4 dialect and sets `Text (58)` on every execution
-/// report it encodes. Order entry gives every session the default dialect until T-0181, so the venue
-/// names the plugin in `market.oe-fix.default-dialect`.
+/// report it encodes. The venue names the plugin in `market.oe-fix.default-dialect`, so every session
+/// uses it; `OeDialectNegotiationSystemTest` maps one session to a plugin instead (T-0181).
 @Tag("system")
 class ExternalPluginSystemTest {
 

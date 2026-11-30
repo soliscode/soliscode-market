@@ -15,8 +15,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.api.fixmd.spi.PluginManifest;
-
 /// Resolves an inbound FIX session's bound plugin at Logon time.
 ///
 /// The resolver consults three inputs:
@@ -24,9 +22,10 @@ import com.soliscode.market.api.fixmd.spi.PluginManifest;
 ///     `market.md-fix.dialects.*` at boot (DIA-1) and mutated at runtime by the
 ///     admin command path (see `MembershipService.addSession` /
 ///     `updateSession` / `removeSession`);
-///   - the `MdFixPluginRegistry`'s manifest catalogue, supplied as a `Function`
-///     so the resolver does not depend on the registry type directly (preserves
-///     `market-session` → `market-api` only, plus QuickFIX/J);
+///   - the plugin registry's catalogue, supplied as a `Function` from a format id
+///     to the plugin's [DialectIdentity] so the resolver depends on neither
+///     registry type. T-0181: the market-data and the order-entry paths each have
+///     an instance, each over its own registry;
 ///   - an optional `defaultFormatId` seeded from `market.md-fix.default-dialect`:
 ///     when set, any SenderCompID with no explicit mapping is bound to this
 ///     plugin. `BeginString` and `ApplVerID` validation still runs against the
@@ -62,18 +61,18 @@ public final class SessionDialectResolver {
 
     private final Logger log = LoggerFactory.getLogger(SessionDialectResolver.class);
     private final ConcurrentHashMap<String, String> senderToFormatId;
-    private final Function<String, Optional<PluginManifest>> manifestLookup;
+    private final Function<String, Optional<DialectIdentity>> manifestLookup;
     private volatile @Nullable String defaultFormatId;
 
     /// Creates a resolver from a static sender→format-id map, a manifest
     /// lookup, and an optional default format id.
     ///
     /// @param senderToFormatIdArg static SenderCompID → format-id bindings
-    /// @param manifestLookupArg   resolves a format-id to its plugin manifest
+    /// @param manifestLookupArg   resolves a format-id to its plugin's identity
     /// @param defaultFormatIdArg  fallback format id when no binding matches (nullable)
     public SessionDialectResolver(
             final Map<String, String> senderToFormatIdArg,
-            final Function<String, Optional<PluginManifest>> manifestLookupArg,
+            final Function<String, Optional<DialectIdentity>> manifestLookupArg,
             final @Nullable String defaultFormatIdArg) {
         this.senderToFormatId = new ConcurrentHashMap<>(
                 Objects.requireNonNull(senderToFormatIdArg, "senderToFormatId"));
@@ -164,12 +163,12 @@ public final class SessionDialectResolver {
             formatId = fallback;
         }
 
-        final Optional<PluginManifest> manifestOpt = manifestLookup.apply(formatId);
+        final Optional<DialectIdentity> manifestOpt = manifestLookup.apply(formatId);
         if (manifestOpt.isEmpty()) {
             return new ResolutionResult.RejectLogout(
                     "DIALECT_NOT_LOADED: " + formatId);
         }
-        final PluginManifest manifest = manifestOpt.get();
+        final DialectIdentity manifest = manifestOpt.get();
 
         if (!manifest.beginString().equals(beginString)) {
             return new ResolutionResult.RejectLogout(
@@ -256,8 +255,8 @@ public final class SessionDialectResolver {
         /// Logon permitted; bind to this plugin.
         ///
         /// @param formatId the plugin's `formatId`
-        /// @param manifest the bound manifest
-        record BoundTo(String formatId, PluginManifest manifest) implements ResolutionResult {
+        /// @param manifest the bound dialect's identity
+        record BoundTo(String formatId, DialectIdentity manifest) implements ResolutionResult {
             /// Validates that both the format id and manifest are present.
             public BoundTo {
                 Objects.requireNonNull(formatId, "formatId");

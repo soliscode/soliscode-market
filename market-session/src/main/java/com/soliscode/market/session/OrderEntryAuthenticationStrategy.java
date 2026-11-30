@@ -117,6 +117,20 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     /// A locked-out SenderCompID is refused without its password being checked.
     @Override
     public boolean authenticate(final AbstractLogonDecoder logon) {
+        if (!checkCredentials(logon)) {
+            return false;
+        }
+        logonAccepted(logon);
+        return true;
+    }
+
+    /// T-0181: the credential checks of [#authenticate], without telling the Logon listener: the
+    /// order-entry engine's strategy checks the session's dialect between the two
+    /// ([#logonAccepted]). A failure is counted, and a success clears the count, as in [#authenticate].
+    ///
+    /// @param logon the Logon
+    /// @return whether its CompID and password are accepted
+    public boolean checkCredentials(final AbstractLogonDecoder logon) {
         // Connecting client's CompID is on the Logon's sender side
         // (acceptor sees it as "from client" → `SenderCompID`).
         String senderCompId = senderCompId(logon);
@@ -140,9 +154,16 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
             LOG.warn("Rejecting Logon for {}: authentication failed", senderCompId);
         } else {
             throttler.recordSuccess(senderCompId);
-            logonListener.accept(senderCompId, startsAfresh(logon));
         }
         return ok;
+    }
+
+    /// T-0181: tells the Logon listener (T-0269) of a Logon that is accepted, which [#authenticate]
+    /// does after [#checkCredentials].
+    ///
+    /// @param logon the accepted Logon
+    public void logonAccepted(final AbstractLogonDecoder logon) {
+        logonListener.accept(senderCompId(logon), startsAfresh(logon));
     }
 
     private static String senderCompId(final AbstractLogonDecoder logon) {

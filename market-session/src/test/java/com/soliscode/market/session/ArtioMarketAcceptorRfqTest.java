@@ -315,6 +315,7 @@ class ArtioMarketAcceptorRfqTest {
         when(key.remoteCompId()).thenReturn(DEALER);
         Session session = mock(Session.class);
         when(session.compositeKey()).thenReturn(key);
+        when(session.beginString()).thenReturn("FIX.4.4");
         when(session.id()).thenReturn(sessionId);
         when(session.logoutAndDisconnect()).thenReturn(0L);
         when(session.logoutAndDisconnect(any())).thenReturn(0L);

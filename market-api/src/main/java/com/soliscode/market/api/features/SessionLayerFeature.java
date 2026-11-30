@@ -25,7 +25,13 @@ public enum SessionLayerFeature implements CatalogValue {
     /// (via `SessionDialectResolver.resolveAtLogon`, wired through
     /// `MdLogonAuthenticationStrategy`) and validates per-message
     /// `ApplVerID (1128)` overrides (DIC-4, `SessionRejectReason=18`).
-    FIXT_1_1(FeatureStatus.implemented());
+    FIXT_1_1(FeatureStatus.implemented()),
+    /// Order-entry dialect negotiation. T-0181 (Feature 040 Rule NEG-5): an order-entry Logon is
+    /// resolved to its dialect (`market.oe-fix.dialects`, else `default-dialect`) and checked against
+    /// its `BeginString` and `DefaultApplVerID (1137)`, and the session's messages are decoded and
+    /// encoded by that dialect. Off, every order-entry session uses the default dialect. Read once, at
+    /// start-up; a change at run time is logged and takes effect at the next start.
+    OE_DIALECT_NEGOTIATION(FeatureStatus.implemented());
 
     private final FeatureStatus status;
 

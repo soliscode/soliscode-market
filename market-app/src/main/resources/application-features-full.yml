@@ -83,6 +83,7 @@ market:
       - RESEND_REQUEST
       - CANCEL_ON_DISCONNECT
       - MULTI_SESSION_PER_FIRM
+      - OE_DIALECT_NEGOTIATION
     auxiliary-channels:
       - DROP_COPY
       - ADMIN_FIX

@@ -136,9 +136,10 @@ warning saying so.
 
 ## Consequences
 
-- Order entry still gives every session the default dialect (`market.oe-fix.default-dialect`)
-  until per-session binding is built (T-0181); `market.oe-fix.dialects` is validated only. An
-  order-entry plugin is put to use by making it the default.
+- Order entry gave every session the default dialect (`market.oe-fix.default-dialect`) until
+  per-session binding was built (T-0181); since then an order-entry plugin is put to use by making
+  it the default, or, with `OE_DIALECT_NEGOTIATION`, by mapping a session to it in
+  `market.oe-fix.dialects` (ADR 036, Amendment 2).
 
 - A plugin built in another repository depends on `com.soliscode:market-plugin-api:1.1.0` (or any
   1.x it needs), compiles against nothing else, and is deployed by putting its jar in the venue's

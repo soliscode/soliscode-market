@@ -182,6 +182,7 @@ Session-layer features — affect FIX session lifecycle, not order flow.
 | `TLS`                     | T-0034 | Capability flag — actual cert config remains in `server.ssl.*` |
 | `FIXT_1_1`                | T-0034 | Catalog flag enabling FIXT.1.1 logon negotiation |
 | `MULTI_SESSION_PER_FIRM`  | Implemented | Whether more than one FIX session may share a `firm-id` |
+| `OE_DIALECT_NEGOTIATION`  | Implemented | T-0181 (Feature 040 Rule NEG-5): each order-entry Logon is resolved to its dialect (`market.oe-fix.dialects`, else `default-dialect`). Read once, at start-up; a change at run time takes effect at the next start |
 
 ### 2.13 `auxiliary-channels`
 

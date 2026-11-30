@@ -40,6 +40,7 @@ import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecode
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -313,6 +314,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// F-040: encodes (through the order-entry dialect plugin), frames and sends the
     /// ExecutionReport / OrderCancelReject / BusinessMessageReject messages this class emits.
     private final OeOutboundSender oeSender;
+    /// T-0181 (Feature 040 Rule NEG-3): each order-entry session's dialect.
+    private final OeSessionDialects dialects;
+    private final OeSessionBinding binding;
     /// The rejects the acceptor sends (moved out of it, T-0375).
     private final OeRejectSender rejects;
 
@@ -376,6 +380,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final @Nullable ParticipantIdAllocator participantIdAllocatorArg,
             final OeOutboundSender oeSenderArg) {
         this.oeSender = oeSenderArg;
+        this.dialects = oeSenderArg.dialects();
+        this.binding = new OeSessionBinding(dialects);
         this.rejects = new OeRejectSender(oeSenderArg);
         this.sessionRegistry = sessionRegistryArg;
         this.instrumentService = instrumentServiceArg;
@@ -577,8 +583,19 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param targetCompId client compID (remote side)
     /// @return `true` if the session is fully registered
     public boolean isSessionRegistered(final String senderCompId, final String targetCompId) {
-        return sessionByCompositeKey.containsKey(
-                "FIX.4.4:" + senderCompId + "->" + targetCompId);
+        return registeredKey(senderCompId, targetCompId) != null;
+    }
+
+    /// T-0181 (Rule NEG-6): the key of the registered session of these CompIDs, whichever loaded
+    /// dialect's `BeginString` it has; `null` if none is registered.
+    private @Nullable String registeredKey(final String senderCompId, final String targetCompId) {
+        for (final String beginString : dialects.beginStrings()) {
+            String key = compositeKey(beginString, senderCompId, targetCompId);
+            if (sessionByCompositeKey.containsKey(key)) {
+                return key;
+            }
+        }
+        return null;
     }
 
     /// Live mapping of intSessionId → Artio Session for RFQ response
@@ -599,9 +616,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param reason       human-readable reason for the disconnect
     /// @return `true` if an active session was found and disconnected
     public boolean disconnectSession(final String senderCompId, final String targetCompId, final String reason) {
-        String compositeKey = "FIX.4.4:" + senderCompId + "->" + targetCompId;
-        Session session = sessionByCompositeKey.get(compositeKey);
-        if (session == null) {
+        String compositeKey = registeredKey(senderCompId, targetCompId);
+        Session session = compositeKey != null ? sessionByCompositeKey.get(compositeKey) : null;
+        if (compositeKey == null || session == null) {
             return false;
         }
         markDisplacement(compositeKey);
@@ -655,6 +672,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // connected); `onSessionAcquired` is the post-logon, pre-message
         // entry point — the actual analog of QFJ's `onLogon`.
         LOG.debug("onSessionAcquired: id={} {}", session.id(), compositeKey(session));
+        // T-0181: the session's dialect first, so nothing is sent to it in another one.
+        final String mismatch = binding.onAcquired(session);
         resumption.accept(session);
         // T-0237: a session held offline for its participant's reports is not a logon. A session a
         // spare takes over offline (T-0269) is registered, as before: its logon finds it registered.
@@ -663,6 +682,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             return this;
         }
         final boolean logon = session.state() != SessionState.DISCONNECTED;
+        if (mismatch != null && logon) {
+            LOG.error("Logging out order-entry session {}: {}", compositeKey(session), mismatch);
+            SessionOutboundWriter.logoutAndDisconnect(session, mismatch);
+            return this;
+        }
         if (offline != null && logon) {
             sequenceResets.loggedOn(session.compositeKey().remoteCompId());
         }
@@ -673,6 +697,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             offline.onLoggedOn(session);
         }
         return this;
+    }
+
+    /// T-0181: the order-entry library is handing this session over (its acquire handler calls this
+    /// before [#onSessionAcquired]), so that it is bound to its dialect ([OeSessionBinding]).
+    ///
+    /// @param session the session
+    public void orderEntryLibraryAcquiring(final Session session) {
+        binding.acquiring(session);
     }
 
     /// T-0237: holds the sessions of participants who are logged off, so that their reports are
@@ -908,6 +940,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // (NOT initial session start — that's `onSessionAcquired`). Re-run
         // registerSession in case the reset has effectively given us a
         // fresh session (idempotent if already registered).
+        // T-0181: also a Logon reaching a session the library already holds (a spare's, taken over
+        // offline): its dialect is the Logon's.
+        binding.onSessionStart(session);
         registerSession(session);
     }
 
@@ -920,18 +955,20 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             takeoverGate.released(session.id());
         }
         CompositeKey ck = session.compositeKey();
-        String compositeKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
+        String sessionKey = compositeKey(session);
 
         // Drop-copy sessions are classified by composite key (they live on a
         // separate Artio engine whose session.id() space overlaps order-entry's,
         // so id-keyed lookup would misclassify on a collision).
-        Session trackedDc = dropCopySessions.get(compositeKey);
+        Session trackedDc = dropCopySessions.get(sessionKey);
         if (trackedDc != null) {
-            dropCopyDisconnected(trackedDc, session, compositeKey, reason);
+            dropCopyDisconnected(trackedDc, session, sessionKey, reason);
             return Action.CONTINUE;
         }
 
-        if (compositeKeyByArtioId.remove(session.id()) == null) {
+        // T-0181: the key it was registered under (its dialect's BeginString may differ from now's).
+        String compositeKey = compositeKeyByArtioId.remove(session.id());
+        if (compositeKey == null) {
             // Never-fully-acquired order-entry session; nothing to clean up.
             holdOffline(session, reason);
             return Action.CONTINUE;
@@ -1102,7 +1139,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // too, after it has dealt with them itself. They are not the venue's to answer: before,
         // each was logged at WARN as unsupported, and on a drop-copy session answered with a 35=j.
         if (!isSessionLevel(messageType)) {
-            onApplicationMessage(buffer, offset, length, session, sequenceIndex, messageType, messageInfo);
+            onApplicationMessage(buffer, offset, length, session, sequenceIndex, messageType, messageInfo,
+                    receivedSequenceNumbers.tracks(libraryId));
         }
         // T-0456: recorded once taken, so that the message's own replay check sees what came before it.
         recordReceived(buffer, offset, length, libraryId, session, sequenceIndex, replayed);
@@ -1112,8 +1150,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// An application message taken: when it arrives, or when a hold after a stall ends (T-0456).
     private void onApplicationMessage(final DirectBuffer buffer, final int offset, final int length,
             final Session session, final int sequenceIndex, final long messageType,
-            final @Nullable OnMessageInfo messageInfo) {
-        String compositeKey = orderEntryKey(session, messageType);
+            final @Nullable OnMessageInfo messageInfo, final boolean orderEntryLibrary) {
+        String compositeKey = orderEntryKey(session, messageType, orderEntryLibrary);
         if (compositeKey == null) {
             return;
         }
@@ -1180,15 +1218,15 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @return the key, or `null` when the message is not order entry's to take (a drop-copy
     ///         session's, refused here, or a session that does not register)
-    private @Nullable String orderEntryKey(final Session session, final long messageType) {
+    private @Nullable String orderEntryKey(final Session session, final long messageType,
+            final boolean orderEntryLibrary) {
         // T-0129 slice 4c2g — drop-copy sessions accept admin traffic
         // only; reject all application messages with 35=j
         // (BusinessMessageReject). Mirrors the QFJ-side
         // `DropCopyFIXAcceptor` behaviour (AC-DC-01 / AC-DC-03).
-        CompositeKey dcCk = session.compositeKey();
-        String dcCompositeKey = "FIX.4.4:" + dcCk.localCompId() + "->" + dcCk.remoteCompId();
-        if (dropCopySessions.containsKey(dcCompositeKey)) {
-            rejects.sendBusinessMessageReject(session, messageType,
+        if (dropCopySessions.containsKey(compositeKey(session))) {
+            // T-0181: in the default dialect; a drop-copy session's id may be an order-entry one's.
+            rejects.sendDropCopyBusinessMessageReject(session, messageType,
                     "Order-entry messages not accepted on drop-copy session");
             return null;
         }
@@ -1205,6 +1243,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // prior registration). Lazy-registering here closes that race.
         // Drop-copy sessions are excluded — they return early in
         // registerSession without populating compositeKeyByArtioId.
+        // T-0181: bound first, as at the acquisition, before the message is checked or decoded; for
+        // the order-entry library's sessions only (a drop-copy session's id may be one's).
+        final String mismatch = binding.onEarlyMessage(session, orderEntryLibrary);
+        if (mismatch != null) {
+            LOG.error("Logging out order-entry session {}: {}", compositeKey(session), mismatch);
+            SessionOutboundWriter.logoutAndDisconnect(session, mismatch);
+            return null;
+        }
         registerSession(session);
         return compositeKeyByArtioId.get(session.id());
     }
@@ -1243,6 +1289,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             rejects.sendBusinessMessageReject(session, msgTypeStr, FeatureRejectText.forValue(gated));
             return;
         }
+        // T-0181: what the session's dialect does not take (Rules NEG-4, DEC-4).
+        if (binding.refuses(session, messageType, msgTypeStr, inboundContext, rejects)) {
+            return;
+        }
         // T-0375 (Feature 027 Rule RL-15): while the session has messages queued, this one waits too.
         final ArtioThrottle t = throttle;
         if (t != null && throttled != null && t.counts(msgTypeStr)) {
@@ -1260,6 +1310,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// gates, for one that has just arrived and one released from the throttle's queue (T-0375).
     private void dispatchApplication(final DirectBuffer buffer, final int offset, final int length,
             final Session session, final long messageType, final int intSessionId, final String compositeKey) {
+        // T-0181 (Rule NEG-3): the translator decodes with the session's dialect.
+        artioFixTranslator.dialect(dialects.forSession(session.id()).plugin());
         CompositeKey ck = session.compositeKey();
         String participantCompId = ck.remoteCompId();
         SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), participantCompId);
@@ -1494,8 +1546,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// T-0456: takes a message held after a stall, the engine having kept the session.
     private void takeHeld(final LibraryStallHold.Held message) {
         DirectBuffer buffer = message.buffer();
+        // The order-entry library's: only its messages are held.
         onApplicationMessage(buffer, 0, buffer.capacity(), message.session(), message.sequenceIndex(),
-                message.messageType(), null);
+                message.messageType(), null, true);
         int msgSeqNum = ReceivedSequenceNumbers.msgSeqNum(buffer, 0, buffer.capacity());
         if (message.pastAGap()) {
             receivedSequenceNumbers.receivedPastAGap(message.libraryId(), message.session().id(),
@@ -1878,17 +1931,28 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
-    /// Builds the string projection `"FIX.4.4:SENDER->TARGET"` from
+    /// Builds the string projection `"<BeginString>:SENDER->TARGET"` from
     /// an Artio session's CompositeKey. Matches the F-037 SBE control
     /// plane convention (T-0122) so [ArtioSecurityStatusBroadcaster] and
     /// the membership-service entitlements string-key consumers work
-    /// unchanged.
+    /// unchanged. T-0181 (Rule NEG-6): the `BeginString` is the session's,
+    /// which the dialect binding makes its dialect's.
     ///
     /// @param session the Artio session whose CompositeKey is projected
-    /// @return the string projection `"FIX.4.4:SENDER->TARGET"`
+    /// @return the string projection, `"FIX.4.4:SENDER->TARGET"` for a FIX 4.4 session
     public static String compositeKey(final Session session) {
         CompositeKey ck = session.compositeKey();
-        return "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
+        return compositeKey(session.beginString(), ck.localCompId(), ck.remoteCompId());
+    }
+
+    /// The string projection of a session's key.
+    ///
+    /// @param beginString the session's `BeginString`
+    /// @param localCompId the venue's CompID
+    /// @param remoteCompId the client's CompID
+    /// @return `"<BeginString>:LOCAL->REMOTE"`
+    static String compositeKey(final String beginString, final String localCompId, final String remoteCompId) {
+        return beginString + ":" + localCompId + "->" + remoteCompId;
     }
 
     /// T-0261: whether `messageType` is a FIX session-level message (Heartbeat, TestRequest,

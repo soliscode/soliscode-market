@@ -1653,6 +1653,28 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 
 **Heartbeat timeout:** Session-level heartbeat miss threshold and disconnection threshold are governed by QuickFIX/J default behaviour: after `HeartBtInt + tolerance` seconds (default tolerance: 10% or 10s, whichever is larger) without a message, the session sends a `TestRequest`; if no `Heartbeat` response arrives within the same window, the session is disconnected. These thresholds are not overridden by application config in v1.
 
+**Order-entry dialect at Logon (T-0181, Feature 040):** with `OE_DIALECT_NEGOTIATION` in
+`market.features.session-layer`, each order-entry Logon is resolved to its dialect
+(`market.oe-fix.dialects.<SenderCompID>`, else `market.oe-fix.default-dialect`), and the session's
+application messages are decoded and encoded by that dialect. A Logon whose credentials fail is
+refused as before, by closing the connection with no Logout. A Logon whose dialect does not match is
+answered with a `Logout (35=5)` in the Logon's own `BeginString` (`8=FIXT.1.1` for a FIXT.1.1 Logon,
+the Logon's for any other), whose `Text (58)` says why, and the connection is closed after 1 s:
+
+| `Text (58)` | When |
+|-------------|------|
+| `BEGINSTRING_MISMATCH: expected=<dialect's> received=<Logon's>` | the Logon's `BeginString` is not its dialect's |
+| `UNSUPPORTED_DIALECT: <BeginString> order entry (<formatId>) is not supported` | its dialect's `BeginString` has no session dictionary on the order-entry engine (FIXT.1.1 until T-0182, FIX.4.2 until T-0183) |
+| `DIALECT_NOT_LOADED: <formatId>` | its dialect names no loaded plugin |
+| `INVALID_DIALECT_CONFIG: <SenderCompID>` | it has no dialect and there is no default |
+
+Without the switch every session uses the default dialect, and a Logon of another `BeginString`
+closes with no Logout, as before. On a session, an order-entry message type its dialect does not
+take (`D`, `F`, `G`, `q`) is answered with `BusinessMessageReject (35=j)`, `BusinessRejectReason (380)
+= 3`, `Text (58) = Unsupported message type for dialect <formatId>`. On a session of a FIXT.1.1
+dialect, an `ApplVerID (1128)` other than the dialect's is answered with `Reject (35=3)`,
+`RefTagID (371) = 1128`, `SessionRejectReason (373) = 18`, and the message is dropped.
+
 **ResendRequest gap-fill timeout:** QuickFIX/J re-sends `ResendRequest` on every session reconnect (after Logon) if the expected inbound sequence number is higher than received. There is no separate gap-fill timeout distinct from the heartbeat/test-request timeout (`HeartBtInt`, default 30 s). A persistent gap causes repeated `ResendRequest` on each reconnect cycle. There is no configurable application-level timeout for gap-fill completion in v1; QuickFIX/J's built-in session-level timeout (governed by `HeartBtInt`) determines when a session without progress is disconnected.
 
 ### New Order Submission

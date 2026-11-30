@@ -110,7 +110,10 @@ match (DIA-4), and `DefaultApplVerID(1137)` match for FIXT.1.1 (DIA-5).
 #### Rule NEG-2 — Compose, don't replace, password auth
 The order-entry Logon `AuthenticationStrategy` MUST compose the existing password
 `OrderEntryAuthenticationStrategy` with dialect resolution; a password failure or
-a dialect mismatch each reject the Logon (`Logout(35=5)` with `Text(58)`).
+a dialect mismatch each reject the Logon (`Logout(35=5)` with `Text(58)`). *As built
+(T-0181):* by the user's decision a credential failure (a wrong password, a lockout, a
+CompID configured for FIXP) is refused as before, by closing the connection with no
+`Logout`; only a dialect mismatch is answered with a `Logout` and its `Text(58)`.
 
 #### Rule NEG-3 — Per-session codec binding
 The resolved `formatId` MUST be bound to the session at Logon; the acceptor MUST
@@ -125,12 +128,17 @@ validator pattern.
 #### Rule NEG-5 — Opt-in via `SessionLayerFeature`
 Order-entry dialect negotiation MUST be gated by a `SessionLayerFeature` flag
 (reuse/extend `FIXT_1_1`); with the feature off, behaviour is exactly today's FIX
-4.4-only path.
+4.4-only path. *As built (T-0181):* by the user's decision the flag is a new value,
+`OE_DIALECT_NEGOTIATION`, so that a venue negotiating FIXT.1.1 for market data does not
+start negotiating order-entry dialects too. Also by the user's decision it is read once,
+at start-up: a reload that changes it takes effect at the next start.
 
 #### Rule NEG-6 — No hardcoded `BeginString` literal
 The composite session key and any other BeginString use on the order-entry path
 MUST be composed from `manifest.beginString()`; the literal `"FIX.4.4"` MUST NOT
-appear on the order-entry path.
+appear on the order-entry path. *As built (T-0181):* the key is composed from the
+session's `BeginString`, which the dialect binding makes the bound manifest's
+(design §6.1, "Session keys").
 
 ### Capabilities (CAP)
 

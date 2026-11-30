@@ -720,7 +720,7 @@
     {
       "name": "market.features.session-layer",
       "defaultValue": [],
-      "description": "enabled values from SessionLayerFeature. Empty: no session-layer feature is enabled."
+      "description": "enabled values from SessionLayerFeature. Empty: no session-layer feature is enabled. OE_DIALECT_NEGOTIATION (T-0181) is read once, at start-up: a change to it at run time is logged and takes effect at the next start."
     },
     {
       "name": "market.features.sides",
@@ -875,7 +875,7 @@
     },
     {
       "name": "market.oe-fix.dialects",
-      "description": "per-session dialect binding: SenderCompID to format id. Unset: every order-entry session uses market.oe-fix.default-dialect."
+      "description": "per-session dialect binding: SenderCompID to format id. Takes effect only with OE_DIALECT_NEGOTIATION in market.features.session-layer (read at start-up, T-0181); without it an entry is validated and logged at WARN. Unset: every order-entry session uses market.oe-fix.default-dialect."
     },
     {
       "name": "market.oe-fix.plugins",

@@ -1,0 +1,107 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.agrona.DirectBuffer;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.session.dialect.DialectIdentity;
+import com.soliscode.market.session.dialect.SessionDialectResolver;
+import com.soliscode.market.session.fixoe.MutableOeRejectView;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.TestDialects;
+
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// T-0181 (Feature 040 Rule NEG-3): [OeOutboundSender] frames each session's messages in the
+/// session's dialect, and a session with no binding in the default.
+@Tag("unit")
+class OeOutboundSenderDialectTest {
+
+    private static final List<OeFixFormatPlugin> PLUGINS = List.of(TestDialects.standard(), TestDialects.fixt());
+
+    private final OeSessionDialects dialects = dialects();
+    private final OeOutboundSender sender = new OeOutboundSender(dialects);
+
+    private static OeSessionDialects dialects() {
+        Map<String, DialectIdentity> identities = new HashMap<>();
+        PLUGINS.forEach(p -> identities.put(p.manifest().formatId(), DialectIdentity.of(p.manifest())));
+        SessionDialectResolver resolver = new SessionDialectResolver(Map.of("FIXTCLIENT", TestDialects.FIXT),
+                id -> Optional.ofNullable(identities.get(id)), TestDialects.STANDARD);
+        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true, Set.of("FIX.4.4", "FIXT.1.1"));
+    }
+
+    @Test
+    @DisplayName("a FIXT.1.1 session's reject is framed 8=FIXT.1.1 with its ApplVerID; a FIX 4.4 one's is not")
+    void eachSessionIsFramedInItsDialect() {
+        AtomicReference<String> fixtFrame = new AtomicReference<>();
+        AtomicReference<String> fix44Frame = new AtomicReference<>();
+        Session fixt = session(1L, "FIXTCLIENT", fixtFrame);
+        Session fix44 = session(2L, "ANYONE", fix44Frame);
+        dialects.onAcquired(1L, "FIXTCLIENT", 50L, "FIXT.1.1");
+
+        assertThat(sender.sendBusinessReject(fixt, reject())).isPositive();
+        assertThat(sender.sendBusinessReject(fix44, reject())).isPositive();
+
+        assertThat(fixtFrame.get()).startsWith("8=FIXT.1.1|").contains("|1128=9|").contains("|35=j|");
+        assertThat(fix44Frame.get()).startsWith("8=FIX.4.4|").doesNotContain("1128=").contains("|35=j|");
+    }
+
+    @Test
+    @DisplayName("a reject sent in a named dialect ignores the session's binding: a drop-copy session's")
+    void aRejectInANamedDialectIgnoresTheBinding() {
+        AtomicReference<String> frame = new AtomicReference<>();
+        Session dropCopy = session(1L, "DC1", frame);
+        dialects.onAcquired(1L, "FIXTCLIENT", 51L, "FIXT.1.1");
+
+        sender.sendBusinessReject(dropCopy, reject(), dialects.defaultDialect());
+
+        assertThat(frame.get()).startsWith("8=FIX.4.4|");
+        assertThat(sender.dialects()).isSameAs(dialects);
+    }
+
+    private static MutableOeRejectView reject() {
+        MutableOeRejectView view = new MutableOeRejectView();
+        view.set("D", 3, "Unsupported");
+        return view;
+    }
+
+    private static Session session(final long id, final String remote, final AtomicReference<String> sent) {
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn("MARKET");
+        when(key.remoteCompId()).thenReturn(remote);
+        Session session = mock(Session.class);
+        when(session.id()).thenReturn(id);
+        when(session.compositeKey()).thenReturn(key);
+        when(session.lastSentMsgSeqNum()).thenReturn(4);
+        when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong())).thenAnswer(inv -> {
+            DirectBuffer buffer = inv.getArgument(0);
+            byte[] bytes = new byte[(int) inv.getArgument(2)];
+            buffer.getBytes(inv.getArgument(1), bytes);
+            sent.set(new String(bytes, StandardCharsets.US_ASCII).replace('\u0001', '|'));
+            return 1L;
+        });
+        return session;
+    }
+}
