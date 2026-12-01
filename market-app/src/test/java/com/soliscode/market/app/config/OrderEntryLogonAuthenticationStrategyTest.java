@@ -15,9 +15,11 @@ import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
+import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
@@ -47,8 +49,10 @@ class OrderEntryLogonAuthenticationStrategyTest {
 
     private final OrderEntryAuthenticationStrategy credentials = mock(OrderEntryAuthenticationStrategy.class);
     private final OeSessionDialects dialects = dialects(true);
+    private final SessionRegistry registry = new SessionRegistry();
     private final OrderEntryLogonAuthenticationStrategy strategy =
-            new OrderEntryLogonAuthenticationStrategy(credentials, dialects);
+            new OrderEntryLogonAuthenticationStrategy(credentials, dialects,
+                    SessionArtioLibraryConfiguration.dropCopySessions(registry));
     private final AuthenticationProxy proxy = mock(AuthenticationProxy.class);
 
     private static OeSessionDialects dialects(final boolean negotiation) {
@@ -56,7 +60,8 @@ class OrderEntryLogonAuthenticationStrategyTest {
         SessionDialectResolver resolver = new SessionDialectResolver(Map.of(),
                 id -> STANDARD.equals(id) ? Optional.of(DialectIdentity.of(standard)) : Optional.empty(), STANDARD);
         return new OeSessionDialects(java.util.List.of(new Fix44OeStandardPlugin()), STANDARD, resolver,
-                negotiation, Set.of("FIX.4.4"));
+                negotiation, OeSessionSetup.oneVersion("FIX.4.4"),
+                new Fix44OeStandardPlugin());
     }
 
     @Test
@@ -139,7 +144,7 @@ class OrderEntryLogonAuthenticationStrategyTest {
     @DisplayName("with negotiation off, a Logon of another BeginString is refused silently")
     void withNegotiationOffAnotherBeginStringIsRefusedSilently() {
         OrderEntryLogonAuthenticationStrategy off = new OrderEntryLogonAuthenticationStrategy(credentials,
-                dialects(false));
+                dialects(false), (venue, client) -> false);
         AbstractLogonDecoder logon = logon("FIXT.1.1", "CLIENT1");
         when(credentials.checkCredentials(logon)).thenReturn(true);
 
@@ -147,6 +152,47 @@ class OrderEntryLogonAuthenticationStrategyTest {
 
         verify(proxy).reject();
         verify(credentials, never()).logonAccepted(any());
+    }
+
+    @Test
+    @DisplayName("T-0182: a drop-copy session is refused on this port, whatever its version, with no Logout, after "
+            + "its password")
+    void aDropCopySessionIsRefusedWhateverItsVersion() {
+        register("VENUE", "DC1", SessionRegistry.SessionType.DROP_COPY);
+        for (final String version : new String[] {"FIX.4.4", "FIXT.1.1", "FIX.4.2"}) {
+            AuthenticationProxy refused = mock(AuthenticationProxy.class);
+            AbstractLogonDecoder logon = logon(version, "DC1");
+            when(credentials.checkCredentials(logon)).thenReturn(true);
+
+            strategy.authenticateAsync(logon, refused);
+
+            verify(credentials).checkCredentials(logon);
+            verify(refused).reject();
+            verify(refused, never()).reject(any(), anyLong());
+            verify(refused, never()).accept();
+        }
+        verify(credentials, never()).logonAccepted(any());
+    }
+
+    @Test
+    @DisplayName("T-0182: the same client CompID at another venue CompID, another type and an unknown one are not "
+            + "refused, and one added later is")
+    void onlyADropCopySessionIsRefused() {
+        register("OTHER", "CLIENT1", SessionRegistry.SessionType.DROP_COPY);
+        register("VENUE", "CLIENT2", SessionRegistry.SessionType.ORDER_ENTRY);
+        when(credentials.checkCredentials(any())).thenReturn(true);
+        for (final String client : new String[] {"CLIENT1", "CLIENT2", "UNKNOWN"}) {
+            strategy.authenticateAsync(logon("FIX.4.4", client), proxy);
+        }
+        verify(proxy, org.mockito.Mockito.times(3)).accept();
+
+        register("VENUE", "UNKNOWN", SessionRegistry.SessionType.DROP_COPY);
+        strategy.authenticateAsync(logon("FIX.4.4", "UNKNOWN"), proxy);
+        verify(proxy).reject();
+    }
+
+    private void register(final String venue, final String client, final SessionRegistry.SessionType type) {
+        registry.register(new SessionRegistry.SessionInfo(venue, client, 7, type, Set.of(), false));
     }
 
     @Test
@@ -159,7 +205,7 @@ class OrderEntryLogonAuthenticationStrategyTest {
 
         strategy.onDisconnect(1L, 6L, DisconnectReason.REMOTE_DISCONNECT);
 
-        dialects.onLogonWithoutAcquisition(2L, 6L);
+        dialects.onLogonWithoutAcquisition(2L, "CLIENT1", 6L, "FIX.4.4");
         assertThat(dialects.forSession(2L)).as("no record bound").isSameAs(dialects.defaultDialect());
     }
 
@@ -189,6 +235,8 @@ class OrderEntryLogonAuthenticationStrategyTest {
         when(header.beginStringLength()).thenReturn(beginString.length());
         when(header.senderCompID()).thenReturn(senderCompId.toCharArray());
         when(header.senderCompIDLength()).thenReturn(senderCompId.length());
+        when(header.targetCompID()).thenReturn("VENUE".toCharArray());
+        when(header.targetCompIDLength()).thenReturn("VENUE".length());
         return logon;
     }
 
@@ -201,6 +249,8 @@ class OrderEntryLogonAuthenticationStrategyTest {
         when(header.beginStringLength()).thenReturn("FIXT.1.1".length());
         when(header.senderCompID()).thenReturn(senderCompId.toCharArray());
         when(header.senderCompIDLength()).thenReturn(senderCompId.length());
+        when(header.targetCompID()).thenReturn("VENUE".toCharArray());
+        when(header.targetCompIDLength()).thenReturn("VENUE".length());
         when(logon.defaultApplVerID()).thenReturn(defaultApplVerId.toCharArray());
         when(logon.defaultApplVerIDLength()).thenReturn(defaultApplVerId.length());
         return logon;

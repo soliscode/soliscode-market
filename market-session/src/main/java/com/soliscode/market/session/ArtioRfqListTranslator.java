@@ -10,7 +10,6 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.RfqCommand;
-import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteRequestAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.RequestLine;
 import com.soliscode.market.session.artiogen.builder.QuoteRequestRejectEncoder;
@@ -43,8 +42,8 @@ final class ArtioRfqListTranslator {
     static final int QRR_NO_MARKET = 8;
     static final int QRR_OTHER = 99;
 
-    private static final int FIX_SIDE_BUY = OeCodes.SIDE_BUY;
-    private static final int FIX_SIDE_SELL = OeCodes.SIDE_SELL;
+    private static final int FIX_SIDE_BUY = 1;
+    private static final int FIX_SIDE_SELL = 2;
     private static final int[] NO_NAMED_DEALERS = new int[0];
 
     private final ArtioFixTranslator translator;

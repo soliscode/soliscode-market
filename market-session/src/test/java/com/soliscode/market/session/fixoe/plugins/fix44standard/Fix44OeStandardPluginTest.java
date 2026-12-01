@@ -22,12 +22,17 @@ import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
+import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
@@ -56,7 +61,9 @@ class Fix44OeStandardPluginTest {
     @DisplayName("capabilities list the order entry messages")
     void capabilitiesListTheOrderEntryMessages() {
         assertThat(plugin.capabilities().inboundMsgTypes()).containsExactlyInAnyOrder("D", "F", "G", "q");
-        assertThat(plugin.capabilities().outboundMsgTypes()).containsExactlyInAnyOrder("8", "9", "j");
+        assertThat(plugin.capabilities().outboundMsgTypes()).containsExactlyInAnyOrder("8", "9", "j", "r");
+        assertThat(plugin.capabilities().throttleExtension()).isFalse();
+        assertThat(plugin.throttleExtension()).isNull();
     }
 
     @Test
@@ -87,13 +94,13 @@ class Fix44OeStandardPluginTest {
         assertThat(v.clOrdId().toString()).isEqualTo("ORD-1");
         assertThat(v.hasSymbol()).isTrue();
         assertThat(v.symbol().toString()).isEqualTo("AAPL");
-        assertThat(v.side()).isEqualTo(OeCodes.SIDE_SELL);
+        assertThat(v.side()).isEqualTo(OeSide.SELL);
         assertThat(v.hasOrderType()).isTrue();
-        assertThat(v.orderType()).isEqualTo(OeCodes.ORD_TYPE_LIMIT);
+        assertThat(v.orderType()).isEqualTo(OeOrdType.LIMIT);
         assertThat(v.hasHandlInst()).isTrue();
         assertThat(v.handlInst()).isEqualTo(OeCodes.HANDL_INST_AUTOMATED_PRIVATE);
         assertThat(v.hasTimeInForce()).isTrue();
-        assertThat(v.timeInForce()).isEqualTo(OeCodes.TIF_GTD);
+        assertThat(v.timeInForce()).isEqualTo(OeTimeInForce.GTD);
         assertThat(v.hasPrice()).isTrue();
         assertThat(v.price()).isEqualTo(PriceScale.parse("100.5"));
         assertThat(v.hasStopPx()).isTrue();
@@ -106,7 +113,11 @@ class Fix44OeStandardPluginTest {
         assertThat(v.hasAccount()).isTrue();
         assertThat(v.account().toString()).isEqualTo("ACC1");
         assertThat(v.hasExecInst()).isTrue();
-        assertThat(v.execInst().toString()).isEqualTo("G 6");
+        assertThat(v.rawExecInst().toString()).isEqualTo("G 6");
+        assertThat(java.util.Arrays.stream(OeExecInst.values()).filter(v::execInst))
+                .containsExactly(OeExecInst.ALL_OR_NONE, OeExecInst.PARTICIPATE_DONT_INITIATE);
+        assertThat(v.problem()).isNull();
+        assertThat(v.hasThrottleInst()).isFalse();
         assertThat(v.hasPegPriceType()).isTrue();
         assertThat(v.pegPriceType()).isEqualTo(OeCodes.PEG_PRIMARY);
         assertThat(v.hasPegOffset()).isTrue();
@@ -135,22 +146,24 @@ class Fix44OeStandardPluginTest {
         assertThat(v.hasPegOffset()).isFalse();
         assertThat(v.hasPegLimitPrice()).isFalse();
         assertThat(v.hasExpireDate()).isFalse();
-        assertThat(v.orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET);
+        assertThat(v.orderType()).isEqualTo(OeOrdType.MARKET);
     }
 
     @Test
     @DisplayName("new order passes letter order types and unknown values through")
     void newOrderPassesLetterOrderTypesAndUnknownValuesThrough() {
         decode('D', "35=D|11=A|55=AAPL|54=1|40=M|59=2|38=1|");
-        assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET_ON_OPEN);
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeOrdType.MARKET_ON_OPEN);
         decode('D', "35=D|11=B|55=AAPL|54=1|40=C|59=5|38=1|");
-        assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET_ON_CLOSE);
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeOrdType.MARKET_ON_CLOSE);
         decode('D', "35=D|11=C|55=AAPL|54=1|40=P|38=1|");
-        assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_PEGGED);
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeOrdType.PEGGED);
         // An unmapped side or order type reaches the platform unchanged, to be rejected there.
         decode('D', "35=D|11=D|55=AAPL|54=9|40=Z|38=1|");
-        assertThat(sink.newOrder().side()).isEqualTo(9);
-        assertThat(sink.newOrder().orderType()).isEqualTo('Z');
+        assertThat(sink.newOrder().side()).isEqualTo(OeSide.UNKNOWN);
+        assertThat(sink.newOrder().rawSide()).isEqualTo(9);
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeOrdType.UNKNOWN);
+        assertThat(sink.newOrder().rawOrderType()).isEqualTo('Z');
     }
 
     @Test
@@ -198,13 +211,20 @@ class Fix44OeStandardPluginTest {
         assertThat(decode('q', "35=q|11=MC-1|530=1|55=AAPL|")).isTrue();
         OeMassCancelView bySymbol = sink.massCancel();
         assertThat(bySymbol.clOrdId().toString()).isEqualTo("MC-1");
-        assertThat(bySymbol.massCancelRequestType()).isEqualTo('1');
+        assertThat(bySymbol.massCancelRequestType()).isEqualTo(OeMassCancelRequestType.of("1"));
+        assertThat(bySymbol.problem()).isNull();
         assertThat(bySymbol.hasSymbol()).isTrue();
         assertThat(bySymbol.symbol().toString()).isEqualTo("AAPL");
 
         assertThat(decode('q', "35=q|11=MC-2|530=7|")).isTrue();
-        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo('7');
+        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.of("7"));
         assertThat(sink.massCancel().hasSymbol()).isFalse();
+
+        // as before: the first character of a longer value, and missing
+        decode('q', "35=q|11=MC-3|530=17|");
+        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.of("1"));
+        decode('q', "35=q|11=MC-4|530=|");
+        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.MISSING);
     }
 
     @Test
@@ -237,7 +257,7 @@ class Fix44OeStandardPluginTest {
         report.ordStatus(OeOrdStatus.NEW);
         report.clOrdId("ORD-1");
         report.symbol("AAPL");
-        report.side(OeCodes.SIDE_BUY);
+        report.side(OeSide.BUY, 1);
         int n = plugin.encodeExecutionReportBody(report, out, 5);
         assertThat(text(out, 5, n)).startsWith("35=8|37=42|11=ORD-1|17=7|150=0|39=0|55=AAPL|54=1|").endsWith("|");
 
@@ -266,7 +286,7 @@ class Fix44OeStandardPluginTest {
         report.symbol("UST10Y");
         report.instrumentReference(new InstrumentReference("TNOTE", "91282CJL6", SecurityIdSource.CUSIP,
                 new BigDecimal("4.125"), LocalDate.of(2033, 11, 15), LocalDate.of(2023, 11, 15), "USD"));
-        report.side(OeCodes.SIDE_BUY);
+        report.side(OeSide.BUY, 1);
         int n = plugin.encodeExecutionReportBody(report, out, 0);
         assertThat(text(out, 0, n)).contains(
                 "|55=UST10Y|48=91282CJL6|22=1|167=TNOTE|541=20331115|225=20231115|223=4.125|54=1|");

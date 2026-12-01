@@ -77,6 +77,9 @@ A future iteration may want per-instrument-group overrides (e.g. options vs. equ
 | `VALIDATION_FAILED` | 0 | Catch-all for `PreTradeValidator` reasons that do not yet have a dedicated cause; later refactors split these out |
 | `INTERNAL_ERROR` | 0 | Broker option / Other |
 | `OTHER` | 0 | Catch-all (back-compat with the no-code `rejectOrder(reason)` callback) |
+| `REQUIRED_FIELD_MISSING` | 99 | T-0182: a field the request's dialect requires is missing or empty. No preset changes it |
+| `UNSUPPORTED_REQUEST_FIELD` | 11 | T-0182: a field or value the request's dialect says is not supported. No preset changes it |
+| `INVALID_REQUEST_FIELD` | 99 | T-0182: a number that cannot be read, an `OrderQty` of zero or less, or a repeated field, on FIX 5.0 SP2. No preset changes it |
 
 ### Preset bundles (target)
 

@@ -33,9 +33,12 @@ class Adr020RecoveredOrderTest {
         assertThat(store.countNonTerminal(2, "TRADER1"))
                 .as("live + recovered, no double count")
                 .isEqualTo(2);
+        assertThat(store.countNonTerminal(1, "TRADER1"))
+                .as("T-0182: not TRADER9's, though its saved number is TRADER1's now")
+                .isEqualTo(2);
         assertThat(store.countNonTerminal(2, null))
-                .as("sessionId-only match")
-                .isEqualTo(1);
+                .as("T-0182: an order with a CompID is never matched by its number")
+                .isZero();
 
         java.util.List<Long> seen = new java.util.ArrayList<>();
         store.enumerateOpenOrders(2, "TRADER1", ctx -> seen.add(ctx.orderId()));

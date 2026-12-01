@@ -7,14 +7,19 @@ package com.soliscode.market.app.plugin;
 import java.io.InputStream;
 import java.util.Optional;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 
 /// Order-entry plugins for the discovery tests (T-0413), named in service files that only the tests
 /// put in a plugin directory (`TestPluginJars`). Discovery reads only their manifest and declared
@@ -77,13 +82,74 @@ public final class TestOePlugins {
         public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out,
+                final int offset) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public @Nullable OeThrottleExtension throttleExtension() {
+            return null;
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return PluginApiVersion.CURRENT;
+        }
     }
 
-    /// Declares nothing, so 1.0.0.
+    /// Declares the venue's own version.
+    public static final class Current extends Base {
+        /// Creates the plugin.
+        public Current() {
+            super("test.current");
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return PluginApiVersion.CURRENT;
+        }
+    }
+
+    /// Has no `pluginApiVersion()`, as a 1.x plugin that declared none: the call is an
+    /// [AbstractMethodError].
     public static final class Undeclared extends Base {
         /// Creates the plugin.
         public Undeclared() {
             super("test.undeclared");
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            throw new AbstractMethodError("pluginApiVersion()");
+        }
+    }
+
+    /// Declares API 1.1.0, the last 1.x version.
+    public static final class OldMinor extends Base {
+        /// Creates the plugin.
+        public OldMinor() {
+            super("test.old.minor");
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return "1.1.0";
+        }
+    }
+
+    /// Declares API 1.0.0.
+    public static final class OldBaseline extends Base {
+        /// Creates the plugin.
+        public OldBaseline() {
+            super("test.old.baseline");
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return "1.0.0";
         }
     }
 
@@ -96,7 +162,7 @@ public final class TestOePlugins {
 
         @Override
         public String pluginApiVersion() {
-            return "2.0.0";
+            return "3.0.0";
         }
     }
 
@@ -109,7 +175,7 @@ public final class TestOePlugins {
 
         @Override
         public String pluginApiVersion() {
-            return "1.99.0";
+            return "2.99.0";
         }
     }
 

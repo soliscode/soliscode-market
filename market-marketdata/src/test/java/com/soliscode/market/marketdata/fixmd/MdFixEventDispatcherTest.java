@@ -28,6 +28,7 @@ import com.soliscode.market.api.fixmd.spi.PluginManifest;
 import com.soliscode.market.api.fixmd.spi.events.IncrementalRefreshEvent;
 import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
@@ -384,6 +385,11 @@ final class MdFixEventDispatcherTest {
 
         CountingPlugin(final MdFixFormatPlugin delegateArg) {
             this.delegate = delegateArg;
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return PluginApiVersion.CURRENT;
         }
 
         @Override public PluginManifest manifest() { return delegate.manifest(); }

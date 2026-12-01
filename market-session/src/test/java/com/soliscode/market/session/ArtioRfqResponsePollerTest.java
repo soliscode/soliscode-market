@@ -22,6 +22,7 @@ import com.soliscode.market.api.RfqBestExecutionEvent;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -94,7 +95,8 @@ class ArtioRfqResponsePollerTest {
         sessionMap.put(42, fixSession);
 
         SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         for (int type = RfqEvent.INVITATION; type <= RfqEvent.REQUEST_ACCEPTED; type++) {
             queue.offer(event(type, 42));
@@ -113,7 +115,8 @@ class ArtioRfqResponsePollerTest {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         queue.offer(event(1, 99));
         poller.drainAll();
@@ -131,7 +134,8 @@ class ArtioRfqResponsePollerTest {
         Map<Integer, Session> sessionMap = new HashMap<>();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         int dealer = 0x10000001;
 
@@ -154,7 +158,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a refused acceptance gets the orders code for a risk refusal and zero otherwise")
     void aRefusedAcceptanceGetsTheOrdersCodeForARiskRefusalAndZeroOtherwise() {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), new HashMap<>(),
-                new SessionRegistry());
+                new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         // T-0308 (Feature 011 Rule RK): without a mapper, a limit 3, a kill switch or suspension 2.
         assertThat(poller.ordRejReason("Position limit exceeded")).isEqualTo(3);
@@ -177,7 +182,8 @@ class ArtioRfqResponsePollerTest {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         Map<String, Session> live = new HashMap<>();
         poller.setOfflineRoute(compId -> null, live::get, dealerId -> null);
@@ -201,7 +207,8 @@ class ArtioRfqResponsePollerTest {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         int[] asked = new int[1];
         poller.setOfflineRoute(compId -> {
@@ -233,7 +240,8 @@ class ArtioRfqResponsePollerTest {
         registry.register(new SessionRegistry.SessionInfo(
                 "MARKET", "DEALER1", 6, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), false));
         registry.bindSessionId(5, Objects.requireNonNull(registry.get("MARKET", "DEALER1")));
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         queue.offer(event(2, 6));
         poller.drainAll();
@@ -248,7 +256,8 @@ class ArtioRfqResponsePollerTest {
         long rfqId = ids.openRfq(42, "MY-QR", 1);
         long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), Map.of(),
-                new SessionRegistry());
+                new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
 
         RfqEvent toRequester = event(2, 42, 0, rfqId, quoteId);
@@ -269,7 +278,8 @@ class ArtioRfqResponsePollerTest {
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(1, mockSession());
         SessionRegistry registry = new SessionRegistry();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, registry,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         assertThat(poller.sessionMap()).isSameAs(sessionMap);
     }
@@ -420,7 +430,8 @@ class ArtioRfqResponsePollerTest {
         Session fixSession = mockSession();
         Map<Integer, Session> sessionMap = new HashMap<>();
         sessionMap.put(0, fixSession);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         List<RfqBestExecution> heard = new ArrayList<>();
         poller.addBestExecutionListener(heard::add);
 
@@ -439,7 +450,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("withdrawals done opens the dealers logon gate")
     void withdrawalsDoneOpensTheDealersLogonGate() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         RfqLogonGate gate = new RfqLogonGate();
         gate.withdrawing(0x10000001);
         poller.setRfqLogonGate(gate);
@@ -520,7 +532,8 @@ class ArtioRfqResponsePollerTest {
 
     private ArtioRfqResponsePoller pollerWith(final RfqIds ids) {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), Map.of(),
-                new SessionRegistry());
+                new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         return poller;
     }

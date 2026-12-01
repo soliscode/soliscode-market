@@ -97,7 +97,7 @@ class CancelReplyConformanceTest {
     @Test
     @DisplayName("cancel of an unknown order is rejected as unknown order with no order")
     void cancelOfAnUnknownOrderIsRejectedAsUnknownOrderWithNoOrder() {
-        translator.translateCancel(cancel("CXL-1", "NOPE", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "NOPE", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).singleElement().satisfies(r -> {
             assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_UNKNOWN_ORDER);
@@ -112,7 +112,7 @@ class CancelReplyConformanceTest {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.addFill(100, 10_000L);
 
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).singleElement().satisfies(r -> {
             assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_TOO_LATE);
@@ -127,7 +127,7 @@ class CancelReplyConformanceTest {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.setPendingReplace(true);
 
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).singleElement().satisfies(r -> {
             assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_ALREADY_PENDING);
@@ -140,7 +140,7 @@ class CancelReplyConformanceTest {
     void cancelWithTheWrongSymbolIsRejectedAsOtherWithTheOrder() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "MSFT"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "MSFT"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).singleElement().satisfies(r -> {
             assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
@@ -154,7 +154,7 @@ class CancelReplyConformanceTest {
     void acceptedCancelRenamesTheOrderAndMarksTheCancelAsRequested() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
 
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).isEmpty();
         assertThat(order.clOrdId()).isEqualTo("CXL-1");
@@ -353,7 +353,7 @@ class CancelReplyConformanceTest {
             MutableOrderContext order = seedOrder("ORD-1", 100);
             builder.fill(event(ending), order, 0, new MutableOeExecReportView());
 
-            translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+            translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
             translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 100, "100"),
                     0, lastLength, 1, 1, "SENDER", 0, null, callback());
 
@@ -369,11 +369,11 @@ class CancelReplyConformanceTest {
     @DisplayName("second request while a cancel is outstanding is rejected as already pending")
     void secondRequestWhileACancelIsOutstandingIsRejectedAsAlreadyPending() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
         assertThat(order.pendingRequest()).isNotNull();
 
         // Both name the order by its current id (the pending cancel's).
-        translator.translateCancel(cancel("CXL-2", "CXL-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-2", "CXL-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
         translator.translateCancelReplace(replace("ORD-2", "CXL-1", "AAPL", '1', 100, "100"),
                 0, lastLength, 1, 1, "SENDER", 0, null, callback());
 
@@ -441,7 +441,7 @@ class CancelReplyConformanceTest {
         orderContextStore.closed(order, 0L);
         orderContextStore.restoreAfterRefusal(ORDER_ID, Objects.requireNonNull(order.pendingRequest()));
 
-        translator.translateCancel(cancel("CXL-1", "ORD-2", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-2", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).singleElement().satisfies(r -> {
             assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_TOO_LATE);
@@ -459,7 +459,7 @@ class CancelReplyConformanceTest {
                 0, lastLength, 1, 1, "SENDER", 0, null, callback());
         orderContextStore.restoreAfterRefusal(ORDER_ID, Objects.requireNonNull(order.pendingRequest()));
 
-        translator.translateCancel(cancel("CXL-1", "ORD-2", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-2", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         assertThat(cancelRejects).isEmpty();
         assertThat(order.clOrdId()).isEqualTo("CXL-1");
@@ -490,7 +490,7 @@ class CancelReplyConformanceTest {
     @DisplayName("cancel that cannot be forwarded withdraws the request and rejects as other")
     void cancelThatCannotBeForwardedWithdrawsTheRequestAndRejectsAsOther() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
         assertThat(order.isCancelRequested()).isTrue();
         MatchingCommand cancelCommand = mock(MatchingCommand.class);
         when(cancelCommand.commandType()).thenReturn(CommandType.CANCEL.wireValue());
@@ -577,7 +577,7 @@ class CancelReplyConformanceTest {
     @DisplayName("confirmation of a requested cancel carries the orders previous cl ord id")
     void confirmationOfARequestedCancelCarriesTheOrdersPreviousClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         MutableOeExecReportView view = new MutableOeExecReportView();
         assertThat(builder.fill(event(ExecType.CANCELLED), order, 0, view)).isTrue();
@@ -618,7 +618,7 @@ class CancelReplyConformanceTest {
     @DisplayName("expiry of an order with a requested cancel outstanding carries no orig cl ord id")
     void expiryOfAnOrderWithARequestedCancelOutstandingCarriesNoOrigClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         MutableOeExecReportView view = new MutableOeExecReportView();
         builder.fill(event(ExecType.EXPIRED), order, 0, view);
@@ -643,7 +643,7 @@ class CancelReplyConformanceTest {
     void cancelOfASuspendedOrderCarriesThePreviousClOrdId() {
         MutableOrderContext order = seedOrder("ORD-1", 100);
         order.markSuspended();
-        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
 
         MutableOeExecReportView view = new MutableOeExecReportView();
         builder.fillSuspendedCancel(order, view);

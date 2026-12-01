@@ -28,7 +28,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /// ```
 ///
 /// @param enabled whether the order-entry dialect registry is built (order entry needs it)
-/// @param defaultDialect the format id used by a session with no entry in `dialects`
+/// @param defaultDialect the format id used by a session with no entry in `dialects`; start-up is
+///        refused if it cannot be used (FIX 5.0 SP2 cannot with session replication, until #491)
 /// @param dialects per-session dialect binding: SenderCompID to format id
 /// @param plugins per-plugin settings, keyed by format id
 @ConfigurationProperties(prefix = "market.oe-fix")

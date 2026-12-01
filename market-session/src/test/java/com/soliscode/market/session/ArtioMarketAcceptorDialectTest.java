@@ -31,7 +31,9 @@ import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixoe.TestDialects;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.library.SessionAcquiredInfo;
 import uk.co.real_logic.artio.messages.DisconnectReason;
@@ -72,7 +74,8 @@ class ArtioMarketAcceptorDialectTest {
         SessionDialectResolver resolver = new SessionDialectResolver(
                 Map.of(MAPPED, TestDialects.OTHER_44, "FIXTCLIENT", TestDialects.FIXT),
                 id -> Optional.ofNullable(identities.get(id)), TestDialects.STANDARD);
-        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true, Set.of("FIX.4.4", "FIXT.1.1"));
+        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true,
+                OeSessionSetup.byVersion("FIX.4.4"), new Fix44OeStandardPlugin());
     }
 
     @BeforeEach
@@ -135,6 +138,37 @@ class ArtioMarketAcceptorDialectTest {
 
         verify(session).logoutAndDisconnect(any(byte[].class));
         assertThat(acceptor.isSessionRegistered(SENDER, "FIXTCLIENT")).isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0182: a refused session that is offline is neither held, registered nor logged out")
+    void aRefusedOfflineSessionIsNeitherHeldNorRegistered() {
+        Session session = session("FIXTCLIENT", 13L, 70L, "FIX.4.4", SessionState.DISCONNECTED);
+        OfflineSessions offline = mock(OfflineSessions.class);
+        acceptor.setOfflineSessions(offline, new SequenceResets());
+
+        acceptor.orderEntryLibraryAcquiring(session);
+        acceptor.onSessionAcquired(session, mock(SessionAcquiredInfo.class));
+
+        verify(offline, never()).onAcquired(any());
+        verify(session, never()).logoutAndDisconnect(any(byte[].class));
+        assertThat(acceptor.isSessionRegistered(SENDER, "FIXTCLIENT")).isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0182: a Logon of another version reaching a session already held logs it out and refuses it")
+    void aLogonOfAnotherVersionAtSessionStartLogsItOut() {
+        Session session = session("FIXTCLIENT", 14L, 71L, "FIXT.1.1", SessionState.ACTIVE);
+        acceptor.orderEntryLibraryAcquiring(session);
+        acceptor.onSessionAcquired(session, mock(SessionAcquiredInfo.class));
+        dialects.onLogon("ANYONE", "FIX.4.4", null, 71L);
+
+        acceptor.onSessionStart(session);
+
+        verify(session).logoutAndDisconnect(any(byte[].class));
+        assertThat(dialects.forSession(14L)).isNull();
+        deliver(session, "35=D|11=C-9|", 'D', 1);
+        verify(translator, never()).dialect(any());
     }
 
     @Test
@@ -241,6 +275,7 @@ class ArtioMarketAcceptorDialectTest {
         CompositeKey key = mock(CompositeKey.class);
         when(key.localCompId()).thenReturn(SENDER);
         when(key.remoteCompId()).thenReturn(target);
+        when(key.localLocationId()).thenReturn(beginString);
         Session session = mock(Session.class);
         when(session.compositeKey()).thenReturn(key);
         when(session.beginString()).thenReturn(beginString);

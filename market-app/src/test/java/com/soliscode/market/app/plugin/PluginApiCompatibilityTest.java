@@ -58,10 +58,30 @@ class PluginApiCompatibilityTest {
         assertThatThrownBy(() -> PluginApiCompatibility.check("fmt", String.class, null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("this venue's " + PluginApiVersion.CURRENT);
-        assertThatCode(() -> PluginApiCompatibility.check("fmt", String.class, PluginApiVersion.BASELINE))
-                .doesNotThrowAnyException();
         assertThatCode(() -> PluginApiCompatibility.check("fmt", String.class, PluginApiVersion.CURRENT))
                 .doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.0.0", "1.1.0", "1.99.7"})
+    @DisplayName("a plugin built for API 1.x is refused and told to be rebuilt, in exactly these words")
+    void aPluginBuiltForApi1IsRefusedAndToldToBeRebuilt(final String declared) {
+        assertThatThrownBy(() -> PluginApiCompatibility.check("acme.oe", String.class, declared, "2.0.0"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Start-up refused. Plugin 'acme.oe' (java.lang.String, an unknown location) does not"
+                        + " work with plugin API 2.0.0: it declares plugin API version " + declared
+                        + ". Rebuild it for API 2.0.0.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0.9.0", "2.1.0", "3.0.0", "1", "1.x.0", ""})
+    @DisplayName("any other version API 2.0.0 does not load, malformed ones too, keeps its text")
+    void anyOtherVersionKeepsItsText(final String declared) {
+        assertThatThrownBy(() -> PluginApiCompatibility.check("acme.oe", String.class, declared, "2.0.0"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Plugin 'acme.oe' (java.lang.String, an unknown location) declares plugin API version "
+                        + declared + ", which this venue's 2.0.0 does not load (the same major version and a minor"
+                        + " version no newer is needed, ADR 051); start-up refused");
     }
 
     @Test

@@ -12,11 +12,13 @@ import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
-import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.session.fixoe.OeExecInsts;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixp.sbe.oe.generated.BooleanType;
 import com.soliscode.market.session.fixp.sbe.oe.generated.BusinessMessageRejectEncoder;
 import com.soliscode.market.session.fixp.sbe.oe.generated.ExecutionReportEncoder;
@@ -77,7 +79,7 @@ public final class SbeReportEncoder implements FixpReportEncoder {
         ids(e, v);
         e.account(v.hasAccount() ? v.account() : "");
         instrument(e, v);
-        e.side(digit(v.side()));
+        e.side(digit(OeNumericCodes.reportedSide(v.rawSide())));
         orderDetails(e, v);
         if (v.hasFill()) {
             e.lastQty(v.lastQty());
@@ -148,9 +150,9 @@ public final class SbeReportEncoder implements FixpReportEncoder {
         e.price().mantissa(v.hasPrice() ? v.price() : nullPrice);
         e.stopPx().mantissa(v.hasStopPx() ? v.stopPx() : nullPrice);
         e.pegOffsetValue(peg && v.pegOffset() != 0 ? v.pegOffset() : ExecutionReportEncoder.pegOffsetValueNullValue());
-        e.timeInForce((byte) ('0' + v.timeInForce()));
+        e.timeInForce((byte) ('0' + v.rawTimeInForce()));
         e.expireDate(v.expireDate());
-        execInst(e, v.execInstFlags());
+        execInst(e, OeExecInsts.flags(v));
         e.transactTime(v.transactTimeMillis() * NANOS_PER_MILLI);
         e.pegPriceType(peg ? (byte) ('0' + pegPriceType(v.pegType(), v.side())) : NO_CHAR);
         e.pegLimitPrice().mantissa(peg && v.pegLimitPrice() != 0L ? v.pegLimitPrice() : nullPrice);
@@ -291,12 +293,12 @@ public final class SbeReportEncoder implements FixpReportEncoder {
     }
 
     /// As FIX 4.4's encoder writes PegPriceType from the peg and the side.
-    private static long pegPriceType(final byte pegType, final int side) {
+    private static long pegPriceType(final byte pegType, final OeSide side) {
         return switch (PegType.fromWire(pegType)) {
             case BID_PEG -> 5;
             case ASK_PEG -> 4;
             case MID_PEG -> 2;
-            case MARKET_PEG -> side == OeCodes.SIDE_BUY ? 4 : 5;
+            case MARKET_PEG -> side == OeSide.BUY ? 4 : 5;
             default -> 0;
         };
     }

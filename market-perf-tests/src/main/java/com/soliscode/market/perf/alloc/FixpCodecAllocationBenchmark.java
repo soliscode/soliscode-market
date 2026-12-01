@@ -40,6 +40,9 @@ import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.AuthFailureThrottler;
 import com.soliscode.market.session.LogonGates;
 import com.soliscode.market.session.OrderEntryCore;
@@ -55,6 +58,7 @@ import com.soliscode.market.session.SessionRegistry.SessionInfo;
 import com.soliscode.market.session.SessionRegistry.SessionType;
 import com.soliscode.market.session.ThrottleHost;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixp.FixpAcceptor;
 import com.soliscode.market.session.fixp.FixpAuthenticator;
 import com.soliscode.market.session.fixp.FixpEvictionListener;
@@ -161,7 +165,7 @@ public class FixpCodecAllocationBenchmark {
         report.ordStatus(OeOrdStatus.NEW);
         report.clOrdId("C1");
         report.symbol("AAPL");
-        report.side(1);
+        report.side(OeSide.BUY, 1);
         report.orderDetails(2, 100L, 0, 1_800_000_000_000L);
         report.price(10_000_000_000L);
         report.leavesQty(100L);
@@ -291,7 +295,10 @@ public class FixpCodecAllocationBenchmark {
         public void newOrder(final OeNewOrderView v, final OrderEntryOrigin originArg, final RejectSink rejects) {
             requests++;
             touched += v.clOrdId().length() + v.clOrdId().charAt(0) + v.symbol().length() + v.account().length()
-                    + v.execInst().length() + v.side() + v.orderType() + v.timeInForce() + v.handlInst()
+                    + OeExecInsts.flags(v) + (v.side() == OeSide.BUY ? 1 : 0) + v.rawSide()
+                    + (v.orderType() == OeOrdType.LIMIT ? 1 : 0) + v.rawOrderType()
+                    + (v.timeInForce() == OeTimeInForce.DAY ? 1 : 0) + v.rawTimeInForce() + v.handlInst()
+                    + (v.problem() != null ? 1 : 0)
                     + v.price() + v.orderQty() + (v.hasStopPx() ? 1 : 0) + (v.hasDisplayQty() ? 1 : 0)
                     + (v.hasPegOffset() ? 1 : 0) + (v.hasExpireDate() ? 1 : 0) + v.securityId().length();
         }

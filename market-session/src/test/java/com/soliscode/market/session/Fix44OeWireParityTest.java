@@ -23,7 +23,6 @@ import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.features.ExecInstFlags;
-import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
@@ -35,6 +34,7 @@ import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeArtioFixFramer;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
@@ -217,12 +217,13 @@ class Fix44OeWireParityTest {
     @Test
     @DisplayName("order reject reports are byte identical")
     void orderRejectReportsAreByteIdentical() {
-        String[][] requests = {
-            {"ORD-9", "AAPL", "2", "Unknown symbol: AAPL"},
-            {"ORD-9", null, "1", "Symbol required"},
-            {null, null, null, "Internal error"},
-            {"ORD-9", "MSFT", "5", ""},
-        };
+        List<String[]> requests = new ArrayList<>(List.of(
+            new String[] {"ORD-9", null, "1", "Symbol required"},
+            new String[] {null, null, null, "Internal error"},
+            new String[] {"ORD-9", "MSFT", "5", ""}));
+        for (char side = '1'; side <= '9'; side++) { // T-0182: each side, short sales among them
+            requests.add(new String[] {"ORD-9", "AAPL", String.valueOf(side), "Unknown symbol: AAPL"});
+        }
         for (final String[] request : requests) {
             for (final int ordRejReason : new int[] {0, 1, 5, 99}) {
                 String clOrdId = request[0];
@@ -276,7 +277,8 @@ class Fix44OeWireParityTest {
         if (symbol != null) {
             view.symbol(symbol);
         }
-        view.side(side != 0 ? side - '0' : OeCodes.SIDE_BUY);
+        int rawSide = side != 0 ? side - '0' : 0; // the dialect writes Buy for a missing side
+        view.side(OeNumericCodes.side(rawSide), rawSide);
         if (!reason.isEmpty()) {
             view.text(reason);
         }

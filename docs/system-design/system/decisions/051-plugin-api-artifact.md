@@ -4,7 +4,8 @@
 decisions recorded on the issue. It amends ADR 036 and Feature 040 §10.2 (the drop-in route is a
 venue setting, not Spring Boot's `PropertiesLauncher`) and Feature 038's deployment notes. The
 binary order-entry, market-data feed and drop-copy plugin interfaces (#414, #415, #416) are later
-minor versions of the same artifact.
+minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). What §2 says of 1.0.0 plugins
+loading, and of a default version, was so until then.
 
 ## Context
 
@@ -69,6 +70,16 @@ venue's 0.1.N, and is installed with every venue release under that version.
   in both interfaces' documentation: a plugin that does not declares 1.0.0 and is loaded on any
   1.x venue, and fails at its first call of a method its venue lacks. The venue logs a warning for
   each plugin from the plugin directory that declares 1.0.0.
+
+- **2.0.0** is T-0182's (2026-11-30), a major version made under the user's directive that nothing
+  need stay compatible before the venue's 1.0.0. The order-entry views have types for their codes,
+  with the raw values beside them, and say what a dialect does not take (`problem()`). Dialects also
+  write the mass cancel report, and have the throttle extension's types. **No order-entry interface has a
+  default method,** so a plugin cannot leave one out without knowing. Both plugin interfaces must declare
+  `pluginApiVersion()`, and `PluginApiVersion.BASELINE` is gone. So every 1.x plugin, market-data ones
+  included, must be rebuilt. One that declares 1.x, does not link or cannot be read as a service
+  refuses start-up with a message that says to rebuild it for 2.0.0. The 1.x signature lists are kept
+  as they were.
 
 **The rule.** A venue whose plugin API is `M.n.p` loads a plugin that declares `M.m.q` with
 `m ≤ n`, whatever `q`. A plugin that declares another major version, or a minor version newer than
@@ -141,8 +152,8 @@ warning saying so.
   it the default, or, with `OE_DIALECT_NEGOTIATION`, by mapping a session to it in
   `market.oe-fix.dialects` (ADR 036, Amendment 2).
 
-- A plugin built in another repository depends on `com.soliscode:market-plugin-api:1.1.0` (or any
-  1.x it needs), compiles against nothing else, and is deployed by putting its jar in the venue's
+- A plugin built in another repository depends on `com.soliscode:market-plugin-api:2.0.0` (or any
+  2.x it needs), compiles against nothing else, and is deployed by putting its jar in the venue's
   plugin directory and naming its format id in the settings (the default dialect for order entry,
   per session for market data).
 - A change to `Session`, `InstrumentReference` or another of the ten core types now needs the

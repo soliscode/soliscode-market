@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.agrona.DirectBuffer;
@@ -17,12 +16,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
+import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixoe.TestDialects;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
@@ -49,7 +53,9 @@ class OeOutboundSenderDialectTest {
         PLUGINS.forEach(p -> identities.put(p.manifest().formatId(), DialectIdentity.of(p.manifest())));
         SessionDialectResolver resolver = new SessionDialectResolver(Map.of("FIXTCLIENT", TestDialects.FIXT),
                 id -> Optional.ofNullable(identities.get(id)), TestDialects.STANDARD);
-        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true, Set.of("FIX.4.4", "FIXT.1.1"));
+        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true,
+                OeSessionSetup.byVersion("FIX.4.4"),
+                new Fix44OeStandardPlugin());
     }
 
     @Test
@@ -75,10 +81,36 @@ class OeOutboundSenderDialectTest {
         Session dropCopy = session(1L, "DC1", frame);
         dialects.onAcquired(1L, "FIXTCLIENT", 51L, "FIXT.1.1");
 
-        sender.sendBusinessReject(dropCopy, reject(), dialects.defaultDialect());
+        sender.sendBusinessReject(dropCopy, reject(), dialects.dropCopyDialect());
 
         assertThat(frame.get()).startsWith("8=FIX.4.4|");
         assertThat(sender.dialects()).isSameAs(dialects);
+    }
+
+    @Test
+    @DisplayName("T-0182: nothing is sent on a refused session, a drop-copy session with its id is not affected, "
+            + "and no send's result is a storing sink's refusal")
+    void nothingIsSentOnARefusedSession() {
+        AtomicReference<String> frame = new AtomicReference<>();
+        Session refused = session(1L, "FIXTCLIENT", frame);
+        assertThat(dialects.onAcquired(1L, "FIXTCLIENT", 52L, "FIX.4.4")).isNotNull();
+
+        assertThat(sender.sendExecutionReport(refused, mock(OeExecReportView.class)))
+                .isEqualTo(OeOutboundSender.SESSION_REFUSED);
+        assertThat(sender.sendExecutionReport(refused, mock(OeExecReportView.class), true))
+                .isEqualTo(OeOutboundSender.SESSION_REFUSED);
+        assertThat(sender.sendOrderCancelReject(refused, mock(OeCancelRejectView.class)))
+                .isEqualTo(OeOutboundSender.SESSION_REFUSED);
+        assertThat(sender.sendBusinessReject(refused, reject())).isEqualTo(OeOutboundSender.SESSION_REFUSED);
+        assertThat(sender.sendMassCancelReport(refused, mock(OeMassCancelReportView.class)))
+                .isEqualTo(OeOutboundSender.SESSION_REFUSED);
+        assertThat(frame.get()).isNull();
+
+        assertThat(sender.sendBusinessReject(session(1L, "DC1", frame), reject(), dialects.dropCopyDialect()))
+                .isPositive();
+        assertThat(frame.get()).startsWith("8=FIX.4.4|");
+        assertThat(OeOutboundSender.SESSION_REFUSED).isNegative().isNotEqualTo(OeOutboundSender.ENCODE_FAILED)
+                .isNotEqualTo(OrderEntrySink.NOT_STORED);
     }
 
     private static MutableOeRejectView reject() {

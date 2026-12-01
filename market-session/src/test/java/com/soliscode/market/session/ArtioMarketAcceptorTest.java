@@ -313,7 +313,7 @@ class ArtioMarketAcceptorTest {
         deliver(handler, dropCopy, 'D');     // a NewOrderSingle on a drop-copy session
 
         ArgumentCaptor<OeRejectView> rejects = ArgumentCaptor.forClass(OeRejectView.class);
-        OeSessionDialects.Dialect defaultDialect = sender.dialects().defaultDialect();
+        OeSessionDialects.Dialect defaultDialect = sender.dialects().dropCopyDialect();
         verify(sender).sendBusinessReject(eq(orderEntry), rejects.capture());
         // T-0181: a drop-copy session's reject names the default dialect: its id may be an order-entry one's.
         verify(sender).sendBusinessReject(eq(dropCopy), rejects.capture(), eq(defaultDialect));
@@ -330,7 +330,8 @@ class ArtioMarketAcceptorTest {
         Reply<SessionReplyStatus> request = mock(Reply.class);
         when(request.isExecuting()).thenReturn(true);
         when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(request);
-        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER);
+        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                OeSessionDialects.single(new Fix44OeStandardPlugin()));
         acceptor.setOfflineSessions(offline, new SequenceResets());
         Session away = mockSession(SENDER, TARGET, 120L);
         when(away.state()).thenReturn(SessionState.DISCONNECTED);
@@ -347,7 +348,8 @@ class ArtioMarketAcceptorTest {
     @Test
     @DisplayName("a session taken over offline is registered not held")
     void aSessionTakenOverOfflineIsRegisteredNotHeld() {
-        OfflineSessions offline = new OfflineSessions(mock(FixLibrary.class), mock(FixEngine.class), SENDER);
+        OfflineSessions offline = new OfflineSessions(mock(FixLibrary.class), mock(FixEngine.class), SENDER,
+                OeSessionDialects.single(new Fix44OeStandardPlugin()));
         acceptor.setOfflineSessions(offline, new SequenceResets());
         Session takenOver = mockSession(SENDER, TARGET, 121L);
         when(takenOver.state()).thenReturn(SessionState.DISCONNECTED);

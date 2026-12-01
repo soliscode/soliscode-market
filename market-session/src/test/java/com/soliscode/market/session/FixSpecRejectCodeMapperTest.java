@@ -100,6 +100,25 @@ class FixSpecRejectCodeMapperTest {
     /// will compile-fail — but this test catches the case of a
     /// "default returned but never asserted" drift.
     @Test
+    @DisplayName("a missing or unreadable field is 99 and an unsupported one 11, in every preset, unless overridden")
+    void aMissingRequiredFieldIs99AndAnUnsupportedOneIs11InEveryPreset() {
+        for (final RejectCodePreset preset : RejectCodePreset.values()) {
+            RejectCodeMapper codes = new PresetRejectCodeMapper(preset);
+            assertThat(codes.ordRejReason(RejectCause.REQUIRED_FIELD_MISSING)).as("%s", preset).isEqualTo(99);
+            assertThat(codes.ordRejReason(RejectCause.UNSUPPORTED_REQUEST_FIELD)).as("%s", preset).isEqualTo(11);
+            assertThat(codes.ordRejReason(RejectCause.INVALID_REQUEST_FIELD)).as("%s", preset).isEqualTo(99);
+            RejectCodeMapper overridden = new PresetRejectCodeMapper(preset, java.util.Map.of(
+                    RejectCause.REQUIRED_FIELD_MISSING, 5, RejectCause.UNSUPPORTED_REQUEST_FIELD, 0,
+                    RejectCause.INVALID_REQUEST_FIELD, 4));
+            assertThat(overridden.ordRejReason(RejectCause.REQUIRED_FIELD_MISSING)).as("%s", preset).isEqualTo(5);
+            assertThat(overridden.ordRejReason(RejectCause.UNSUPPORTED_REQUEST_FIELD)).as("%s", preset).isZero();
+            assertThat(overridden.ordRejReason(RejectCause.INVALID_REQUEST_FIELD)).as("%s", preset).isEqualTo(4);
+        }
+        assertThat(new PresetRejectCodeMapper(RejectCodePreset.CME_STYLE)
+                .ordRejReason(RejectCause.UNSUPPORTED_EXEC_INST)).as("why it has a cause of its own").isEqualTo(99);
+    }
+
+    @Test
     @DisplayName("every cause is covered by this test")
     void everyCauseIsCoveredByThisTest() {
         EnumSet<RejectCause> covered = EnumSet.of(
@@ -121,7 +140,10 @@ class FixSpecRejectCodeMapperTest {
                 RejectCause.EXCEEDS_LIMIT,
                 RejectCause.VALIDATION_FAILED,
                 RejectCause.INTERNAL_ERROR,
-                RejectCause.OTHER);
+                RejectCause.OTHER,
+                RejectCause.REQUIRED_FIELD_MISSING,
+                RejectCause.UNSUPPORTED_REQUEST_FIELD,
+                RejectCause.INVALID_REQUEST_FIELD);
         assertThat(covered).containsExactlyInAnyOrder(RejectCause.values());
     }
 }

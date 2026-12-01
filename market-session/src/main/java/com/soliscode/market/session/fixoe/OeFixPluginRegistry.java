@@ -41,6 +41,9 @@ public final class OeFixPluginRegistry {
     private final Logger log = LoggerFactory.getLogger(OeFixPluginRegistry.class);
 
     private final List<OeFixFormatPlugin> rawPlugins;
+    private final OeFixFormatPlugin rawDropCopyPlugin;
+    private final SafeOePluginProxy dropCopyPlugin;
+    private boolean dropCopyStarted;
     private final Map<String, Map<String, String>> pluginConfigByFormatId;
 
     private final List<OeFixFormatPlugin> proxies = new ArrayList<>();
@@ -53,8 +56,14 @@ public final class OeFixPluginRegistry {
     ///
     /// @param rawPluginsArg             the discovered + enabled plugins, in load order
     /// @param pluginConfigByFormatIdArg per-plugin opaque config (`market.oe-fix.plugins.<id>.config.*`)
+    /// @param dropCopyPluginArg T-0182: drop copy's own FIX 4.4 dialect, an instance of its own. It is
+    ///        not one of the loaded plugins, so no Logon is bound to it and the settings cannot turn it
+    ///        off. It has no plugin settings, and starts and stops with the others.
     public OeFixPluginRegistry(final List<OeFixFormatPlugin> rawPluginsArg,
-                               final Map<String, Map<String, String>> pluginConfigByFormatIdArg) {
+                               final Map<String, Map<String, String>> pluginConfigByFormatIdArg,
+                               final OeFixFormatPlugin dropCopyPluginArg) {
+        this.rawDropCopyPlugin = dropCopyPluginArg;
+        this.dropCopyPlugin = new SafeOePluginProxy(dropCopyPluginArg);
         this.rawPlugins = List.copyOf(rawPluginsArg);
         this.pluginConfigByFormatId = Map.copyOf(pluginConfigByFormatIdArg);
     }
@@ -67,26 +76,15 @@ public final class OeFixPluginRegistry {
         }
         validateUniqueness();
         // Validate every plugin before starting any, so an invalid one never leaves others running.
-        for (final OeFixFormatPlugin plugin : rawPlugins) {
-            final OePluginManifest manifest = plugin.manifest();
-            validateManifest(manifest);
-            validateDictionaryWellFormed(plugin, manifest.formatId());
-        }
+        rawPlugins.forEach(this::validate);
+        validate(rawDropCopyPlugin);
         for (final OeFixFormatPlugin plugin : rawPlugins) {
             final OePluginManifest manifest = plugin.manifest();
 
             final SafeOePluginProxy proxy = new SafeOePluginProxy(plugin);
             final Map<String, String> config =
                     pluginConfigByFormatId.getOrDefault(manifest.formatId(), Map.of());
-            try {
-                proxy.start(new StartupContextImpl(manifest.formatId(), config));
-            } catch (final Exception e) {
-                // Rule DEP-3: boot fails; plugins already started are stopped, best effort.
-                stop();
-                throw new IllegalStateException(
-                        "oe-fix plugin '" + manifest.formatId() + "' threw on start(): "
-                                + e.getClass().getName() + ": " + e.getMessage(), e);
-            }
+            start(proxy, config);
 
             final int index = proxies.size();
             proxies.add(proxy);
@@ -96,18 +94,52 @@ public final class OeFixPluginRegistry {
             log.info("Loaded OE FIX plugin '{}' v{} (beginString={}, index={})",
                     manifest.formatId(), manifest.schemaVersion(), manifest.beginString(), index);
         }
+        start(dropCopyPlugin, Map.of());
+        dropCopyStarted = true;
         started = true;
     }
 
-    /// Stops every plugin (best-effort), in load order.
-    public synchronized void stop() {
-        for (final OeFixFormatPlugin proxy : proxies) {
-            try {
-                proxy.stop();
-            } catch (final Exception e) {
-                log.warn("oe-fix plugin '{}' threw on stop()", proxy.manifest().formatId(), e);
-            }
+    private void validate(final OeFixFormatPlugin plugin) {
+        final OePluginManifest manifest = plugin.manifest();
+        validateManifest(manifest);
+        validateDictionaryWellFormed(plugin, manifest.formatId());
+        validateThrottleExtension(plugin, manifest.formatId());
+    }
+
+    private void start(final SafeOePluginProxy proxy, final Map<String, String> config) {
+        final String formatId = proxy.manifest().formatId();
+        try {
+            proxy.start(new StartupContextImpl(formatId, config));
+        } catch (final Exception e) {
+            // Rule DEP-3: boot fails; plugins already started are stopped, best effort.
+            stop();
+            throw new IllegalStateException(
+                    "oe-fix plugin '" + formatId + "' threw on start(): "
+                            + e.getClass().getName() + ": " + e.getMessage(), e);
         }
+    }
+
+    /// Stops every plugin (best-effort), in load order, and then drop copy's.
+    public synchronized void stop() {
+        proxies.forEach(this::stop);
+        if (dropCopyStarted) {
+            stop(dropCopyPlugin);
+        }
+    }
+
+    private void stop(final OeFixFormatPlugin proxy) {
+        try {
+            proxy.stop();
+        } catch (final Exception e) {
+            log.warn("oe-fix plugin '{}' threw on stop()", proxy.manifest().formatId(), e);
+        }
+    }
+
+    /// Returns drop copy's own dialect (T-0182), which no lookup by format id or index finds.
+    ///
+    /// @return the plugin's proxy
+    public OeFixFormatPlugin dropCopyPlugin() {
+        return dropCopyPlugin;
     }
 
     /// Returns the plugin (proxy) bound to the given `formatId`.
@@ -185,6 +217,18 @@ public final class OeFixPluginRegistry {
             throw new IllegalStateException(
                     "OE FIX plugin '" + m.formatId() + "' declares applVerId for a non-FIXT beginString "
                             + m.beginString());
+        }
+    }
+
+    /// Rule CAP-3: what a plugin says of its throttle extension is what it has. The plugin itself is
+    /// asked, before its proxy is made.
+    private static void validateThrottleExtension(final OeFixFormatPlugin plugin, final String formatId) {
+        final boolean declared = plugin.capabilities().throttleExtension();
+        final boolean provided = plugin.throttleExtension() != null;
+        if (declared != provided) {
+            throw new IllegalStateException("Start-up refused. Plugin " + formatId
+                    + " says its throttle extension is " + (declared ? "on" : "off") + ", but it "
+                    + (provided ? "provides one." : "does not provide one."));
         }
     }
 

@@ -22,6 +22,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.support.BeanDefinitionBuilder;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
@@ -45,16 +48,24 @@ import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
 import com.soliscode.market.app.plugin.PluginClassLoader;
 import com.soliscode.market.app.plugin.TestOePlugins;
 import com.soliscode.market.session.OeOutboundSender;
 import com.soliscode.market.session.fixoe.OeFixPluginRegistry;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -70,6 +81,11 @@ class OeFixConfigurationTest {
             PluginClassLoader.open(null, OeFixConfigurationTest.class.getClassLoader());
     private static final String OTHER = "test.fix.4.4.oe";
     private static final String FIXT = "test.fix.5.0sp2.oe";
+
+    private static final OeSessionSetup BY_VERSION =
+            OeSessionSetup.byVersion(OeFixConfiguration.SESSION_BEGIN_STRING);
+    private static final OeSessionSetup REPLICATED =
+            OeSessionSetup.oneVersion(OeFixConfiguration.SESSION_BEGIN_STRING);
 
     private final OeFixConfiguration configuration = new OeFixConfiguration();
 
@@ -134,8 +150,8 @@ class OeFixConfigurationTest {
         assertThat(registry.knownFormatIds()).contains("fix.4.4.oe.standard");
         OeFixFormatPlugin defaultPlugin = configuration.defaultOeFixPlugin(registry, properties);
         assertThat(defaultPlugin.manifest().formatId()).isEqualTo("fix.4.4.oe.standard");
-        OeSessionDialects dialects = configuration.oeSessionDialects(registry, properties, features(false));
-        OeOutboundSender sender = configuration.oeOutboundSender(dialects);
+        OeSessionDialects dialects = configuration.oeSessionDialects(registry, properties, features(false), BY_VERSION);
+        OeOutboundSender sender = configuration.oeOutboundSender(dialects, 16_384);
         assertThat(sender.dialects()).isSameAs(dialects);
         assertThat(dialects.defaultDialect().formatId()).isEqualTo("fix.4.4.oe.standard");
     }
@@ -148,8 +164,8 @@ class OeFixConfigurationTest {
         OeFixProperties properties = bind(Map.of("market.oe-fix.dialects.MAPPED", OTHER));
         OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(OTHER, "FIX.4.4", null));
 
-        OeSessionDialects on = configuration.oeSessionDialects(registry, properties, features(true));
-        OeSessionDialects off = configuration.oeSessionDialects(registry, properties, features(false));
+        OeSessionDialects on = configuration.oeSessionDialects(registry, properties, features(true), BY_VERSION);
+        OeSessionDialects off = configuration.oeSessionDialects(registry, properties, features(false), BY_VERSION);
 
         assertThat(on.negotiation()).isTrue();
         assertThat(on.onLogon("MAPPED", "FIX.4.4", null, 1L)).isNull();
@@ -161,23 +177,135 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    @DisplayName("a default dialect with no session dictionary stops the start-up; a mapping to one is warned of")
-    void aDefaultDialectWithNoSessionDictionaryStopsTheStartUp() {
+    @DisplayName("T-0182: with replication a FIXT.1.1 default stops the start-up, and its mapping's Logons are refused")
+    void withReplicationFixtIsNotSupported() {
         OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(FIXT, "FIXT.1.1", "9"));
 
         assertThatThrownBy(() -> configuration.oeSessionDialects(registry,
-                bind(Map.of("market.oe-fix.default-dialect", FIXT)), features(true)))
+                bind(Map.of("market.oe-fix.default-dialect", FIXT)), features(true), REPLICATED))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("market.oe-fix.default-dialect")
-                .hasMessageContaining("FIXT.1.1");
+                .hasMessage("market.oe-fix.default-dialect: The default order-entry dialect '" + FIXT
+                        + "' has BeginString FIXT.1.1, for which the order-entry engine has no session dictionary "
+                        + "(it has [FIX.4.4]); it is not supported yet");
         OeSessionDialects mapped = configuration.oeSessionDialects(registry,
-                bind(Map.of("market.oe-fix.dialects.FIXTCLIENT", FIXT)), features(true));
-        assertThat(mapped.onLogon("FIXTCLIENT", "FIXT.1.1", null, 2L)).isNotNull();
+                bind(Map.of("market.oe-fix.dialects.FIXTCLIENT", FIXT)), features(true), REPLICATED);
+        assertThat(mapped.onLogon("FIXTCLIENT", "FIXT.1.1", null, 2L)).isEqualTo(new OeSessionDialects.LogonRefusal(
+                "UNSUPPORTED_DIALECT: FIXT.1.1 order entry (" + FIXT + ") is not supported"));
         assertThat(OeFixConfiguration.SESSION_BEGIN_STRING).isEqualTo("FIX.4.4");
     }
 
+    @Test
+    @DisplayName("T-0182: without replication a FIXT.1.1 dialect needs ApplVerID 9, and FIX 4.2 has no dictionary")
+    void withoutReplicationOnlyApplVerId9IsSupported() {
+        OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(FIXT, "FIXT.1.1", "9"),
+                new Renamed("test.sp1", "FIXT.1.1", "8"), new Renamed("test.42", "FIX.4.2", null));
+
+        assertThat(configuration.oeSessionDialects(registry, bind(Map.of("market.oe-fix.default-dialect", FIXT)),
+                features(true), BY_VERSION).defaultDialect().formatId()).isEqualTo(FIXT);
+        assertThatThrownBy(() -> configuration.oeSessionDialects(registry,
+                bind(Map.of("market.oe-fix.default-dialect", "test.sp1")), features(true), BY_VERSION))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("market.oe-fix.default-dialect: The default order-entry dialect 'test.sp1' has "
+                        + "ApplVerID 8, but FIXT.1.1 order entry supports only ApplVerID 9");
+        assertThatThrownBy(() -> configuration.oeSessionDialects(registry,
+                bind(Map.of("market.oe-fix.default-dialect", "test.42")), features(true), BY_VERSION))
+                .hasMessageEndingWith("(it has [FIX.4.4, FIXT.1.1]); it is not supported yet");
+    }
+
+    @Test
+    @DisplayName("T-0182: a mapping that cannot be bound is warned of, with why")
+    void aMappingThatCannotBeBoundIsWarnedOf() {
+        OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(FIXT, "FIXT.1.1", "9"),
+                new Renamed("test.sp1", "FIXT.1.1", "8"));
+        OeFixProperties properties = bind(Map.of("market.oe-fix.dialects.SP1", "test.sp1",
+                "market.oe-fix.dialects.SP2", FIXT));
+
+        assertThat(warnings(() -> configuration.oeSessionDialects(registry, properties, features(true), BY_VERSION)))
+                .containsExactly("market.oe-fix.dialects.SP1 = test.sp1 has ApplVerID 8, but FIXT.1.1 order entry "
+                        + "supports only ApplVerID 9: its Logons are refused");
+        assertThat(warnings(() -> configuration.oeSessionDialects(registry, properties, features(true), REPLICATED)))
+                .containsExactlyInAnyOrder("market.oe-fix.dialects.SP1 = test.sp1 has BeginString FIXT.1.1, which "
+                        + "order entry does not support yet: its Logons are refused",
+                        "market.oe-fix.dialects.SP2 = " + FIXT + " has BeginString FIXT.1.1, which order entry does "
+                        + "not support yet: its Logons are refused");
+    }
+
+    @Test
+    @DisplayName("T-0182: the setup is replication's where its archive is defined, which is not created to find out")
+    void theSetupIsReplicationsWhereItsArchiveIsDefined() {
+        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+        assertThat(configuration.oeSessionSetup(beans).versions()).containsExactly("FIX.4.4", "FIXT.1.1");
+
+        beans.registerBeanDefinition("archive", BeanDefinitionBuilder.genericBeanDefinition(
+                SessionReplicationArchive.class, () -> {
+                    throw new IllegalStateException("created");
+                }).getBeanDefinition());
+        assertThat(configuration.oeSessionSetup(beans).versions()).containsExactly("FIX.4.4");
+        assertThat(beans.containsSingleton("archive")).isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0182: drop copy has its FIX 4.4 dialect even when the settings turn that plugin off")
+    void dropCopyHasItsDialectWhenItsPluginIsOff() {
+        OeFixProperties properties = bind(Map.of("market.oe-fix.plugins.[fix.4.4.oe.standard].enabled", "false",
+                "market.oe-fix.default-dialect", FIXT));
+        OeFixPluginRegistry registry = started(new Renamed(FIXT, "FIXT.1.1", "9"));
+        OeSessionDialects dialects = configuration.oeSessionDialects(registry, properties, features(true), BY_VERSION);
+
+        assertThat(properties.isPluginEnabled("fix.4.4.oe.standard")).isFalse();
+        assertThat(dialects.defaultDialect().formatId()).isEqualTo(FIXT);
+        assertThat(dialects.byFormatId("fix.4.4.oe.standard")).isNull();
+        assertThat(dialects.dropCopyDialect().formatId()).isEqualTo("fix.4.4.oe.standard");
+        assertThat(dialects.dropCopyDialect().plugin()).isSameAs(registry.dropCopyPlugin());
+    }
+
+    @Test
+    @DisplayName("T-0182: the venue finds its SP2 dialect, uses it as the default or a mapping, and takes its Logons")
+    void theVenueFindsItsSp2Dialect() {
+        String sp2 = "fix.5.0sp2.oe.standard";
+        OeFixProperties asDefault = bind(Map.of("market.oe-fix.default-dialect", sp2));
+        OeFixProperties mapped = bind(Map.of("market.oe-fix.dialects.SP2", sp2));
+        for (final OeFixProperties properties : List.of(asDefault, mapped)) {
+            OeFixPluginRegistry registry = configuration.oeFixPluginRegistry(properties, CLASS_PATH);
+            assertThat(registry.knownFormatIds()).contains("fix.4.4.oe.standard", sp2);
+            OeSessionDialects dialects =
+                    configuration.oeSessionDialects(registry, properties, features(true), BY_VERSION);
+            assertThat(dialects.onLogon("SP2", "FIXT.1.1", "9", 1L)).isNull();
+            assertThat(dialects.onLogon("SP2", "FIXT.1.1", "8", 2L)).isEqualTo(
+                    new OeSessionDialects.LogonRefusal("APPLVERID_MISMATCH: expected=9 received=8"));
+            assertThat(dialects.onLogon("SP2", "FIX.4.4", null, 3L)).isEqualTo(new OeSessionDialects.LogonRefusal(
+                    "BEGINSTRING_MISMATCH: expected=FIXT.1.1 received=FIX.4.4"));
+            registry.stop();
+        }
+
+        OeFixPluginRegistry registry = configuration.oeFixPluginRegistry(mapped, CLASS_PATH);
+        assertThat(configuration.oeSessionDialects(registry, mapped, features(true), REPLICATED)
+                .onLogon("SP2", "FIXT.1.1", "9", 4L)).isEqualTo(new OeSessionDialects.LogonRefusal(
+                        "UNSUPPORTED_DIALECT: FIXT.1.1 order entry (" + sp2 + ") is not supported"));
+        registry.stop();
+        OeFixPluginRegistry off = configuration.oeFixPluginRegistry(
+                bind(Map.of("market.oe-fix.plugins.[" + sp2 + "].enabled", "false")), CLASS_PATH);
+        assertThat(off.knownFormatIds()).contains("fix.4.4.oe.standard").doesNotContain(sp2);
+        off.stop();
+    }
+
+    private static List<String> warnings(final Runnable run) {
+        Logger logger = (Logger) LoggerFactory.getLogger(OeFixConfiguration.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            run.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().filter(e -> e.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
     private static OeFixPluginRegistry started(final OeFixFormatPlugin... plugins) {
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(plugins), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(plugins), Map.of(),
+                new Fix44OeStandardPlugin());
         registry.start();
         return registry;
     }
@@ -256,7 +384,7 @@ class OeFixConfigurationTest {
             assertThatThrownBy(() -> configuration.oeFixPluginRegistry(bind(Map.of()), plugins))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("'test.next.major'")
-                    .hasMessageContaining("declares plugin API version 2.0.0")
+                    .hasMessageContaining("declares plugin API version 3.0.0")
                     .hasMessageContaining("start-up refused");
         }
     }
@@ -331,6 +459,22 @@ class OeFixConfigurationTest {
         @Override
         public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
             return base.encodeBusinessRejectBody(view, out, offset);
+        }
+
+        @Override
+        public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out,
+                final int offset) {
+            return base.encodeMassCancelReportBody(view, out, offset);
+        }
+
+        @Override
+        public @Nullable OeThrottleExtension throttleExtension() {
+            return base.throttleExtension();
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return base.pluginApiVersion();
         }
     }
 }

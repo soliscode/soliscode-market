@@ -40,35 +40,37 @@ public interface OeNewOrderView {
     /// Feature 041: `SecurityID (48)`, an alternative to `Symbol (55)`; empty when absent.
     ///
     /// @return the security id, or empty
-    default CharSequence securityId() {
-        return "";
-    }
+    CharSequence securityId();
 
     /// Feature 041: `SecurityIDSource (22)`, the scheme `SecurityID` belongs to; empty when absent.
     ///
     /// @return the source's FIX value, or empty
-    default CharSequence securityIdSource() {
-        return "";
-    }
+    CharSequence securityIdSource();
 
-    /// Returns the canonical side code ([OeCodes] `SIDE_*`); 0 if absent, and an unrecognised wire value is
-    /// passed through so the platform rejects it.
+    /// Returns `Side (54)`.
     ///
-    /// @return the canonical side code ([OeCodes] `SIDE_*`); 0 if absent, and an unrecognised wire value is
-    ///         passed through so the platform rejects it
-    int side();
+    /// @return the side, [OeSide#UNKNOWN] if absent or none of the others
+    OeSide side();
+
+    /// Returns the number the dialect read for `Side (54)`, whatever it is.
+    ///
+    /// @return the raw value, 0 if absent
+    int rawSide();
 
     /// Returns whether an `OrdType (40)` was present.
     ///
     /// @return whether an `OrdType (40)` was present
     boolean hasOrderType();
 
-    /// Returns the canonical order-type code ([OeCodes] `ORD_TYPE_*`); an unrecognised wire value is passed
-    /// through so the platform rejects it.
+    /// Returns `OrdType (40)`.
     ///
-    /// @return the canonical order-type code ([OeCodes] `ORD_TYPE_*`); an unrecognised wire value is passed
-    ///         through so the platform rejects it
-    int orderType();
+    /// @return the order type, [OeOrdType#UNKNOWN] if absent or none of the others
+    OeOrdType orderType();
+
+    /// Returns the number the dialect read for `OrdType (40)`, whatever it is (a letter is its character code).
+    ///
+    /// @return the raw value, 0 if absent
+    int rawOrderType();
 
     /// Returns whether a `HandlInst (21)` was present.
     ///
@@ -87,10 +89,15 @@ public interface OeNewOrderView {
     /// @return whether a `TimeInForce (59)` was present (the platform applies the default when it is not)
     boolean hasTimeInForce();
 
-    /// Returns the canonical time-in-force code ([OeCodes] `TIF_*`); 0 if absent.
+    /// Returns `TimeInForce (59)`.
     ///
-    /// @return the canonical time-in-force code ([OeCodes] `TIF_*`); 0 if absent
-    int timeInForce();
+    /// @return the time in force, [OeTimeInForce#UNKNOWN] if absent or none of the others
+    OeTimeInForce timeInForce();
+
+    /// Returns the number the dialect read for `TimeInForce (59)`, whatever it is.
+    ///
+    /// @return the raw value, 0 if absent
+    int rawTimeInForce();
 
     /// Returns whether a `Price (44)` was present.
     ///
@@ -152,12 +159,17 @@ public interface OeNewOrderView {
     /// @return whether an `ExecInst (18)` was present
     boolean hasExecInst();
 
-    /// Returns the execution instructions in canonical form: the space-separated FIX `ExecInst (18)` flag
-    /// characters (empty if absent). The platform parses and validates them.
+    /// Returns whether the request has an execution instruction. [OeExecInst#UNKNOWN] is one the
+    /// dialect does not map, or a malformed `ExecInst (18)`.
     ///
-    /// @return the execution instructions in canonical form: the space-separated FIX `ExecInst (18)` flag
-    ///         characters (empty if absent). The platform parses and validates them
-    CharSequence execInst();
+    /// @param instruction the instruction
+    /// @return whether the request has it
+    boolean execInst(OeExecInst instruction);
+
+    /// Returns `ExecInst (18)` as sent.
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawExecInst();
 
     /// Returns whether a `PegPriceType (1094)` was present.
     ///
@@ -203,17 +215,13 @@ public interface OeNewOrderView {
     /// the field reports `false`.
     ///
     /// @return whether an `ExpireTime (126)` was present
-    default boolean hasExpireTime() {
-        return false;
-    }
+    boolean hasExpireTime();
 
     /// Returns `ExpireTime (126)` as a FIX UTC timestamp, `YYYYMMDD-HH:MM:SS[.sss]` (empty if
     /// absent).
     ///
     /// @return `ExpireTime (126)`, or empty
-    default CharSequence expireTime() {
-        return "";
-    }
+    CharSequence expireTime();
 
     /// T-0288: why a price or quantity in the message cannot be held exactly, or `null` when every
     /// one can. The plugin converts each with [OeDecimals] and never truncates or rounds; on the
@@ -222,15 +230,27 @@ public interface OeNewOrderView {
     /// the order with it before any other check.
     ///
     /// @return the reject text, or `null`
-    default @Nullable String inexactValue() {
-        return null;
-    }
+    @Nullable String inexactValue();
 
     /// T-0288: whether [#inexactValue] is a value too large to hold (rejected as exceeding a
     /// limit) rather than one with too many decimals.
     ///
     /// @return `true` for a value too large to hold
-    default boolean inexactValueTooLarge() {
-        return false;
-    }
+    boolean inexactValueTooLarge();
+
+    /// Returns whether a `ThrottleInst (1685)` was present (Rule CAP-3).
+    ///
+    /// @return whether a `ThrottleInst (1685)` was present
+    boolean hasThrottleInst();
+
+    /// Returns the `ThrottleInst (1685)` code.
+    ///
+    /// @return the `ThrottleInst (1685)` code (0 if absent)
+    int throttleInst();
+
+    /// Returns the one thing the dialect finds wrong with the request. The dialect says what is
+    /// wrong, and the platform decides the answer (Rule OEP-5).
+    ///
+    /// @return the problem, or `null` for none
+    @Nullable OeRequestProblem problem();
 }

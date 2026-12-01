@@ -85,19 +85,24 @@ public interface OeExecReportView {
     /// CouponRate; [InstrumentReference#NONE] writes none of them.
     ///
     /// @return the reference data
-    default InstrumentReference instrumentReference() {
-        return InstrumentReference.NONE;
-    }
+    InstrumentReference instrumentReference();
 
-    /// Returns the canonical side code ([OeCodes] `SIDE_*`).
+    /// Returns the order's side when the report has the order's details ([#hasOrderDetails()]), else
+    /// the request's.
     ///
-    /// @return the canonical side code ([OeCodes] `SIDE_*`); on a reject it echoes the
-    ///         request's side
-    int side();
+    /// @return the side, [OeSide#UNKNOWN] if the request's is absent or none of the others
+    OeSide side();
 
-    /// Returns domain `OrderType` wire value.
+    /// Returns the raw value of [#side()]: on a report without the order's details, what the request
+    /// sent, which a dialect can echo.
     ///
-    /// @return domain `OrderType` wire value
+    /// @return the raw value, 0 if the request had none
+    int rawSide();
+
+    /// Returns the venue's internal order type (its `OrderType` wire value). Each dialect writes its
+    /// own code for it.
+    ///
+    /// @return the venue's internal order type
     int orderType();
 
     /// Returns order quantity.
@@ -115,10 +120,15 @@ public interface OeExecReportView {
     /// @return limit price, fixed-point at `PriceScale.UNIT` (× 10⁹) (0 if absent)
     long price();
 
-    /// Returns domain `TimeInForce` wire value.
+    /// Returns the order's time in force.
     ///
-    /// @return domain `TimeInForce` wire value
-    int timeInForce();
+    /// @return the time in force, [OeTimeInForce#UNKNOWN] if none of the others
+    OeTimeInForce timeInForce();
+
+    /// Returns the number the order keeps for its time in force, whatever it is.
+    ///
+    /// @return the raw value
+    int rawTimeInForce();
 
     /// Returns whether a stop price applies.
     ///
@@ -185,10 +195,11 @@ public interface OeExecReportView {
     /// @return `Account (1)` (empty if absent)
     CharSequence account();
 
-    /// Returns `ExecInst (18)` flags bitmask.
+    /// Returns whether the order has an execution instruction.
     ///
-    /// @return `ExecInst (18)` flags bitmask
-    int execInstFlags();
+    /// @param instruction the instruction; [OeExecInst#UNKNOWN] is never one
+    /// @return whether the order has it
+    boolean execInst(OeExecInst instruction);
 
     /// Returns `PegType` wire byte.
     ///
@@ -238,6 +249,26 @@ public interface OeExecReportView {
     ///
     /// @return `OrdRejReason (103)` (0 if absent)
     int ordRejReason();
+
+    /// Returns whether a `ThrottleStatus (1609)` applies (Rule CAP-3).
+    ///
+    /// @return whether a `ThrottleStatus (1609)` applies
+    boolean hasThrottleStatus();
+
+    /// Returns the `ThrottleStatus (1609)` code.
+    ///
+    /// @return the `ThrottleStatus (1609)` code (0 if absent)
+    int throttleStatus();
+
+    /// Returns whether a `ThrottleInst (1685)` applies (Rule CAP-3).
+    ///
+    /// @return whether a `ThrottleInst (1685)` applies
+    boolean hasThrottleInst();
+
+    /// Returns the request's `ThrottleInst (1685)` code.
+    ///
+    /// @return the request's `ThrottleInst (1685)` code (0 if absent)
+    int throttleInst();
 
     /// Returns whether a `MassStatusReqID (584)` applies (order-status reports answering a mass status
     /// request).

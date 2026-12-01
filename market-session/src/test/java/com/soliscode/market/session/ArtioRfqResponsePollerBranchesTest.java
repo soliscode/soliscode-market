@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -71,7 +72,8 @@ class ArtioRfqResponsePollerBranchesTest {
     private final RfqIds ids = new RfqIds(8);
 
     private ArtioRfqResponsePoller poller(final QueueRfqEventReader queue, final Map<Integer, Session> sessions) {
-        ArtioRfqResponsePoller p = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry());
+        ArtioRfqResponsePoller p = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         p.setRfqIds(ids);
         return p;
     }

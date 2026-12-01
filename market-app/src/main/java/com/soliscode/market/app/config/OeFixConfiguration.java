@@ -9,10 +9,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -31,6 +32,8 @@ import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 import com.soliscode.market.session.fixoe.OeFixPluginRegistry;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.dictionary.FixDictionary;
 
@@ -60,8 +63,8 @@ import uk.co.real_logic.artio.dictionary.FixDictionary;
 @ConditionalOnProperty(name = "market.oe-fix.enabled", havingValue = "true", matchIfMissing = true)
 public class OeFixConfiguration {
 
-    /// T-0181: the `BeginString` of the order-entry engine's one session dictionary, Artio's default
-    /// (`lookupDefaultAcceptorfixDictionary`); a dialect of another is refused.
+    /// T-0181: the `BeginString` of the order-entry engine's default session dictionary, Artio's
+    /// (`lookupDefaultAcceptorfixDictionary`). [OeSessionSetup] says whether it has another.
     static final String SESSION_BEGIN_STRING = FixDictionary.of(FixDictionary.findDefault()).beginString();
 
     private static final Logger LOG = LoggerFactory.getLogger(OeFixConfiguration.class);
@@ -86,7 +89,8 @@ public class OeFixConfiguration {
             String formatId = plugin.manifest().formatId();
             pluginConfig.put(formatId, properties.pluginConfig(formatId));
         }
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(plugins, pluginConfig);
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(plugins, pluginConfig,
+                new Fix44OeStandardPlugin());
         registry.start();
         try {
             validateBindings(properties, registry);
@@ -109,16 +113,30 @@ public class OeFixConfiguration {
         return registry.pluginByFormatId(properties.defaultDialect());
     }
 
+    /// T-0182: the order-entry sessions' setup, made once. A process with session replication has one
+    /// version and Artio's own key (until #491); any other has FIXT.1.1 too, and a session for each version.
+    /// It asks whether the replication's archive is defined, and does not create it.
+    ///
+    /// @param beans the process's beans
+    /// @return the setup
+    @Bean
+    public OeSessionSetup oeSessionSetup(final ListableBeanFactory beans) {
+        boolean replication = beans.getBeanNamesForType(SessionReplicationArchive.class, true, false).length > 0;
+        return replication ? OeSessionSetup.oneVersion(SESSION_BEGIN_STRING)
+                : OeSessionSetup.byVersion(SESSION_BEGIN_STRING);
+    }
+
     /// T-0181: each order-entry session's dialect, over the loaded plugins, with negotiation as the
     /// venue's feature set has it at start-up.
     ///
     /// @param registry the started registry
     /// @param properties the `market.oe-fix` settings
     /// @param features the venue's feature set
+    /// @param setup the order-entry sessions' setup
     /// @return the sessions' dialects
     @Bean
     public OeSessionDialects oeSessionDialects(final OeFixPluginRegistry registry, final OeFixProperties properties,
-                                               final FeatureSetHolder features) {
+                                               final FeatureSetHolder features, final OeSessionSetup setup) {
         boolean negotiation = features.supports(SessionLayerFeature.OE_DIALECT_NEGOTIATION);
         if (!negotiation && !properties.dialects().isEmpty()) {
             LOG.warn("market.oe-fix.dialects has {} entries but OE_DIALECT_NEGOTIATION is not in "
@@ -129,7 +147,8 @@ public class OeFixConfiguration {
         OeSessionDialects dialects;
         try {
             dialects = new OeSessionDialects(plugins(registry), properties.defaultDialect(),
-                    resolver(registry, properties), negotiation, Set.of(SESSION_BEGIN_STRING));
+                    resolver(registry, properties), negotiation, setup,
+                    registry.dropCopyPlugin());
         } catch (final IllegalArgumentException e) {
             throw new IllegalStateException("market.oe-fix.default-dialect: " + e.getMessage(), e);
         }
@@ -138,6 +157,10 @@ public class OeFixConfiguration {
             if (dialect != null && !dialects.hasSessionDictionary(dialect)) {
                 LOG.warn("market.oe-fix.dialects.{} = {} has BeginString {}, which order entry does not support yet: "
                         + "its Logons are refused", compId, formatId, dialect.beginString());
+            } else if (dialect != null && !dialects.canBind(dialect)) {
+                LOG.warn("market.oe-fix.dialects.{} = {} has ApplVerID {}, but FIXT.1.1 order entry supports only "
+                        + "ApplVerID {}: its Logons are refused", compId, formatId, dialect.applVerIdText(),
+                        OeSessionSetup.FIXT_APPL_VER_ID);
             }
         });
         return dialects;
@@ -147,10 +170,13 @@ public class OeFixConfiguration {
     /// in its session's dialect.
     ///
     /// @param oeSessionDialects the sessions' dialects
+    /// @param sessionBufferSize the largest message a session sends
+    ///        (`market.artio.engine.session-buffer-size`)
     /// @return the outbound sender
     @Bean
-    public OeOutboundSender oeOutboundSender(final OeSessionDialects oeSessionDialects) {
-        return new OeOutboundSender(oeSessionDialects);
+    public OeOutboundSender oeOutboundSender(final OeSessionDialects oeSessionDialects,
+            final @Value("${market.artio.engine.session-buffer-size:16384}") int sessionBufferSize) {
+        return new OeOutboundSender(oeSessionDialects, sessionBufferSize);
     }
 
     /// The order-entry dialect resolver (not a bean: the market-data path's is one, of the same

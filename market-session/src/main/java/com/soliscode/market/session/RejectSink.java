@@ -63,4 +63,15 @@ public interface RejectSink {
     ///
     /// @param ctx the suspended order context being cancelled
     default void onSuspendedCancel(final MutableOrderContext ctx) { }
+
+    /// T-0301 — Sends a `BusinessMessageReject (35=j)` for the message being handled, with the
+    /// given `BusinessRejectReason (380)` and `BusinessRejectRefID (379)`. The default calls
+    /// [#rejectOrder].
+    ///
+    /// @param businessRejectReason the FIX reason (1 Unknown ID, 6 Not Authorized, ...)
+    /// @param refId the id in the refused message (its ClOrdID, QuoteReqID, QuoteID or QuoteRespID)
+    /// @param reason rejection reason text
+    default void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
+        rejectOrder(0, reason);
+    }
 }

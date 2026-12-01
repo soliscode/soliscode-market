@@ -175,6 +175,26 @@ This ADR is delivered under [BOARD T-0056](https://gitlab.com/soliscode/soliscod
 - **Chunk 2 — Gap 2 fallback + assertion flips.** `SessionResponsePoller.resolveLiveHandler(...)` fallback. Constructor injection of `OrderContextStore` and `SessionRegistry`. Flip both pinning test assertions to `ExecType=Canceled` round-trip. Strengthen the staged-drain test to require the owner's fill ER reaches the reconnected client. (Both Gap-1 and Gap-2 fixes must be on main before either pinning test assertion flip can land green.)
 - **Chunk 3 — edge-case + Topology-B coverage.** Three new system tests. Topology-B equivalents of the Topology-C tests. JMH/throughput verification of the consumer-side fallback (expected to be a no-op on the steady-state hot path, single hash lookup on restart-survivor events).
 
+## As changed by T-0182 (2026-11-30)
+
+The replay and the catch-up of §Gap 1 are now in `OrderContextRecovery`. It then checks for participants
+with open orders who were moved to another FIX version (ADR 052). The order-entry and FIXP binds and
+the outbound and RFQ pollers wait for it, so the order-entry port opens only after it.
+`SessionContextRecoveryHook` no longer replays or catches up. It completes the catch-up once RFQ's
+is done: it applies the last-trade updates the catch-up kept back, and lets the outbound poller read. Then
+it recovers the good-till-date orders, seeds the order ids and opens the Logon gate, as before.
+
+An order with its owner's CompID is now chosen by that alone, for `35=AF`, mass cancels and the count of
+cancel-on-disconnect's gate. Before, the session number was enough. It can be another participant's after a
+restart, so one participant's mass cancel could cancel another's orders. The number is used only for an
+order saved with no CompID.
+
+A cancel or replace also finds only its own participant's order, by the same rule, and another's is
+answered as unknown. A cancel may not take the `ClOrdID` of another participant's order as its own. Before,
+neither was checked. Once an order's context is released, its owner is not known. While a request is
+pending, the `ClOrdID` its order had before it is reserved for its participant, live, after a restart and
+on a spare, since a refusal gives it back.
+
 ## Cross-references
 
 - [Feature 035 — Auction TIFs and Order Types](../../features/035-auction-tifs-and-order-types/_index.md) — owns the senderCompID-keyed `OrderContextStore` and the F-035 chunk 3 wiring this ADR completes.

@@ -148,7 +148,7 @@ A logout the venue starts through the acceptor's `disconnectSession` (membership
 
 `requirements.md` "Configuration" is the reference, and `docs/tech-design/reference/settings.md` the generated catalog. New in T-0375: `market.rate-limit.session.action` (`REJECT`), `.queue.max-messages` (100), `.queue.max-wait-millis` (1000), `.disconnect.enabled` (false), `.disconnect.max-throttled` (100), `.disconnect.window-seconds` (10), `.extension.enabled` (false), `.extension.notify-on-logon` (true), `market.rate-limit.weights.mass-cancel` (0), and the per-session `market.sessions.list[].rate-limit.*` and `market.firms[].sessions[].rate-limit.*`. Changed: `weights.cancel` and `weights.quote-cancel` default to 0; `warning-threshold-pct` is `0` or in (0, 100). Removed and refused: `market.rate-limit.firm.*`.
 
-The extension settings bind and resolve per session but have no effect: no dialect supports the extension until T-0182 (AC-RL-67).
+The extension settings bind and resolve per session but have no effect: its behaviour is not built (#376, AC-RL-67).
 
 ---
 

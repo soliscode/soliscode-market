@@ -5,30 +5,36 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
+import org.springframework.beans.factory.ObjectProvider;
 
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.EventLogCatchUpReader.CatchUpResult;
 import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.SessionRegistry;
+
+import uk.co.real_logic.artio.engine.FixEngine;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/// Verifies the recovery sequence run by `SessionContextRecoveryHook` —
-/// the wiring on which BOARD T-0056 / ADR 020 depends. The hook is
-/// always constructed (so beans declaring
-/// `@DependsOn("sessionContextRecoveryHook")` resolve regardless of
-/// the persistence profile) but only runs the replay sequence when
-/// both writer and reader are present.
+/// The two steps of the recovery, [OrderContextRecovery] and then [SessionContextRecoveryHook] (T-0056,
+/// ADR 020, T-0182). Both are always constructed, and replay only with persistence.
 @Tag("unit")
 class SessionContextRecoveryHookTest {
 
@@ -41,9 +47,11 @@ class SessionContextRecoveryHookTest {
     void persistenceDisabledIsNoOpAndLeavesStoreUntouched() {
         OrderContextStore store = new OrderContextStore();
 
-        SessionContextRecoveryHook hook = new SessionContextRecoveryHook(store, null, null, null, null);
+        OrderContextRecovery recovery = noPersistence(store);
+        new SessionContextRecoveryHook(recovery, store, null, null);
 
-        assertThat(hook.persistenceEnabled()).isFalse();
+        assertThat(recovery.persistenceEnabled()).isFalse();
+        assertThat(recovery.catchUpResult()).isNull();
         assertThat(store.size()).isZero();
     }
 
@@ -54,7 +62,7 @@ class SessionContextRecoveryHookTest {
         com.soliscode.market.session.ArtioMarketAcceptor acceptor =
                 mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
 
-        new SessionContextRecoveryHook(store, null, null, acceptor, null);
+        new SessionContextRecoveryHook(noPersistence(store), store, acceptor, null);
 
         verify(acceptor).setRecoveryComplete();
     }
@@ -84,7 +92,7 @@ class SessionContextRecoveryHookTest {
         com.soliscode.market.session.ArtioMarketAcceptor acceptor =
                 mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
 
-        new SessionContextRecoveryHook(store, null, null, acceptor, monitor);
+        new SessionContextRecoveryHook(noPersistence(store), store, acceptor, monitor);
 
         assertThat(cancelled).containsExactly(1L);
         assertThat(monitor.pendingCount()).as("the order not yet due waits for its expiry").isEqualTo(1);
@@ -120,7 +128,7 @@ class SessionContextRecoveryHookTest {
                             () -> 10_000L);
             monitor.start();
             try {
-                new SessionContextRecoveryHook(store, null, null, null, monitor);
+                new SessionContextRecoveryHook(noPersistence(store), store, null, monitor);
 
                 assertThat(monitor.overdueExpiryPending()).as("attempt %d: logons are held", attempt).isTrue();
                 assertThat(monitor.expiredAtRecovery()).isEqualTo(1);
@@ -164,7 +172,7 @@ class SessionContextRecoveryHookTest {
         com.soliscode.market.session.ArtioMarketAcceptor acceptor =
                 mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
 
-        new SessionContextRecoveryHook(store, null, null, acceptor, monitor, sessions,
+        new SessionContextRecoveryHook(noPersistence(store), store, acceptor, monitor, sessions,
                 com.soliscode.market.api.VenueClock.of(java.time.Clock.fixed(now, utc)));
 
         assertThat(cancelled).containsExactly(1L);
@@ -196,7 +204,7 @@ class SessionContextRecoveryHookTest {
                 () -> com.soliscode.market.api.TradingCalendar.WEEKDAYS);
         monitor.setNextOpen(instrumentId -> sessions.nextOpenMillis(instrumentId, now));
 
-        new SessionContextRecoveryHook(store, null, null, null, monitor, sessions,
+        new SessionContextRecoveryHook(noPersistence(store), store, null, monitor, sessions,
                 com.soliscode.market.api.VenueClock.of(java.time.Clock.fixed(now, utc)));
 
         assertThat(cancelled).isEmpty();
@@ -232,11 +240,23 @@ class SessionContextRecoveryHookTest {
         when(reader.catchUp()).thenReturn(new CatchUpResult(0L, 0L));
 
         try {
-            SessionContextRecoveryHook hook =
-                    new SessionContextRecoveryHook(store, writer, reader, null, null);
+            // T-0182: the check sees the replayed orders, after the catch-up and before it is completed.
+            int[] seen = new int[1];
+            OrderContextRecovery recovery = new OrderContextRecovery(store, writer, reader, () -> {
+                verify(reader).catchUp();
+                seen[0] = store.openOrdersByParticipant().size();
+            });
+            assertThat(seen[0]).isEqualTo(2);
+            verify(reader, never()).complete();
 
-            // (a) Hook reports persistence enabled.
-            assertThat(hook.persistenceEnabled()).isTrue();
+            // (a) Persistence is enabled.
+            assertThat(recovery.persistenceEnabled()).isTrue();
+            assertThat(recovery.catchUpResult()).isEqualTo(new CatchUpResult(0L, 0L));
+            ArtioMarketAcceptor acceptor = mock(ArtioMarketAcceptor.class);
+            new SessionContextRecoveryHook(recovery, store, acceptor, null);
+            InOrder order = inOrder(reader, acceptor);
+            order.verify(reader).complete();
+            order.verify(acceptor).setRecoveryComplete();
 
             // (b) Replay populated the store from the durable log.
             assertThat(store.size()).isEqualTo(2);
@@ -252,6 +272,56 @@ class SessionContextRecoveryHookTest {
         } finally {
             writer.close();
         }
+    }
+
+    @Test
+    @DisplayName("T-0182: when the check of moved participants fails, the catch-up is never completed")
+    void whenTheCheckFailsTheCatchUpIsNeverCompleted() {
+        OrderContextStore store = new OrderContextStore();
+        EventLogCatchUpReader reader = mock(EventLogCatchUpReader.class);
+        when(reader.catchUp()).thenReturn(new CatchUpResult(0L, 0L));
+        try (OrderContextLogWriter writer = new OrderContextLogWriter(tempDir.resolve("failed").toString())) {
+            store.setLogWriter(writer);
+            assertThatThrownBy(() -> new OrderContextRecovery(store, writer, reader, () -> {
+                throw new IllegalStateException("moved");
+            })).hasMessage("moved");
+        }
+        verify(reader).catchUp();
+        verify(reader, never()).complete();
+    }
+
+    @Test
+    @DisplayName("T-0182: a cold spare recovers as an active process does, and skips only the check")
+    @SuppressWarnings("unchecked")
+    void aColdSpareSkipsOnlyTheCheck() {
+        for (final String mode : new String[] {"COLD_SPARE", "cold_spare", "ACTIVE"}) {
+            OrderContextStore store = new OrderContextStore();
+            EventLogCatchUpReader reader = mock(EventLogCatchUpReader.class);
+            when(reader.catchUp()).thenReturn(new CatchUpResult(3L, 2L));
+            ObjectProvider<FixEngine> engine = mock(ObjectProvider.class);
+            when(engine.getObject()).thenThrow(new IllegalStateException("the check was made"));
+            try (OrderContextLogWriter writer = new OrderContextLogWriter(tempDir.resolve(mode + "1").toString())) {
+                writer.appendPut(ctx(7L, "ORD-7", "CLIENT1"));
+                store.setLogWriter(writer);
+                Supplier<OrderContextRecovery> start = () -> new SessionConfiguration().orderContextRecovery(store,
+                        writer, reader, engine, mock(ObjectProvider.class), mock(SessionsProperties.class),
+                        new SessionRegistry(), mode);
+                if (mode.equals("ACTIVE")) {
+                    assertThatThrownBy(start::get).hasMessage("the check was made");
+                } else {
+                    assertThat(start.get().catchUpResult()).isEqualTo(new CatchUpResult(3L, 2L));
+                }
+            }
+            assertThat(store.size()).as("%s: replayed", mode).isEqualTo(1);
+            verify(reader).catchUp();
+        }
+    }
+
+    /// The first step in a process without persistence, which makes no check.
+    private static OrderContextRecovery noPersistence(final OrderContextStore store) {
+        return new OrderContextRecovery(store, null, null, () -> {
+            throw new AssertionError("no check without persistence");
+        });
     }
 
     private static MutableOrderContext ctx(final long orderId, final String clOrdId, final String senderCompId) {

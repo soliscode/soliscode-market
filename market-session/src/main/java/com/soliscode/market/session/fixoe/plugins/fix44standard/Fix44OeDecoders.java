@@ -9,7 +9,16 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeDecimals;
+import com.soliscode.market.api.fixoe.spi.OeExecInst;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
+import com.soliscode.market.session.fixoe.OeExecInsts;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
+import com.soliscode.market.session.fixoe.plugins.AsciiField;
 
 import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
@@ -23,8 +32,8 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// Rules DEC-1 / DEC-2). Re-homed from the pre-plugin `ArtioFixDecoders`; the parsing is
 /// unchanged, so the same input yields the same values.
 ///
-/// FIX 4.4's wire values are the canonical codes of
-/// [com.soliscode.market.api.fixoe.spi.OeCodes], so enumerated fields map by identity.
+/// The numbers it reads for the codes are [OeNumericCodes]', and the raw value is kept beside each.
+/// It finds no [OeRequestProblem] and has no throttle fields: it answers as it did before both.
 ///
 /// Thread safety: not thread-safe; one set per plugin, used on the Artio library poll thread.
 final class Fix44OeDecoders {
@@ -130,6 +139,8 @@ final class Fix44OeDecoders {
         private final AsciiField expireTime = new AsciiField();
         private final AsciiField execInst = new AsciiField();
         private final DecimalFloat decimal = new DecimalFloat();
+        private boolean execInstRead;
+        private int execInstFlags;
         private int side;
         private boolean ordTypeSet;
         private int ordType;
@@ -165,6 +176,7 @@ final class Fix44OeDecoders {
             expireDate.reset();
             expireTime.reset();
             execInst.reset();
+            execInstRead = false;
             side = 0;
             ordTypeSet = false;
             ordType = 0;
@@ -329,11 +341,15 @@ final class Fix44OeDecoders {
 
         @Override public CharSequence securityIdSource() { return securityIdSource; }
 
-        @Override public int side() { return side; }
+        @Override public OeSide side() { return OeNumericCodes.side(side); }
+
+        @Override public int rawSide() { return side; }
 
         @Override public boolean hasOrderType() { return ordTypeSet; }
 
-        @Override public int orderType() { return ordType; }
+        @Override public OeOrdType orderType() { return OeNumericCodes.ordType(ordType); }
+
+        @Override public int rawOrderType() { return ordType; }
 
         @Override public boolean hasHandlInst() { return handlInstSet; }
 
@@ -341,7 +357,11 @@ final class Fix44OeDecoders {
 
         @Override public boolean hasTimeInForce() { return tifSet; }
 
-        @Override public int timeInForce() { return tif; }
+        @Override public OeTimeInForce timeInForce() {
+            return tifSet ? OeNumericCodes.timeInForce(tif) : OeTimeInForce.UNKNOWN;
+        }
+
+        @Override public int rawTimeInForce() { return tif; }
 
         @Override public boolean hasPrice() { return priceSet; }
 
@@ -367,7 +387,15 @@ final class Fix44OeDecoders {
 
         @Override public boolean hasExecInst() { return execInst.present(); }
 
-        @Override public CharSequence execInst() { return execInst; }
+        @Override public boolean execInst(final OeExecInst instruction) {
+            if (!execInstRead) {
+                execInstFlags = OeExecInsts.parse(execInst);
+                execInstRead = true;
+            }
+            return OeExecInsts.has(execInstFlags, instruction);
+        }
+
+        @Override public CharSequence rawExecInst() { return execInst; }
 
         @Override public boolean hasPegPriceType() { return pegPriceTypeSet; }
 
@@ -392,6 +420,12 @@ final class Fix44OeDecoders {
         @Override public @Nullable String inexactValue() { return inexact; }
 
         @Override public boolean inexactValueTooLarge() { return inexactTooLarge; }
+
+        @Override public boolean hasThrottleInst() { return false; }
+
+        @Override public int throttleInst() { return 0; }
+
+        @Override public @Nullable OeRequestProblem problem() { return null; }
     }
 
     /// Decoder and view for `OrderCancelRequest (35=F)`.
@@ -435,6 +469,8 @@ final class Fix44OeDecoders {
         @Override public CharSequence securityId() { return securityId; }
 
         @Override public CharSequence securityIdSource() { return securityIdSource; }
+
+        @Override public @Nullable OeRequestProblem problem() { return null; }
     }
 
     /// Decoder and view for `OrderMassCancelRequest (35=q)`.
@@ -475,7 +511,12 @@ final class Fix44OeDecoders {
 
         @Override public CharSequence clOrdId() { return clOrdId; }
 
-        @Override public char massCancelRequestType() { return massCancelRequestType; }
+        @Override public OeMassCancelRequestType massCancelRequestType() {
+            return massCancelRequestType == 0 ? OeMassCancelRequestType.MISSING
+                    : OeMassCancelRequestType.of(String.valueOf(massCancelRequestType));
+        }
+
+        @Override public @Nullable OeRequestProblem problem() { return null; }
 
         @Override public boolean hasSymbol() { return symbol.present(); }
 

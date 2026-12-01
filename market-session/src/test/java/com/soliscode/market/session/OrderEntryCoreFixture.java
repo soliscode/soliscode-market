@@ -25,6 +25,7 @@ import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InMemoryMembershipService;
@@ -61,7 +62,7 @@ public final class OrderEntryCoreFixture {
     private final OrderEntrySink sink = new RecordingSink();
     private final OrderEntryOrigin origin;
     private boolean failDispatch;
-    private boolean refuseReports;
+    private long massCancelReportResult = 1L;
 
     /// Creates the fixture.
     ///
@@ -139,6 +140,13 @@ public final class OrderEntryCoreFixture {
         return true;
     }
 
+    /// Sets the dialect the requests that follow are read in, as the acceptor does for each session.
+    ///
+    /// @param dialect the dialect
+    public void dialect(final OeFixFormatPlugin dialect) {
+        translator.dialect(dialect);
+    }
+
     /// Returns the core.
     ///
     /// @return the core
@@ -178,7 +186,14 @@ public final class OrderEntryCoreFixture {
     ///
     /// @param refuse whether it refuses
     public void refuseReports(final boolean refuse) {
-        this.refuseReports = refuse;
+        massCancelReportResult(refuse ? OrderEntrySink.NOT_STORED : 1L);
+    }
+
+    /// Sets what the sink returns for a mass cancel's report.
+    ///
+    /// @param result the result
+    public void massCancelReportResult(final long result) {
+        this.massCancelReportResult = result;
     }
 
     /// Records the confirmation of one of a `CONFIRMED` mass cancel's cancels.
@@ -208,6 +223,13 @@ public final class OrderEntryCoreFixture {
         orderContextStore.put(new MutableOrderContext(immutable, symbol, null, COMP_ID));
     }
 
+    /// Returns the order contexts.
+    ///
+    /// @return the store
+    public OrderContextStore store() {
+        return orderContextStore;
+    }
+
     /// Returns a stored order's context.
     ///
     /// @param orderId its id
@@ -232,7 +254,8 @@ public final class OrderEntryCoreFixture {
             cmd = translator.translateNewOrder(f.buffer(), f.offset(), f.length(), SESSION_ID,
                     core.nextOrderId(SESSION_ID), FIRM, COMP_ID, 0, null, rejects);
         } else if (message instanceof OrderCancelRequestEncoder) {
-            cmd = translator.translateCancel(f.buffer(), f.offset(), f.length(), SESSION_ID, null, rejects);
+            cmd = translator.translateCancel(f.buffer(), f.offset(), f.length(), SESSION_ID, COMP_ID, null,
+                    rejects);
         } else if (message instanceof OrderCancelReplaceRequestEncoder) {
             cmd = translator.translateCancelReplace(f.buffer(), f.offset(), f.length(), SESSION_ID, FIRM, COMP_ID, 0,
                     null, rejects);
@@ -240,7 +263,7 @@ public final class OrderEntryCoreFixture {
             ArtioFixTranslator.MassCancelRequestDescriptor descriptor =
                     translator.translateMassCancelRequest(f.buffer(), f.offset(), f.length(), asCallback(rejects));
             if (descriptor != null) {
-                core.massCancel(descriptor, origin);
+                core.massCancel(descriptor, origin, rejects);
             }
             return;
         } else {
@@ -306,6 +329,11 @@ public final class OrderEntryCoreFixture {
                 final String reason) {
             rejects.add("cancel " + cxlRejReason + " " + (order != null ? order.orderId() : "none") + " " + reason);
         }
+
+        @Override
+        public void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
+            rejects.add("business " + businessRejectReason + " " + refId + " " + reason);
+        }
     }
 
     /// The session's sink: each report kept as text.
@@ -329,7 +357,7 @@ public final class OrderEntryCoreFixture {
                     + view.massCancelResponse() + " " + (view.hasTotalAffectedOrders() ? view.totalAffectedOrders()
                     : "-") + " " + (view.hasMassCancelRejectReason() ? view.massCancelRejectReason() : "-") + " "
                     + view.text());
-            return refuseReports ? OrderEntrySink.NOT_STORED : 1L;
+            return massCancelReportResult;
         }
 
         @Override

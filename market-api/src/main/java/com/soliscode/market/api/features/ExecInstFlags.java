@@ -83,9 +83,9 @@ public final class ExecInstFlags {
     /// (catalog gate handles disabled flags; truly unknown flags
     /// should be rejected with `OrdRejReason=11`).
     ///
-    /// @param raw FIX tag 18 string; may be `null` (yields [#NONE])
+    /// @param raw FIX tag 18, read in place with no `String` made (T-0182); may be `null` (yields [#NONE])
     /// @return parsed bitmask, or `null` if any token is unrecognised
-    public static @Nullable Integer parse(final @Nullable String raw) {
+    public static @Nullable Integer parse(final @Nullable CharSequence raw) {
         if (raw == null || raw.isEmpty()) {
             return NONE;
         }

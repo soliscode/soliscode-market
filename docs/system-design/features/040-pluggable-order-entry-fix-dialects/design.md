@@ -164,6 +164,12 @@ reusable encode + frame buffers outbound, matching the MD encoders.
 
 ### 6.1 As built (T-0181)
 
+*T-0182 (§6.2) changed some of this section.* Rule 3 gives a session its participant's current dialect. A
+session whose version is not its dialect's is refused, and no longer gets the default dialect. A
+session's version, and order entry's key text, come from its key, not `Session.beginString()`. `1137` is 9
+on every FIXT.1.1 Logon, not the dialect resolved for the connection. Drop copy's replies use a
+FIX 4.4 dialect of its own. What this section says waits for T-0182 is built.
+
 **The switch (NEG-5).** By the user's decision a new value,
 `SessionLayerFeature.OE_DIALECT_NEGOTIATION`, listed in `market.features.session-layer`, switches
 order-entry negotiation on; `FIXT_1_1` stays the market-data path's. By the user's decision the venue
@@ -200,11 +206,12 @@ manifest type. Order entry has its own instance, seeded from `market.oe-fix.dial
 still apply to the market-data instance only.
 
 **Logon (NEG-1, NEG-2).** `OrderEntryLogonAuthenticationStrategy` (`market-app`) is the order-entry
-engine's strategy. The drop-copy engine keeps the password strategy alone. One password-strategy
+engine's strategy. The drop-copy engine kept the password strategy alone until T-0182, whose
+`DropCopyLogonAuthenticationStrategy` adds a check of the session's type (§6.2). One password-strategy
 instance serves both engines, and the spare sets its T-0269 Logon listener on it, so the listener is
 split from the checks: the password strategy gains `checkCredentials(logon)` (the checks, no listener)
-and `logonAccepted(logon)` (the listener). Its own `authenticate`, which the drop-copy engine calls, is
-the two in turn, as today. The order-entry strategy calls `checkCredentials`, then the dialect, then
+and `logonAccepted(logon)` (the listener). Its own `authenticate` is the two in turn, and the drop-copy
+strategy calls the two with its check between them. The order-entry strategy calls `checkCredentials`, then the dialect, then
 `logonAccepted`. In `authenticateAsync`, on the engine's framer thread:
 1. The password strategy's checks run first and unchanged: a CompID configured for FIXP, a locked-out
    CompID, the password, with failures counted as before. A failure is refused as today (plain
@@ -394,6 +401,707 @@ session dictionary, above); T-0182 brings them under the FIXT.1.1 dialect or rej
   `DefaultApplVerID`), from a CompID mapped to a FIXT.1.1 dialect, and a FIX.4.2 Logon from one
   mapped to a FIX.4.2 dialect, get `UNSUPPORTED_DIALECT`; a `default-dialect` of either fails
   start-up; a FIX.4.2 refusal's `Logout` starts `8=FIX.4.2`.
+
+### 6.2 FIX 5.0 SP2 order entry (T-0182)
+
+Decisions marked *(user)* are the user's, recorded on #182. "SP2" is FIX 5.0 SP2 over FIXT.1.1. The
+independent reference is QuickFIX's `FIX50SP2.xml`, kept unchanged in the test support beside the
+FIX 4.4 one, with its source, licence and SHA-256. A name in the venue's FIX 4.4 dictionary is no
+proof of what its tag means in SP2: the conformance tests compare names as well as numbers.
+
+**Scope** *(user)*. Four parts of an earlier design are tasks of their own, and have limits here until then:
+takeovers and SP2 with session replication (#491), reports kept for a moved participant (#492), and the
+side as sent, with changes to saved formats (#493). #494 is whether a hard kill can lose reports from a
+resend. Saved orders, the replication journal, audit and end-of-day data do not change here.
+
+**The plugin API may break** *(user)*. The design uses the best interface, not the closest to the old one.
+FIX messages are not included: FIX 4.4 order entry does not change, but for when the port opens after a
+restart (below, approved by the user) and the session store's one start from empty.
+- **The order-entry session store starts empty.** Its keys have a new format (below). Artio cannot read
+  the old ones: `load` returns `null`, and it opens the store as an empty one, with no error. So the
+  store has a marker, `session-format`, in `session-path`, with the format number (2).
+  - It is checked at the start of `OrderEntrySessionStore`'s constructor, **before its first
+    `createDirectories`**, and so before its archive and the engine. It covers `engine`, `archive` and
+    `sequence-resets`. Data is any regular file under `engine` or `archive`, or a `sequence-resets` file.
+    Empty directories are not data.
+  - **With data,** a marker that is missing, unreadable or another number **refuses start-up**, and this
+    store is not opened or changed (others may have been): `Start-up refused. The order-entry session store at <path>
+    <has data but no session-format marker | has format <n>, not 2 | has a session-format marker that
+    cannot be read>. The session store was not opened or changed. Stop the venue and move engine,
+    archive and sequence-resets out of <path> together. Do not delete them. Then start again.`
+  - **With none,** any marker is replaced, whatever it holds, so those steps always work:
+    1. check all three items, creating nothing;
+    2. create `session-path` if needed, and if it is new, force its parent directory to disk;
+    3. write a temporary marker, force it to disk, move it into place atomically, and force
+       `session-path` to disk;
+    4. only then create `engine` and `archive`.
+
+    A temporary marker left by a crash is not data, and is replaced. A crash before the first Logon
+    leaves a marked store, which is not refused.
+  - `fixp`, in the same directory, has its own format, which does not change. It is not emptied or
+    checked. Working files (no `session-path`) start empty each time, and a process with session
+    replication does not use this store. Neither has a marker.
+  - **What is lost:** sequence numbers, reports not yet collected, the last reset date and the entries
+    awaiting a first Logon, not orders. With the date gone, the same end-of-day marker would reset the
+    sessions again, so all of the day's end-of-day reports are finished first. A participant with
+    open orders then has no session until it logs on, as a new one has none, so reports before that
+    cannot be collected by resend. So it is done when the trading day has ended and its reports have been
+    collected. Each client starts at 1, and those with good-till orders log on before trading
+    starts. An older release must not be started on the new store: it would open it as empty.
+    `RELEASES.md` and the operator documents say so.
+- **Plugins are rebuilt for API 2.0.0,** market-data ones included: both kinds share the version, and a
+  venue refuses another major (ADR 051).
+
+**Logon.** The order-entry engine, and only it, registers Artio's FIXT.1.1 session dictionary beside
+its default. Artio picks a dictionary by the Logon's `BeginString`, so FIX 4.4 Logons are decoded as
+before, and the drop-copy engine refuses FIXT.1.1 as before.
+- **Not with session replication, until #491** *(user)*. In a process with it, the FIXT.1.1 dictionary is not
+  registered, so §6.1's rule for a dialect with no session dictionary applies, as it does today: as
+  the default it stops start-up, and a mapping to it is warned of and refused at Logon
+  (`UNSUPPORTED_DIALECT`). Every process of the active and spare pair sets it.
+- **Only ApplVerID 9.** Otherwise a dialect can be bound if its `BeginString` is the default dictionary's,
+  or is FIXT.1.1 and its ApplVerID is `9`, the one version the messages outside the dialect (below)
+  are checked for. Any other FIXT.1.1 dialect is treated as one with no session dictionary is in
+  §6.1. A Logon with its `BeginString` is refused as `UNSUPPORTED_DIALECT`, before the ApplVerIDs are
+  compared, and another `BeginString` as today. The session dictionary is checked before the
+  ApplVerID, so with replication the existing texts are used. Otherwise:
+  - as the default, start-up is refused with `market.oe-fix.default-dialect: The default order-entry
+    dialect '<format id>' has ApplVerID <v>, but FIXT.1.1 order entry supports only ApplVerID 9`;
+  - a mapping is warned of with `market.oe-fix.dialects.<CompID> = <format id> has ApplVerID <v>, but
+    FIXT.1.1 order entry supports only ApplVerID 9: its Logons are refused`.
+  - The existing refusal of a default with no dictionary lists the engine's versions, now sorted. For
+    a FIX 4.2 default without replication it therefore ends `(it has [FIX.4.4, FIXT.1.1]); it is not
+    supported yet`. With replication it still has `[FIX.4.4]`, and the operator guide says that
+    replication is why SP2 is refused.
+- **`DefaultApplVerID (1137)` on the Logon** is compared with a FIXT.1.1 dialect's, with negotiation on or
+  off *(off was added in the review)*. A missing or different one is refused as `APPLVERID_MISMATCH`.
+- **`DefaultApplVerID (1137)` on the reply.** Every FIXT.1.1 session the venue accepts therefore has
+  `9`, so the customisation strategy writes `9` on FIXT.1.1 Logons, whatever the connection. This
+  replaces §6.1's "from the dialect resolved for each connection": Artio gives the strategy the
+  session id, the Logon record is kept by connection, and the reply can be written on either side of
+  the hand-over. The engine and the order-entry library both have it: a session the library holds
+  writes its own Logons, the reply to a `ResetSeqNumFlag=Y` Logon among them (T-0455).
+- With negotiation off, a Logon's `BeginString` must still be the default dialect's (§6.1), which now
+  matters: the engine can decode a FIXT.1.1 Logon.
+
+**Each FIX version has its own session** *(user)*. Artio resends an archived message in the version it
+was sent in. So, without session replication, `BeginString` is part of the order-entry session key, and a
+participant has a session of its own, with its own numbers and archive, for each version it has used.
+No message, number or resend of one can reach another. A program on a real engine, library and archive
+(Artio 0.177) showed it, across restarts, offline sessions and resets (#182's notes).
+- **The key** is the venue CompID, the participant CompID and the `BeginString`, through the venue's own
+  `SessionIdStrategy`. The order-entry engine **and** its library both have it. Drop copy keeps Artio's.
+  Its `validateCompIds` checks both CompIDs of every message, as Artio's does.
+  - The version is the key's local location id, which Artio carries to the library and back. It is never
+    sent: `setupSession` writes the CompIDs alone. `save` writes a format byte and the three parts.
+  - `onAcceptLogon` takes the version from the header's `BeginString`, and from nothing else a client
+    sends (142, 143, 50 and 57 are not read).
+  - `onInitiateLogon` never throws: with no version it gives a key that matches no session. If it threw,
+    the lookup would never end. Every `lookupSessionId` gives the version as `localLocationId`.
+- **A process with session replication keeps Artio's own key,** on its engine and library. It has only one
+  version (above), so its journal, spare, follower sessions and takeover code do not change. Its lookups
+  give no version, as today. #491 changes this.
+- **One order-entry setup object** holds the key strategy, the supported versions and how a session's version
+  is read. It is made once, from whether session replication is on, and given to the engine, the library,
+  `OeSessionDialects`, the awaiting entries and the lookups. None of them decides it separately.
+- **A session's version** is read through that object, by the library that has the session: from the
+  key, or with Artio's own key, the one version the engine has. A missing part of a key is never a version. It is not
+  read from `Session.beginString()`, which comes from Artio's dictionary. Order entry's key text uses it
+  too. Drop copy shares the acquire handler and the static `compositeKey(Session)`, and its session ids
+  overlap. It stays FIX 4.4, whatever replication is, and its key text does not change.
+- **A participant's current dialect** is its mapped one if that is loaded **and can be bound** (it has a
+  session dictionary and, if FIXT.1.1, ApplVerID 9). Otherwise, and with negotiation off, it is the
+  default. Its **current** version is that dialect's, and its current session is the one in that
+  version. Binding without a Logon record, holding, lookups, reports, awaiting entries and the move check all use this
+  one answer. The mappings are fixed at start-up.
+  - **A Logon is decided as today,** from the mapped dialect itself: one that cannot be used is
+    refused. A mapping or a default that names a dialect that is not loaded stops start-up, as today, so
+    `DIALECT_NOT_LOADED` is only a safeguard. So a participant whose mapping cannot be used cannot log on, but its session in the
+    default's version is held, and keeps its reports until the mapping is put right and the venue
+    restarted. The same dialect is bound as today, with replication and at a takeover too. Today's
+    mismatch ERROR is no longer logged when it is held, because its current dialect now matches. The
+    mapping's WARN or the Logon refusal reports the problem.
+  - Every lookup by CompID (offline sessions, reports, and a daily reset's first Logon) takes the CompID
+    and the version. `startsAfresh` uses the Logon's own CompID and `BeginString`. Only current sessions
+    are held offline, at start-up and after a logoff. Those in other versions stay in the engine with
+    their messages, and nothing is sent on them.
+- **Moving a participant** is a change of its mapping and a restart. Its CompID stays, and no storage is
+  emptied. Its orders stay its own. It collects the reports in its old session first: it can do so
+  later only if it is moved back, when that session goes on with its own numbers.
+- **A participant with open orders cannot be moved, until #492** *(user)*. It has no session in the new
+  version before its first Logon, so reports made until then could be lost.
+  - **When.** Recovery is now two beans, because today the hook's bean method first creates the RFQ
+    response poller (ADR 048). With durable RFQ that creates the order-entry binder, which holds the
+    sessions and opens the acceptor, and then sends RFQ's reports and moves its reported position.
+    1. **`orderContextRecovery`** replays the order contexts, runs the event-log catch-up for the orders'
+       state, and then makes the check. It **keeps the catch-up's last-trade updates, in order, and does
+       not apply them.** It depends on `membershipBootstrap` and `firmConfigLoader`, so every session in
+       the settings and in JDBC is in the registry. It needs the launched, **unbound** engine and the
+       dialects, and no binder or poller. The acceptor may be created, but no order-entry port is bound. Where this bean runs recovery, the Logon gate is closed, for FIXP's Establish too. *(The review found it was open in Topologies B and C: the acceptor took their in-process transport for Topology A's.)* A Logon it refuses does not take the place of its participant's session, which is held again once it disconnects. `catchUpResult()` and `persistenceEnabled()` move to it.
+    2. **The hook** depends on it, and no longer replays or catches up. It creates the RFQ poller (whose
+       catch-up is part of that), **then applies the kept last-trade updates,** with today's instrument
+       check, **and only then sets `rebuilt()`,** by a method of its own. Then, as today, it recovers
+       good-till-date orders, seeds the order ids and opens the Logon gate.
+    - **Why that order:** with `LAST_TRADE`, the price band uses whichever price was updated last. Today RFQ's
+      catch-up is first, so a rebuilt order fill wins. In the other order RFQ's price would win, and
+      FIX 4.4 orders would be accepted or rejected differently. Before `rebuilt()`, the outbound poller
+      reports nothing from the event log, as today.
+    - The order-entry binder, the outbound poller, the RFQ poller, and FIXP's acceptor and binder all
+      depend on the first bean, and the outbound poller does not depend on the hook. A context test proves
+      that there is no cycle.
+    - **Each kind of process.** With persistence, the first bean always replays and catches up. A cold spare
+      skips only the move check. Without saved sessions, the check passes. In each case, the hook still
+      applies the last-trade updates and sets `rebuilt()`. Without persistence, the first bean does
+      nothing. Without RFQ, the hook does the rest in the same order. Topology A and role-driven
+      processes read their events as today. If the check fails, the hook never runs.
+    - **The order-entry port opens only after recovery and the check** *(user)*. Until
+      then, connections are refused. After it opens, Logons are still refused until recovery is
+      complete. With durable RFQ, or where the binder is created early, the port can open before
+      recovery today, and a client that connects then can be logged out. This applies wherever the first bean runs
+      recovery, to FIX 4.4 clients too. No message's contents change.
+  - **Who fails it.** A participant fails if its CompID has an open order (`OrderContextStore`'s own rule:
+    quantity left, and not reported closed) and a session in another version, and none in its current
+    one. Orders are counted by CompID whatever protocol they were entered on, because the context does
+    not keep the protocol. A participant the registry has as FIXP is skipped: its reports do not go
+    to a FIX session. A FIX participant's open FIXP orders count.
+  - **Start-up is refused for everyone,** naming each such participant: `Start-up refused. <CompID> has <n>
+    open order(s) and a saved <old> order-entry session, but none for <new>. Reports made before its
+    first Logon could be lost. Change its dialect, or the default dialect, back to <old> and restart.
+    Before moving it again, close its orders and wait until the venue has reported that they are
+    closed.` There is one full message for each, and an ERROR: `Move check: <CompID> has <n> open order(s).
+    Order ids: <up to 20 ids>.`, then ` <m> more not listed.` if there are more.
+  - **Undoing the move works.** No order-entry session has been held, no order-entry port has been bound,
+    no order or RFQ report has been sent, and neither reported position has moved. (Drop copy and market
+    data may already be running.) The rebuild's fill states are recorded, and `rebuild-from` moved, only
+    when recovery is completed, after the check *(changed in the review: they were saved before it, so a
+    refused start lost the rebuilt fills' last-trade updates)*. So the next start reads the same events,
+    with the same fills and last-trade updates, and the pollers report the rest.
+  - A participant that has not moved, or has a session in its current version, passes. So does one with
+    no session in any version: it is new, or the store was emptied.
+  - **What it does not cover:**
+    - a process that does not keep its sessions (`session-path`) and its orders (persistence);
+    - activity that is not an open order: RFQ's, and later reports on closed orders, such as busts and
+      corrections;
+    - **a move back** to a version with a saved session, even with open orders. The client must go on
+      with its old numbers. A Logon at 1 loses the reports made before it, unless a daily reset has left that
+      version awaiting its first Logon. `141=Y` always does;
+    - **a cold spare.** The check is for a process that starts as the active one. Nobody may be moved by
+      a takeover.
+  - **Catch-up applies only events the venue has already reported.** An order with an unreported close
+    still counts as open, and so does an overdue good-till-date order. The move is undone, the venue
+    started until the close is reported, and the move made again.
+  - **An order matching never received** (#405) stays open in the context after a crash, and a cancel does
+    not close it. It would block its participant's move until #405 is fixed. The logged order ids show
+    which it is, and the operator documents say so. The venue still starts once the move is undone.
+  - The operator documents give all of these limits.
+- **The daily reset covers every version's session,** tracked by session id. Today it tracks CompIDs, and
+  would skip a second session. As today, it resets sessions that are logged on and held through the
+  library, and any other through the engine (the sessions in other versions are among these). Then it
+  prunes the archive.
+  - `SequenceResets` keeps its awaiting entries by CompID **and** version, and a reset adds one for every
+    session that is offline, other versions' included. Only a Logon in that version removes its entry.
+    So after a move back, a first Logon at 1 goes on with the session. The file has both, one entry
+    to a line, and the store's marker covers its change of format.
+  - A reset stopped part-way is as today. #491 covers that.
+- **What cannot be kept.** With no `session-path`, the sessions are lost when the process stops. With
+  replication, they are lost if both processes stop. A participant with open orders then looks new, so a
+  fill before its first Logon cannot be collected by resend. That is so today, whatever the version.
+  The operator documents say so, and say how it learns its orders' state (`35=AF`, drop copy).
+- **Binding.** On every bind path, a Logon record's dialect comes first, then a kept binding, then the
+  participant's current dialect (above), which replaces §6.1 rule 3's fallback. If its `BeginString`
+  is still not the session's version, no dialect is bound, no application message is decoded or sent, an ERROR is logged, and a connected
+  session is logged out with `SESSION_VERSION_MISMATCH: session uses <BeginString>`. With replication
+  the engine has only the default's version, so a held session is bound as today.
+  - **A mismatch is stored as a refused state of its own.** Today a missing binding means the default, and
+    still does: with SP2 as the default, a mismatched FIX 4.4 session without this would be sent SP2.
+    Every send and decode checks for it **before** using a dialect. A matching Logon record replaces it.
+    Anything refused this way is dropped and logged. The Logout and Artio's own session messages are not
+    affected. The check is only for order-entry sessions, never for drop copy, whose session ids overlap.
+  - A session's version never changes, so a report encoded before the send lock still matches when it
+    is sent. Dialects are still bound before senders can find the session.
+
+**Drop copy** stays FIX 4.4. Its `35=j` is sent in the venue's own FIX 4.4 dialect, never in the default,
+which can now be SP2. That dialect is an instance of the FIX 4.4 standard plugin kept for this, even
+if `market.oe-fix.plugins` switches the plugin off for Logons. It runs behind `SafeOePluginProxy`, with no
+plugin settings. It starts and stops with the registry, and is stopped if start-up fails. If it
+does not start, start-up is refused (Rule DEP-3, as for any plugin). It is in neither the resolver nor
+`byFormatId`, so no Logon is bound to it, and it counts in `maxBodyBytes()`.
+- **Only on its own port** *(user, during the build)*. A drop-copy participant's Logon on the order-entry port is refused,
+  **in every version, FIX 4.4 included**. Nothing checked this, although Feature 017 gives drop copy a port of
+  its own (DC-02). Over SP2, such a session was registered for drop copy, whose messages are FIX 4.4.
+  - It is the third exception to "FIX 4.4 order entry unaffected". A client that uses FIX 4.4
+    drop copy on the order-entry port must move to the drop-copy port.
+  - It is refused as a FIXP participant on this port is: a WARN, and no Logout. The check comes after
+    the password's, and uses the venue's and the client's CompIDs and the sessions as configured then.
+- **And only drop copy on the drop-copy port** *(user, during the review)*. Any other participant's Logon there
+  is refused in the same way: after the password, with a WARN and no Logout
+  (`DropCopyLogonAuthenticationStrategy`). It is the eighth exception. An order-entry client that uses that
+  port must move to the order-entry port.
+  - The drop-copy engine only checked the password, and both libraries share one acceptor, which registers
+    a session by its configured type. So orders were taken there, and the version check, which covers only
+    the order-entry library's sessions, never saw them. On a real venue, a FIX 4.4 participant's order
+    got a FIXT.1.1 report: with SP2 as the default, and with FIX 4.4 as the default when an SP2
+    participant was logged on at the order-entry port. The two engines' session ids overlap.
+
+**The dialect.** `fix.5.0sp2.oe.standard`, schema version 1, `FIXT.1.1`, ApplVerID `9`; inbound `D`,
+`F`, `G`, `q` and `BE`; outbound `8`, `9`, `j`, `r`, `BF` and `CB`. OQ-2 is settled: what the two
+dialects share (text fields, decimals, timestamps, writing a field) moves to one place
+both use, and each keeps its own tags and field order. `Fix44OeWireParityTest` stays as it is and
+holds FIX 4.4 byte for byte.
+- **`ExecInst (18)` has SP2's meanings.** `Z` is cancel-if-not-best and maps to the canonical flag,
+  which the venue writes as `d` on FIX 4.4; SP2 reports write it as `Z`. The venue's other values
+  (`G`, `6`, `E`, `F`, `S`) are the same. **Every other value is refused**, the pegs `L`, `M`, `O`, `P`, `R`,
+  `T`, `W`, `a` and `d` among them, whatever the other values and before any replace policy. The
+  conformance test checks each value's meaning against the dictionary. FIX 4.4 does not change.
+- **`OrdType (40)`: 1, 2, 3 and 4 are taken, and every other value is refused,** before any mapping to the
+  venue's codes. The venue's own `M` and `C` (market on open and on close) are fund valuation and forex
+  orders in SP2. Market and limit auction orders use 1 and 2 with `59=2` or `59=7`. `P` is also refused
+  ("Pegged orders").
+- **`TimeInForce (59)` has FIX's meanings:** 0, 1, 2, 3, 4, 6, and **7, at the close**, which maps to the
+  venue's code for it (5). Reports write 7. 5 is good till crossing in FIX, and is refused with every
+  other value, 8, 9, `A`, `B` and `C` among them. FIX 4.4's 5 is #337's, and does not change here.
+- **`Side (54)`: 1 and 2** *(user)*. Every other value is refused, as an unsupported value is: 5 and 6 (short
+  sales) until #493, because the venue keeps only buy or sell, and a report would show an ordinary sell.
+  So is `H`. A value that is not one character is never read as another. A `G` that is refused changes
+  nothing.
+- **The side on reports.** `OeExecReportView.side()` has its raw value beside it. Whether a report has the
+  order's details (`hasOrderDetails()`) says where the side is from, not `ExecType`:
+  - **with details** it is the order's, buy or sell, as the venue keeps it. So a short sale entered on
+    FIX 4.4 or FIXP is reported as 2. One can be open on SP2 only if its participant already had a saved SP2
+    session, or the move check does not apply. It can be cancelled there, but a replace must have `54=2`.
+    #493 and #489 are for that;
+  - **without** (a session-layer reject), it is the request's. FIX 4.4 and FIXP echo what they echo
+    today (FIX 4.4: any digit from 1 to 9). **SP2** echoes 1, 2, 5 or 6, as sent. If the side is missing
+    or any other value it writes `54=7` (undisclosed) *(user)*, because SP2 requires 54 on a report and buy would
+    be wrong.
+  - `Fix44OeWireParityTest` and FIXP's report tests hold this, with short sales and session and matching
+    rejects of each side added. The order context, its log, the journal and pending requests do not change.
+- **`OrdType` on reports,** from the venue's internal order type: 1 for market, market on open and market on
+  close; 2 for limit, immediate-or-cancel, fill-or-kill, limit on open and limit on close; 3 for
+  stop; 4 for stop limit. An immediate-or-cancel or fill-or-kill market order has the market type,
+  so it is 1. A test fails if an internal type has no entry. SP2 does not use FIX 4.4's encoder for
+  it, which writes 2 for market on open and on close.
+- **A missing or empty `OrdType` or `Side`,** both required in SP2, is never taken for a value. Its `Text` is
+  `Required field missing: <name> (<tag>)`.
+  - It has a cause of its own, `REQUIRED_FIELD_MISSING`, which is `103=99` on a `D` unless the venue's
+    mapper (ADR 021) says otherwise. A `G` gets `35=9`, `102=99`.
+  - **On `D`** a repeated field is answered first, then a missing one, then an unsupported one, then an unreadable number,
+    then an inexact value.
+  - **On `G`** it is answered where an unsupported field is: after `replaceableOrder`, and before
+    `replacementInstrument`. So a missing 41, an inexact value, and an unknown, closed, suspended or
+    pending order are answered as today, and the answer has the order's real id and status.
+  - FIX 4.4 and FIXP still take a missing `OrdType` on a replace from the order.
+- **A number that cannot be read is never guessed** *(user)*. FIX 4.4's decoder can stop at one and lose
+  the fields after it (#446), which here could hide a field that must be refused. So SP2 **always
+  reads the whole message**, whatever is in it. A price, quantity or other number the dialect uses is
+  a sign at most, digits, and one decimal point at most. Letters, spaces, a second point and
+  exponents are refused. Its `Text` is `Invalid <name> (<tag>)` (`INVALID_VALUE`): `103=99` on a `D`
+  unless the venue's mapper says otherwise, and `102=99` on a `G`, answered where an unsupported field
+  is, with the order unchanged. An empty one is missing. FIX 4.4 does not change.
+- **`OrderQty (38)` must be there and be more than 0** *(user)*. The venue's shared checks refuse 0 only
+  when the instrument has a minimum, and SP2 makes 38 optional. Missing or empty is
+  `Required field missing: OrderQty (38)`, after 40 and 54. Zero or negative is `Invalid OrderQty (38)`, as a
+  number that cannot be read. An order with only `CashOrderQty (152)` has no 38. On `D` and `G`, with
+  their codes and order. FIX 4.4 and FIXP do not change (#495).
+- **A repeated field is refused on SP2** *(user, during the review)*. Which value the client meant cannot be
+  known, so a `D`, `F`, `G` or `q` is refused if a field the dialect reads on it comes twice, even with
+  the same value or an empty one (`REPEATED_FIELD`). None of them is in a repeating group. Its `Text` is
+  `Repeated field: <name> (<tag>)`, and it comes before the dialect's other problems.
+  - `D`: `103=99`, with the cause `INVALID_REQUEST_FIELD`. `G` and `F`: `35=9`, `102=99`, with the order
+    unchanged. On `G` it is answered where an unsupported field is. On `F` it comes once the order is
+    known to be one that can be cancelled, and before its symbol is checked.
+  - `q`: nothing is cancelled. A `35=r` has `531=0` and `532=99`. If 530 itself is repeated, there is none to
+    write, so it is a `35=j` with `380=0`, before every other problem. A missing 530 or one that is too
+    long also comes before any other repeated field.
+  - FIX 4.4 and FIXP do not change. `OeCancelView` has a `problem()` for this.
+- **A data field is read by its length,** if that comes just before it, is its own and ends at an SOH, so
+  what is inside it is never taken for a field. A wrong length hides nothing: the field then ends at the
+  next SOH. A pair is data only on a message that has it, besides the header's and the trailer's: on
+  another it would hide what must be refused. A test takes each message's pairs from the dictionaries.
+  The acceptor's first scan (ids, `Side`, 43 and 1128) reads a FIXT.1.1 `D`, `F`, `G` or `q` by the same
+  rule, to its end. Other messages, and FIX 4.4, are scanned as before.
+- **The version in `Unsupported on <version>: ...`** *(user, during the review)* is the dialect's own, from
+  its `BeginString` and ApplVerID. SP2's text is as approved. A version the venue has no name for is its
+  `BeginString`, then ` ApplVerID <id>` when it has one.
+- **Codes are typed values across the plugin API,** not numbers: `OeOrdType`, `OeTimeInForce`, `OeSide` and
+  `OeExecInst`, each with `UNKNOWN` and, beside it, the raw value as sent. A dialect maps its own wire
+  values both ways, so no number can be one thing to a dialect and another to the venue, as `M`, `C`
+  and `59=5` are today. Reports give the internal order type, and each dialect writes its own code.
+  - **FIX 4.4 keeps every wire value it has,** 5 for at the close, `M` and `C` among them, and each reject
+    text that quotes a value still quotes the raw one. `Fix44OeWireParityTest` holds its reports.
+    A new test holds its input, compared with the decoder from before the change: leading zeros,
+    several digits, signs, letters, spaces, and missing, empty and repeated fields. Each is sent with
+    fields that matter both before and after it, because a bad value can stop later ones being read
+    (#446, kept as it is). It compares the commands, contexts, rejects, coherence and feature checks,
+    a replace's defaults and every quoted text.
+  - FIXP maps its schema's values in the same way, and its tests hold its wire.
+- **Codes are checked by meaning.** A comparison of the two dictionaries misses a code the venue uses
+  in its own way in both. So a test lists every code the dialect takes or writes, with its SP2 meaning
+  and the venue's, and checks the first against the dictionary.
+- **Displayed quantity:** `DisplayQty (1138)`; `MaxFloor (111)`, still in SP2, when 1138 is absent.
+- **Instructions the venue does not support** are refused: see "Unsupported instructions" and
+  "Pegged orders". Informational fields are ignored, as on FIX 4.4.
+- **Conditional fields.** SP2 no longer requires `Symbol` (an instrument can be named by
+  `SecurityID`, as the venue already takes it) or `OrigClOrdID` on `F` and `G`. The venue does need
+  `OrigClOrdID`, and answers a request without it as on FIX 4.4 (`35=j`, `380=5`).
+- **`35=8`:** SP2 has no `TradeReportID (571)` there; the fill's id goes in `TrdMatchID (880)`.
+  `ThrottleStatus (1609)` and `ThrottleInst (1685)` are written when the view has them.
+- **`35=r`** is written by the session's dialect, on every session. SP2 adds
+  `MassActionReportID (1369)`, which it requires. The platform makes
+  one for each report: a random 64-bit value drawn at start-up, in hex, then `-` and a counter. So no
+  two processes or starts share one, whatever the shard. A resend is the archived message and keeps
+  its id. The FIX 4.4 dialect writes its own `35=r` in place of Artio's generated encoder, byte for byte as
+  before and without 1369: `Fix44OeWireParityTest` gains every shape of it.
+
+**Plugin API 2.0.0.** A major version, with the best interface and no defaults kept for older plugins:
+a plugin that lacks something does not compile, rather than inheriting an answer that hides it.
+- **`pluginApiVersion()` has no default** on both plugin interfaces, and `PluginApiVersion.BASELINE` goes,
+  with the warning for a plugin that declares it. A plugin built for 1.x is refused at start-up,
+  whichever way it fails: its declared version, a missing `pluginApiVersion()` (an `AbstractMethodError`),
+  or a linkage or service-loading error at any of these steps: when it is found, loaded, created or
+  asked for its manifest. Every such message names
+  the plugin, or its jar, and says to rebuild it for API 2.0.0, even if its version cannot be read.
+  A plugin its settings switch off is not checked once its manifest has been read, but a failure
+  before that refuses start-up, because its format id is not known until then. The text is `Start-up
+  refused. Plugin <name or jar> does not work with plugin API 2.0.0: <cause>. Rebuild it for API
+  2.0.0.` This text is used for a declared 1.x version, and for every linkage or service-loading
+  error, because an older plugin can fail that way. A malformed or any other incompatible version, and any other
+  plugin error, keeps its existing text. ADR 051's rule, its
+  check and its lists carry on from 2.0.0. The 1.x lists are kept, unedited.
+- **Order entry:**
+
+| Change | What it is |
+|--------|------------|
+| `OeFixFormatPlugin.encodeMassCancelReportBody(...)` | Required of every dialect. There is no opt-in and no fallback of the platform's |
+| `OeCapabilities.throttleExtension()` | A component of the record, as Feature 027's design has it |
+| `OeThrottleExtension` and `OeFixFormatPlugin.throttleExtension()` | Decodes a `UserRequest` (BE), and encodes a `UserNotification` (CB) and a `UserResponse` (BF). `null` exactly when the capability is false. Where they disagree: `Start-up refused. Plugin <format id> says its throttle extension is <on\|off>, but it <does not provide one\|provides one>.` |
+| `OeUserRequestView`, `OeUserNotificationView`, `OeUserResponseView`, `OeUserRequestSink`, `ThrottleDescription` | New types |
+| `OeRequestProblem` and `problem()` on the new-order, replace, cancel and mass-cancel views | The one thing about a request that the dialect finds wrong, or `null`: its kind (`UNSUPPORTED_FIELD`, `UNSUPPORTED_VALUE`, `MISSING_FIELD`, `INVALID_VALUE`, `REPEATED_FIELD`), the field's name and tag, and the raw value where there is one. The dialect says what is wrong. The platform decides the answer and its text (Rule OEP-5) |
+| `OeNewOrderView.hasThrottleInst()`, `throttleInst()` (a replace's view extends it) | Required |
+| `OeOrdType`, `OeTimeInForce`, `OeSide` and `OeExecInst`, in place of `OeCodes`' numbers for them | New types, on every view that has those values, with the raw value beside each on requests |
+| `OeMassCancelView.massCancelRequestType()` | One parsed result: missing, valid (with its value), or too long (with its raw value) |
+| `OeExecReportView.side()` and its raw value | The order's side, or the request's on a report without order details |
+| `OeExecReportView.orderType()` | Now the venue's internal type, so that each dialect writes its own code |
+| `OeExecReportView.hasThrottleStatus()`, `throttleStatus()`, `hasThrottleInst()`, `throttleInst()` | Required |
+| `OeMassCancelReportView.massActionReportId()` | Required |
+| `OeRejectView.hasRefSeqNum()`, `refSeqNum()` | Required |
+
+- **Market data:** only `pluginApiVersion()` changes. Its plugins are rebuilt for the new version.
+- **The proxy.** `SafeOePluginProxy` implements every method, with no default to inherit, and wraps the
+  extension with the same isolation. A failure to write `35=r` is handled as any encode failure is.
+- **Moved together:** the version constant, the module's version, the root property, a new
+  `2.0.0.signatures`, and every in-tree plugin, proxy and test plugin. The jar built against
+  `market-api` 0.1.35 that `ExternalPluginSystemTest` loads becomes a test that it is refused. A new one,
+  built at run time against `market-plugin-api` alone, is the one that loads.
+- **What the user-message types carry.** A request: `UserRequestID`, `UserRequestType`, `Username`. A
+  notification: `UserStatus`, `Text`. A response: `UserRequestID`, `Username`, `UserStatus` and
+  `UserStatusText`, a field of its own and not `Text`. The last two take an optional
+  `ThrottleDescription` (rate, interval, action, counted message types): none, and no
+  `ThrottleParamsGrp` is written. Its free text goes in the message's own text field.
+
+**The throttle extension (Rule CAP-3).** This task builds what the dialect must decode and encode,
+with the types above. Nothing uses it yet: no limits are announced, `ThrottleInst` does not change
+the action, and every throttle reject stays as Rule RL-6 has it. That is #376 (Rules TX-1 to TX-8).
+Until then a `UserRequest` is answered as on any session, `35=j` with `380=3`.
+
+**Messages outside the dialect.** RFQ is supported in SP2, in both directions *(user; amends OQ-3)*.
+On a FIXT.1.1 session, every message written by a generated FIX 4.4 encoder (`f`, `h`, `y`, `d`, and
+RFQ's `R`, `S`, `AI`, `AJ`, `AG` and `8`) is sent by `OeOutboundSender`: it encodes the message with a
+stand-in header, takes the body after that header, adapts it, and frames it with the session's
+`BeginString` and `1128=9`, taking the sequence number under the send lock
+(`sendNextInSequence`). A session of a non-FIXT dialect goes to `SessionOutboundWriter.send` as
+today, with the same bytes.
+- **Every sender on an order-entry session goes through it:** the RFQ poller and refusals, the
+  security status, kill switch and rate warnings, and instrument discovery (a mass cancel report is the
+  dialect's). Drop
+  copy does not: its session ids overlap order entry's (§6.1), and it stays FIX 4.4. A test fails on a
+  new direct `SessionOutboundWriter.send` of an encoder in the order-entry senders.
+- **What is adapted.** Compared with the SP2 dictionary, the RFQ messages' fields are allowed, and
+  the fields of the `NoRelatedSym (146)` groups the venue writes (`R`, `AG`) are in its order: they
+  change only in their framing. `35=y` is written for SP2: within an entry, the Instrument's fields
+  with `MinPriceIncrement (969)` in their place, then `RoundLot (561)`, then `Currency (15)`. `35=d`
+  leaves out `RoundLot`: SP2 has it only in a `NoMarketSegments` entry, which starts with
+  `MarketID (1301)`, and the venue has no market id to send. It is optional there, and `35=y` has it.
+  `MinPriceIncrement` goes with the Instrument. `y` is split into fragments by its SP2 size.
+- **Size.** The scratch buffer is the session buffer's size, and a message too large for it returns
+  `MESSAGE_TOO_LARGE`, as today. The size is checked before `sendNextInSequence`, which does not
+  catch a frame too large for its buffer. These messages allocate today; order reports do not use this path,
+  and still allocate nothing.
+- **Inbound.** RFQ, `AF`, `e`, `x` and `c` are read by tag or by the generated FIX 4.4 decoders. Tests
+  send each as SP2 allows it, with SP2-only fields between and inside the groups (`2376` within
+  Parties, fields SP2 adds to the Instrument). A decoder that stops at one is replaced by a tag walk.
+  The `1128` check (Rule NEG-4) already comes before any dispatch, so it covers all of them; an absent
+  `1128` means the session's default, `9`.
+- **`AF` with no `Symbol`** *(user, during the build)*. It asks for every open order of the client, but the
+  generated decoder throws when asked the length of a field that is not there. So the venue logged an error, and the client
+  got no answer, on FIX 4.4 too. It is now answered in both versions, with a report for each
+  open order. This is the fourth exception to "FIX 4.4 order entry unaffected".
+- **Whose orders** *(user, during the review)*. `AF` and mass cancels chose orders by the venue's session
+  number (`530=7` by the CompID too). Numbers start again at 1 in each process, and
+  saved orders keep theirs. So after a restart a mass cancel could cancel another participant's orders, and `AF`
+  could show them. A test on a FIX 4.4 venue showed both. After a reconnect, `530=1` and `AF` also missed the
+  participant's own earlier orders. An order that has its owner's CompID is now that participant's
+  alone, and the number is used only for an order saved with none. This covers `AF` with and without
+  a `Symbol`, both mass cancels, FIXP's too, and the orders that cancel-on-disconnect's
+  reconnection gate counts. (Its cancel goes by the participant's permanent id, where there is one: ADR 023.)
+  It is the fifth exception.
+- **Whose order a cancel or replace names** *(user, during the review)*. `F` and `G` found an order by its
+  `ClOrdID` across the whole venue, and neither the session layer nor matching checked its owner. A test
+  on a real venue cancelled and changed another participant's orders. They now find only the
+  participant's own, by the rule above. Another's gets `102=1`, `Unknown OrigClOrdID: <id>`, with
+  nothing about the order, and a throttled `F` or `G` has none of its details.
+- **A cancel's own `ClOrdID (11)`** *(user, during the review)* was never checked, and took the place of any
+  other order's in the venue's index. So another participant could no longer cancel or replace its own
+  live order by its `ClOrdID`. An `F` whose `ClOrdID` is another participant's order's is refused,
+  after its symbol is checked and before anything changes: `102=6`, `Duplicate ClOrdID: <id>`. A
+  participant may reuse its own, as before.
+- **The `ClOrdID` an order had before its pending request** *(user, during the review)* could be used by anyone
+  until matching answered, and a refusal then took it back: another participant's live order could no
+  longer be found by it. It is now reserved until the answer. Another participant's `D`, `G` or `F`
+  with it is a duplicate, as today, and its owner's answers do not change. A refusal gives it back, and
+  a confirmation frees it. The reservation follows the pending request, so a replay and a spare have
+  it. An order in the index lets go only of its own entry, a rename takes none that another
+  participant's held order has, and a lookup checks the owner of the order it returns (a refusal
+  changes the index on another thread). During a refusal, the refused request's own `ClOrdID` stays in the
+  index where it is the order's. If it were let go and put back, another participant's replace could take it in
+  between and then not be found by it. (The same one refused twice on one order is let go after the second,
+  as before: #505.) After a replay of an older log on a restart, an order the venue
+  still holds has the `ClOrdID` that another participant's cancel took, unless a later order has used it.
+  Old data is not repaired beyond that, and nothing is promised for a spare. A resend is checked
+  against used `ClOrdID`s alone.
+- These hold on FIX 4.4, SP2 and FIXP, and are the sixth exception. Once an order's context is released
+  (T-0271), its owner is not known, and its `ClOrdID` is answered and used as before. `ClOrdID`s on new orders
+  and replaces are still unique across the venue.
+- **A session registered as away at the daily reset** *(user, during the review)*, after a quick disconnect or
+  a spare's takeover, was reset but not awaited. So its client's first Logon, at 1, started it afresh,
+  and the reports made since the reset could not be resent. A test on a real engine reproduced it. It
+  is now awaited, as a held session is, on FIX 4.4 and SP2. It is the seventh exception.
+
+**Pegged orders are not taken on SP2 until #479** *(user)*. They need a rework of matching and the
+risk checks, which is #479's, with SP2's peg fields. Matching, the risk checks, the command log, and
+FIX 4.4 and FIXP pegs do not change here.
+- **What is refused:** a `D` or `G` with `OrdType (40) = P`, or with any field of SP2's
+  `PegInstructions` component: 211, 835 to 838, 840, 1094 and 1096 to 1099, whatever its value.
+  - `1096` is `PegSecurityIDSource` there, so it is never read as a price. The codes of 1094 are not
+    read at all: SP2's 3 is an opening peg, and the venue's is a last-trade peg.
+  - The conformance test takes the component's fields from the reference dictionary and fails if
+    the decoder's list is another.
+- **How:** as any unsupported instruction (below).
+- **A peg entered on FIX 4.4** can be open on SP2 only if its participant already had a saved SP2 session, or
+  the move check does not apply. Its reports on
+  SP2 carry none of the PegInstructions fields, 1096 among them: FIX 4.4's echo of 1094 writes a sell
+  primary peg as 4, which is market in SP2. It can be cancelled as before. A replace with no peg
+  field is taken as it is on FIX 4.4 today, until #479.
+
+**Unsupported instructions** *(user)*. On `D` and `G`, a field the venue does not support is refused if
+it could change how or when the order trades, whatever its value. Informational fields are ignored.
+- **The list.** Every field SP2 has on `D` or `G`, at any depth, that the standard FIX 4.4 dictionary does
+  not have on that message: 2,634 tags. Each is classified by its component, unless the tag is
+  listed itself:
+
+| Class | Components and fields |
+|-------|-----------------------|
+| Supported | `DisplayQty (1138)`, `ThrottleInst (1685)` (decoded; used from #376) |
+| Refused, whole components | `TriggeringInstruction` (1100 to 1114, 1628), `PegInstructions`, `MatchingInstructions`, `ValueChecksGrp`, `DisclosureInstructionGrp`, `StrategyParametersGrp`, `TargetParties` (who may trade with it), `RateSource`, `TrdRegPublicationGrp` (waivers, and how the order is shown), `OrderAttributeGrp` (2594 has `HIDDEN`), `Stipulations` (SP2-only on `G`, below), and `DisplayInstruction` but for 1138 |
+| Refused, fields of the message | 1805, 1803, 1804 (auctions), 1822 `MinQtyMethod`, 1089 `MatchIncrement`, 1090 `MaxPriceLevels`, 2676 `MaximumPriceDeviation`, 2362 and 2964 (self-match prevention), 1300 `MarketSegmentID`, 1092 `PriceProtectionScope`, 1740 to 1742 (negotiated and upfront price), 1629 and 1916 (exposure time), 1810 and 1811 (release), 2829 `DuplicateClOrdIDIndicator`, 797 `CopyMsgIndicator` (a copy must not become an order), 2704 `ExDestinationType` (can limit it to a systematic internaliser), 1080 and 1081 (can name an order or quote), 1806 `RefClOrdID` (can name another order), 2679 `OrderOwnershipIndicator` (a change of party) |
+| Ignored, whole components | What is traded: `Instrument`, `UndInstrmtGrp`, `FinancingDetails`, `SpreadOrBenchmarkCurveData`. Who, and what happens after: `Parties`, `PreAllocGrp`, `CommissionData`, `CommissionDataGrp`, `TrdRegTimestamps` |
+| Ignored, fields of the message | 2422, 1133, 2102, 1688, 2838, 2897, 2404, 2351, 2352, 1815, 1934, 1091, 1390, 2899, 2795, 1816, 1028 to 1032, 1724 to 1726, 2882 to 2884, 2525, 522, 2524 |
+
+  `PegInstructions` also has fields FIX 4.4 has, and all of it is refused ("Pegged orders").
+- **New values in a field both versions have** *(user)*. If SP2 adds a value that could change how or
+  when an order trades, the field is refused whatever its value, those FIX 4.4 has included.
+  `ExecInst`, `OrdType`, `Side` and `TimeInForce` have their own rules (above). 34 fields have values
+  only SP2 lists:
+  - **Refused:** 423 `PriceType`, 854 `QtyType`, 388 `DiscretionInst`, 847 `TargetStrategy`, 336
+    `TradingSessionID`, 625 `TradingSessionSubID`, 452 `PartyRole`, 233 `StipulationType` and 529
+    `OrderRestrictions`, and 836 with the pegs.
+    - 452 *(user)*: roles 56, 57, 84 and 85 can limit who the order trades with, so any role is refused.
+      #486 adds the support. RFQ messages keep their `Parties`.
+    - 233: its new values limit the quantity traded or shown (`LEAVEQTY`, `MAXORDQTY`, `ORDRINCR`,
+      `AVAILQTY`). On `D`, 232 and 234 without 233 are ignored.
+    - 529 *(user)*: its new `F` is `Cross`, and the specification does not say whether the order must be crossed.
+    - #482 (423), #483 (854), #67 (388), #484 (847) and #485 (336 and 625) add the support.
+  - **Ignored:** 13, 22, 63, 77, 114, 121, 167, 201, 221, 377, 447, 528, 581, 582, 635, 660, 803, 865, 875
+    and 919. They describe the order, its parties, the instrument or settlement, or are Booleans
+    whose `Y` and `N` SP2 only lists. The venue still reads and checks 22, as on FIX 4.4. The client
+    documents say that 63's terms (`B`, `C`) are not applied.
+  - A field both versions have, and to which SP2 adds no value, is treated as on FIX 4.4.
+- **The completeness test** works both lists, the tags and the new values, out from the two reference
+  dictionaries. It fails on a tag or a field with no class, a class with no such tag, or a decoder
+  that refuses other tags than these. It proves that nothing is missing, not that a class is right:
+  each class's reason is recorded beside it, checked against the FIX specification, and the refused
+  ones have tests by effect (an order that would have traded, or been shown, does not). It
+  sends each refused tag, the counter of each refused group among them, and each ignored one.
+- **How.** The dialect says which it does not take, through `problem()`: the first in the message. The
+  platform's text for it is `Unsupported on FIX 5.0 SP2: <name> (<tag>)`, or, for a value of `ExecInst`, `OrdType`, `Side` or
+  `TimeInForce`, `Unsupported on FIX 5.0 SP2: <name> (<tag>) value <v>`. The platform decides, and answers (Rule OEP-5):
+  - **`D`:** before the instrument lookup, with nothing stored: an `ExecutionReport` with
+    `OrdRejReason (103) = 11`, and the text.
+  - **`G`:** a missing `OrigClOrdID` is still `35=j` with `380=5`. Then the order is looked up, changing
+    nothing, and an unknown, closed, suspended or pending order, or an inexact value, is answered as
+    today. For any other, the refusal comes once `replaceableOrder` has succeeded and before
+    `replacementInstrument`, so before `beginRequest`, the exposure and every other change: an
+    `OrderCancelReject` with `CxlRejReason (102) = 99`, the text, and the order's real `OrderID` and
+    `OrdStatus (39)`.
+  - The arrival throttle still comes first, as for any request. The FIX 4.4 dialect and FIXP always
+    answer `null`, so they are as before, and a test checks it.
+
+**Mass cancels** *(user)*. Ignoring a field that narrows a `35=q` would cancel orders the client meant to
+keep. On SP2 a request with one that the venue does not use is refused and cancels nothing. So is one
+whose `MassCancelRequestType (530)` is not 1 or 7.
+
+| Field of `q` | On SP2 |
+|--------------|--------|
+| `Parties`, `TargetParties`, `MarketID (1301)`, `MarketSegmentID (1300)` | refused (SP2 only: #480) |
+| `Side (54)`: "the side of the market for which orders are to be canceled" | refused (#488) |
+| `TradingSessionID (336)`: "in which orders are to be canceled", and `TradingSessionSubID (625)` | refused (#488) |
+| `UnderlyingInstrument`, any field | refused (#488) |
+| `Symbol`, `SecurityID` and `SecurityIDSource` | type 1: used, as today. Type 7: refused (#488): the specification does not say that they do not narrow it |
+| The other `Instrument` fields | type 1: ignored, because they describe the security the three above name. Type 7: refused (#488) |
+| `ClOrdID`, 530 | used |
+| `SecondaryClOrdID`, `TransactTime`, `Text`, `EncodedTextLen`, `EncodedText` | ignored: they do not choose orders |
+
+The quotations are from the FIX specification's comments on the message, the same in 4.4 and SP2 (OnixS).
+A test takes the message's fields from the dictionary, and fails if one is not in this table. The
+platform answers what the view's `problem()` says:
+- **When:** after the core's step 11, where the throttle takes its tokens, so that a refused request
+  counts as an unsupported type does today. It is before any order is looked for.
+- **A refused field or type:** a `35=r` with `MassCancelResponse (531) = 0`, the request's 530, and
+  `MassCancelRejectReason (532)` 99 (other) for a field or 0 (not supported) for a type. If both apply,
+  the field is answered. `Text (58)` is `Unsupported on FIX 5.0 SP2: <name> (<tag>)`, or
+  `Unsupported on FIX 5.0 SP2: MassCancelRequestType (530) value <v>`.
+- **530 missing or empty, or longer than one character,** comes before any refused field, because a `35=r`
+  cannot be written without a valid 530. Missing or empty is a `35=j`, `BusinessRejectReason (380) = 5`,
+  `Required field missing: MassCancelRequestType (530)`. Too long is a `35=j`, `380=0`,
+  `Invalid MassCancelRequestType (530)`. Neither is ever shortened to a value.
+- **The same when it is throttled.** The pre-scan keeps only 530's first character today, and the
+  throttle's answer takes a missing one for 7. On SP2 both answers use the one parsed result. A
+  throttled request whose 530 is missing or too long is a `35=j`, `380=4`, with the throttle's text.
+  Its tokens and its place in the queue are as for any mass cancel.
+
+#481 adds the types. FIX 4.4 and FIXP do not change, because their views' `problem()` is always `null`:
+unsupported types there are #453's, and FIX 4.4's one-sided cancel is #487's.
+
+**Switching it on.** Nothing uses the dialect until a `market.oe-fix.dialects` entry or the default
+names it. It needs `OE_DIALECT_NEGOTIATION` for a mapping, and session replication off (above). No
+setting is added, and no default changes.
+
+**Tests.** Besides unit tests of each rule above:
+- **Conformance.** Each outbound message, of every shape the venue sends, is checked against the SP2
+  dictionary: allowed and required fields, and names. Unlike `StandardFix44`, the check includes each
+  group's first field and field order. Encoded by hand, an SP2 client's requests carry SP2-only fields.
+- **Pegs.** Each refused field and `OrdType`, on `D` and `G`, with the order untouched after a refused
+  `G`; an open FIX 4.4 peg's reports on an SP2 session, for each peg type, side, offset and cap.
+- **Session keys,** on a real engine, library and archive, checking the bytes on the wire. The scratch
+  program's checks become a test of the venue's own strategy: separate ids, numbers, archives and
+  resends; a restart; offline sessions; lookups with and without a version; resets; 142, 143, 50 and 57
+  never sent, and a Logon with 143 set to another version; a wrong CompID on a later message; a strategy
+  that never throws.
+- **The session store.** Each of `engine`, `archive` and `sequence-resets` alone with old data: start-up is
+  refused before any directory, the archive or Artio is made, with this store unchanged and the exact
+  text. Another format and an unreadable or cut-short marker, each with data (refused) and with none
+  (replaced); empty directories; a `session-path` that does not exist; a stop after each step, a left
+  temporary marker among them, and before the first Logon; a restart on a marked store. The same end-of-day marker after the store was emptied. `fixp` is kept, and its sessions go
+  on. With no `session-path`, and with replication: no check and no marker.
+- **The key setup.** With replication on and off: the engine and library have the same strategy, and only
+  the expected dictionaries are registered. Order entry and drop copy together, with the same Artio session
+  id: their versions, drop copy's key text as before, and the awaiting entries.
+- **A mapping that cannot be used.** *(The replicated takeover, the rest of this paragraph up to "Without
+  replication", was moved to #491 by the user during the review: it depends on resends after a
+  takeover, which #491 fixes.)* With replication and FIX 4.4 as the default, a spare is restarted with an
+  SP2 mapping for a participant with open orders, and takes over. Its Logon gets `UNSUPPORTED_DIALECT`.
+  A later fill is kept in its FIX 4.4 session, and it gets the fill once the mapping is put right. Without
+  replication: a FIX 4.2 dialect, and a FIXT.1.1 one with another ApplVerID. Each has its exact WARN and
+  Logon refusal, the FIX 4.4 session is held, and the move check passes. A mapping and a default that
+  name a dialect that is not loaded each stop start-up with today's exact text. A unit test covers the
+  safeguard. Each default that is refused has its exact text, with and without replication.
+- **Recovery order.** A restart with a rebuilt fill at 100 and an unreported RFQ trade at 200: a FIX 4.4
+  order that passes only against 100 is accepted. In a separate test, an order fill is also
+  unreported. RFQ's catch-up is held partway, then the price updates are. *(As built, accepted in the
+  review: a venue is held while RFQ's catch-up takes a trade, with each of the three beans first. A unit
+  test stops before each price update, and the test above checks the price band.)* With the outbound poller, the
+  hook and the binder each created first, that fill is not reported until both are done. Without RFQ,
+  with persistence and no `session-path`, and on a cold spare, the poller waits until the price updates
+  are applied. In Topology A, in a role-driven process and without persistence, order events are read
+  as today and do not wait for this `rebuilt()`. `SessionRecoverySystemTest` and `SessionContextRecoveryHookTest` take the catch-up's
+  result from the first bean. `EventLogCatchUpReaderTest` expects `rebuilt()` to be false until the hook
+  sets it, and the wiring test that the poller waits is kept. Where the first bean runs recovery, a connection before the port opens is refused. After it opens and before recovery is complete, a Logon is.
+- **A moved participant.** To SP2 and back, with no open orders: each version's numbers, messages and
+  resends are its own, and a report never goes to another version's session.
+  - **With an open order,** each way: start-up is refused with the exact text. The exact ERROR is logged, with 20 order ids and with 21. One test has durable RFQ
+    with an event not yet reported, and another a fill in the event log not yet reported. Each poller,
+    and the order-entry and FIXP binders, are asked for first in turn, with position files that already exist. After the refusal no order-entry session is held, no
+    order-entry port is bound, no order or RFQ report is sent, and **neither reported position has moved**. With the move undone, both reports arrive. With an overdue
+    good-till-date order, no expiry reaches matching.
+  - A final fill in the event log but not reported: refused, undone, reported, then moved.
+  - These pass: a session in the current version as well, none in any version, an unmoved participant,
+    only closed orders (one closed by the catch-up among them), and a participant now configured
+    for FIXP with an old FIX 4.4 session, in the settings and then in JDBC, with the binder and then the
+    hook asked for first. A FIX participant with open FIXP orders fails. Several
+    participants are all named, as are those moved by a change of the default dialect with negotiation off.
+  - **Moved back** with open orders, and a fill made before the first Logon: continuing gets it, `141=Y`
+    does not, and a Logon at 1 does only if that version is awaiting its first Logon.
+- **The daily reset** with sessions in two versions: logged on, held and neither. All start again at 1. A
+  Logon in one version leaves the other's awaiting entry, across a restart. Moved, reset, moved back,
+  then a fill made before the first Logon: a Logon at 1 gets it by resend, and one with `141=Y` does not.
+- **Session replication.** SP2 as the default stops start-up. A mapping to it is warned of, and the
+  Logon refused with `UNSUPPORTED_DIALECT`, with the FIXT.1.1 dictionary not registered. Both the active
+  and the spare have Artio's own key strategy. The existing replication and takeover tests pass unchanged.
+- **Unsupported instructions.** The completeness test above. Each `ExecInst` value, alone and with
+  others, both ways. Each `OrdType` with each `TimeInForce`, with market and limit orders on the open
+  and the close. A refused `G` on a new, part-filled, suspended *(found by `AF`: it is not acknowledged until #496)*,
+  pending, closed and unknown order, and
+  with an inexact value: its 37, 39, 41 and 102, and the order unchanged. FIX 4.4 bytes unchanged.
+- **Counterparties and quantities.** Each refused shared field. An order that names an unacceptable
+  counterparty (452=57) does not trade with it, and one that limits its quantity (233) does not trade.
+- **Sides.** On SP2, 5, 6, 7, `H` and a longer value refused on `D` and on `G`, with the order unchanged, and
+  54 on each `35=8` reject as above (`35=9` has no 54). FIX 4.4's and FIXP's short sales as today. On SP2, after a saved SP2 session, a move back to FIX 4.4, a
+  short sale and a move to SP2 again: its reports, a cancel, and replaces with 54=5 and 54=2. *(As built, an
+  ordinary sell: no venue takes a short sale yet, T-0026, and one would be kept as a sell.)* A FIX 4.4 peg
+  is tested in the same way. Every internal order type and `TimeInForce` as its report writes it.
+- **Unreadable numbers.** Each number the dialect reads, with letters, spaces, two points, an exponent and
+  a sign alone, before and after every other field, on `D` and `G`: the exact text, nothing stored or
+  changed, and each field after it still read. With a missing field or an unsupported one anywhere in
+  the message, that one is answered.
+- **`OrderQty`** missing, empty, 0, `-1` and `0.0`, and `CashOrderQty` alone, on an instrument with and
+  without a minimum quantity, on `D` and `G`.
+- **Missing 40 or 54.** Each pair of a missing, an unsupported and an inexact field on `D`, and each of
+  them with every order state on `G`.
+- **The plugin API.** A plugin built for 1.0 and one for 1.1, of each kind, enabled and switched off,
+  and failing at each stage: each refusal has the exact text, and a malformed and a newer version keep theirs. One for 2.0.0 loads. A capability and an extension that disagree, each way, with the exact text. A `35=r` that cannot be
+  written.
+- **Mass cancels.** Each refused field and type, and a missing or long 530, alone and with a refused
+  field, with orders open on both sides: the answer, every order on both sides still open, and the
+  throttle's tokens taken. A missing or long 530 at the arrival gate, at step 11, queued, released
+  and expired. FIXP and
+  FIX 4.4 as before.
+- **Binding and drop copy.** With SP2 as the default dialect, and with the FIX 4.4 plugin switched off, a
+  drop-copy `35=j` is in FIX 4.4. A mismatch on each bind path, with SP2 as the default: nothing is
+  bound, and every send and decode path is refused. A connected session gets the exact Logout. A drop-copy session with the same
+  id is not affected. A later matching Logon then works.
+- **System tests,** in a fork group: `Fix50Sp2OrderEntrySystemTest` (a FIXT.1.1 client logs on, its
+  reply has `1137=9`, and it enters, replaces, fills, cancels and mass-cancels orders; a wrong `1137` is
+  refused with a `Logout`; a wrong `1128` gets `373=18`; a pegged order is refused; a FIX 4.4 session
+  trades with it), an RFQ from request to fill between SP2 and FIX 4.4 firms
+  in both roles, a `ResetSeqNumFlag=Y` logon, and a restart that moves a FIX 4.4
+  participant with no open orders to SP2 and back, with the same CompID.
+
+**Documents updated with the build:** a new ADR for the session key by version, its store marker and the limits
+on replication and moves; ADR 036 (Amendment 3) and ADR 051 (2.0.0); ADR 045 and Feature 009, where
+they describe the session store; ADR 020, ADR 048 and Feature 009's Rule P-20, for the two recovery beans
+(RFQ's catch-up still comes before the last-trade updates and `rebuilt()`, and Logons open last);
+this feature's requirements, and §6.1 where this section changes it (rule 3,
+drop copy's replies, the source of 1137, and what it says waits for T-0182); Feature 025 (no pegs on
+SP2 until #479); Feature 027's "Throttle Extension" (the interface's final names); `api-contracts.md`, with the new
+`Logout` texts, the unsupported fields and values, the codes the dialect takes, and the mass cancel
+refusals; the `market-session`, `market-plugin-api` and standalone-venue
+documents; `CLAUDE.md`'s plugin API version; the settings document, where it describes
+`market.oe-fix`, `market.persistence.session-path` and `market.session.replication.enabled` (no SP2 with
+it until #491; turning it off uses the older numbers in `session-path` again, as today); the operator guide,
+with the steps and limits above and when the port opens (also in `RELEASES.md`); and `RELEASES.md` Unreleased, with how to move a
+participant to another version (close its orders and collect its old session's reports first), what
+starting the session store empty loses, the limits on replication and short sales, and rebuilding
+every plugin.
 
 ## 7. Strangler-fig migration (FIX 4.4)
 
@@ -585,6 +1293,6 @@ plugin.
   `AbstractStandardOeFormatPlugin` base for the version-stable tags (as F-038's
   `AbstractStandardMdFormatPlugin` does). Likely yes for 4.4↔5.0 SP2; 4.2 may
   diverge enough to stand alone. Settle in T-0182/T-0183.
-- **OQ-3** — drop-copy / RFQ FIX messages (`35=R/S/Z/AJ`, `35=AE`) are out of
+- **OQ-3** (*RFQ settled for FIX 5.0 SP2 by T-0182, §6.2: supported, outside the SPI*) — drop-copy / RFQ FIX messages (`35=R/S/Z/AJ`, `35=AE`) are out of
   F-040's initial scope (order entry `35=D/F/G/q` + reports only); open a
   follow-up if a dialect needs them pluggable.

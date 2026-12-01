@@ -22,6 +22,7 @@ import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.session.fixoe.MutableOeMassCancelReportView;
 
 /// The FIX acceptor's [OrderEntryCore] (Feature 042, T-0433): the translator's view entries, the
@@ -45,6 +46,10 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
     private static final long MSG_TYPE_ORDER_CANCEL_REQUEST = 'F';
     private static final long MSG_TYPE_ORDER_CANCEL_REPLACE = 'G';
     private static final long MSG_TYPE_ORDER_MASS_CANCEL = 'q';
+    private static final int BUSINESS_REJECT_OTHER = 0;
+    private static final int BUSINESS_REJECT_FIELD_MISSING = 5;
+    private static final String MASS_CANCEL_REJECT_NOT_SUPPORTED = "0";
+    private static final String MASS_CANCEL_REJECT_OTHER = "99";
     private static final long ORDER_COUNTER_MASK = 0x0000_FFFF_FFFF_FFFFL;
 
     /// The acceptor's dispatch to matching, which rolls back and rejects a command matching cannot
@@ -60,6 +65,7 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
         boolean dispatch(@Nullable MatchingCommand cmd, @Nullable RejectSink rejects);
     }
 
+    private final MassActionReportIds reportIds = new MassActionReportIds();
     private final ArtioFixTranslator translator;
     private final OrderContextStore orderContextStore;
     private final OrderIdSource orderIdSource;
@@ -151,7 +157,8 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
     @Override
     public void cancel(final OeCancelView request, final OrderEntryOrigin origin, final RejectSink rejects) {
         int sessionId = origin.sessionId();
-        dispatch.dispatch(translator.cancel(request, sessionId, rateLimitContexts.get(sessionId), rejects), rejects);
+        dispatch.dispatch(translator.cancel(request, sessionId, origin.participantCompId(),
+                rateLimitContexts.get(sessionId), rejects), rejects);
     }
 
     @Override
@@ -167,7 +174,7 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
     public void massCancel(final OeMassCancelView request, final OrderEntryOrigin origin, final RejectSink rejects) {
         ArtioFixTranslator.MassCancelRequestDescriptor descriptor = translator.massCancel(request, rejects);
         if (descriptor != null) {
-            massCancel(descriptor, origin);
+            massCancel(descriptor, origin, rejects);
         }
     }
 
@@ -178,13 +185,14 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
         if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
             rejects.rejectOrderWithReason(nextOrderId(origin.sessionId()), 0, text);
         } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST || messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
-            // the order the request names, when it is known, so the reject carries its id and status
-            long orderId = origClOrdId != null ? orderContextStore.getOrderIdByClOrdId(origClOrdId.toString()) : -1L;
+            // the participant's order the request names, when known, so the reject carries its id and status
+            long orderId = origClOrdId != null ? orderContextStore.getOrderIdByClOrdId(origClOrdId.toString(),
+                    origin.sessionId(), origin.participantCompId()) : -1L;
             rejects.rejectCancel(OeCodes.CXL_REJ_OTHER, orderId >= 0 ? orderContextStore.get(orderId) : null, text);
         } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
             MutableOeMassCancelReportView report = new MutableOeMassCancelReportView().rejected(clOrdId,
                     massCancelRequestType != 0 ? massCancelRequestType : '7', THROTTLED_MASS_CANCEL_REJECT_REASON, text,
-                    venueMillis.getAsLong());
+                    venueMillis.getAsLong()).massActionReportId(reportIds.next());
             origin.sink().massCancelReport(report, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION);
         } else {
             return false;
@@ -213,10 +221,19 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
     ///
     /// @param descriptor the translated request
     /// @param origin the session it came on
-    void massCancel(final ArtioFixTranslator.MassCancelRequestDescriptor descriptor, final OrderEntryOrigin origin) {
+    /// @param rejects where a refusal with no report goes
+    void massCancel(final ArtioFixTranslator.MassCancelRequestDescriptor descriptor, final OrderEntryOrigin origin,
+            final RejectSink rejects) {
         final int intSessionId = origin.sessionId();
         // T-0375 (Feature 027 Rule RL-1): step 11 for a mass cancel; its outcome is the throttle's to act on.
         if (throttle != null && throttle.step11(throttle.entry(intSessionId), "q")) {
+            return;
+        }
+        // T-0182: what the dialect finds wrong, once the throttle has counted it and before any order
+        // is looked for: nothing is cancelled.
+        OeRequestProblem problem = descriptor.problem();
+        if (problem != null) {
+            refuseMassCancel(descriptor, problem, origin, rejects);
             return;
         }
         char scope = descriptor.massCancelRequestType();
@@ -228,8 +245,7 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
         if (scope == '7') {
             // CancelAll — every open order owned by this session.
             symbol = null;
-            // T-0148 / ADR-020: include recovered orders (pre-restart
-            // sessionId) via the participant's restart-stable CompID.
+            // T-0148 / ADR-020, T-0182: the participant's own, by its CompID.
             orderContextStore.enumerateOpenOrders(intSessionId, origin.participantCompId(), ctx ->
                     matched.add(new long[] { ctx.instrumentId(), ctx.orderId() }));
         } else if (scope == '1') {
@@ -242,7 +258,7 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
             final int instrumentId = instrumentIdBox;
             symbol = descriptor.symbol();
             final String filterSymbol = symbol;
-            orderContextStore.enumerateOpenOrders(intSessionId, ctx -> {
+            orderContextStore.enumerateOpenOrders(intSessionId, origin.participantCompId(), ctx -> {
                 if (filterSymbol != null && filterSymbol.equals(ctx.symbol())) {
                     matched.add(new long[] { instrumentId, ctx.orderId() });
                 }
@@ -277,6 +293,23 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
         dispatchMassCancels(intSessionId, matched);
     }
 
+    /// Refuses a mass cancel: with a report (35=r), or, when its type is missing, repeated or too
+    /// long to write in one, with a business reject (35=j).
+    private void refuseMassCancel(final ArtioFixTranslator.MassCancelRequestDescriptor descriptor,
+            final OeRequestProblem problem, final OrderEntryOrigin origin, final RejectSink rejects) {
+        String text = RequestProblems.text(problem, translator.dialect());
+        if (RequestProblems.noReport(problem)) {
+            rejects.rejectBusiness(problem.kind() == OeRequestProblem.Kind.MISSING_FIELD
+                    ? BUSINESS_REJECT_FIELD_MISSING : BUSINESS_REJECT_OTHER, descriptor.clOrdId(), text);
+            return;
+        }
+        String reason = problem.kind() == OeRequestProblem.Kind.UNSUPPORTED_VALUE
+                ? MASS_CANCEL_REJECT_NOT_SUPPORTED : MASS_CANCEL_REJECT_OTHER;
+        origin.sink().massCancelReport(new MutableOeMassCancelReportView().rejected(descriptor.clOrdId(),
+                descriptor.massCancelRequestType(), reason, text, venueMillis.getAsLong())
+                .massActionReportId(reportIds.next()), OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION);
+    }
+
     /// Dispatches a Cancel command for each `(instrumentId, orderId)`
     /// entry in `matched`.
     private void dispatchMassCancels(final int intSessionId, final List<long[]> matched) {
@@ -305,7 +338,8 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
         // Feature 042: through the session's sink, from a view (a new one each time: the 35=r is sent
         // from the library's thread, the outbound poller's and the timeout's).
         MutableOeMassCancelReportView report = new MutableOeMassCancelReportView().accepted(
-                clOrdId, scope, totalAffected, symbol, text, venueMillis.getAsLong());
+                clOrdId, scope, totalAffected, symbol, text, venueMillis.getAsLong())
+                .massActionReportId(reportIds.next());
         return sink.massCancelReport(report, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION);
     }
 

@@ -94,10 +94,10 @@ class OrderContextStoreConcurrencyTest {
             try {
                 start.await();
                 while (!mutatorDone.get()) {
-                    store.countNonTerminal(7);
-                    store.snapshotOpenOrderCount(7);
+                    store.countNonTerminal(7, null);
+                    store.countNonTerminal(7, null);
                     AtomicLong seen = new AtomicLong();
-                    store.enumerateOpenOrders(7, ctx -> seen.incrementAndGet());
+                    store.enumerateOpenOrders(7, null, ctx -> seen.incrementAndGet());
                     store.orderIdsByTimeInForce(1);
                     store.maxOrderIdCounter();
                 }

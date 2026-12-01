@@ -243,6 +243,8 @@ Peg orders are submitted via `NewOrderSingle` (MsgType=D) with the following add
 | 211 | `PegOffsetValue` | Decimal / integer ticks | Optional | Signed integer number of ticks; absent or 0 means no offset. When `NO_OFFSET` mode is active, this field must be absent or 0 |
 | 1096 | `PegLimitPrice` | Price | Optional | The price cap (Rule PEG-3). For buy peg: maximum effective price. For sell peg: minimum effective price. Absent means no cap |
 
+**FIX 5.0 SP2 (T-0182):** pegs are not taken on FIX 5.0 SP2 order entry until #479. `OrdType (40) = P`, and every field of SP2's `PegInstructions` component, 1094 and 1096 among them, is refused on `D` and `G`. In SP2, 1096 is `PegSecurityIDSource`, and 1094 has other values than below. A peg entered on FIX 4.4 has reports with none of these fields on an SP2 session. FIX 4.4 and FIXP pegs do not change.
+
 **FIX 4.4 note:** Tags 1094 and 211 are standard FIX 4.4 fields. Tag 1094 (`PegPriceType`) is a FIX 5.0 field backported to this deployment as a custom extension; it must be disclosed in FIX client certification documentation. Tag 1096 (`PegLimitPrice`) is also a FIX 5.0 extension used here as a custom field for the price cap.
 
 The session layer maps `PegPriceType` values to internal peg type identifiers as follows:

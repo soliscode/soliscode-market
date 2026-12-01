@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
@@ -105,11 +106,11 @@ import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
 import com.soliscode.market.session.SessionJournalPosition;
-import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.session.TradePairingCoordinator;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixp.FixpAcceptor;
 import com.soliscode.market.session.fixp.FixpOrderEntry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
@@ -119,6 +120,8 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.engine.SessionInfo;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 
 /// Wires the FIX session layer beans.
@@ -675,6 +678,7 @@ public class SessionConfiguration {
     /// @param orderIdAllocator order-id allocator (null in Topology A)
     /// @param oeOutboundSender order-entry dialect sender (F-040)
     /// @param matchingCluster ADR 041: the matching cluster's channel, when the matching channel is CLUSTER
+    /// @param persistent whether the venue has persistence, and so something to recover at start-up
     /// @return the Artio market acceptor
     @Bean
     @Primary
@@ -698,15 +702,18 @@ public class SessionConfiguration {
             final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator,
             final @Autowired(required = false) OrderIdAllocator orderIdAllocator,
             final OeOutboundSender oeOutboundSender,
-            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
+            final ObjectProvider<MatchingChannelCluster> matchingCluster,
+            final @Value("${market.persistence.enabled:false}") boolean persistent) {
         // Topology A: single shared transport. Per-session map kept as empty
         // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
         // and routes through sessionDispatcher directly (slice-4b cleanup
         // of the slice-3 placeholder).
         Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransports = new HashMap<>();
-        // Topology A is always-recovered; Topology B/C feeds `setRecoveryComplete()`
-        // via the SessionContextRecoveryHook.
-        boolean topologyA = matchingTransport instanceof InProcessTransport;
+        // SessionContextRecoveryHook opens the Logon gate. It starts open only where there is nothing to
+        // recover. Topologies B and C have an in-process transport too, and with persistence (T-0182) a
+        // Logon taken before the hook is done could trade without the rebuilt last-trade prices, or change
+        // an order whose fill state is not recorded. Topology A cannot have persistence.
+        boolean recovered = matchingTransport instanceof InProcessTransport && !persistent;
         // T-0041 mass-cancel TotalAffectedOrders semantics. Nested-record
         // binding can yield null under mixed config sources, so default
         // defensively to DISPATCHED / 5s.
@@ -731,7 +738,7 @@ public class SessionConfiguration {
                 perSessionTransports,
                 matchingTransport,
                 rateLimitContextFactory,
-                topologyA,
+                recovered,
                 dealerIdMap,
                 massCancelSemantics,
                 massCancelTimeoutSeconds,
@@ -863,13 +870,15 @@ public class SessionConfiguration {
     /// @param instrumentService   instrument lookup for symbol resolution
     /// @param acceptor            live source of logged-in session ids
     /// @param featureSet          venue feature catalog
+    /// @param oeOutboundSender    sends each message in its session's dialect
     /// @return the broadcaster bean
     @Bean
     public ArtioSecurityStatusBroadcaster artioSecurityStatusBroadcaster(
             final SessionTradingStateCache cache,
             final InstrumentService instrumentService,
             final ArtioMarketAcceptor acceptor,
-            final MarketFeatureSet featureSet) {
+            final MarketFeatureSet featureSet,
+            final OeOutboundSender oeOutboundSender) {
         return new ArtioSecurityStatusBroadcaster(
                 cache, instrumentService,
                 acceptor::loggedInSessionIds,
@@ -883,8 +892,8 @@ public class SessionConfiguration {
                     if (session == null) {
                         return false;
                     }
-                    // T-0152: all sends serialize through SessionOutboundWriter.
-                    return SessionOutboundWriter.send(session, encoder) >= 0L;
+                    // T-0182: in the session's dialect.
+                    return oeOutboundSender.sendEncoded(session, encoder) >= 0L;
                 });
     }
 
@@ -1002,6 +1011,7 @@ public class SessionConfiguration {
     /// @param fixpAcceptor T-0439: the FIXP acceptor, told of each end-of-day cut, where it is enabled
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
+    @DependsOn("orderContextRecovery") // T-0182: nothing is reported before the check of moved participants
     public ArtioOutboundEventPoller artioOutboundEventPoller(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final OrderContextStore orderContextStore,
@@ -1272,24 +1282,44 @@ public class SessionConfiguration {
     }
 
 
-    /// Drives the cross-process restart recovery sequence — replays
-    /// the durable `OrderContextStore` log (the writer is attached
-    /// in `PersistenceConfiguration.orderContextLogWriter`), then
-    /// runs `EventLogCatchUpReader.catchUp()` to bring fill state
-    /// forward from the watermark. The hook is always created; when
-    /// persistence is disabled both the writer and the catch-up
-    /// reader are absent and the hook is a no-op.
+    /// The first step of the recovery ([OrderContextRecovery]), and the check of moved participants
+    /// (T-0182). Every configured session is in the registry first, from the settings and from JDBC
+    /// (`membershipBootstrap`, `firmConfigLoader`). The check needs the order-entry engine launched,
+    /// and not bound: the binder, and the pollers, wait for this bean. A cold spare skips only the check.
     ///
-    /// `OrderEntryFIXAcceptor` declares `@DependsOn("sessionContextRecoveryHook")`
-    /// so the recovery sequence completes before the FIX listener
-    /// begins accepting logons. See ADR 020
-    /// (`docs/system-design/system/decisions/020-ownership-identity-across-restart.md`).
+    /// @param store order context store (its writer is attached before this)
+    /// @param writer durable writer (null when persistence is disabled)
+    /// @param catchUp event-log catch-up reader (null when persistence is disabled)
+    /// @param engine the order-entry engine, for the sessions it knows
+    /// @param dialects the participants' current dialects
+    /// @param sessions the session settings (the venue's CompID)
+    /// @param sessionRegistry the configured sessions (which are FIXP's)
+    /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`
+    /// @return the recovery, its first step done
+    @Bean
+    @DependsOn({"membershipBootstrap", "firmConfigLoader"})
+    public OrderContextRecovery orderContextRecovery(
+            final OrderContextStore store,
+            final @Autowired(required = false) OrderContextLogWriter writer,
+            final @Autowired(required = false) EventLogCatchUpReader catchUp,
+            final @Qualifier("artioOeEngine") ObjectProvider<FixEngine> engine,
+            final ObjectProvider<OeSessionDialects> dialects,
+            final SessionsProperties sessions,
+            final SessionRegistry sessionRegistry,
+            final @Value("${market.session.mode:ACTIVE}") String sessionMode) {
+        Runnable movedParticipants = () -> MovedParticipantCheck.require(store.openOrdersByParticipant(),
+                engine.getObject().allSessions().stream().map(SessionInfo::sessionKey).toList(),
+                SessionArtioLibraryConfiguration.acceptorCompId(sessions), dialects.getObject(),
+                fixpCompIds(sessionRegistry));
+        return new OrderContextRecovery(store, writer, catchUp,
+                "COLD_SPARE".equalsIgnoreCase(sessionMode) ? () -> { } : movedParticipants);
+    }
+
+    /// The second step of the recovery ([SessionContextRecoveryHook]), which ends with the Logon gate
+    /// open. Always created; without persistence there was nothing to recover.
     ///
-    /// @param store        order context store (`PersistenceConfiguration`
-    ///                     attaches a writer to it before this hook fires)
-    /// @param writer       durable writer (null when persistence disabled —
-    ///                     used here as a presence signal, no setLogWriter call)
-    /// @param catchUp      event-log catch-up reader (null when persistence disabled)
+    /// @param recovery the first step, done
+    /// @param store order context store
     /// @param marketAcceptor Artio market acceptor (null in relay processes)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor: recovered orders are registered
     ///        with it, and overdue ones expired before logons (T-0236)
@@ -1297,21 +1327,20 @@ public class SessionConfiguration {
     /// @param venueClock the venue clock
     /// @param rfqResponsePoller ADR 048: the RFQ response poller, created first, so that what the last
     ///        run's RFQ engine journaled and did not send (the restart's notices among it) is sent
-    ///        before logons
+    ///        before logons, and its last prices come before the rebuilt fills' (T-0182)
     /// @return marker bean indicating recovery is complete
     @Bean
     public SessionContextRecoveryHook sessionContextRecoveryHook(
+            final OrderContextRecovery recovery,
             final OrderContextStore store,
-            final @Autowired(required = false) OrderContextLogWriter writer,
-            final @Autowired(required = false) EventLogCatchUpReader catchUp,
             final @Autowired(required = false) ArtioMarketAcceptor marketAcceptor,
             final @Autowired(required = false) GtdExpiryMonitor gtdExpiryMonitor,
             final @Autowired(required = false) TradingSessions tradingSessions,
             final VenueClock venueClock,
             final ObjectProvider<ArtioRfqResponsePoller> rfqResponsePoller) {
         rfqResponsePoller.getIfAvailable();
-        return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor, gtdExpiryMonitor,
-                tradingSessions, venueClock);
+        return new SessionContextRecoveryHook(recovery, store, marketAcceptor, gtdExpiryMonitor, tradingSessions,
+                venueClock);
     }
 
     /// Creates the event-log catch-up reader when persistence is enabled.

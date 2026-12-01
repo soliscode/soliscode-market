@@ -13,6 +13,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -37,7 +38,8 @@ public final class SequenceResets {
     private static final String DATE = "reset-date=";
 
     private final @Nullable Path file;
-    private final Set<String> awaiting = new TreeSet<>();
+    private final Set<Awaited> awaiting = new TreeSet<>(Comparator.comparing(Awaited::compId)
+            .thenComparing(Awaited::version));
     private @Nullable LocalDate lastReset;
 
     /// The state for the process's life only.
@@ -56,7 +58,7 @@ public final class SequenceResets {
                     if (line.startsWith(DATE)) {
                         lastReset = LocalDate.parse(line.substring(DATE.length()));
                     } else if (!line.isBlank()) {
-                        awaiting.add(line.trim());
+                        awaiting.add(Awaited.parse(line));
                     }
                 }
             } catch (final IOException e) {
@@ -65,19 +67,22 @@ public final class SequenceResets {
         }
     }
 
-    /// Whether `compId`'s numbers were reset while it was logged off, and it has not logged on since.
+    /// Whether the numbers of `compId`'s session in `version` were reset while it was logged off, and
+    /// it has not logged on in that version since.
     ///
     /// @param compId the participant's CompID
-    /// @return whether its next Logon at 1 continues the session
-    public synchronized boolean awaitingFirstLogon(final String compId) {
-        return awaiting.contains(compId);
+    /// @param version the session's version (`BeginString`)
+    /// @return whether its next Logon at 1 in that version continues the session
+    public synchronized boolean awaitingFirstLogon(final String compId, final String version) {
+        return awaiting.contains(new Awaited(compId, version));
     }
 
-    /// The participant has logged on.
+    /// The participant has logged on in a version. Its sessions in other versions are still awaited.
     ///
     /// @param compId its CompID
-    public synchronized void loggedOn(final String compId) {
-        if (awaiting.remove(compId)) {
+    /// @param version the session's version (`BeginString`)
+    public synchronized void loggedOn(final String compId, final String version) {
+        if (awaiting.remove(new Awaited(compId, version))) {
             save();
         }
     }
@@ -92,9 +97,9 @@ public final class SequenceResets {
     /// Records the reset at the end of `date`, unless it is recorded already.
     ///
     /// @param date the business date that ended
-    /// @param offline the participants whose numbers were reset while they were logged off
+    /// @param offline the sessions whose numbers were reset while they were logged off
     /// @return whether the reset is new (a second marker of the date, or one sent again, is not)
-    public synchronized boolean reset(final LocalDate date, final Collection<String> offline) {
+    public synchronized boolean reset(final LocalDate date, final Collection<Awaited> offline) {
         if (lastReset != null && !date.isAfter(lastReset)) {
             return false;
         }
@@ -121,13 +126,33 @@ public final class SequenceResets {
         if (lastReset != null) {
             lines.add(DATE + lastReset);
         }
-        lines.addAll(awaiting);
+        awaiting.forEach(entry -> lines.add(entry.line()));
         try {
             Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
             Files.write(tmp, lines, StandardCharsets.UTF_8);
             Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (final IOException e) {
             throw new UncheckedIOException("cannot write the sequence resets to " + f, e);
+        }
+    }
+
+    /// A session awaiting its first Logon since its numbers were reset (T-0182: a participant has one
+    /// for each version). It is a line of the file, `<version> <CompID>`: a version has no space.
+    ///
+    /// @param compId the participant's CompID
+    /// @param version the session's version (`BeginString`)
+    public record Awaited(String compId, String version) {
+
+        private String line() {
+            return version + " " + compId;
+        }
+
+        private static Awaited parse(final String line) throws IOException {
+            int space = line.indexOf(' ');
+            if (space <= 0 || space == line.length() - 1) {
+                throw new IOException("not a version and a CompID: '" + line + "'");
+            }
+            return new Awaited(line.substring(space + 1), line.substring(0, space));
         }
     }
 }

@@ -6,6 +6,7 @@ package com.soliscode.market.app.config;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import java.util.function.BiPredicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -52,13 +53,17 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
 
     private final OrderEntryAuthenticationStrategy credentials;
     private final OeSessionDialects dialects;
+    private final BiPredicate<String, String> dropCopy;
 
     /// Creates the strategy.
     ///
     /// @param credentialsArg the password strategy
     /// @param dialectsArg the order-entry sessions' dialects
+    /// @param dropCopyArg T-0182: whether the venue's CompID and a client's, in that order, are a
+    ///        drop-copy session's. It is served on the drop-copy port only (Feature 017, DC-02).
     public OrderEntryLogonAuthenticationStrategy(final OrderEntryAuthenticationStrategy credentialsArg,
-            final OeSessionDialects dialectsArg) {
+            final OeSessionDialects dialectsArg, final BiPredicate<String, String> dropCopyArg) {
+        this.dropCopy = Objects.requireNonNull(dropCopyArg, "dropCopy");
         this.credentials = Objects.requireNonNull(credentialsArg, "credentials");
         this.dialects = Objects.requireNonNull(dialectsArg, "dialects");
     }
@@ -72,6 +77,14 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
         SessionHeaderDecoder header = logon.header();
         String beginString = new String(header.beginString(), 0, header.beginStringLength());
         String compId = new String(header.senderCompID(), 0, header.senderCompIDLength());
+        if (dropCopy.test(new String(header.targetCompID(), 0, header.targetCompIDLength()), compId)) {
+            // T-0182: as a FIXP client on this port is: no Logout. After the password, so that only the
+            // participant itself learns what its session is.
+            LOG.warn("Rejecting order-entry Logon from {}: the session is configured for drop copy, on the "
+                    + "drop-copy port", compId);
+            proxy.reject();
+            return;
+        }
         String applVerId = defaultApplVerIdOf(logon);
         LogonRefusal refusal = dialects.onLogon(compId, beginString, applVerId, proxy.connectionId());
         if (refusal != null) {

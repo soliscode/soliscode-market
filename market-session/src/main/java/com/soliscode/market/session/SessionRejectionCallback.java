@@ -82,7 +82,7 @@ final class SessionRejectionCallback implements ArtioFixTranslator.RejectionCall
         // NoRelatedSym, with the Instrument, is required on a FIX 4.4 QuoteRequestReject.
         enc.relatedSymGroup(1).instrument().symbol(symbol.isEmpty() ? RfqIds.NO_SYMBOL : symbol);
         enc.text(text);
-        final long pos = SessionOutboundWriter.send(session, enc);
+        final long pos = oeSender.sendEncoded(session, enc);
         if (pos < 0L) {
             LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
         }
@@ -93,7 +93,7 @@ final class SessionRejectionCallback implements ArtioFixTranslator.RejectionCall
                                 final int reason, final String text) {
         LOG.warn("RFQ list refused session={} quoteReqId={} lines={} reason={} text={}",
                 compositeKey, quoteReqId, symbols.size(), reason, text);
-        final long pos = SessionOutboundWriter.send(session,
+        final long pos = oeSender.sendEncoded(session,
                 ArtioRfqListTranslator.listReject(quoteReqId, symbols, reason, text));
         if (pos < 0L) {
             LOG.warn("Backpressure sending QuoteRequestReject rc={} session={}", pos, session.compositeKey());
@@ -103,7 +103,7 @@ final class SessionRejectionCallback implements ArtioFixTranslator.RejectionCall
     @Override
     public void rejectQuoteStatusRequest(final String quoteStatusReqId, final @Nullable String quoteId,
                                          final int quoteStatus, final String reason) {
-        final long pos = SessionOutboundWriter.send(session, RfqStatusRefusals.statusRefused(
+        final long pos = oeSender.sendEncoded(session, RfqStatusRefusals.statusRefused(
                 quoteStatusReqId, quoteId, inboundContext.symbol, quoteStatus, reason));
         if (pos < 0L) {
             LOG.warn("Backpressure sending QuoteStatusReport rc={} session={}", pos, session.compositeKey());
@@ -112,7 +112,7 @@ final class SessionRejectionCallback implements ArtioFixTranslator.RejectionCall
 
     @Override
     public void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
-        LOG.warn("RFQ message refused session={} msgType={} reason={} refId={} text={}",
+        LOG.warn("Message refused session={} msgType={} reason={} refId={} text={}",
                 compositeKey, ArtioMarketAcceptor.msgTypeToString(messageType), businessRejectReason, refId,
                 reason);
         MutableOeRejectView reject = new MutableOeRejectView();

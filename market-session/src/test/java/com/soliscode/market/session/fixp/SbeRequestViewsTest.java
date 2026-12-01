@@ -5,6 +5,7 @@
 package com.soliscode.market.session.fixp;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
@@ -35,11 +37,13 @@ class SbeRequestViewsTest {
     private final SbeRequestViews views = new SbeRequestViews();
 
     private static String order(final OeNewOrderView v) {
-        List<Object> f = new ArrayList<>(List.of(v.clOrdId().toString(), v.hasSymbol(), v.symbol().toString(),
-                v.securityId().toString(), v.securityIdSource().toString(), v.side(), v.hasOrderType(),
-                v.orderType(), v.hasHandlInst(), v.handlInst(), v.hasTimeInForce(), v.timeInForce(), v.hasPrice(),
+        List<Object> f = new ArrayList<>(Arrays.asList(v.clOrdId().toString(), v.hasSymbol(), v.symbol().toString(),
+                v.securityId().toString(), v.securityIdSource().toString(), v.side(), v.rawSide(),
+                v.hasOrderType(), v.orderType(), v.rawOrderType(), v.hasHandlInst(), v.handlInst(), v.hasTimeInForce(),
+                v.timeInForce(), v.rawTimeInForce(), v.hasPrice(),
                 v.price(), v.hasStopPx(), v.stopPx(), v.orderQty(), v.hasDisplayQty(), v.displayQty(), v.hasMinQty(),
-                v.minQty(), v.hasAccount(), v.account().toString(), v.hasExecInst(), v.execInst().toString()));
+                v.minQty(), v.hasAccount(), v.account().toString(), v.hasExecInst(), v.rawExecInst().toString(),
+                Arrays.stream(OeExecInst.values()).filter(v::execInst).toList()));
         f.addAll(List.of(v.hasPegPriceType(), v.pegPriceType(), v.hasPegOffset(), v.pegOffset(),
                 v.hasPegLimitPrice(), v.pegLimitPrice(), v.hasExpireDate(), v.expireDate().toString(),
                 v.hasExpireTime(), v.expireTime().toString(), String.valueOf(v.inexactValue())));

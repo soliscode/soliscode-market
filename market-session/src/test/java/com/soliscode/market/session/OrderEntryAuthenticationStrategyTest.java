@@ -108,13 +108,18 @@ class OrderEntryAuthenticationStrategyTest {
                 new OrderEntryAuthenticationStrategy(new PasswordAuthenticator(), throttler());
         SequenceResets resets = new SequenceResets();
         strategy.setSequenceResets(resets);
-        resets.reset(LocalDate.of(2026, 1, 5), List.of("CLIENT1"));
+        resets.reset(LocalDate.of(2026, 1, 5), List.of(new SequenceResets.Awaited("CLIENT1", "FIX.4.4"),
+                new SequenceResets.Awaited("CLIENT1", "FIXT.1.1")));
 
         assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, false))).as("the first logon of the day").isFalse();
         assertThat(strategy.startsAfresh(logonAt("CLIENT2", 1, false))).as("another participant").isTrue();
         assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, true))).as("a reset is a reset").isTrue();
-        resets.loggedOn("CLIENT1");
+        resets.loggedOn("CLIENT1", "FIX.4.4");
         assertThat(strategy.startsAfresh(logonAt("CLIENT1", 1, false))).as("a later logon at 1").isTrue();
+        AbstractLogonDecoder fixt = logonAt("CLIENT1", 1, false);
+        when(fixt.header().beginString()).thenReturn("FIXT.1.1".toCharArray());
+        when(fixt.header().beginStringLength()).thenReturn(8);
+        assertThat(strategy.startsAfresh(fixt)).as("T-0182: its first in the other version").isFalse();
     }
 
     /// T-0280: after `max-auth-failures` failed Logons a SenderCompID is refused, even with the right
@@ -197,6 +202,8 @@ class OrderEntryAuthenticationStrategyTest {
         SessionHeaderDecoder header = mock(SessionHeaderDecoder.class);
         when(header.senderCompID()).thenReturn(senderCompId.toCharArray());
         when(header.senderCompIDLength()).thenReturn(senderCompId.length());
+        when(header.beginString()).thenReturn("FIX.4.4".toCharArray());
+        when(header.beginStringLength()).thenReturn(7);
 
         AbstractLogonDecoder logon = mock(AbstractLogonDecoder.class);
         when(logon.header()).thenReturn(header);

@@ -4,8 +4,10 @@
  */
 package com.soliscode.market.session;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -49,6 +51,12 @@ public final class EventLogCatchUpReader {
     /// Opens a reader of the events after a position — injected by market-app, which knows the
     /// journal's form.
     private final EventLogTailerSupplier tailerSupplier;
+    /// T-0182: the fills' last-trade updates, in order, until [#complete] applies them.
+    private final List<LastTrade> lastTrades = new ArrayList<>();
+    /// T-0182: the orders whose fill state the rebuild changed, until [#complete] records it.
+    private final Set<MutableOrderContext> rebuiltOrders = Collections.newSetFromMap(new IdentityHashMap<>());
+    private long rebuiltUpTo;
+    private boolean caughtUp;
     private volatile boolean rebuilt;
 
     /// Creates the rebuild.
@@ -74,7 +82,11 @@ public final class EventLogCatchUpReader {
         this.tailerSupplier = tailerSupplierArg;
     }
 
-    /// Rebuilds the fill state: the events after rebuild-from, up to reported.
+    /// Rebuilds the fill state: the events after rebuild-from, up to reported. The fills'
+    /// last-trade updates are kept, and the outbound-event poller still waits, until [#complete].
+    /// Nothing is recorded until then either: a start stopped in between (the check of moved
+    /// participants) changes nothing on disk, so the next one reads the same events, and has the same
+    /// fills and last-trade updates.
     ///
     /// @return result containing the highest event sequence number seen and
     ///         the total count of events replayed
@@ -85,7 +97,6 @@ public final class EventLogCatchUpReader {
 
         long[] highWatermarks = new long[shardCount];
         long eventCount = 0;
-        Set<MutableOrderContext> rebuiltOrders = Collections.newSetFromMap(new IdentityHashMap<>());
 
         EventLogTailer tailer = tailerSupplier.openAt(from);
         try {
@@ -110,7 +121,8 @@ public final class EventLogCatchUpReader {
                 // of is in that state already (a restart after the record, before rebuild-from moved).
                 if (ctx != null && event.refusedCommandType() == 0 && position > ctx.fillStateAsOf()) {
                     // Replay fill tracking (dedup disabled); requests stay as the log left them
-                    execReportBuilder.rebuild(event, ctx);
+                    execReportBuilder.rebuild(event, ctx,
+                            (instrumentId, price) -> lastTrades.add(new LastTrade(instrumentId, price)));
                     rebuiltOrders.add(ctx);
                 }
                 if (event.eventSeqNo() > highWatermarks[0]) {
@@ -118,17 +130,11 @@ public final class EventLogCatchUpReader {
                 }
                 eventCount++;
             }
-            // T-0389: the context log keeps no fill state as it changes, so before rebuild-from
-            // moves past these events it records each changed order's state as of upTo.
-            for (final MutableOrderContext ctx : rebuiltOrders) {
-                orderContextStore.fillStateRebuilt(ctx, upTo);
-            }
-            positions.rebuildFrom(upTo);
             // T-0402: the closed orders, rebuilt here or replayed closed, are released after the
             // retention as the live route's are.
             int closed = orderContextStore.closedOnRestart(RealTime.millis());
-            LOG.info("Order contexts rebuilt: {} events read, {} orders' fill state recorded, {} closed orders kept "
-                    + "for the retention; rebuild-from is now {}", eventCount, rebuiltOrders.size(), closed, upTo);
+            LOG.info("Order contexts rebuilt: {} events read, {} orders' fill state changed, {} closed orders kept "
+                    + "for the retention", eventCount, rebuiltOrders.size(), closed);
         } catch (final RuntimeException e) {
             LOG.error("Event-journal rebuild failed", e);
             throw new IllegalStateException("Event-journal rebuild failed", e);
@@ -139,13 +145,45 @@ public final class EventLogCatchUpReader {
         for (int i = 0; i < shardCount; i++) {
             duplicateEventFilter.primeFromCatchUp(i, highWatermarks[i]);
         }
-        rebuilt = true;
+        rebuiltUpTo = upTo;
+        caughtUp = true;
         return new CatchUpResult(highWatermarks[0], eventCount);
+    }
+
+    /// T-0182: applies the last-trade updates [#catchUp] kept, in order, records the rebuilt fill
+    /// states, moves rebuild-from, and then lets the outbound-event poller read the journal. Called
+    /// once RFQ's catch-up is done: with `LAST_TRADE` the price band uses the price updated last, and
+    /// that is a rebuilt order fill's, not RFQ's.
+    ///
+    /// @throws IllegalStateException if [#catchUp] has not completed
+    public void complete() {
+        if (!caughtUp) {
+            throw new IllegalStateException("The event-journal rebuild has not been done");
+        }
+        for (final LastTrade trade : lastTrades) {
+            execReportBuilder.lastTrade(trade.instrumentId(), trade.price());
+        }
+        lastTrades.clear();
+        // T-0389: the context log keeps no fill state as it changes, so before rebuild-from moves past
+        // the events it records each changed order's state as of them. Only once is enough: a second
+        // call would record later fills as these.
+        if (!rebuilt) {
+            for (final MutableOrderContext ctx : rebuiltOrders) {
+                orderContextStore.fillStateRebuilt(ctx, rebuiltUpTo);
+            }
+            positions.rebuildFrom(rebuiltUpTo);
+            rebuiltOrders.clear();
+            LOG.info("Order contexts' rebuild complete: rebuild-from is now {}", rebuiltUpTo);
+        }
+        rebuilt = true;
+    }
+
+    private record LastTrade(int instrumentId, long price) {
     }
 
     /// Whether the rebuild is done: the outbound-event poller reads the journal only after it.
     ///
-    /// @return whether [#catchUp] has completed
+    /// @return whether [#complete] has been called
     public boolean rebuilt() {
         return rebuilt;
     }

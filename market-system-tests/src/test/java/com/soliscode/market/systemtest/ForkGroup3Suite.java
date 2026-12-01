@@ -136,7 +136,11 @@ import org.junit.platform.suite.api.Suite;
         MarketDataFixt11SoleLibraryLogonSystemTest.class,
         VenueWorkDirSystemTest.class,
         ExternalPluginSystemTest.class,
-        OeDialectNegotiationSystemTest.class
+        OeDialectNegotiationSystemTest.class,
+        Fix50Sp2OrderEntrySystemTest.class,
+        Fix50Sp2RfqSystemTest.class,
+        MovedParticipantSystemTest.class,
+        OrderOwnershipSystemTest.class
 })
 public class ForkGroup3Suite {
 

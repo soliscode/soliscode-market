@@ -181,6 +181,7 @@ public class FixpConfiguration {
     ///        is not given to a session added
     /// @return the acceptor
     @Bean(destroyMethod = "close")
+    @DependsOn("orderContextRecovery") // T-0182
     public FixpAcceptor fixpAcceptor(final FixpProperties properties, final FixpSessions sessions,
             final PasswordAuthenticator passwordAuthenticator, final AuthFailureThrottler authFailureThrottler,
             final @Qualifier("artioMarketAcceptor") ArtioMarketAcceptor acceptor, final VenueClock venueClock,
@@ -223,6 +224,7 @@ public class FixpConfiguration {
     /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`, which binds only when named active
     /// @return the binder
     @Bean
+    @DependsOn("orderContextRecovery") // T-0182
     public FixpBinder fixpBinder(final FixpAcceptor acceptor, final FixpProperties properties,
             final BoundPorts boundPorts, final @Value("${market.session.mode:ACTIVE}") String sessionMode) {
         boolean coldSpare = "COLD_SPARE".equalsIgnoreCase(sessionMode);

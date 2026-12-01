@@ -1664,7 +1664,9 @@ the Logon's for any other), whose `Text (58)` says why, and the connection is cl
 | `Text (58)` | When |
 |-------------|------|
 | `BEGINSTRING_MISMATCH: expected=<dialect's> received=<Logon's>` | the Logon's `BeginString` is not its dialect's |
-| `UNSUPPORTED_DIALECT: <BeginString> order entry (<formatId>) is not supported` | its dialect's `BeginString` has no session dictionary on the order-entry engine (FIXT.1.1 until T-0182, FIX.4.2 until T-0183) |
+| `UNSUPPORTED_DIALECT: <BeginString> order entry (<formatId>) is not supported` | its dialect's `BeginString` has no session dictionary on the order-entry engine (FIX.4.2 until T-0183, and FIXT.1.1 with session replication until #491), or it is FIXT.1.1 with an ApplVerID other than 9. This comes before `APPLVERID_MISMATCH` |
+| `APPLVERID_MISMATCH: expected=9 received=<Logon's, or <absent>>` | a FIXT.1.1 Logon's `DefaultApplVerID (1137)` is not its dialect's |
+| `SESSION_VERSION_MISMATCH: session uses <BeginString>` | a session that is already logged on does not use its dialect's version; its application messages are dropped |
 | `DIALECT_NOT_LOADED: <formatId>` | its dialect names no loaded plugin |
 | `INVALID_DIALECT_CONFIG: <SenderCompID>` | it has no dialect and there is no default |
 
@@ -1674,6 +1676,61 @@ take (`D`, `F`, `G`, `q`) is answered with `BusinessMessageReject (35=j)`, `Busi
 = 3`, `Text (58) = Unsupported message type for dialect <formatId>`. On a session of a FIXT.1.1
 dialect, an `ApplVerID (1128)` other than the dialect's is answered with `Reject (35=3)`,
 `RefTagID (371) = 1128`, `SessionRejectReason (373) = 18`, and the message is dropped.
+
+**FIX 5.0 SP2 order entry (T-0182, Feature 040 design §6.2).** The dialect is `fix.5.0sp2.oe.standard`, over
+FIXT.1.1 with `ApplVerID` 9. It takes `D`, `F`, `G` and `q`, and writes `8`, `9`, `j` and `r`. Every FIXT.1.1
+Logon the venue sends has `1137=9`, and every application message `1128=9`. A message with no
+`1128` is taken as 9. `BE` is answered with a `35=j`, `380=3`, until #376. FIX 4.4 does not change,
+but for the exceptions in `RELEASES.md`.
+
+- **A session for each version.** A participant has a session of its own, with its own numbers and
+  messages, for each FIX version it has used (ADR 052). It cannot collect one version's reports in
+  another.
+- **What is not supported is refused, not ignored,** if it could change how or when an order trades. Fields that only
+  describe are ignored. The design's lists are complete. Among the refused are pegs (`OrdType` P and
+  every `PegInstructions` field, until #479), short sales (`Side` 5 and 6, until #493), triggering,
+  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 423, 854, 388, 847,
+  336 and 625. RFQ messages keep their `Parties`.
+
+| Problem, in the order checked (but see `G` below) | `Text (58)` | `D`: `OrdRejReason (103)` | `G`: `CxlRejReason (102)` |
+|---|---|---|---|
+| A field the dialect reads comes more than once, whatever its values | `Repeated field: <name> (<tag>)` | 99 | 99 |
+| A required field is missing or empty | `Required field missing: <name> (<tag>)` | 99 | 99 |
+| A field or value is not supported | `Unsupported on FIX 5.0 SP2: <name> (<tag>)`, and for a value of `ExecInst`, `OrdType`, `Side` or `TimeInForce`, ` value <v>` | 11 | 99 |
+| A number cannot be read (a sign, digits and one decimal point at most), or `OrderQty (38)` is zero or negative | `Invalid <name> (<tag>)` | 99 | 99 |
+| A number cannot be held exactly | as on FIX 4.4 | as on FIX 4.4 | as on FIX 4.4 |
+
+  - **A `G` with a number that cannot be held exactly is refused first,** as on FIX 4.4. The other
+    problems are answered, in the order above, only once its order is known to be one that can be replaced.
+  - **An `F` with a repeated field** gets `35=9` with `102=99` and the same text, once its order is known
+    to be one that can be cancelled. The order is unchanged.
+  - A data field, such as `EncodedText (355)`, is read by its length, if that comes just before it and
+    ends at an SOH, on a message that has that field. So what is inside it is never taken for a field, on
+    `D`, `F`, `G` and `q`.
+  - The three `103` codes are the defaults of `REQUIRED_FIELD_MISSING`, `UNSUPPORTED_REQUEST_FIELD` and
+    `INVALID_REQUEST_FIELD` (ADR 021). No preset changes them, and settings can.
+  - `CashOrderQty (152)` alone counts as no `OrderQty`. A refused `G` leaves its order as it was.
+  - A reject that repeats the request's `Side` writes 1, 2, 5 or 6, and `54=7` for anything else, a longer
+    value included. `35=9` has no `Side`.
+- **Mass cancel (`q`).** A request with a field that narrows it and the venue does not use, or with
+  `MassCancelRequestType (530)` other than 1 or 7, **cancels nothing**. The answer is a `35=r` with
+  `531=0`, and `532=99` for a field, a repeated one included, or `532=0` for a type. If 530 is repeated,
+  missing, or too long for a `35=r`, the answer is a `35=j`.
+- **The other messages** (RFQ, `f`, `h`, `y` and `d`) are sent in SP2. In a `y` entry, `MinPriceIncrement
+  (969)` is in the Instrument, then come `RoundLot (561)` and `Currency (15)`. `d` has no `RoundLot`.
+  The rate warning's `h` has the venue's own `336=SESSION` and `340=101`, which SP2 allows.
+
+**Order mass status (`35=AF`)** with no `Symbol` is for every open order of the client, and gets a report
+for each one, in every version. Before T-0182 it was not answered. `AF` and mass cancels reach all of the
+participant's own open orders, those from before a reconnect or a restart included, and nobody else's.
+An `F` or `G` (over FIXP too) reaches only its own participant's order: another's gets `102=1`,
+`Unknown OrigClOrdID: <id>`. An `F` whose `ClOrdID (11)` is another participant's order's gets `102=6`,
+`Duplicate ClOrdID: <id>`. Neither changes anything. While a cancel or replace waits for matching, the
+`ClOrdID` its order had before it is a duplicate on another participant's `D`, `G` or `F`. Once a closed order's context is released, its owner
+is not known, and neither check applies to its `ClOrdID`.
+
+**Drop copy on the order-entry port** is refused in every version (T-0182, Feature 017 DC-02): the
+connection is closed with no Logout, after the password is checked. Drop copy is FIX 4.4, whatever the default dialect is.
 
 **ResendRequest gap-fill timeout:** QuickFIX/J re-sends `ResendRequest` on every session reconnect (after Logon) if the expected inbound sequence number is higher than received. There is no separate gap-fill timeout distinct from the heartbeat/test-request timeout (`HeartBtInt`, default 30 s). A persistent gap causes repeated `ResendRequest` on each reconnect cycle. There is no configurable application-level timeout for gap-fill completion in v1; QuickFIX/J's built-in session-level timeout (governed by `HeartBtInt`) determines when a session without progress is disconnected.
 

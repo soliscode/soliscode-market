@@ -38,4 +38,14 @@ public interface OeRejectView {
     ///
     /// @return whether a `Text (58)` applies
     boolean hasText();
+
+    /// Returns whether a `RefSeqNum (45)` applies.
+    ///
+    /// @return whether a `RefSeqNum (45)` applies
+    boolean hasRefSeqNum();
+
+    /// Returns `RefSeqNum (45)`: the rejected message's `MsgSeqNum`.
+    ///
+    /// @return `RefSeqNum (45)` (0 if absent)
+    int refSeqNum();
 }

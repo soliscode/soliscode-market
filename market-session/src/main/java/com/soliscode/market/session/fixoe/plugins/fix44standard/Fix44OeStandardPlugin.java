@@ -11,15 +11,18 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
 import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.CancelDecoder;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.MassCancelDecoder;
@@ -62,7 +65,7 @@ public final class Fix44OeStandardPlugin implements OeFixFormatPlugin {
     private static final OePluginManifest MANIFEST = new OePluginManifest(
             FORMAT_ID, SCHEMA_VERSION, BEGIN_STRING, Optional.empty(), Optional.empty(), MAX_BODY_BYTES);
     private static final OeCapabilities CAPABILITIES = new OeCapabilities(
-            Set.of("D", "F", "G", "q"), Set.of("8", "9", "j"));
+            Set.of("D", "F", "G", "q"), Set.of("8", "9", "j", "r"), false);
 
     private final OrderDecoder orderDecoder = new OrderDecoder();
     private final CancelDecoder cancelDecoder = new CancelDecoder();
@@ -159,5 +162,15 @@ public final class Fix44OeStandardPlugin implements OeFixFormatPlugin {
     @Override
     public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
         return Fix44OeEncoders.businessReject(view, out, offset);
+    }
+
+    @Override
+    public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out, final int offset) {
+        return Fix44OeEncoders.massCancelReport(view, out, offset);
+    }
+
+    @Override
+    public @Nullable OeThrottleExtension throttleExtension() {
+        return null;
     }
 }

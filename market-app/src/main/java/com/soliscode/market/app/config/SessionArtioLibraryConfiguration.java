@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
@@ -34,14 +36,18 @@ import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.SequenceResets;
 import com.soliscode.market.session.SessionOutboundWriter;
+import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixp.FixpAcceptor;
 
 import io.aeron.CommonContext;
 import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.CommonConfiguration;
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.fixt.FixDictionaryImpl;
 import uk.co.real_logic.artio.library.FixLibrary;
 import uk.co.real_logic.artio.library.LibraryConfiguration;
 import uk.co.real_logic.artio.library.LibraryConnectHandler;
@@ -107,6 +113,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param oeSessionDialects T-0181: the order-entry sessions' dialects, which the engine's Logon
     ///        authentication checks after the password ([OrderEntryLogonAuthenticationStrategy]); built
     ///        here, in the processes that run order entry only
+    /// @param sessionRegistry T-0182: the configured sessions: a drop-copy one is refused on this port
     /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
@@ -129,6 +136,7 @@ public class SessionArtioLibraryConfiguration {
                                     final OrderEntryProperties orderEntry,
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final OeSessionDialects oeSessionDialects,
+                                    final SessionRegistry sessionRegistry,
                                     final @Autowired(required = false) MediaDriver mediaDriver,
                                     final ArtioTempArtifacts tempArtifacts,
                                     final AeronClientTerminationGuard guard,
@@ -163,11 +171,12 @@ public class SessionArtioLibraryConfiguration {
                 "a cold-spare session process binds its order-entry acceptor only when it takes over");
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
-                new OrderEntryLogonAuthenticationStrategy(authStrategy, oeSessionDialects),
+                new OrderEntryLogonAuthenticationStrategy(authStrategy, oeSessionDialects,
+                        dropCopySessions(sessionRegistry)),
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard,
                 replicationArchive.getIfAvailable(), sessionStore,
                 new SlowConsumerLimit(slowConsumerBytes, slowConsumerTimeout),
-                new MessageBuffers(receiverBufferSize, sessionBufferSize),
+                new MessageBuffers(receiverBufferSize, sessionBufferSize), oeSessionDialects.setup(),
                 boundPorts.listener(BoundPorts.ORDER_ENTRY));
     }
 
@@ -216,12 +225,14 @@ public class SessionArtioLibraryConfiguration {
     /// @param sessions the session settings (the venue's CompID)
     /// @param acceptor the order-entry acceptor, which holds a session when its participant disconnects
     /// @param resets the daily sequence resets
+    /// @param dialects T-0182: the participants' current dialects, so which of their sessions is current
     /// @return the holder
     @Bean
     public OfflineSessions offlineSessions(@Qualifier("artioOeLibrary") final FixLibrary library,
             @Qualifier("artioOeEngine") final FixEngine engine, final SessionsProperties sessions,
-            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor, final SequenceResets resets) {
-        OfflineSessions offline = new OfflineSessions(library, engine, acceptorCompId(sessions));
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor, final SequenceResets resets,
+            final OeSessionDialects dialects) {
+        OfflineSessions offline = new OfflineSessions(library, engine, acceptorCompId(sessions), dialects);
         acceptor.setOfflineSessions(offline, resets);
         return offline;
     }
@@ -234,15 +245,17 @@ public class SessionArtioLibraryConfiguration {
     /// @param acceptor the order-entry acceptor (the sessions logged on)
     /// @param offline the sessions held offline
     /// @param resets the daily sequence resets
+    /// @param setup T-0182: how a session's version is read
     /// @return the reset
     @Bean
     public DailySequenceReset dailySequenceReset(@Qualifier("artioOeEngine") final FixEngine engine,
             final SessionsProperties sessions, @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
-            final OfflineSessions offline, final SequenceResets resets) {
-        return new DailySequenceReset(engine, acceptorCompId(sessions), acceptor::loggedOnSessions, offline, resets);
+            final OfflineSessions offline, final SequenceResets resets, final OeSessionSetup setup) {
+        return new DailySequenceReset(engine, acceptorCompId(sessions), acceptor::loggedOnSessions, offline, resets,
+                setup);
     }
 
-    private static String acceptorCompId(final SessionsProperties sessions) {
+    static String acceptorCompId(final SessionsProperties sessions) {
         String compId = sessions.acceptorCompId();
         return compId != null ? compId : "MARKET";
     }
@@ -256,6 +269,18 @@ public class SessionArtioLibraryConfiguration {
     /// @return the directory, or `null`
     static @Nullable Path sessionPath(final String sessionPath) {
         return sessionPath.isBlank() ? null : Path.of(sessionPath).toAbsolutePath();
+    }
+
+    /// T-0182: whether the venue's CompID and a client's are a drop-copy session's, as configured now
+    /// (sessions can be added while the venue runs).
+    ///
+    /// @param sessionRegistry the configured sessions
+    /// @return the test
+    static BiPredicate<String, String> dropCopySessions(final SessionRegistry sessionRegistry) {
+        return (venueCompId, clientCompId) -> {
+            SessionRegistry.SessionInfo info = sessionRegistry.get(venueCompId, clientCompId);
+            return info != null && info.sessionType() == SessionRegistry.SessionType.DROP_COPY;
+        };
     }
 
     private static String aeronDirectory(final ArtioProperties properties, final @Nullable MediaDriver mediaDriver) {
@@ -275,6 +300,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param properties Artio properties tree
     /// @param dropCopy drop-copy properties (DC acceptor port)
     /// @param authStrategy authentication strategy bean (shared with OE)
+    /// @param sessionRegistry the configured sessions: only a drop-copy one may log on here (T-0182)
     /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
@@ -287,6 +313,7 @@ public class SessionArtioLibraryConfiguration {
     public FixEngine artioDcEngine(final ArtioProperties properties,
                                     final DropCopyProperties dropCopy,
                                     final OrderEntryAuthenticationStrategy authStrategy,
+                                    final SessionRegistry sessionRegistry,
                                     final @Autowired(required = false) MediaDriver mediaDriver,
                                     final ArtioTempArtifacts tempArtifacts,
                                     final AeronClientTerminationGuard guard,
@@ -298,9 +325,10 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().dropCopyPort();
         boundPorts.planned(BoundPorts.DROP_COPY, dcPort);
         return launchEngine("dc", properties.engine().acceptorBindHost(),
-                dcPort, aeronDir, authStrategy, authStrategy,
+                dcPort, aeronDir, authStrategy,
+                new DropCopyLogonAuthenticationStrategy(authStrategy, dropCopySessions(sessionRegistry)),
                 DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard, null, null, null, null,
-                boundPorts.listener(BoundPorts.DROP_COPY));
+                null, boundPorts.listener(BoundPorts.DROP_COPY));
     }
 
     /// DC `FixLibrary` connected to the DC engine over `aeron:ipc`. Sessions
@@ -324,7 +352,7 @@ public class SessionArtioLibraryConfiguration {
             final AeronClientTerminationGuard guard,
             final ArtioTempArtifacts tempArtifacts) {
         return connectLibrary("dc", engine, acquireHandler, tempArtifacts,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard, null, null, null, null);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard, null, null, null, null, null);
     }
 
     /// Background poll thread driving the DC library.
@@ -354,6 +382,7 @@ public class SessionArtioLibraryConfiguration {
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @param tempArtifacts where the library's monitoring file goes, removed on close (T-0262)
     /// @param requests T-0456: the library's requests for the sessions the engine announces
+    /// @param oeSessionDialects T-0182: the order-entry sessions' dialects, for the setup the engine has too
     /// @return connected library
     @Bean(destroyMethod = "")
     public FixLibrary artioOeLibrary(
@@ -362,10 +391,11 @@ public class SessionArtioLibraryConfiguration {
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
             final AeronClientTerminationGuard guard,
             final ArtioTempArtifacts tempArtifacts,
-            @Qualifier("artioOeSessionRequests") final LibrarySessionRequests requests) {
+            @Qualifier("artioOeSessionRequests") final LibrarySessionRequests requests,
+            final OeSessionDialects oeSessionDialects) {
         FixLibrary library = connectLibrary("oe", engine, acquireHandler, tempArtifacts,
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard, requests, acceptor::libraryConnected,
-                acceptor::sessionHandedBack, acceptor::orderEntryLibraryAcquiring);
+                acceptor::sessionHandedBack, acceptor::orderEntryLibraryAcquiring, oeSessionDialects.setup());
         acceptor.receivedSequenceNumbers().library(library.libraryId());
         // T-0469: the venue's sends on the sessions wait while the engine may hold them.
         acceptor.takeoverGate().closedWhen(library::isClosed);
@@ -447,6 +477,7 @@ public class SessionArtioLibraryConfiguration {
     ///        expiry at recovery) is kept for it
     /// @return the binder
     @Bean(initMethod = "bindAtStart")
+    @DependsOn("orderContextRecovery") // T-0182: no session is held, nor the port opened, before its check
     public EngineBinder artioOeEngineBinder(
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeLibrary") final FixLibrary library,
@@ -626,6 +657,7 @@ public class SessionArtioLibraryConfiguration {
                                           final @Nullable OrderEntrySessionStore sessionStore,
                                           final @Nullable SlowConsumerLimit slowConsumer,
                                           final @Nullable MessageBuffers buffers,
+                                          final @Nullable OeSessionSetup setup,
                                           final IntConsumer onBound) {
         final Path logDir = tempArtifacts.newPath("artio-session-" + roleTag);
         logDir.toFile().mkdirs();
@@ -661,6 +693,7 @@ public class SessionArtioLibraryConfiguration {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
         }
         applyStores(cfg, authStrategy, sessionStore, replication);
+        applySetup(cfg, setup);
 
         // T-0295: an engine that waits too long for an archive recording, or to close, says so.
         cfg.archiverIdleStrategy(new ArchiverStallReporter(roleTag + "-engine",
@@ -693,6 +726,31 @@ public class SessionArtioLibraryConfiguration {
             cfg.receiverBufferSize(buffers.receiverBytes());
             cfg.sessionBufferSize(buffers.sessionBytes());
         }
+    }
+
+    /// T-0182: the order-entry engine's session keys, its FIXT.1.1 dictionary beside the default, if
+    /// it accepts FIXT.1.1, and what it writes on its Logons. Drop copy has none of it.
+    ///
+    /// @param cfg the engine's configuration
+    /// @param setup the order-entry sessions' setup; `null` for drop copy
+    static void applySetup(final EngineConfiguration cfg, final @Nullable OeSessionSetup setup) {
+        if (setup != null) {
+            applySessions(cfg, setup);
+            if (setup.acceptsFixt()) {
+                cfg.overrideAcceptorFixDictionary(FixDictionaryImpl.class);
+            }
+        }
+    }
+
+    /// T-0182: what the order-entry engine and its library must both have: the sessions' keys, and
+    /// `DefaultApplVerID (1137)` on the FIXT.1.1 Logons they write. (A session the library has writes its
+    /// own, the reply to a `ResetSeqNumFlag=Y` Logon among them.)
+    ///
+    /// @param cfg the engine's or the library's configuration
+    /// @param setup the order-entry sessions' setup
+    static void applySessions(final CommonConfiguration cfg, final OeSessionSetup setup) {
+        cfg.sessionIdStrategy(setup.newKeyStrategy());
+        cfg.sessionCustomisationStrategy(new MdFixtLogonCustomisationStrategy(OeSessionSetup.FIXT_APPL_VER_ID));
     }
 
     /// T-0237 and T-0269: where the engine keeps its sessions, and the replication's archive, where
@@ -732,7 +790,8 @@ public class SessionArtioLibraryConfiguration {
                                               final @Nullable LibrarySessionRequests requests,
                                               final @Nullable Consumer<Boolean> connected,
                                               final @Nullable LongConsumer handedBack,
-                                              final @Nullable Consumer<Session> acquiring) {
+                                              final @Nullable Consumer<Session> acquiring,
+                                              final @Nullable OeSessionSetup setup) {
         final FixLibrary[] libRef = new FixLibrary[1];
         // T-0325: only an engine that logs its inbound messages can replay them (drop copy does not).
         final boolean replayFromLogon = engine.configuration().logInboundMessages();
@@ -776,6 +835,9 @@ public class SessionArtioLibraryConfiguration {
         // T-0262: Artio puts a library's monitoring file in `fix-library-<id>` under the temporary
         // folder by default and never removes it on close (4 MB each).
         cfg.monitoringFile(tempArtifacts.newMonitoringFile("artio-library-" + roleTag));
+        if (setup != null) {
+            applySessions(cfg, setup);
+        }
         cfg.inboundLibraryStream(inboundStreamId);
         cfg.outboundLibraryStream(outboundStreamId);
         cfg

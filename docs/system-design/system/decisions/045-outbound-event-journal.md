@@ -116,6 +116,12 @@ says so.
 
 ### 4. Start-up and restart: one path
 
+*As changed by T-0182 (2026-11-30):* the rebuild below is made by `OrderContextRecovery`, before the order-entry
+port opens. It keeps the fills' last-trade updates back. `EventLogCatchUpReader.complete()` applies
+them after RFQ's catch-up, and only then may the poller read (ADR 052 §3). Without session replication, each
+FIX version of a participant has a session of its own, and the session store has a format marker
+(ADR 052 §1, §2).
+
 Live delivery and restart catch-up become one reading of the journal. The session layer keeps two
 positions, in a memory-mapped file next to the event log (`<event-log-path>-session-position`):
 
@@ -133,6 +139,9 @@ notional, leaves and closed status, as of reported (record type 6, FILL_STATE). 
 it, and a rebuild applies an order's events only after the position its recorded state is as of,
 so a restart between the record and the move of rebuild-from applies none of them twice. Without
 it, a second restart lost every fill before the first restart's reported position.
+(T-0182) Both are done only when recovery is completed, after the check of moved participants (ADR
+052) and RFQ's catch-up: a start stopped before then changes neither, and the next one rebuilds from
+the same events.
 (T-0378) The rebuild applies fills, leaves and closed status only: it leaves each order's pending
 cancel or cancel/replace request as the context log left it (the log records a request when it is
 accepted, and its end once its answer is sent or held for the participant offline, so a restart

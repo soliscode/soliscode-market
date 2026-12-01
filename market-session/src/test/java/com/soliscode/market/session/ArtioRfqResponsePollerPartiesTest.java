@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -43,7 +44,8 @@ class ArtioRfqResponsePollerPartiesTest {
     private final long quoteId = ids.newQuote("DLR2", DEALER_SESSION, "DLR-Q", rfqId);
 
     private ArtioRfqResponsePoller poller(final QueueRfqEventReader queue, final Map<Integer, Session> sessions) {
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         poller.setFirms(compId -> switch (compId) {
             case "REQ1" -> 1;

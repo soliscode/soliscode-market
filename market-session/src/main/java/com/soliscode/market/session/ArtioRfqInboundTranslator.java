@@ -38,8 +38,8 @@ final class ArtioRfqInboundTranslator {
     private final QuoteRequestRejectAcceptor quoteRequestRejectAcceptor = new QuoteRequestRejectAcceptor();
     private final QuoteStatusRequestAcceptor quoteStatusRequestAcceptor = new QuoteStatusRequestAcceptor();
     /// T-0355: read with the QuoteRequestReject's groups, for a pass of several lines of a list.
-    private final OtfParser quoteRequestRejectParser =
-            new OtfParser(quoteRequestRejectAcceptor, FixGroupFields.of("QuoteRequestReject"));
+    private final RelatedSymbolsParser quoteRequestRejectParser =
+            new RelatedSymbolsParser(quoteRequestRejectAcceptor, "QuoteRequestReject");
     private final OtfParser quoteStatusRequestParser =
             new OtfParser(quoteStatusRequestAcceptor, new LongDictionary());
     // What the last QuoteStatusRequest's QuoteID named ([#resolveNamed]); single-threaded.
@@ -70,7 +70,7 @@ final class ArtioRfqInboundTranslator {
             final int sessionId, final int dealerId, final ArtioFixTranslator.RejectionCallback rejectCallback) {
         try {
             quoteRequestRejectAcceptor.reset();
-            quoteRequestRejectParser.onMessage(buffer, offset, length);
+            quoteRequestRejectParser.onMessage(translator.fixt(), buffer, offset, length);
             QuoteRequestRejectAcceptor a = quoteRequestRejectAcceptor;
             String quoteReqId = a.quoteReqId();
             if (!translator.rfqRole(sessionId).mayQuote()) {

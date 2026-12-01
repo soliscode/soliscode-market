@@ -10,9 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -21,14 +23,24 @@ import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+import com.soliscode.market.api.fixoe.spi.OeUserNotificationView;
+import com.soliscode.market.api.fixoe.spi.OeUserRequestSink;
+import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /// The order-entry dialect registry's boot contract (F-040 Rules OEP-3, DEP-3, DEP-4): what it
 /// loads, how plugins are looked up, and every way an invalid plugin stops the boot.
@@ -44,7 +56,8 @@ class OeFixPluginRegistryTest {
     void loadsTheInTreePluginAndAssignsDenseIndexes() {
         StubPlugin acme = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
-                List.of(new Fix44OeStandardPlugin(), acme), Map.of());
+                List.of(new Fix44OeStandardPlugin(), acme), Map.of(),
+                new Fix44OeStandardPlugin());
         registry.start();
 
         assertThat(registry.knownFormatIds()).containsExactlyInAnyOrder("fix.4.4.oe.standard", "fix.4.4.acme");
@@ -59,7 +72,8 @@ class OeFixPluginRegistryTest {
     void wrapsEachPluginInTheDegradationProxy() {
         StubPlugin throwing = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         throwing.failEncode = true;
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(throwing), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(throwing), Map.of(),
+                new Fix44OeStandardPlugin());
         registry.start();
 
         OeFixFormatPlugin loaded = registry.pluginByFormatId("fix.4.4.acme");
@@ -70,10 +84,63 @@ class OeFixPluginRegistryTest {
     }
 
     @Test
+    @DisplayName("a throttle extension that is not what the plugin says refuses start up before any plugin starts")
+    void aThrottleExtensionThatIsNotWhatThePluginSaysRefusesStartUp() {
+        for (final boolean declared : new boolean[] {true, false}) {
+            StubPlugin first = new StubPlugin("fix.4.4.first", 1, "FIX.4.4", Optional.empty());
+            StubPlugin wrong = new StubPlugin("fix.4.4.wrong", 1, "FIX.4.4", Optional.empty());
+            wrong.declaresExtension = declared;
+            wrong.extension = declared ? null : mock(OeThrottleExtension.class);
+            OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(first, wrong), Map.of(),
+                new Fix44OeStandardPlugin());
+
+            assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Start-up refused. Plugin fix.4.4.wrong says its throttle extension is "
+                            + (declared ? "on, but it does not provide one." : "off, but it provides one."));
+            assertThat(lifecycle).as("nothing was started").isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("a throttle extension that throws is isolated as its plugin is, and its results pass through")
+    void aThrottleExtensionThatThrowsIsIsolatedAsItsPluginIs() {
+        OeThrottleExtension extension = mock(OeThrottleExtension.class);
+        StubPlugin plugin = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
+        plugin.declaresExtension = true;
+        plugin.extension = extension;
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(plugin), Map.of(),
+                new Fix44OeStandardPlugin());
+        registry.start();
+        SafeOePluginProxy proxy = (SafeOePluginProxy) registry.pluginByFormatId("fix.4.4.acme");
+        OeThrottleExtension safe = Objects.requireNonNull(proxy.throttleExtension());
+        assertThat(safe).isNotSameAs(extension).isSameAs(proxy.throttleExtension());
+
+        OeUserNotificationView notification = mock(OeUserNotificationView.class);
+        OeUserResponseView response = mock(OeUserResponseView.class);
+        OeUserRequestSink sink = mock(OeUserRequestSink.class);
+        byte[] bytes = new byte[16];
+        when(extension.encodeUserNotificationBody(notification, bytes, 1)).thenReturn(7)
+                .thenThrow(new IllegalStateException("failed"));
+        when(extension.encodeUserResponseBody(response, bytes, 2)).thenReturn(8)
+                .thenThrow(new AbstractMethodError("missing"));
+        assertThat(safe.encodeUserNotificationBody(notification, bytes, 1)).isEqualTo(7);
+        assertThat(safe.encodeUserResponseBody(response, bytes, 2)).isEqualTo(8);
+        assertThat(safe.encodeUserNotificationBody(notification, bytes, 1)).isEqualTo(-1);
+        assertThat(safe.encodeUserResponseBody(response, bytes, 2)).isEqualTo(-1);
+
+        safe.decodeUserRequest(bytes, 3, 4, sink);
+        verify(extension).decodeUserRequest(bytes, 3, 4, sink);
+        doThrow(new IllegalStateException("failed")).when(extension).decodeUserRequest(bytes, 3, 4, sink);
+        safe.decodeUserRequest(bytes, 3, 4, sink);
+        assertThat(proxy.errorCount()).isEqualTo(3);
+    }
+
+    @Test
     void passesEachPluginItsOwnConfiguration() {
         StubPlugin acme = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
-                List.of(acme), Map.of("fix.4.4.acme", Map.of("tick", "0.01"), "other", Map.of("x", "y")));
+                List.of(acme), Map.of("fix.4.4.acme", Map.of("tick", "0.01"), "other", Map.of("x", "y")),
+                new Fix44OeStandardPlugin());
         registry.start();
 
         assertThat(acme.startedWith).containsExactly(Map.entry("tick", "0.01"));
@@ -82,7 +149,8 @@ class OeFixPluginRegistryTest {
     @Test
     @DisplayName("unknown format id is rejected on lookup")
     void unknownFormatIdIsRejectedOnLookup() {
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(new Fix44OeStandardPlugin()), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(new Fix44OeStandardPlugin()), Map.of(),
+                new Fix44OeStandardPlugin());
         registry.start();
 
         assertThatThrownBy(() -> registry.pluginByFormatId("fix.9.9"))
@@ -95,7 +163,8 @@ class OeFixPluginRegistryTest {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new Fix44OeStandardPlugin(),
                         new StubPlugin("fix.4.4.oe.standard", 1, "FIX.4.4", Optional.empty())),
-                Map.of());
+                Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Duplicate").hasMessageContaining("fix.4.4.oe.standard")
@@ -110,7 +179,8 @@ class OeFixPluginRegistryTest {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
                 List.of(new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty()),
                         new StubPlugin("fix.4.4.acme", 2, "FIX.4.4", Optional.empty())),
-                Map.of());
+                Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("fix.4.4.acme");
@@ -120,7 +190,8 @@ class OeFixPluginRegistryTest {
     @DisplayName("fixt dialect without an application version fails boot")
     void fixtDialectWithoutAnApplicationVersionFailsBoot() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
-                List.of(new StubPlugin("fix.5.0sp2.acme", 1, "FIXT.1.1", Optional.empty())), Map.of());
+                List.of(new StubPlugin("fix.5.0sp2.acme", 1, "FIXT.1.1", Optional.empty())), Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("fix.5.0sp2.acme").hasMessageContaining("applVerId");
@@ -130,7 +201,8 @@ class OeFixPluginRegistryTest {
     @DisplayName("application version on a non fixt dialect fails boot")
     void applicationVersionOnANonFixtDialectFailsBoot() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
-                List.of(new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.of("9"))), Map.of());
+                List.of(new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.of("9"))), Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("fix.4.4.acme").hasMessageContaining("applVerId");
@@ -140,7 +212,8 @@ class OeFixPluginRegistryTest {
     @DisplayName("fixt dialect with an application version loads")
     void fixtDialectWithAnApplicationVersionLoads() {
         OeFixPluginRegistry registry = new OeFixPluginRegistry(
-                List.of(new StubPlugin("fix.5.0sp2.acme", 1, "FIXT.1.1", Optional.of("9"))), Map.of());
+                List.of(new StubPlugin("fix.5.0sp2.acme", 1, "FIXT.1.1", Optional.of("9"))), Map.of(),
+                new Fix44OeStandardPlugin());
         registry.start();
 
         assertThat(registry.knownFormatIds()).containsExactly("fix.5.0sp2.acme");
@@ -151,7 +224,8 @@ class OeFixPluginRegistryTest {
     void malformedDictionaryFailsBootNamingThePlugin() {
         StubPlugin broken = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         broken.dictionary = "<fix><unclosed></fix>";
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(broken), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(broken), Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("fix.4.4.acme").hasMessageContaining("dictionary");
@@ -162,7 +236,8 @@ class OeFixPluginRegistryTest {
     void dictionaryWithTheWrongRootFailsBoot() {
         StubPlugin broken = new StubPlugin("fix.4.4.acme", 1, "FIX.4.4", Optional.empty());
         broken.dictionary = "<sbe/>";
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(broken), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(broken), Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("fix.4.4.acme").hasMessageContaining("<fix>");
@@ -174,7 +249,8 @@ class OeFixPluginRegistryTest {
         StubPlugin good = new StubPlugin("fix.4.4.good", 1, "FIX.4.4", Optional.empty());
         StubPlugin broken = new StubPlugin("fix.4.4.broken", 1, "FIX.4.4", Optional.empty());
         broken.dictionary = "not xml";
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(good, broken), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(good, broken), Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class);
         assertThat(lifecycle).isEmpty();
@@ -186,7 +262,8 @@ class OeFixPluginRegistryTest {
         StubPlugin first = new StubPlugin("fix.4.4.first", 1, "FIX.4.4", Optional.empty());
         StubPlugin failing = new StubPlugin("fix.4.4.failing", 1, "FIX.4.4", Optional.empty());
         failing.failStart = true;
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(first, failing), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(first, failing), Map.of(),
+                new Fix44OeStandardPlugin());
 
         assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("fix.4.4.failing").hasMessageContaining("start()");
@@ -199,13 +276,53 @@ class OeFixPluginRegistryTest {
         StubPlugin first = new StubPlugin("fix.4.4.first", 1, "FIX.4.4", Optional.empty());
         first.failStop = true;
         StubPlugin second = new StubPlugin("fix.4.4.second", 1, "FIX.4.4", Optional.empty());
-        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(first, second), Map.of());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(first, second), Map.of(),
+                new Fix44OeStandardPlugin());
         registry.start();
         lifecycle.clear();
 
         registry.stop();
 
         assertThat(lifecycle).containsExactly("stop fix.4.4.first", "stop fix.4.4.second");
+    }
+
+    @Test
+    @DisplayName("T-0182: drop copy's plugin starts and stops last, with no settings, and no lookup finds it, even "
+            + "with the format id of a loaded one")
+    void dropCopysPluginStartsAndStopsLastAndNoLookupFindsIt() {
+        StubPlugin loaded = new StubPlugin("fix.4.4.same", 1, "FIX.4.4", Optional.empty());
+        StubPlugin dropCopy = new StubPlugin("fix.4.4.same", 1, "FIX.4.4", Optional.empty());
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(loaded),
+                Map.of("fix.4.4.same", Map.of("tick", "0.01")), dropCopy);
+        registry.start();
+        registry.stop();
+
+        assertThat(lifecycle).containsExactly("start fix.4.4.same", "start fix.4.4.same", "stop fix.4.4.same",
+                "stop fix.4.4.same");
+        assertThat(loaded.startedWith).containsExactly(Map.entry("tick", "0.01"));
+        assertThat(dropCopy.startedWith).isEmpty();
+        assertThat(registry.loadedManifests()).hasSize(1);
+        assertThat(registry.pluginByFormatId("fix.4.4.same")).isNotSameAs(registry.dropCopyPlugin());
+
+        StubPlugin only = new StubPlugin("fix.4.4.only", 1, "FIX.4.4", Optional.empty());
+        OeFixPluginRegistry other = new OeFixPluginRegistry(List.of(loaded), Map.of(), only);
+        other.start();
+        assertThat(other.knownFormatIds()).containsExactly("fix.4.4.same");
+        assertThat(other.dropCopyPlugin()).isInstanceOf(SafeOePluginProxy.class);
+    }
+
+    @Test
+    @DisplayName("T-0182: drop copy's plugin failing to start fails boot with the same text, and stops the others")
+    void dropCopysPluginFailingToStartFailsBoot() {
+        StubPlugin loaded = new StubPlugin("fix.4.4.first", 1, "FIX.4.4", Optional.empty());
+        StubPlugin dropCopy = new StubPlugin("fix.4.4.drop", 1, "FIX.4.4", Optional.empty());
+        dropCopy.failStart = true;
+        OeFixPluginRegistry registry = new OeFixPluginRegistry(List.of(loaded), Map.of(), dropCopy);
+
+        assertThatThrownBy(registry::start).isInstanceOf(IllegalStateException.class)
+                .hasMessage("oe-fix plugin 'fix.4.4.drop' threw on start(): java.lang.IllegalArgumentException: "
+                        + "bad config");
+        assertThat(lifecycle).containsExactly("start fix.4.4.first", "start fix.4.4.drop", "stop fix.4.4.first");
     }
 
     /// A minimal dialect plugin whose identity, dictionary and failures a test sets.
@@ -215,6 +332,8 @@ class OeFixPluginRegistryTest {
         private boolean failStart;
         private boolean failStop;
         private boolean failEncode;
+        private boolean declaresExtension;
+        private @Nullable OeThrottleExtension extension;
         private Map<String, String> startedWith = Map.of();
 
         StubPlugin(final String formatId, final int schemaVersion, final String beginString,
@@ -235,7 +354,7 @@ class OeFixPluginRegistryTest {
 
         @Override
         public OeCapabilities capabilities() {
-            return new OeCapabilities(Set.of("D"), Set.of("8"));
+            return new OeCapabilities(Set.of("D"), Set.of("8"), declaresExtension);
         }
 
         @Override
@@ -277,6 +396,22 @@ class OeFixPluginRegistryTest {
         @Override
         public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
             return 0;
+        }
+
+        @Override
+        public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out,
+                final int offset) {
+            return -1;
+        }
+
+        @Override
+        public @Nullable OeThrottleExtension throttleExtension() {
+            return extension;
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return PluginApiVersion.CURRENT;
         }
     }
 }

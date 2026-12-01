@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixp.RingFixpMessageStore.Geometry;
 
@@ -35,7 +36,7 @@ class FixpEvictionListenerTest {
         view.execId("EX-42");
         view.execType(OeExecType.NEW);
         view.ordStatus(OeOrdStatus.NEW);
-        view.side(1);
+        view.side(OeSide.BUY, 1);
         return new SbeReportEncoder().executionReport(view, false, report, 0);
     }
 

@@ -16,6 +16,7 @@ import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
@@ -56,14 +57,15 @@ class OeRejectSenderTest {
         assertThat(er.ordStatus()).isEqualTo(OeOrdStatus.REJECTED);
         assertThat(er.clOrdId().toString()).isEqualTo("C-1");
         assertThat(er.symbol().toString()).isEqualTo("AAPL");
-        assertThat(er.side()).isEqualTo(2);
+        assertThat(er.side()).isEqualTo(OeSide.SELL);
+        assertThat(er.rawSide()).isEqualTo(2);
         assertThat(er.text().toString()).isEqualTo("Too big");
         assertThat(er.ordRejReason()).isEqualTo(3);
     }
 
     @Test
-    @DisplayName("a drop-copy session's business reject is sent in the default dialect")
-    void aDropCopySessionsBusinessRejectIsSentInTheDefaultDialect() {
+    @DisplayName("a drop-copy session's business reject is sent in drop copy's own dialect")
+    void aDropCopySessionsBusinessRejectIsSentInItsOwnDialect() {
         OeSessionDialects dialects = OeSessionDialects.single(new Fix44OeStandardPlugin());
         when(oe.dialects()).thenReturn(dialects);
         when(oe.sendBusinessReject(any(), any(), any())).thenReturn(-1L); // backpressure: logged only
@@ -72,15 +74,15 @@ class OeRejectSenderTest {
 
         ArgumentCaptor<OeRejectView> reject = ArgumentCaptor.forClass(OeRejectView.class);
         verify(oe).sendBusinessReject(org.mockito.ArgumentMatchers.eq(session), reject.capture(),
-                org.mockito.ArgumentMatchers.same(dialects.defaultDialect()));
+                org.mockito.ArgumentMatchers.same(dialects.dropCopyDialect()));
         assertThat(reject.getValue().refMsgType().toString()).isEqualTo("D");
         assertThat(reject.getValue().businessRejectReason()).isEqualTo(3);
         assertThat(reject.getValue().text().toString()).isEqualTo("Not on drop copy");
     }
 
     @Test
-    @DisplayName("an order reject for a message with no ids or side is a Buy with no Text")
-    void anOrderRejectForAMessageWithNoIdsIsABuyWithNoText() {
+    @DisplayName("an order reject for a message with no ids or side has none and no Text")
+    void anOrderRejectForAMessageWithNoIdsOrSideHasNoneAndNoText() {
         when(oe.sendExecutionReport(any(), any())).thenReturn(-1L); // backpressure: logged only
 
         sender.sendOrderReject(session, 78L, 0, "", new InboundOrderContext());
@@ -88,7 +90,8 @@ class OeRejectSenderTest {
         OeExecReportView er = sentReport();
         assertThat(er.hasClOrdId()).isFalse();
         assertThat(er.hasSymbol()).isFalse();
-        assertThat(er.side()).isEqualTo(OeCodes.SIDE_BUY);
+        assertThat(er.side()).isEqualTo(OeSide.UNKNOWN);
+        assertThat(er.rawSide()).as("the dialect chooses what to write").isZero();
         assertThat(er.hasText()).isFalse();
         assertThat(er.ordRejReason()).isZero();
     }

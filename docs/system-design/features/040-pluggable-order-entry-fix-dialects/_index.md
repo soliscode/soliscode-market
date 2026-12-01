@@ -52,5 +52,5 @@ construction, `PreTradeValidator`, `OrderContextStore`, framing, and dispatch.
 - **T-0179** (this design + ADR-036) — *in progress*
 - **T-0180** — SPI + registry + FIX 4.4 reference plugin (strangler-fig) — blocked by T-0179
 - **T-0181** — order-entry dialect negotiation + per-session codec selection — blocked by T-0180
-- **T-0182** — FIX 5.0 SP2 / FIXT.1.1 order-entry dialect — blocked by T-0181
+- **T-0182** — FIX 5.0 SP2 / FIXT.1.1 order-entry dialect — *built* (design §6.2, ADR 052)
 - **T-0183** — FIX 4.2 order-entry dialect — blocked by T-0181

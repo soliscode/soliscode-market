@@ -98,7 +98,7 @@ class OrderContextLogWriterTest {
         writer.replayInto(store);
 
         // Store remains empty
-        assertThat(store.snapshotOpenOrderCount(1)).isEqualTo(0);
+        assertThat(store.countNonTerminal(1, null)).isEqualTo(0);
     }
 
     @Test

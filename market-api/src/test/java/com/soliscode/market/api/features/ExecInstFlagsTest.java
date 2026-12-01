@@ -83,4 +83,35 @@ class ExecInstFlagsTest {
         assertThat(ExecInstFlags.parse(ExecInstFlags.toFixString(original)))
                 .isEqualTo(original);
     }
+
+    @Test
+    void parseReadsAnyCharSequenceInPlace() {
+        for (final String raw : new String[] {"", " ", "G", "6 E F", " G", "G6", "Z", "E E"}) {
+            CharSequence unprintable = new CharSequence() {
+                @Override
+                public int length() {
+                    return raw.length();
+                }
+
+                @Override
+                public char charAt(final int index) {
+                    return raw.charAt(index);
+                }
+
+                @Override
+                public CharSequence subSequence(final int start, final int end) {
+                    throw new AssertionError("parse copies the field");
+                }
+
+                @Override
+                public String toString() {
+                    throw new AssertionError("parse makes a String, on the order-entry path");
+                }
+            };
+            assertThat(ExecInstFlags.parse(unprintable) == null).as(raw).isEqualTo(ExecInstFlags.parse(raw) == null);
+            if (ExecInstFlags.parse(raw) != null) {
+                assertThat(ExecInstFlags.parse(unprintable)).as(raw).isEqualTo(ExecInstFlags.parse(raw));
+            }
+        }
+    }
 }

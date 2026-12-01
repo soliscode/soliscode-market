@@ -27,7 +27,9 @@ public class DatabaseConfiguration {
     /// Creates database configuration.
     public DatabaseConfiguration() {}
 
-    /// Creates the HikariCP connection pool data source.
+    /// Creates the HikariCP connection pool data source, its schema migrated (scripts in
+    /// `classpath:db/migration`). T-0182: several beans read the database when they are created, and
+    /// nothing orders them after a migration of its own, so none can be given the pool before it.
     ///
     /// @param configSource config-source properties
     /// @return pooled data source
@@ -46,16 +48,26 @@ public class DatabaseConfiguration {
         cfg.setConnectionTimeout(30_000);
         cfg.setIdleTimeout(600_000);
         cfg.setMaxLifetime(1_800_000);
-        return new HikariDataSource(cfg);
+        HikariDataSource pool = new HikariDataSource(cfg);
+        try {
+            migrations(pool).migrate();
+        } catch (final RuntimeException e) {
+            pool.close();
+            throw e;
+        }
+        return pool;
     }
 
-    /// Runs Flyway migrations against the configured DataSource on startup.
-    /// Migration scripts live in `classpath:db/migration`.
+    /// The migrations of the configured DataSource, which [#dataSource] has applied.
     ///
     /// @param dataSource application data source
     /// @return configured Flyway instance
-    @Bean(initMethod = "migrate")
+    @Bean
     public Flyway flyway(final DataSource dataSource) {
+        return migrations(dataSource);
+    }
+
+    private static Flyway migrations(final DataSource dataSource) {
         return Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")

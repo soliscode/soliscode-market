@@ -25,9 +25,11 @@ import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeMassCancelReportView;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 import com.soliscode.market.session.fixp.sbe.oe.generated.BusinessMessageRejectDecoder;
 import com.soliscode.market.session.fixp.sbe.oe.generated.ExecutionReportDecoder;
@@ -166,7 +168,7 @@ class SbeReportEncoderTest {
         MutableOeExecReportView view = new MutableOeExecReportView();
         view.orderId(281_474_976_710_657L);
         view.execId("1234567");
-        view.side(OeCodes.SIDE_BUY);
+        view.side(OeSide.BUY, 1);
         fill.accept(view);
         byte[] fix = new byte[4096];
         int fixLength = new Fix44OeStandardPlugin().encodeExecutionReportBody(view, fix, 0);
@@ -208,7 +210,7 @@ class SbeReportEncoderTest {
         sameAsFix("a stop and a sell", v -> {
             v.execType(OeExecType.NEW);
             v.ordStatus(OeOrdStatus.NEW);
-            v.side(OeCodes.SIDE_SELL);
+            v.side(OeSide.SELL, 2);
             v.orderDetails(5, 10L, 0, 0L);
             v.price(9_000_000_000L);
             v.stopPx(9_100_000_000L);
@@ -238,6 +240,35 @@ class SbeReportEncoderTest {
                 v.orderDetails(2, 5L, 0, 0L);
                 v.peg(peg.wireValue(), peg == PegType.MID_PEG ? 0 : -3, peg == PegType.BID_PEG ? 0L : 12_000_000_000L);
             });
+        }
+    }
+
+    @Test
+    @DisplayName("T-0182: Side is the request's digit on a reject with no details, buy when it has none, and the "
+            + "order's with details, as on FIX 4.4")
+    void sides() {
+        for (final int raw : new int[] {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 'H', ' '}) {
+            sameAsFix("a session reject of side " + raw, v -> {
+                v.execType(OeExecType.REJECTED);
+                v.ordStatus(OeOrdStatus.REJECTED);
+                v.clOrdId("C3");
+                v.side(OeNumericCodes.side(raw), raw);
+            });
+            assertThat(sbeTags().get(54)).as("side %d", raw).isEqualTo(raw >= 1 && raw <= 9 ? "" + raw : "1");
+        }
+        for (final OeSide side : new OeSide[] {OeSide.BUY, OeSide.SELL}) {
+            int raw = side == OeSide.BUY ? 1 : 2; // a short sale is kept, and reported, as a sell
+            for (final OeExecType type : new OeExecType[] {OeExecType.NEW, OeExecType.TRADE, OeExecType.REPLACED,
+                OeExecType.CANCELLED, OeExecType.REJECTED}) {
+                sameAsFix(type + " of a " + side, v -> {
+                    v.execType(type);
+                    v.ordStatus(type == OeExecType.REJECTED ? OeOrdStatus.REJECTED : OeOrdStatus.NEW);
+                    v.side(side, raw);
+                    v.orderDetails(0, 10L, 0, 0L);
+                    v.price(9_000_000_000L);
+                });
+                assertThat(sbeTags().get(54)).as("%s of a %s", type, side).isEqualTo("" + raw);
+            }
         }
     }
 

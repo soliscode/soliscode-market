@@ -16,101 +16,62 @@ import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.ArtioMarketAcceptor;
-import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MutableOrderContext;
-import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
 
-/// Drives the cross-process restart recovery sequence: replays
-/// the durable `OrderContextStore` log to rebuild session-side
-/// state, then runs `EventLogCatchUpReader.catchUp()` to bring
-/// fill tracking forward from the watermark. Beans depending on
-/// the session-side recovery being complete declare
-/// `@DependsOn("sessionContextRecoveryHook")` so Spring
-/// constructs this hook (and runs the replay sequence in its
-/// constructor) before they are instantiated.
+/// The second of the two steps of a session process's recovery (ADR 020), after
+/// [OrderContextRecovery] and, where the process has RFQ, the RFQ response poller's catch-up:
+///   1. the event log's catch-up is completed: its last-trade updates are applied, after RFQ's, and
+///      the outbound poller may read (T-0182);
+///   2. the good-till-date orders are registered for expiry, and the overdue ones are expired;
+///   3. the order ids start after the recovered orders', and the Logon gate opens.
 ///
-/// When `market.persistence.enabled=false` the writer and
-/// catch-up reader beans do not exist; the hook is constructed
-/// with both null and is a no-op so `@DependsOn` callers do not
-/// need to know whether persistence is enabled.
-///
-/// Ordering rationale (persistence-enabled case):
-///   1. `OrderContextStore.replay()` — rebuild full session-side
-///      context state (including senderCompID per F-035 / T1-5)
-///      from the durable PUT/REMOVE/UPDATE_CLORDID log. The
-///      writer itself is attached upstream by
-///      `PersistenceConfiguration.orderContextLogWriter` so the
-///      `OrderContextLogWriter` parameter on this hook is used
-///      only as a presence signal indicating persistence is
-///      enabled.
-///   2. `EventLogCatchUpReader.catchUp()` — scan the matching
-///      event log from the watermark forward and apply fills
-///      against the now-populated contexts.
+/// The outbound poller does not depend on this bean, only on the first step's: it waits for 1.
+/// Without persistence, the hook only does 2 and 3.
 ///
 /// See ADR 020 (`docs/system-design/system/decisions/020-ownership-identity-across-restart.md`).
 public final class SessionContextRecoveryHook {
 
     private static final Logger LOG = LoggerFactory.getLogger(SessionContextRecoveryHook.class);
 
-    private final boolean persistenceEnabled;
-    private final EventLogCatchUpReader.@Nullable CatchUpResult catchUpResult;
-
-    /// Runs the session-side recovery sequence when both writer
-    /// (presence signal — actual `setLogWriter` is upstream) and
-    /// reader are present, otherwise no-ops.
+    /// Completes the recovery.
     ///
+    /// @param recovery        the first step, done
     /// @param store           the session-layer order context store
-    /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
-    /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
     /// @param marketAcceptor  Artio market acceptor (null in relay processes)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor (null where there is none)
     public SessionContextRecoveryHook(
+            final OrderContextRecovery recovery,
             final OrderContextStore store,
-            final @Nullable OrderContextLogWriter writer,
-            final @Nullable EventLogCatchUpReader eventLogCatchUp,
             final @Nullable ArtioMarketAcceptor marketAcceptor,
             final @Nullable GtdExpiryMonitor gtdExpiryMonitor) {
-        this(store, writer, eventLogCatchUp, marketAcceptor, gtdExpiryMonitor, null, VenueClock.SYSTEM);
+        this(recovery, store, marketAcceptor, gtdExpiryMonitor, null, VenueClock.SYSTEM);
     }
 
     /// As above, with the schedules and the calendar, so that good-till-date orders whose last
     /// close passed while the venue was down are expired before logons too (T-0242).
     ///
+    /// @param recovery        the first step, done
     /// @param store           the session-layer order context store
-    /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
-    /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
     /// @param marketAcceptor  Artio market acceptor (null in relay processes)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor (null where there is none)
     /// @param tradingSessions the schedules and the trading calendar (null where there are none)
     /// @param venueClock      the venue clock
     public SessionContextRecoveryHook(
+            final OrderContextRecovery recovery,
             final OrderContextStore store,
-            final @Nullable OrderContextLogWriter writer,
-            final @Nullable EventLogCatchUpReader eventLogCatchUp,
             final @Nullable ArtioMarketAcceptor marketAcceptor,
             final @Nullable GtdExpiryMonitor gtdExpiryMonitor,
             final @Nullable TradingSessions tradingSessions,
             final VenueClock venueClock) {
-        this.persistenceEnabled = (writer != null && eventLogCatchUp != null);
-        if (writer != null && eventLogCatchUp != null) {
-            store.replay();
-            LOG.info("OrderContextStore replay complete: size={}", store.size());
-            EventLogCatchUpReader.CatchUpResult result = eventLogCatchUp.catchUp();
-            LOG.info("EventLog catch-up complete: events={}, highWatermark={}",
-                    result.eventCount(), result.highWatermark());
-            this.catchUpResult = result;
-        } else {
-            LOG.info("Session context recovery hook: persistence disabled, skipping replay");
-            this.catchUpResult = null;
-        }
+        recovery.complete();
         // Recovery is complete once replay+catch-up finish (persistence
         // enabled) or trivially when there is nothing to replay (disabled).
-        // In Topology A the acceptor initialises this flag to true at
-        // construction; here we flip it for B/C deployments where the
-        // session JVM otherwise rejects FIX logons with
-        // "Recovery in progress". `marketAcceptor` is null on the
+        // With an in-process matching transport and no persistence, the
+        // acceptor starts with this flag true; anywhere else (Topologies
+        // B and C with persistence among them, T-0182) it starts false,
+        // and logons are refused until it is set here. `marketAcceptor` is null on the
         // matching-only profile narrowing — in that case there is no
         // FIX listener to unblock.
         // T-0230 / T-0236 (F-009 Rule P-20): the recovered good-till-date orders are registered
@@ -145,21 +106,5 @@ public final class SessionContextRecoveryHook {
             marketAcceptor.setRecoveryComplete();
             LOG.info("MarketAcceptor recovery flag set; FIX logons now accepted");
         }
-    }
-
-    /// Whether the recovery sequence ran (true iff both writer and reader were present).
-    /// Visible for the wiring smoke test.
-    ///
-    /// @return `true` when persistence was enabled at construction time
-    public boolean persistenceEnabled() {
-        return persistenceEnabled;
-    }
-
-    /// The startup event-log catch-up's result — the replay that rebuilds session state after a
-    /// restart. Visible for recovery tests.
-    ///
-    /// @return the result, or `null` when persistence is disabled
-    public EventLogCatchUpReader.@Nullable CatchUpResult catchUpResult() {
-        return catchUpResult;
     }
 }

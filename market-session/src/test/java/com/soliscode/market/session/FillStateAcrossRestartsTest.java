@@ -58,7 +58,10 @@ class FillStateAcrossRestartsTest {
             }
             log.replayInto(store);
             store.setLogWriter(log);
-            new EventLogCatchUpReader(positions, store, builder, filter, 1, JournalTailer::new).catchUp();
+            EventLogCatchUpReader rebuild =
+                    new EventLogCatchUpReader(positions, store, builder, filter, 1, JournalTailer::new);
+            rebuild.catchUp();
+            rebuild.complete();
         }
 
         /// Matching reports an event for the order, and this run routes it, as the poller does.
@@ -66,7 +69,7 @@ class FillStateAcrossRestartsTest {
             journal.add(event);
             MutableOrderContext ctx = store.get(event.orderId());
             if (ctx != null) {
-                builder.rebuild(event, ctx);
+                builder.rebuild(event, ctx, builder::lastTrade);
             }
             positions.reported(journal.size());
         }

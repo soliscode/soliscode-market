@@ -89,10 +89,8 @@ public final class CancelOnDisconnectHandler {
             return;
         }
 
-        // T-0148 / ADR-020: count by live sessionId OR the participant's
-        // restart-stable CompID — recovered contexts carry the pre-restart
-        // sessionId and would otherwise be missed (CoD would early-return
-        // and leave recovered orders live).
+        // T-0148 / ADR-020, T-0182: the participant's own orders, by its CompID. That is whose orders
+        // matching cancels (ADR 023), so the reconnection gate waits for those alone.
         int pendingCount = orderContextStore.countNonTerminal(sessionId, targetCompId);
         if (pendingCount == 0) {
             // No open orders — nothing to cancel

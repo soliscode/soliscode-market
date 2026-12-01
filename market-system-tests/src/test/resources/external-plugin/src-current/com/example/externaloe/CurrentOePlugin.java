@@ -16,10 +16,12 @@ import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
 import com.soliscode.market.api.plugin.PluginApiVersion;
 
 /// T-0413: an order-entry dialect plugin built outside the venue's modules, against the published
@@ -29,7 +31,7 @@ import com.soliscode.market.api.plugin.PluginApiVersion;
 public final class CurrentOePlugin implements OeFixFormatPlugin {
 
     static final String FORMAT_ID = "external.current.fix.4.4.oe";
-    static final String TEXT = "external plugin 1.1";
+    static final String TEXT = "external plugin 2.0";
     private static final String BASE = "fix.4.4.oe.standard";
 
     private final OeFixFormatPlugin base;
@@ -117,5 +119,15 @@ public final class CurrentOePlugin implements OeFixFormatPlugin {
     @Override
     public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
         return base.encodeBusinessRejectBody(view, out, offset);
+    }
+
+    @Override
+    public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out, final int offset) {
+        return base.encodeMassCancelReportBody(view, out, offset);
+    }
+
+    @Override
+    public OeThrottleExtension throttleExtension() {
+        return base.throttleExtension();
     }
 }

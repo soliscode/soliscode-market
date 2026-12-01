@@ -44,7 +44,7 @@ class PluginApiSignaturesTest {
         current = PluginApiSignatures.of(PluginApiVersion.class.getClassLoader(),
                 PluginApiSignatures.classNames(classes));
         Path lists = Path.of(Objects.requireNonNull(
-                PluginApiSignaturesTest.class.getResource("/plugin-api/" + PluginApiVersion.BASELINE + ".signatures"),
+                PluginApiSignaturesTest.class.getResource("/plugin-api/1.0.0.signatures"),
                 "the 1.0.0 list").toURI()).getParent();
         List<Version> versions = new ArrayList<>();
         try (Stream<Path> files = Files.list(lists)) {
@@ -133,8 +133,6 @@ class PluginApiSignaturesTest {
         List<String> lines = PluginApiSignatures.of(getClass().getClassLoader(),
                 List.of(PluginApiVersion.class.getName()));
         assertThat(lines).contains("type public final class com.soliscode.market.api.plugin.PluginApiVersion",
-                "field com.soliscode.market.api.plugin.PluginApiVersion.BASELINE:java.lang.String"
-                        + " public static final =1.0.0",
                 "field com.soliscode.market.api.plugin.PluginApiVersion.CURRENT:java.lang.String public static final");
         assertThat(current).anyMatch(l -> l.startsWith(PluginApiSignatures.ENUM_CONSTANT))
                 .anyMatch(l -> l.startsWith(PluginApiSignatures.RECORD_COMPONENT))

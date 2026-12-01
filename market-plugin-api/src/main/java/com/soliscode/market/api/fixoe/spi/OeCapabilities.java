@@ -17,7 +17,10 @@ import java.util.Set;
 ///
 /// @param inboundMsgTypes  the inbound application MsgTypes this plugin decodes
 /// @param outboundMsgTypes the outbound application MsgTypes this plugin encodes
-public record OeCapabilities(Set<String> inboundMsgTypes, Set<String> outboundMsgTypes) {
+/// @param throttleExtension whether this plugin has the FIX throttle extension
+///        ([OeFixFormatPlugin#throttleExtension()], Rule CAP-3)
+public record OeCapabilities(Set<String> inboundMsgTypes, Set<String> outboundMsgTypes,
+        boolean throttleExtension) {
 
     /// Compact constructor — defensively copies to immutable sets.
     public OeCapabilities {

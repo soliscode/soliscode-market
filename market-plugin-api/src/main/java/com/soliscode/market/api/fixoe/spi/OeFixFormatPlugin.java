@@ -7,7 +7,7 @@ package com.soliscode.market.api.fixoe.spi;
 import java.io.IOException;
 import java.io.InputStream;
 
-import com.soliscode.market.api.plugin.PluginApiVersion;
+import org.jspecify.annotations.Nullable;
 
 /// Service Provider Interface implemented by every **order-entry** FIX dialect
 /// plugin (F-040 / ADR-036). The bidirectional, session-layer analogue of
@@ -43,10 +43,9 @@ import com.soliscode.market.api.plugin.PluginApiVersion;
 /// platform's framer adds the FIX session header (`8`/`9`/`34`/`49`/`52`/`56`,
 /// plus `1128` for FIXT.1.1) and trailer (`10`) and sends via the Artio session.
 ///
-/// **Plugin API version (ADR 051).** A plugin built against `market-plugin-api` 1.1.0 or later
-/// MUST override [#pluginApiVersion()] with `return PluginApiVersion.CURRENT;`. The venue loads a
-/// plugin only if that version is compatible with its own; one that does not override it declares
-/// 1.0.0 and is loaded on any 1.x venue, and fails at its first call of a method its venue lacks.
+/// **Plugin API version (ADR 051).** A plugin MUST implement [#pluginApiVersion()] with
+/// `return PluginApiVersion.CURRENT;`. The venue loads a plugin only if that version is compatible
+/// with its own. No method has a default, so a plugin that lacks one does not compile.
 ///
 /// @see OePluginManifest
 /// @see OeRequestSink
@@ -58,15 +57,12 @@ public interface OeFixFormatPlugin {
     /// @return the immutable plugin identity; cached at boot, never called after boot
     OePluginManifest manifest();
 
-    /// Returns the plugin API version this plugin was built against (ADR 051). Every plugin built
-    /// against 1.1.0 or later MUST override it with `return PluginApiVersion.CURRENT;`: the
-    /// compiler copies the constant into the plugin. The default, [PluginApiVersion#BASELINE]
-    /// (1.0.0), is what a plugin built before the method existed declares.
+    /// Returns the plugin API version this plugin was built against (ADR 051). Every plugin MUST
+    /// implement it with `return PluginApiVersion.CURRENT;`: the compiler copies the constant into
+    /// the plugin.
     ///
     /// @return the version, `MAJOR.MINOR.PATCH`
-    default String pluginApiVersion() {
-        return PluginApiVersion.BASELINE;
-    }
+    String pluginApiVersion();
 
     /// Returns the dialect's FIX session dictionary XML.
     ///
@@ -138,4 +134,19 @@ public interface OeFixFormatPlugin {
     /// @param offset starting offset within `out`
     /// @return number of bytes written, or `-1` on overflow
     int encodeBusinessRejectBody(OeRejectView view, byte[] out, int offset);
+
+    /// Encodes an `OrderMassCancelReport (35=r)` body into `out` starting at `offset`.
+    ///
+    /// @param view read-only mass-cancel-report source
+    /// @param out  caller-owned byte buffer
+    /// @param offset starting offset within `out`
+    /// @return number of bytes written, or `-1` on overflow
+    int encodeMassCancelReportBody(OeMassCancelReportView view, byte[] out, int offset);
+
+    /// Returns the dialect's throttle extension (Rule CAP-3): `null` exactly when
+    /// [OeCapabilities#throttleExtension()] is `false`. A plugin whose two answers disagree refuses
+    /// start-up.
+    ///
+    /// @return the extension, or `null`
+    @Nullable OeThrottleExtension throttleExtension();
 }

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -112,7 +113,8 @@ class RfqRestartSessionTest {
         Session requester = session("REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, requester);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         List<Long> reported = new ArrayList<>();
         poller.setReportedSink(reported::add);
@@ -155,7 +157,8 @@ class RfqRestartSessionTest {
         long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, session("REQ1"));
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         poller.setOfflineRoute(compId -> null, compId -> null, dealerId -> null);
         long dayOne = (20_000L << 32) | 7L;
@@ -178,7 +181,8 @@ class RfqRestartSessionTest {
         Session requester = session("REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, requester);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         long tradeId = (15L << 59) | (7L << 20) | 1;
 
@@ -201,7 +205,8 @@ class RfqRestartSessionTest {
         Session requesterAway = session("REQ1");
         Session dealerAway = session("DLR1");
         Map<String, Session> held = Map.of("REQ1", requesterAway, "DLR1", dealerAway);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, new HashMap<>(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         poller.setOfflineRoute(held::get, compId -> null, dealerId -> null);
         List<Long> reported = new ArrayList<>();
@@ -229,7 +234,8 @@ class RfqRestartSessionTest {
         Session s = session("REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, s);
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(new RfqIds(4));
 
         journal.offer(new Ev(RfqEvent.ENDED_RECORD, 42, 0, 1L, 0, 0, REQUESTER_PARTICIPANT, 0, "x"));

@@ -11,7 +11,15 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeExecInst;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
+import com.soliscode.market.session.fixoe.OeExecInsts;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixp.sbe.oe.generated.MessageHeaderDecoder;
 import com.soliscode.market.session.fixp.sbe.oe.generated.NewOrderSingleDecoder;
 import com.soliscode.market.session.fixp.sbe.oe.generated.OrderCancelReplaceRequestDecoder;
@@ -121,7 +129,7 @@ final class SbeRequestViews {
                     return Wrap.SHORT;
                 }
                 order.wrap(NEW_ORDER, buffer, block);
-                echo(buffer, block + NEW_ORDER.clOrdId, -1, block + NEW_ORDER.symbol, order.side(),
+                echo(buffer, block + NEW_ORDER.clOrdId, -1, block + NEW_ORDER.symbol, order.rawSide(),
                         buffer.getByte(block + NEW_ORDER.side) != 0);
             }
             case OrderCancelReplaceRequestDecoder.TEMPLATE_ID -> {
@@ -130,7 +138,7 @@ final class SbeRequestViews {
                 }
                 order.wrap(REPLACE, buffer, block);
                 echo(buffer, block + REPLACE.clOrdId, block + REPLACE.origClOrdId, block + REPLACE.symbol,
-                        order.side(), buffer.getByte(block + REPLACE.side) != 0);
+                        order.rawSide(), buffer.getByte(block + REPLACE.side) != 0);
             }
             case OrderCancelRequestDecoder.TEMPLATE_ID -> {
                 if (blockLength < OrderCancelRequestDecoder.BLOCK_LENGTH) {
@@ -150,7 +158,7 @@ final class SbeRequestViews {
                 massCancel.wrap(buffer, block);
                 echo(buffer, block + OrderMassCancelRequestDecoder.clOrdIdEncodingOffset(), -1,
                         block + OrderMassCancelRequestDecoder.symbolEncodingOffset(), 0, false);
-                echoMassCancelRequestType = massCancel.massCancelRequestType();
+                echoMassCancelRequestType = massCancel.rawType();
                 return Wrap.OK;
             }
             default -> {
@@ -308,6 +316,8 @@ final class SbeRequestViews {
         private final SbeExecInst execInst = new SbeExecInst();
         private final SbeChars expireDate = new SbeChars();
         private final SbeChars expireTime = new SbeChars();
+        private boolean execInstRead;
+        private int execInstFlags;
         private Layout layout = NEW_ORDER;
         private @Nullable DirectBuffer buffer;
         private int block;
@@ -325,6 +335,7 @@ final class SbeRequestViews {
             securityIdSource.wrap(bufferArg, blockArg + layoutArg.securityIdSource, 1);
             execInstValues.wrap(bufferArg, blockArg + layoutArg.execInst, NewOrderSingleDecoder.execInstLength());
             execInst.wrap(execInstValues);
+            execInstRead = false;
             expireDate.wrap(bufferArg, blockArg + layoutArg.expireDate, NewOrderSingleDecoder.expireDateLength());
             expireTime.wrap(bufferArg, blockArg + layoutArg.expireTime, NewOrderSingleDecoder.expireTimeLength());
         }
@@ -357,11 +368,15 @@ final class SbeRequestViews {
 
         @Override public CharSequence securityIdSource() { return securityIdSource; }
 
-        @Override public int side() { return code(charAt(layout.side)); }
+        @Override public OeSide side() { return OeNumericCodes.side(rawSide()); }
+
+        @Override public int rawSide() { return code(charAt(layout.side)); }
 
         @Override public boolean hasOrderType() { return charAt(layout.ordType) != 0; }
 
-        @Override public int orderType() { return code(charAt(layout.ordType)); }
+        @Override public OeOrdType orderType() { return OeNumericCodes.ordType(rawOrderType()); }
+
+        @Override public int rawOrderType() { return code(charAt(layout.ordType)); }
 
         @Override public boolean hasHandlInst() { return charAt(layout.handlInst) != 0; }
 
@@ -369,7 +384,11 @@ final class SbeRequestViews {
 
         @Override public boolean hasTimeInForce() { return charAt(layout.timeInForce) != 0; }
 
-        @Override public int timeInForce() { return code(charAt(layout.timeInForce)); }
+        @Override public OeTimeInForce timeInForce() {
+            return hasTimeInForce() ? OeNumericCodes.timeInForce(rawTimeInForce()) : OeTimeInForce.UNKNOWN;
+        }
+
+        @Override public int rawTimeInForce() { return code(charAt(layout.timeInForce)); }
 
         @Override public boolean hasPrice() { return longAt(layout.price) != NULL_PRICE; }
 
@@ -395,7 +414,25 @@ final class SbeRequestViews {
 
         @Override public boolean hasExecInst() { return execInstValues.length() > 0; }
 
-        @Override public CharSequence execInst() { return execInst; }
+        @Override public boolean execInst(final OeExecInst instruction) {
+            if (!execInstRead) {
+                execInstFlags = OeExecInsts.parse(execInst);
+                execInstRead = true;
+            }
+            return OeExecInsts.has(execInstFlags, instruction);
+        }
+
+        @Override public CharSequence rawExecInst() { return execInst; }
+
+        @Override public boolean hasThrottleInst() { return false; }
+
+        @Override public int throttleInst() { return 0; }
+
+        @Override public @Nullable OeRequestProblem problem() { return null; }
+
+        @Override public @Nullable String inexactValue() { return null; }
+
+        @Override public boolean inexactValueTooLarge() { return false; }
 
         @Override public boolean hasPegPriceType() { return charAt(layout.pegPriceType) != 0; }
 
@@ -453,6 +490,8 @@ final class SbeRequestViews {
         @Override public CharSequence securityId() { return securityId; }
 
         @Override public CharSequence securityIdSource() { return securityIdSource; }
+
+        @Override public @Nullable OeRequestProblem problem() { return null; }
     }
 
     /// An OrderMassCancelRequest as the order-entry view.
@@ -475,7 +514,16 @@ final class SbeRequestViews {
 
         @Override public CharSequence clOrdId() { return clOrdId; }
 
-        @Override public char massCancelRequestType() { return massCancelRequestType; }
+        char rawType() {
+            return massCancelRequestType;
+        }
+
+        @Override public OeMassCancelRequestType massCancelRequestType() {
+            return massCancelRequestType == 0 ? OeMassCancelRequestType.MISSING
+                    : OeMassCancelRequestType.of(String.valueOf(massCancelRequestType));
+        }
+
+        @Override public @Nullable OeRequestProblem problem() { return null; }
 
         @Override public boolean hasSymbol() { return symbol.length() > 0; }
 

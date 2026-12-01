@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.session;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -16,7 +15,6 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
-import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 
 import uk.co.real_logic.artio.session.Session;
 
@@ -70,30 +68,9 @@ final class ArtioSessionSink implements OrderEntrySink {
 
     @Override
     public long massCancelReport(final OeMassCancelReportView view, final int shard, final long journalPosition) {
-        // the dialect plugins have no mass cancel report: Artio's generated encoder writes it
-        OrderMassCancelReportEncoder enc = new OrderMassCancelReportEncoder();
-        // OrderID (37) is required by FIX 4.4 even on the report: "NONE", as the venue always sent it.
-        enc.orderID(view.orderId());
-        enc.clOrdID(view.clOrdId());
-        enc.massCancelRequestType(view.massCancelRequestType());
-        enc.massCancelResponse(view.massCancelResponse());
-        if (view.hasMassCancelRejectReason()) {
-            enc.massCancelRejectReason(view.massCancelRejectReason());
-        }
-        if (view.hasTotalAffectedOrders()) {
-            enc.totalAffectedOrders(view.totalAffectedOrders());
-        }
-        if (view.hasSymbol()) {
-            enc.instrument().symbol(view.symbol());
-        }
-        if (view.hasText()) {
-            enc.text(view.text());
-        }
-        enc.transactTime(utcTimestamp(view.transactTimeMillis()).getBytes(StandardCharsets.US_ASCII));
-        // T-0152: all sends serialize through SessionOutboundWriter.
-        long pos = SessionOutboundWriter.send(session, enc);
+        long pos = sender.sendMassCancelReport(session, view);
         if (pos < 0L) {
-            LOG.warn("Backpressure sending OrderMassCancelReport rc={} session={}", pos, session.compositeKey());
+            LOG.warn("Could not send OrderMassCancelReport rc={} session={}", pos, session.compositeKey());
         }
         return pos;
     }

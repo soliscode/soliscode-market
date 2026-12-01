@@ -115,6 +115,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private static final long OFFLINE_RETRY_NANOS = 250_000_000L;
 
     /// ADR 048: the RFQ engine's events, and the position reported so far.
+    private final OeOutboundSender oeSender;
     private final RfqEventReader journal;
     private final Map<Integer, Session> sessionIdToFixSession;
     /// ADR 048: the journal position of the event being handled (a pending one's while it is sent).
@@ -177,10 +178,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @param sessionIdToFixSessionArg maps int sessionId to Artio Session
     /// @param sessionRegistryArg participant metadata (no longer read: T-0301 routes by the
     ///     target's session or dealer id only)
+    /// @param oeSenderArg sends each message in its session's dialect
     public ArtioRfqResponsePoller(
             final RfqEventReader journalArg,
             final Map<Integer, Session> sessionIdToFixSessionArg,
-            final SessionRegistry sessionRegistryArg) {
+            final SessionRegistry sessionRegistryArg,
+            final OeOutboundSender oeSenderArg) {
+        this.oeSender = oeSenderArg;
         this.journal = journalArg;
         this.sessionIdToFixSession = sessionIdToFixSessionArg;
         this.reported = journalArg.position();
@@ -833,9 +837,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
         return Long.toString(RFQ_EXEC_ID_STREAM | position);
     }
 
-    private static void send(final Encoder enc, final Session fixSession) {
-        // T-0152: all sends serialize through SessionOutboundWriter.
-        final long pos = SessionOutboundWriter.send(fixSession, enc);
+    private void send(final Encoder enc, final Session fixSession) {
+        // T-0152: all sends serialize through SessionOutboundWriter. T-0182: in the session's dialect.
+        final long pos = oeSender.sendEncoded(fixSession, enc);
         if (pos < 0L) {
             LOG.warn("Artio backpressure on RFQ message {} rc={} session={}",
                     enc.getClass().getSimpleName(), pos, fixSession.compositeKey());

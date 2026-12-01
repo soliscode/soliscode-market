@@ -24,6 +24,7 @@ import com.soliscode.market.api.fixmd.spi.events.SecurityStatusEvent;
 import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
@@ -129,6 +130,11 @@ final class FixMdRegistryBootFailureTest {
                     extendsBase == null ? Optional.empty() : Optional.of(extendsBase),
                     Optional.empty(), 0);
             this.dictBytes = dictBytesArg;
+        }
+
+        @Override
+        public String pluginApiVersion() {
+            return PluginApiVersion.CURRENT;
         }
 
         @Override

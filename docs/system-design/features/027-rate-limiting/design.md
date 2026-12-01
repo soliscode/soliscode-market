@@ -354,13 +354,13 @@ The dialect is responsible for:
 | Outbound encode | `ThrottleResponse` on `ExecutionReport` |
 | Outbound encode | `BusinessMessageReject` with `RefSeqNum`, `RefMsgType`, `BusinessRejectRefID`, `BusinessRejectReason` values 8, 9, and 10, and `Text`, for every order-entry message type |
 
-The types that cross the SPI boundary live in `market-api`, package `fixoe.spi`, because dialect plugins compile against `market-api` only (ADR-036, Feature 040 design §9): `ThrottleDescription` (rate, interval, action, counted message types, and the free text of Rule TX-4), the nullable `throttleInst()` on `OeNewOrderView` and `OeCancelReplaceView`, the `ThrottleResponse` fields on `OeExecReportView`, the user-message views and encoders, and the `throttleExtension()` flag on `OeCapabilities`. The rate-limit code in `market-session` builds a `ThrottleDescription` and hands it to the dialect to encode: at logon for the logon notification, on each `UserRequest`, and after each runtime change of the session's announced limits (Rule TX-4), from the session's effective settings at that moment.
+The types that cross the SPI boundary live in `market-plugin-api`, package `fixoe.spi`, because dialect plugins compile against it only (ADR 051, Feature 040 design §9). T-0182 built them, with their decoding and encoding on FIX 5.0 SP2: `ThrottleDescription` (rate, interval, action and counted message types, with no text of its own: the notification has the text of Rule TX-4), the throttle fields of the order requests and `OeExecReportView`, and `OeThrottleExtension`. A dialect returns that from `throttleExtension()`, or `null`, as its `OeCapabilities` says. It decodes a `UserRequest` (`OeUserRequestView`, `OeUserRequestSink`) and encodes a `UserNotification` and a `UserResponse` (`OeUserNotificationView`, `OeUserResponseView`). The rate-limit code in `market-session` builds a `ThrottleDescription` and hands it to the dialect to encode: at logon for the logon notification, on each `UserRequest`, and after each runtime change of the session's announced limits (Rule TX-4), from the session's effective settings at that moment.
 
 The RFQ messages are not behind the order-entry SPI (Feature 040 design §3.1). Their throttle rejects on an extension session are `BusinessMessageReject` messages, which the RFQ path already sends; it sets the reason to 8, 9, or 10 from the session's `extensionEnabled`. `ThrottleInst` on a `Quote` is not read.
 
 `UserRequest` handling sits in the session layer next to the other administrative paths and does not pass through the arrival gate or `PreTradeValidator`, so it is never rate-limited. "The session's own user" is the client's CompID (its `SenderCompID`); a `UserRequest` naming another `Username` is answered with `UserStatus=3`, and one of a type other than 4 or 5 with `UserStatus=6` (Rule TX-3).
 
-This part is built after T-0182, the FIX 5.0 SP2 order-entry dialect (#376). Until then the extension settings bind and resolve per session, and have no effect.
+The behaviour is #376's. T-0182 built the FIX 5.0 SP2 dialect and the types above. Until #376, a `UserRequest` is answered with a `35=j`, `380=3`, and the extension settings bind and resolve per session, and have no effect.
 
 ### Order-to-Trade Ratio Monitor
 
@@ -599,7 +599,7 @@ None. The name grammar of the per-session runtime keys, left open by the design,
 | `OrderToTradeMonitor` | `market-session` | Rolling-window order-to-trade ratio tracker (built; no longer reset by settings changes) |
 | `RateLimitChecker` | `market-session` | The arrival gate's decision, the step-11 check (bucket, action, queue, disconnection, warning threshold, OTR), and queue expiry (built; extended) |
 | `RateLimitKeys` | `market-session` | Runtime keys for the venue defaults and the per-session overrides (built; extended) |
-| `ThrottleDescription` | `market-api` (`fixoe.spi`) | Dialect-independent description of a session's limits for the extension (designed, #376) |
+| `ThrottleDescription` | `market-plugin-api` (`fixoe.spi`) | Dialect-independent description of a session's limits for the extension (the type: T-0182; its use: #376) |
 | `MarketConfigValidator`, `RateLimitSettingsValidator` | `market-app` | Refuse the retired `market.rate-limit.firm.*` keys and out-of-range settings at boot (built; extended, and new) |
 | `RateLimitConfiguration` | `market-app` | Wires the throttle unconditionally (built; no longer conditional on the switch) |
 | `FirmTokenBucket`, `FirmTokenBucketRegistry` | `market-session` | Removed |

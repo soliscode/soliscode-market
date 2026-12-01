@@ -7,6 +7,7 @@ package com.soliscode.market.session;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
@@ -16,21 +17,31 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /// Unit tests for [EventLogCatchUpReader] (T-0164), the start-up rebuild of ADR 045. A fake
 /// `EventLogTailerSupplier`/`EventLogTailer` feeds a fixed sequence of `MatchingEvent`s at
@@ -124,6 +135,8 @@ class EventLogCatchUpReaderTest {
 
         assertThat(result.eventCount()).isEqualTo(3);
         assertThat(result.highWatermark()).isEqualTo(30L);
+        assertThat(reader.rebuilt()).as("T-0182: not until it is completed").isFalse();
+        reader.complete();
         // Rebuild-from moved up to the reported position.
         assertThat(positions.rebuildFrom()).isEqualTo(1_000L);
         assertThat(reader.rebuilt()).isTrue();
@@ -131,7 +144,7 @@ class EventLogCatchUpReaderTest {
         verify(duplicateEventFilter).primeFromCatchUp(0, 30L);
         // Every event with a known context replayed through the builder.
         verify(execReportBuilder, org.mockito.Mockito.times(3))
-                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class), any());
     }
 
     @Test
@@ -153,7 +166,7 @@ class EventLogCatchUpReaderTest {
 
         assertThat(result.eventCount()).isEqualTo(1);
         verify(execReportBuilder, org.mockito.Mockito.times(1))
-                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class), any());
     }
 
     @Test
@@ -175,7 +188,7 @@ class EventLogCatchUpReaderTest {
         assertThat(result.highWatermark()).isEqualTo(20L);
         // Build invoked exactly once — only for the event with a known context.
         verify(execReportBuilder, org.mockito.Mockito.times(1))
-                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class), any());
     }
 
     @Test
@@ -190,7 +203,7 @@ class EventLogCatchUpReaderTest {
         assertThat(result.eventCount()).isZero();
         assertThat(result.highWatermark()).isZero();
         verify(execReportBuilder, never())
-                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class));
+                .rebuild(any(MatchingEvent.class), any(MutableOrderContext.class), any());
         verify(duplicateEventFilter).primeFromCatchUp(0, 0L);
     }
 
@@ -214,6 +227,8 @@ class EventLogCatchUpReaderTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Event-journal rebuild failed")
                 .hasCauseInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(reader::complete).as("T-0182: a failed rebuild cannot be completed")
+                .isInstanceOf(IllegalStateException.class);
         assertThat(reader.rebuilt()).isFalse();
     }
 
@@ -230,6 +245,8 @@ class EventLogCatchUpReaderTest {
                 1, position -> new FakeTailer(events, 0L));
 
         EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
+
+        reader.complete();
 
         assertThat(result.eventCount()).isEqualTo(2);
         assertThat(positions.rebuildFrom()).isEqualTo(2L);
@@ -250,9 +267,152 @@ class EventLogCatchUpReaderTest {
                 });
 
         reader.catchUp();
+        reader.complete();
 
         assertThat(openedAt[0]).isEqualTo(7L);
         assertThat(positions.rebuildFrom()).isEqualTo(9L);
+    }
+
+    // --- T-0182: the last-trade updates wait for RFQ's catch-up, and the poller for both ---
+
+    @Test
+    @DisplayName("T-0182: the rebuild updates the orders, and keeps the last-trade updates back")
+    void theRebuildKeepsTheLastTradeUpdatesBack() {
+        InMemoryInstrumentService instruments = new InMemoryInstrumentService();
+        instruments.applyInstrumentCreated(instrument(1), Principal.SYSTEM);
+        LastTradePriceCache prices = new LastTradePriceCache(16);
+        MutableOrderContext ctx = makeCtx(1L, "ORD-1");
+        orderContextStore.put(ctx);
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(event(1L, 10L, "ORD-1")));
+        var reader = new EventLogCatchUpReader(positions, orderContextStore,
+                new ArtioExecutionReportBuilder(new ExecIdGenerator(0), new DuplicateEventFilter(2), instruments,
+                        prices), duplicateEventFilter, 1, position -> new FakeTailer(events, 0L));
+
+        reader.catchUp();
+
+        assertThat(ctx.cumQty()).isEqualTo(5L);
+        assertThat(prices.getLastPrice(1)).as("not applied yet").isZero();
+        assertThat(reader.rebuilt()).as("the poller still waits").isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0182: completing it applies the updates in order, after RFQ's, for instruments known by then")
+    void completingItAppliesTheUpdatesInOrderAfterRfqs() {
+        InMemoryInstrumentService instruments = new InMemoryInstrumentService();
+        LastTradePriceCache prices = new LastTradePriceCache(16);
+        ArtioExecutionReportBuilder builder = spy(new ArtioExecutionReportBuilder(new ExecIdGenerator(0),
+                new DuplicateEventFilter(2), instruments, prices));
+        orderContextStore.put(makeCtx(1L, "ORD-1"));
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(fill(10L, 10_100L), fill(11L, 10_000L)));
+        var reader = new EventLogCatchUpReader(positions, orderContextStore, builder, duplicateEventFilter, 1,
+                position -> new FakeTailer(events, 0L));
+
+        reader.catchUp();
+        verify(builder, never()).lastTrade(anyInt(), anyLong());
+        prices.updateRfq(1, 20_000L);
+        instruments.applyInstrumentCreated(instrument(1), Principal.SYSTEM); // known only since the rebuild
+        reader.complete();
+
+        InOrder order = inOrder(builder);
+        order.verify(builder).lastTrade(1, 10_100L);
+        order.verify(builder).lastTrade(1, 10_000L);
+        assertThat(prices.getLastPrice(1)).isEqualTo(10_000L);
+        assertThat(prices.get(1).lastUpdateSource()).as("updated last by the order fill").isZero();
+
+        prices.updateRfq(1, 20_000L);
+        reader.complete();
+        verify(builder, times(2)).lastTrade(anyInt(), anyLong()); // each is applied once
+        assertThat(prices.get(1).lastUpdateSource()).isEqualTo(1);
+
+        builder.lastTrade(2, 5_000L);
+        assertThat(prices.get(2)).as("an instrument the venue does not have").isNull();
+    }
+
+    @Test
+    @DisplayName("T-0182: a start stopped after the rebuild loses nothing: the next one has the same fill once, and "
+            + "its last-trade update")
+    void aStartStoppedAfterTheRebuildLosesNothing() {
+        InMemoryInstrumentService instruments = new InMemoryInstrumentService();
+        instruments.applyInstrumentCreated(instrument(1), Principal.SYSTEM);
+        try (OrderContextLogWriter log = new OrderContextLogWriter(tempDir.resolve("contexts").toString())) {
+            log.appendPut(makeCtx(1L, "ORD-1"));
+            for (int start = 1; start <= 3; start++) { // the first two are stopped before they are completed
+                LastTradePriceCache prices = new LastTradePriceCache(16);
+                OrderContextStore store = new OrderContextStore();
+                log.replayInto(store);
+                store.setLogWriter(log);
+                Deque<MatchingEvent> events = new ArrayDeque<>(List.of(fill(10L, 10_000L)));
+                var reader = new EventLogCatchUpReader(positions, store, new ArtioExecutionReportBuilder(
+                        new ExecIdGenerator(0), new DuplicateEventFilter(2), instruments, prices),
+                        duplicateEventFilter, 1, position -> new FakeTailer(events, 0L));
+
+                assertThat(reader.catchUp().eventCount()).as("start %d", start).isEqualTo(1);
+                assertThat(Objects.requireNonNull(store.get(1L)).cumQty()).as("start %d", start).isEqualTo(5L);
+                assertThat(positions.rebuildFrom()).as("start %d: not moved", start).isZero();
+                if (start == 3) {
+                    prices.updateRfq(1, 20_000L);
+                    reader.complete();
+                    assertThat(prices.getForPriceBand(1)).isEqualTo(10_000L);
+                    assertThat(positions.rebuildFrom()).isEqualTo(1_000L);
+                }
+            }
+            OrderContextStore next = new OrderContextStore();
+            log.replayInto(next);
+            assertThat(Objects.requireNonNull(next.get(1L)).cumQty()).as("recorded").isEqualTo(5L);
+            assertThat(Objects.requireNonNull(next.get(1L)).fillStateAsOf()).isEqualTo(1_000L);
+        }
+    }
+
+    @Test
+    @DisplayName("T-0182: partway through the last-trade updates the rebuild is not done, and nothing is recorded")
+    void partwayThroughTheLastTradeUpdatesNothingIsDone() {
+        InMemoryInstrumentService real = new InMemoryInstrumentService();
+        real.applyInstrumentCreated(instrument(1), Principal.SYSTEM);
+        InMemoryInstrumentService instruments = spy(real);
+        LastTradePriceCache prices = new LastTradePriceCache(16);
+        OrderContextStore store = new OrderContextStore();
+        store.put(makeCtx(1L, "ORD-1"));
+        OrderContextLogWriter log = mock(OrderContextLogWriter.class);
+        store.setLogWriter(log);
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(fill(10L, 10_000L), fill(11L, 11_000L)));
+        var reader = new EventLogCatchUpReader(positions, store, new ArtioExecutionReportBuilder(
+                new ExecIdGenerator(0), new DuplicateEventFilter(2), instruments, prices),
+                duplicateEventFilter, 1, position -> new FakeTailer(events, 0L));
+        assertThat(reader.catchUp().eventCount()).isEqualTo(2);
+        prices.updateRfq(1, 20_000L);
+
+        List<Long> before = new ArrayList<>(); // the band's price before each update
+        when(instruments.findInstrument(1)).thenAnswer(call -> {
+            before.add(prices.getForPriceBand(1));
+            assertThat(reader.rebuilt()).as("update %d", before.size()).isFalse();
+            assertThat(positions.rebuildFrom()).as("update %d", before.size()).isZero();
+            verify(log, never()).appendFillState(any(), anyLong());
+            return call.callRealMethod();
+        });
+        reader.complete();
+
+        assertThat(before).containsExactly(20_000L, 10_000L);
+        assertThat(prices.getForPriceBand(1)).isEqualTo(11_000L);
+        assertThat(reader.rebuilt()).isTrue();
+        assertThat(positions.rebuildFrom()).isEqualTo(1_000L);
+        verify(log).appendFillState(any(), anyLong());
+    }
+
+    private static MatchingEvent fill(final long seqNo, final long price) {
+        MatchingEvent event = mock(MatchingEvent.class);
+        when(event.eventType()).thenReturn(1);
+        when(event.orderId()).thenReturn(1L);
+        when(event.execType()).thenReturn(2);
+        when(event.fillPrice()).thenReturn(price);
+        when(event.fillQuantity()).thenReturn(5L);
+        when(event.eventSeqNo()).thenReturn(seqNo);
+        when(event.clOrdId()).thenReturn("ORD-1");
+        return event;
+    }
+
+    private static Instrument instrument(final int id) {
+        return new Instrument(id, "SYM" + id, 1, 0, 0, 1, 0, TradingMode.ORDER, 0, 0, false, null, 0, 0, false,
+                false, "DEFAULT", 0, 0);
     }
 
     // --- T-0378: the rebuild leaves requests as the context log left them ---

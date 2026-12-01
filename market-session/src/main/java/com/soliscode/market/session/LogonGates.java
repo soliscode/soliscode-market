@@ -56,7 +56,7 @@ public final class LogonGates {
 
     /// Creates the gates.
     ///
-    /// @param recoveredArg whether the venue starts recovered (Topology A, which has nothing to recover)
+    /// @param recoveredArg whether the venue starts recovered (an in-process matching transport, and no persistence)
     /// @param pendingCancelAllRegistryArg the cancel-all of each session's last disconnect
     /// @param dealerCompIdToIdArg the dealers' ids by their CompIDs
     public LogonGates(final boolean recoveredArg, final PendingCancelAllRegistry pendingCancelAllRegistryArg,

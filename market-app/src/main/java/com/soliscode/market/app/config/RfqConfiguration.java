@@ -80,6 +80,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.LimitResolver;
 import com.soliscode.market.session.MutableRfqCommand;
+import com.soliscode.market.session.OeOutboundSender;
 import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.PositionStore;
@@ -787,12 +788,14 @@ public class RfqConfiguration {
     /// @param membershipService the accounts' names, for Account (1) (T-0307)
     /// @param riskCheck T-0308: told when a trade has been counted, so it is no longer in flight
     /// @param rejectCodeMapper T-0308: the venue's reject codes, for a refused acceptance (ADR 021)
+    /// @param oeOutboundSender T-0182: sends each message in its session's dialect
     /// @param environment T-0355: the list settings (`market.rfq.list.*`)
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     // T-0355: the instruments are seeded first, so that what the start-up catch-up sends (an RFQ the
     // restart ended, a line of a list among them) names each instrument by its Symbol, not its id.
-    @DependsOn("instrumentBootstrap")
+    // T-0182: nothing is reported before the check of moved participants.
+    @DependsOn({"instrumentBootstrap", "orderContextRecovery"})
     public ArtioRfqResponsePoller rfqResponsePoller(
             final RfqStores rfqStores,
             final RfqEngine rfqEngine,
@@ -813,10 +816,12 @@ public class RfqConfiguration {
             final MembershipService membershipService,
             final RfqPreTradeRisk riskCheck,
             final RejectCodeMapper rejectCodeMapper,
+            final OeOutboundSender oeOutboundSender,
             final Environment environment) {
         replayContextLog(rfqStores, rfqIds);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
-                rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry);
+                rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry,
+                oeOutboundSender);
         poller.setReportedSink(rfqStores::reported);
         // T-0301: each client's own RFQ ids on the messages it is sent.
         poller.setRfqIds(rfqIds);

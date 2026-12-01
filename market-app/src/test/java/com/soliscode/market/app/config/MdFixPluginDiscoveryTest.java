@@ -34,6 +34,7 @@ import com.soliscode.market.api.fixmd.spi.events.SecurityStatusEvent;
 import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.app.plugin.PluginClassLoader;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
@@ -52,41 +53,85 @@ class MdFixPluginDiscoveryTest {
     @DisplayName("the registry refuses a directory plugin that declares another major version")
     void theRegistryRefusesADirectoryPluginThatDeclaresAnotherMajorVersion(@TempDir final Path dir)
             throws IOException {
+        assertRefused(dir, NextMajorMdPlugin.class, "Plugin 'test.md.next.major' ("
+                + NextMajorMdPlugin.class.getName() + ", " + jar(NextMajorMdPlugin.class)
+                + ") declares plugin API version 3.0.0, which this venue's " + PluginApiVersion.CURRENT
+                + " does not load (the same major version and a minor version no newer is needed, ADR 051);"
+                + " start-up refused");
+    }
+
+    @Test
+    @DisplayName("a market data plugin built for API 1.x is told to be rebuilt, in exactly these words")
+    void aMarketDataPluginBuiltForApi1IsToldToBeRebuilt(@TempDir final Path dir) throws IOException {
+        assertRefused(dir, OldMdPlugin.class, "Start-up refused. Plugin 'test.md.old' ("
+                + OldMdPlugin.class.getName() + ", " + jar(OldMdPlugin.class) + ") does not work with plugin API "
+                + PluginApiVersion.CURRENT + ": it declares plugin API version 1.1.0. Rebuild it for API "
+                + PluginApiVersion.CURRENT + ".");
+    }
+
+    private static String jar(final Class<?> plugin) {
+        return plugin.getProtectionDomain().getCodeSource().getLocation().toString();
+    }
+
+    private static void assertRefused(final Path dir, final Class<? extends MdFixFormatPlugin> plugin,
+            final String message) throws IOException {
         try (OutputStream file = Files.newOutputStream(dir.resolve("md.jar"));
                 JarOutputStream out = new JarOutputStream(file)) {
             out.putNextEntry(new JarEntry("META-INF/services/" + MdFixFormatPlugin.class.getName()));
-            out.write((NextMajorMdPlugin.class.getName() + "\n").getBytes(StandardCharsets.UTF_8));
+            out.write((plugin.getName() + "\n").getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
         }
         MdFixConfiguration configuration = new MdFixConfiguration();
         MdFixProperties properties = new Binder(new MapConfigurationPropertySource(Map.of()))
                 .bindOrCreate("market.md-fix", MdFixProperties.class);
         AdminEventQueue queue = new AdminEventQueue(16);
-        try (PluginClassLoader plugins = PluginClassLoader.open(dir, getClass().getClassLoader())) {
+        try (PluginClassLoader plugins = PluginClassLoader.open(dir,
+                MdFixPluginDiscoveryTest.class.getClassLoader())) {
             assertThatThrownBy(() -> configuration.mdFixPluginRegistry(configuration.dictionaryMerger(),
                     new MdFixMetrics(new SimpleMeterRegistry()), queue,
                     new AdminEventWriterThread(queue, event -> { }), properties, plugins))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("'test.md.next.major'")
-                    .hasMessageContaining("declares plugin API version 2.0.0");
+                    .hasMessage(message);
         }
     }
 
-    /// A market-data plugin declaring plugin API 2.0.0; discovery reads only its manifest and version.
-    public static final class NextMajorMdPlugin implements MdFixFormatPlugin {
+    /// A market-data plugin declaring plugin API 3.0.0.
+    public static final class NextMajorMdPlugin extends BaseMdPlugin {
 
         /// Creates the plugin.
         public NextMajorMdPlugin() {
+            super("test.md.next.major", "3.0.0");
+        }
+    }
+
+    /// A market-data plugin declaring plugin API 1.1.0.
+    public static final class OldMdPlugin extends BaseMdPlugin {
+
+        /// Creates the plugin.
+        public OldMdPlugin() {
+            super("test.md.old", "1.1.0");
+        }
+    }
+
+    /// Discovery reads only a plugin's manifest and version.
+    abstract static class BaseMdPlugin implements MdFixFormatPlugin {
+
+        private final String formatId;
+        private final String version;
+
+        BaseMdPlugin(final String formatIdArg, final String versionArg) {
+            this.formatId = formatIdArg;
+            this.version = versionArg;
         }
 
         @Override
         public PluginManifest manifest() {
-            return new PluginManifest("test.md.next.major", 1, "FIX.4.4", Optional.empty(), Optional.empty(), 0);
+            return new PluginManifest(formatId, 1, "FIX.4.4", Optional.empty(), Optional.empty(), 0);
         }
 
         @Override
         public String pluginApiVersion() {
-            return "2.0.0";
+            return version;
         }
 
         @Override

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # T-0413: builds external-oe-plugin.jar, the order-entry plugin ExternalPluginSystemTest loads from a
-# plugin directory as "a plugin built against an older compatible version" (ADR 051 §2).
+# plugin directory as "a plugin built against an older major version" (ADR 051 §2): start-up is
+# refused, and it is told to be rebuilt (T-0182).
 #
 # It compiles src/ against market-api 0.1.35 alone, which is plugin API 1.0.0 by definition, and packs
-# the classes and the service file. The jar is committed: the test runs these class files, so a later
-# change to the plugin API that broke them fails the test. Run it only to change the plugin, from this
+# the classes and the service file. The jar is committed: it is a real 1.0.0 plugin, which has no
+# pluginApiVersion(). Run it only to change the plugin, from this
 # directory; market-api 0.1.35 must be in the local Maven repository (every release installs it).
 set -euo pipefail
 

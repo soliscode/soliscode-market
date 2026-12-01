@@ -18,6 +18,8 @@ public final class MutableOeRejectView implements OeRejectView {
     private CharSequence refId = "";
     private boolean hasText;
     private CharSequence text = "";
+    private boolean hasRefSeqNum;
+    private int refSeqNum;
 
     /// Creates an empty view.
     public MutableOeRejectView() {
@@ -36,6 +38,8 @@ public final class MutableOeRejectView implements OeRejectView {
         this.refId = "";
         this.hasText = textArg.length() > 0;
         this.text = textArg;
+        this.hasRefSeqNum = false;
+        this.refSeqNum = 0;
     }
 
     /// T-0301 — Fills the view with the id the rejected message carried (BusinessRejectRefID).
@@ -79,5 +83,23 @@ public final class MutableOeRejectView implements OeRejectView {
     @Override
     public CharSequence text() {
         return text;
+    }
+
+    /// Sets the rejected message's number, after [#set].
+    ///
+    /// @param refSeqNumArg its `MsgSeqNum`
+    public void refSeqNum(final int refSeqNumArg) {
+        this.refSeqNum = refSeqNumArg;
+        this.hasRefSeqNum = true;
+    }
+
+    @Override
+    public boolean hasRefSeqNum() {
+        return hasRefSeqNum;
+    }
+
+    @Override
+    public int refSeqNum() {
+        return refSeqNum;
     }
 }

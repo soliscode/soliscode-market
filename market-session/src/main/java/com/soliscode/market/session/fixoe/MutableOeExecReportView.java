@@ -5,9 +5,12 @@
 package com.soliscode.market.session.fixoe;
 
 import com.soliscode.market.api.InstrumentReference;
+import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 
 /// Reusable, mutable [OeExecReportView] the platform fills from a matching event and the order's
 /// context (or from a rejected request) and hands to the bound dialect plugin to encode (F-040 /
@@ -32,7 +35,8 @@ public final class MutableOeExecReportView implements OeExecReportView {
     private boolean hasSymbol;
     private CharSequence symbol = "";
     private InstrumentReference instrumentReference = InstrumentReference.NONE;
-    private int side;
+    private OeSide side = OeSide.UNKNOWN;
+    private int rawSide;
     private boolean hasOrderDetails;
     private long transactTimeMillis;
     private int orderType;
@@ -61,6 +65,10 @@ public final class MutableOeExecReportView implements OeExecReportView {
     private CharSequence text = "";
     private boolean hasOrdRejReason;
     private int ordRejReason;
+    private boolean hasThrottleStatus;
+    private int throttleStatus;
+    private boolean hasThrottleInst;
+    private int throttleInst;
     private boolean hasMassStatusReqId;
     private CharSequence massStatusReqId = "";
 
@@ -83,7 +91,8 @@ public final class MutableOeExecReportView implements OeExecReportView {
         hasSymbol = false;
         symbol = "";
         instrumentReference = InstrumentReference.NONE;
-        side = 0;
+        side = OeSide.UNKNOWN;
+        rawSide = 0;
         hasOrderDetails = false;
         transactTimeMillis = 0L;
         orderType = 0;
@@ -112,6 +121,10 @@ public final class MutableOeExecReportView implements OeExecReportView {
         text = "";
         hasOrdRejReason = false;
         ordRejReason = 0;
+        hasThrottleStatus = false;
+        throttleStatus = 0;
+        hasThrottleInst = false;
+        throttleInst = 0;
         hasMassStatusReqId = false;
         massStatusReqId = "";
     }
@@ -183,11 +196,29 @@ public final class MutableOeExecReportView implements OeExecReportView {
         this.hasSymbol = true;
     }
 
-    /// Sets the canonical side code.
+    /// Sets the side.
     ///
-    /// @param sideArg the value
-    public void side(final int sideArg) {
+    /// @param sideArg the order's side, or the request's on a report without the order's details
+    /// @param rawSideArg its raw value, 0 if the request had none
+    public void side(final OeSide sideArg, final int rawSideArg) {
         this.side = sideArg;
+        this.rawSide = rawSideArg;
+    }
+
+    /// Sets the throttle's status.
+    ///
+    /// @param throttleStatusArg the `ThrottleStatus (1609)` code
+    public void throttleStatus(final int throttleStatusArg) {
+        this.throttleStatus = throttleStatusArg;
+        this.hasThrottleStatus = true;
+    }
+
+    /// Sets the request's throttle instruction.
+    ///
+    /// @param throttleInstArg the `ThrottleInst (1685)` code
+    public void throttleInst(final int throttleInstArg) {
+        this.throttleInst = throttleInstArg;
+        this.hasThrottleInst = true;
     }
 
     /// Sets the order's shape and marks the order details present.
@@ -383,8 +414,13 @@ public final class MutableOeExecReportView implements OeExecReportView {
     }
 
     @Override
-    public int side() {
+    public OeSide side() {
         return side;
+    }
+
+    @Override
+    public int rawSide() {
+        return rawSide;
     }
 
     @Override
@@ -418,7 +454,12 @@ public final class MutableOeExecReportView implements OeExecReportView {
     }
 
     @Override
-    public int timeInForce() {
+    public OeTimeInForce timeInForce() {
+        return OeNumericCodes.timeInForce(timeInForce);
+    }
+
+    @Override
+    public int rawTimeInForce() {
         return timeInForce;
     }
 
@@ -488,8 +529,28 @@ public final class MutableOeExecReportView implements OeExecReportView {
     }
 
     @Override
-    public int execInstFlags() {
-        return execInstFlags;
+    public boolean execInst(final OeExecInst instruction) {
+        return OeExecInsts.has(execInstFlags, instruction);
+    }
+
+    @Override
+    public boolean hasThrottleStatus() {
+        return hasThrottleStatus;
+    }
+
+    @Override
+    public int throttleStatus() {
+        return throttleStatus;
+    }
+
+    @Override
+    public boolean hasThrottleInst() {
+        return hasThrottleInst;
+    }
+
+    @Override
+    public int throttleInst() {
+        return throttleInst;
     }
 
     @Override

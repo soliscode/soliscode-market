@@ -42,13 +42,14 @@ import com.soliscode.market.test.fix.ResumingOrderEntryClient;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /// T-0413 (ADR 051): order-entry plugins built outside the venue's modules, loaded from
 /// `market.plugins.directory` and used for a session's reports.
 ///
 /// - `external-plugin/external-oe-plugin.jar` is committed, built by its `build.sh` against
-///   `market-api` 0.1.35 alone, which is plugin API 1.0.0: a plugin built against an older compatible
-///   version. It declares no version (1.0.0) and loads on this venue's 1.1.0.
+///   `market-api` 0.1.35 alone, which is plugin API 1.0.0. It has no `pluginApiVersion()`, so this
+///   venue's plugin API 2.0.0 refuses start-up and says to rebuild it (T-0182).
 /// - `external-plugin/src-current` is compiled here, with only the `market-plugin-api` jar on the
 ///   class path (the installed one, or in a reactor build one packed from the module's classes):
 ///   the published artifact alone is enough to build a plugin, which declares
@@ -69,18 +70,32 @@ class ExternalPluginSystemTest {
     Path dir;
 
     @Test
-    @DisplayName("a plugin built against plugin API 1.0.0 loads from the plugin directory and encodes the reports")
-    void aPluginBuiltAgainstPluginApi100LoadsFromThePluginDirectoryAndEncodesTheReports() throws Exception {
+    @DisplayName("a plugin built against plugin API 1.0.0 refuses start up and is told to be rebuilt")
+    void aPluginBuiltAgainstPluginApi100RefusesStartUpAndIsToldToBeRebuilt() throws Exception {
         Path plugins = Files.createDirectory(dir.resolve("plugins"));
         Path jar = Files.copy(resource("external-plugin/external-oe-plugin.jar"),
                 plugins.resolve("external-oe-plugin.jar"));
+        String plugin = "com.example.externaloe.ExternalOePlugin";
         try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, getClass().getClassLoader())) {
-            Class<?> plugin = loader.loadClass("com.example.externaloe.ExternalOePlugin");
-            assertThat(Arrays.stream(plugin.getDeclaredMethods()).map(m -> m.getName()))
+            assertThat(Arrays.stream(loader.loadClass(plugin).getDeclaredMethods()).map(m -> m.getName()))
                     .as("the committed plugin was built against 1.0.0, before pluginApiVersion() existed")
                     .doesNotContain("pluginApiVersion");
         }
-        assertPluginUsed(plugins, "external.fix.4.4.oe", "EXTOLD", PluginApiVersion.BASELINE, "external plugin");
+        Throwable refusal = catchThrowable(() -> startVenue(SharedPortAllocator.allocate(), plugins,
+                "external.fix.4.4.oe", "EXTOLD").close());
+        assertThat(refusal).as("start-up is refused").isNotNull();
+        Throwable cause = refusal;
+        while (cause != null && !(cause.getCause() instanceof AbstractMethodError)) {
+            cause = cause.getCause();
+        }
+        assertThat(cause).as("the refusal, whose cause is the method the plugin lacks: %s", refusal)
+                .isInstanceOf(IllegalStateException.class);
+        // between the two is the JVM's own text
+        assertThat(Objects.requireNonNull(cause).getMessage())
+                .startsWith("Start-up refused. Plugin " + plugin + " (" + jar.toUri().toURL()
+                        + ") does not work with plugin API " + PluginApiVersion.CURRENT
+                        + ": java.lang.AbstractMethodError: ")
+                .endsWith(". Rebuild it for API " + PluginApiVersion.CURRENT + ".");
     }
 
     @Test
@@ -94,7 +109,7 @@ class ExternalPluginSystemTest {
         Path plugins = Files.createDirectory(dir.resolve("plugins"));
         compile(resource("external-plugin/src-current"), api, plugins.resolve("current-oe-plugin.jar"));
         assertPluginUsed(plugins, "external.current.fix.4.4.oe", "EXTNEW", PluginApiVersion.CURRENT,
-                "external plugin 1.1");
+                "external plugin 2.0");
     }
 
     /// Starts a venue with the plugin directory and the plugin as the default dialect, logs on, sends

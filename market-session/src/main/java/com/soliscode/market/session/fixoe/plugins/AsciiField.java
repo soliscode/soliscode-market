@@ -2,7 +2,7 @@
  * Copyright 2025 Evan Bergstrom
  * SPDX-License-Identifier: Apache-2.0
  */
-package com.soliscode.market.session.fixoe.plugins.fix44standard;
+package com.soliscode.market.session.fixoe.plugins;
 
 import java.nio.charset.StandardCharsets;
 
@@ -13,27 +13,40 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// did.
 ///
 /// Thread safety: not thread-safe; owned by one decoder on the Artio library poll thread.
-final class AsciiField implements CharSequence {
+public final class AsciiField implements CharSequence {
 
     /// Field capacity in bytes (the pre-plugin decoder's limit).
-    static final int CAPACITY = 64;
+    public static final int CAPACITY = 64;
 
     private final byte[] bytes = new byte[CAPACITY];
     private int length;
     private boolean present;
 
-    void reset() {
+    /// Creates an absent field.
+    public AsciiField() {
+    }
+
+    /// Makes the field absent.
+    public void reset() {
         length = 0;
         present = false;
     }
 
-    void set(final AsciiBuffer buffer, final int offset, final int fieldLength) {
+    /// Keeps a field's bytes, up to [#CAPACITY] of them.
+    ///
+    /// @param buffer the message
+    /// @param offset where the value starts
+    /// @param fieldLength the value's length
+    public void set(final AsciiBuffer buffer, final int offset, final int fieldLength) {
         length = Math.min(fieldLength, bytes.length);
         buffer.getBytes(bytes, offset, length);
         present = true;
     }
 
-    boolean present() {
+    /// Returns whether the message had the field.
+    ///
+    /// @return whether it did
+    public boolean present() {
         return present;
     }
 

@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import uk.co.real_logic.artio.decoder.AbstractLogonDecoder;
+import uk.co.real_logic.artio.decoder.SessionHeaderDecoder;
 import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 
 /// Artio replacement for the former QFJ `ForceLogoutIoFilter`. T-0129 Slice 3 — runs
@@ -94,7 +95,9 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
         if (logon.hasResetSeqNumFlag() && logon.resetSeqNumFlag()) {
             return true;
         }
-        return logon.header().msgSeqNum() == 1 && !resets.awaitingFirstLogon(senderCompId(logon));
+        SessionHeaderDecoder header = logon.header();
+        return header.msgSeqNum() == 1 && !resets.awaitingFirstLogon(senderCompId(logon),
+                new String(header.beginString(), 0, header.beginStringLength()));
     }
 
     /// T-0269 (ADR 043): sets what is told of each Logon accepted (the participant's CompID, and

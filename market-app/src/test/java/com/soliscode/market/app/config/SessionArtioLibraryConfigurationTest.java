@@ -6,6 +6,7 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -13,12 +14,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
+import com.soliscode.market.session.fixoe.VersionedSessionIdStrategy;
 
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.decoder.AbstractLogonDecoder;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.fixt.builder.LogonEncoder;
 import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.LibraryConfiguration;
+import uk.co.real_logic.artio.session.SessionCustomisationStrategy;
+import uk.co.real_logic.artio.session.SessionIdStrategy;
 import uk.co.real_logic.artio.validation.PersistenceLevel;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -85,6 +92,47 @@ class SessionArtioLibraryConfigurationTest {
         assertThat(cfg.sessionPersistenceStrategy().getPersistenceLevel(continuing))
                 .isEqualTo(PersistenceLevel.PERSISTENT_SEQUENCE_NUMBERS);
         verify(replication).configure(cfg);
+    }
+
+    @Test
+    @DisplayName("T-0182: without replication the engine and library key sessions by version, and FIXT.1.1 is added")
+    void withoutReplicationSessionsAreKeyedByVersion() {
+        OeSessionSetup setup = OeSessionSetup.byVersion("FIX.4.4");
+        EngineConfiguration engineCfg = new EngineConfiguration();
+        LibraryConfiguration libraryCfg = new LibraryConfiguration();
+        SessionArtioLibraryConfiguration.applySetup(engineCfg, setup);
+        SessionArtioLibraryConfiguration.applySessions(libraryCfg, setup);
+
+        assertThat(engineCfg.sessionIdStrategy()).isInstanceOf(VersionedSessionIdStrategy.class);
+        assertThat(libraryCfg.sessionIdStrategy()).isInstanceOf(VersionedSessionIdStrategy.class);
+        assertThat(engineCfg.acceptorFixDictionaryOverrides()).containsOnlyKeys("FIXT.1.1");
+        for (final SessionCustomisationStrategy logons : List.of(engineCfg.sessionCustomisationStrategy(),
+                libraryCfg.sessionCustomisationStrategy())) {
+            LogonEncoder fixt = new LogonEncoder();
+            logons.configureLogon(fixt, 1L);
+            assertThat(fixt.defaultApplVerIDAsString()).isEqualTo("9");
+        }
+    }
+
+    @Test
+    @DisplayName("T-0182: with replication the engine and library have Artio's own key, and drop copy has no setup")
+    void withReplicationSessionsHaveArtiosKey() {
+        OeSessionSetup setup = OeSessionSetup.oneVersion("FIX.4.4");
+        Class<?> artios = SessionIdStrategy.senderAndTarget().getClass();
+        EngineConfiguration engineCfg = new EngineConfiguration();
+        LibraryConfiguration libraryCfg = new LibraryConfiguration();
+        SessionArtioLibraryConfiguration.applySetup(engineCfg, setup);
+        SessionArtioLibraryConfiguration.applySessions(libraryCfg, setup);
+        assertThat(engineCfg.sessionIdStrategy()).hasSameClassAs(libraryCfg.sessionIdStrategy()).isInstanceOf(artios)
+                .isNotSameAs(libraryCfg.sessionIdStrategy());
+        assertThat(engineCfg.acceptorFixDictionaryOverrides()).isEmpty();
+
+        EngineConfiguration dropCopy = new EngineConfiguration();
+        SessionCustomisationStrategy before = dropCopy.sessionCustomisationStrategy();
+        SessionArtioLibraryConfiguration.applySetup(dropCopy, null);
+        assertThat(dropCopy.sessionIdStrategy()).isInstanceOf(artios);
+        assertThat(dropCopy.acceptorFixDictionaryOverrides()).isEmpty();
+        assertThat(dropCopy.sessionCustomisationStrategy()).isSameAs(before);
     }
 
     @Test

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -41,7 +42,8 @@ class RfqListPollerTest {
     private final RfqIds ids = new RfqIds(16);
     private final Session requester = mockSession("REQ1");
     private final Session dealer = mockSession("DEALER1");
-    private final ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry());
+    private final ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
     RfqListPollerTest() {
         sessions.put(REQUESTER, requester);

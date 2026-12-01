@@ -316,7 +316,7 @@
     {
       "name": "market.persistence.session-path",
       "type": "java.lang.String",
-      "description": "Directory where the order-entry FIX engine keeps its sessions (and daily sequence resets) across restarts. Unset: they go in working files that are not kept. Ignored when session replication is enabled, which keeps them in its archive."
+      "description": "Directory where the order-entry FIX engine keeps its sessions (and daily sequence resets) across restarts. Unset: they go in working files that are not kept. Ignored when session replication is enabled, which keeps them in its archive. Each participant has a session for each FIX version it has used (T-0182, ADR 052). Start-up is refused if the directory has data of another key format, or with no session-format marker: move engine, archive and sequence-resets out of it together."
     },
     {
       "name": "market.readiness-file",
@@ -384,7 +384,7 @@
       "name": "market.session.replication.enabled",
       "type": "java.lang.Boolean",
       "defaultValue": false,
-      "description": "Whether an order-entry session process replicates its sessions to its spare (both the active and the cold spare set it). Requires market.transport.matching-channel.type=CLUSTER; when false the other market.session.replication.* keys are not read."
+      "description": "Whether an order-entry session process replicates its sessions to its spare (both the active and the cold spare set it). Requires market.transport.matching-channel.type=CLUSTER; when false the other market.session.replication.* keys are not read. With it, FIX 5.0 SP2 order entry is not supported until #491: as market.oe-fix.default-dialect it refuses start-up, and a mapping's Logons are refused. Turning it off uses the older numbers in market.persistence.session-path again."
     },
     {
       "name": "market.session.replication.archive-dir",
@@ -875,7 +875,7 @@
     },
     {
       "name": "market.oe-fix.dialects",
-      "description": "per-session dialect binding: SenderCompID to format id. Takes effect only with OE_DIALECT_NEGOTIATION in market.features.session-layer (read at start-up, T-0181); without it an entry is validated and logged at WARN. Unset: every order-entry session uses market.oe-fix.default-dialect."
+      "description": "per-session dialect binding: SenderCompID to format id. Takes effect only with OE_DIALECT_NEGOTIATION in market.features.session-layer (read at start-up, T-0181); without it an entry is validated and logged at WARN. Unset: every order-entry session uses market.oe-fix.default-dialect. A dialect that cannot be used (its FIX version has no session dictionary, or it is FIXT.1.1 with an ApplVerID other than 9) is logged at WARN, and its Logons are refused. With persistence and market.persistence.session-path, start-up is refused if a participant with open orders has been moved to a FIX version it has no session in (T-0182, ADR 052)."
     },
     {
       "name": "market.oe-fix.plugins",
@@ -955,7 +955,7 @@
     {
       "name": "market.rate-limit.session.extension.enabled",
       "defaultValue": false,
-      "description": "the FIX 5.0 SP2 throttle extension, on FIX 5.0 SP2 sessions only; no dialect supports it yet (T-0182), so it has no effect. Read at boot only."
+      "description": "the FIX 5.0 SP2 throttle extension, on FIX 5.0 SP2 sessions only; the FIX 5.0 SP2 dialect has its types (T-0182), but its behaviour is not built (#376), so it has no effect. Read at boot only."
     },
     {
       "name": "market.rate-limit.session.extension.notify-on-logon",

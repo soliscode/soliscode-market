@@ -346,7 +346,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param perSessionTransportsArg        per-session matching transports
     /// @param defaultTransportArg            fallback transport
     /// @param rateLimitContextFactoryArg     rate-limit context factory (nullable)
-    /// @param topologyA                      `true` for Topology A (recovery is always complete)
+    /// @param recovered                      whether it starts recovered (it has nothing to recover)
     /// @param dealerCompIdToIdArg            dealer-CompID → dealer-id map
     /// @param orderIdAllocatorArg            venue-wide order-id allocator
     ///        (nullable; Topology A falls back to process-local)
@@ -372,7 +372,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransportsArg,
             final Transport<MatchingCommand, MatchingEvent> defaultTransportArg,
             final @Nullable SessionRateLimitContextFactory rateLimitContextFactoryArg,
-            final boolean topologyA,
+            final boolean recovered,
             final Map<String, Integer> dealerCompIdToIdArg,
             final MassCancelTotalAffectedSemantics massCancelSemanticsArg,
             final int massCancelConfirmationTimeoutSecondsArg,
@@ -402,7 +402,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.throttle = rateLimitContextFactoryArg == null ? null
                 : new ArtioThrottle(rateLimitContextFactoryArg.checker());
         this.dealerCompIdToId = dealerCompIdToIdArg;
-        this.logonGates = new LogonGates(topologyA, pendingCancelAllRegistryArg, dealerCompIdToIdArg);
+        this.logonGates = new LogonGates(recovered, pendingCancelAllRegistryArg, dealerCompIdToIdArg);
         this.participantIdAllocator = participantIdAllocatorArg;
         this.orderEntrySessions = new ArtioOrderEntrySessions(this::allocateSessionId, otherProtocolSessionIds,
                 sessionRegistryArg, participantIdAllocatorArg, participantIdByIntSessionId, rateLimitContextFactoryArg,
@@ -590,7 +590,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// dialect's `BeginString` it has; `null` if none is registered.
     private @Nullable String registeredKey(final String senderCompId, final String targetCompId) {
         for (final String beginString : dialects.beginStrings()) {
-            String key = compositeKey(beginString, senderCompId, targetCompId);
+            String key = OeSessionBinding.keyText(beginString, senderCompId, targetCompId);
             if (sessionByCompositeKey.containsKey(key)) {
                 return key;
             }
@@ -666,15 +666,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     @Override
     public SessionHandler onSessionAcquired(final Session session, final SessionAcquiredInfo acquiredInfo) {
-        // T-0129 slice 4c2c — session-registration logic moved here from
-        // onSessionStart. Artio's `onSessionStart` is the sequence-reset
-        // callback (invoked when a client resets via Logon while still
-        // connected); `onSessionAcquired` is the post-logon, pre-message
-        // entry point — the actual analog of QFJ's `onLogon`.
-        LOG.debug("onSessionAcquired: id={} {}", session.id(), compositeKey(session));
+        // T-0129: after the logon and before any message. Artio's `onSessionStart` is its
+        // sequence-reset callback: a client that resets by a Logon while connected.
+        LOG.debug("onSessionAcquired: id={} {}", session.id(), binding.keyText(session));
         // T-0181: the session's dialect first, so nothing is sent to it in another one.
         final String mismatch = binding.onAcquired(session);
         resumption.accept(session);
+        if (mismatch != null) {
+            binding.logout(session, mismatch);
+            return this;
+        }
         // T-0237: a session held offline for its participant's reports is not a logon. A session a
         // spare takes over offline (T-0269) is registered, as before: its logon finds it registered.
         final OfflineSessions offline = offlineSessions;
@@ -682,18 +683,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             return this;
         }
         final boolean logon = session.state() != SessionState.DISCONNECTED;
-        if (mismatch != null && logon) {
-            LOG.error("Logging out order-entry session {}: {}", compositeKey(session), mismatch);
-            SessionOutboundWriter.logoutAndDisconnect(session, mismatch);
-            return this;
-        }
         if (offline != null && logon) {
-            sequenceResets.loggedOn(session.compositeKey().remoteCompId());
+            sequenceResets.loggedOn(session.compositeKey().remoteCompId(), binding.versionOf(session));
         }
         registerSession(session);
         // The held session is released only once the logon is registered: a report routed
         // meanwhile finds the participant's session in one or the other (the same object, reattached).
-        if (offline != null && logon) {
+        if (offline != null && logon && compositeKeyByArtioId.containsKey(session.id())) {
             offline.onLoggedOn(session);
         }
         return this;
@@ -732,16 +728,22 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return List.copyOf(sessionByCompositeKey.values());
     }
 
-    /// T-0237: holds the session of a participant who has disconnected, unless the venue is
-    /// stopping or the participant is logged on again on another connection.
+    /// T-0237: holds the session of a participant who has disconnected, unless the venue is stopping, or
+    /// the participant is logged on again on another connection. T-0182: nor a drop-copy one (a gate
+    /// refused it): the hold goes by id, and the order-entry engine may have that id for another.
     private void holdOffline(final Session session, final DisconnectReason reason) {
         final OfflineSessions offline = offlineSessions;
-        if (offline == null || reason == DisconnectReason.ENGINE_SHUTDOWN
-                || reason == DisconnectReason.LIBRARY_DISCONNECT
-                || sessionByParticipantCompId.containsKey(session.compositeKey().remoteCompId())) {
+        if (offline == null) {
             return;
         }
-        offline.hold(session.id());
+        offline.letGo(session); // T-0182: first, whatever the reason
+        CompositeKey ck = session.compositeKey();
+        SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
+        if (reason != DisconnectReason.ENGINE_SHUTDOWN && reason != DisconnectReason.LIBRARY_DISCONNECT
+                && (info == null || info.sessionType() != SessionRegistry.SessionType.DROP_COPY)
+                && !sessionByParticipantCompId.containsKey(ck.remoteCompId())) {
+            offline.holdDisconnected(session);
+        }
     }
 
     /// Per-session registration shared between `onSessionAcquired` (initial
@@ -752,14 +754,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     }
 
     private void registerSession(final Session session, final boolean gates) {
-        String compositeKey = compositeKey(session);
+        String compositeKey = binding.keyText(session);
         CompositeKey ck = session.compositeKey();
         String senderCompId = ck.localCompId();
         String targetCompId = ck.remoteCompId();
 
         noteDisplacement(session, compositeKey);
-        // T-0148 / ADR-020: maintain the restart-stable participant lookup.
-        sessionByParticipantCompId.put(targetCompId, session);
 
         SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);
         if (info == null) {
@@ -767,13 +767,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             return;
         }
 
-        // Drop-copy sessions live on a separate Artio engine whose
-        // session.id() space overlaps order-entry's. Classify by composite
-        // key and handle them BEFORE the order-entry session.id() dedup below
-        // — an id collision with a live OE session would otherwise silently
-        // skip DC registration (T-0129 slice 4c2m). No dedup is needed here:
-        // the dispatcher rebinds the subscription on reconnect (preserving its
-        // buffered queue). The logon gates still apply.
+        // Drop-copy sessions are another engine's, whose ids overlap order entry's: they are told by
+        // their key, before the dedup by id below, which could skip one (T-0129 slice 4c2m). They need
+        // none: the dispatcher rebinds the subscription, with its queue, on a reconnect. The gates apply.
         if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
             registerDropCopy(session, info, compositeKey, senderCompId, targetCompId);
             return;
@@ -782,12 +778,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // Order-entry: skip re-registration on the sequence-reset re-fire
         // (onSessionStart fires after onSessionAcquired had already registered).
         if (compositeKeyByArtioId.containsKey(session.id())) {
+            sessionByParticipantCompId.put(targetCompId, session);
             reattach(session, compositeKey, targetCompId);
             return;
         }
         if (gates && rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
+            if (offlineSessions != null && !sessionByParticipantCompId.containsKey(targetCompId)) {
+                offlineSessions.onRefused(session); // T-0182: until it disconnects, and is held again
+            }
             return;
         }
+        // T-0148 / ADR-020: the restart-stable participant lookup; T-0182: not of a refused logon.
+        sessionByParticipantCompId.put(targetCompId, session);
         registerOrderEntry(session, info, compositeKey, senderCompId, targetCompId);
     }
 
@@ -942,7 +944,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // fresh session (idempotent if already registered).
         // T-0181: also a Logon reaching a session the library already holds (a spare's, taken over
         // offline): its dialect is the Logon's.
-        binding.onSessionStart(session);
+        final String mismatch = binding.onSessionStart(session);
+        if (mismatch != null) {
+            binding.logout(session, mismatch);
+            return;
+        }
         registerSession(session);
     }
 
@@ -955,7 +961,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             takeoverGate.released(session.id());
         }
         CompositeKey ck = session.compositeKey();
-        String sessionKey = compositeKey(session);
+        String sessionKey = binding.keyText(session);
 
         // Drop-copy sessions are classified by composite key (they live on a
         // separate Artio engine whose session.id() space overlaps order-entry's,
@@ -1097,6 +1103,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // ignores while it reconnects.
         if (receivedSequenceNumbers.tracks(libraryId)) {
             stallHold.takenBack(session.id());
+            if (offlineSessions != null && session.state() != SessionState.DISCONNECTED) {
+                offlineSessions.letGo(session); // T-0182: a refused logon's, and its disconnect may never come
+            }
             // T-0469: what is sent on it waits until the engine hands it back. Not a session the
             // library held offline (T-0237): the engine does not take those back.
             if (session.state() != SessionState.DISCONNECTED) {
@@ -1116,7 +1125,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     @Override
     public void onSlowStatus(final int libraryId, final Session session, final boolean slow) {
         if (slow) {
-            LOG.warn("Slow consumer: session={}", compositeKey(session));
+            LOG.warn("Slow consumer: session={}", binding.keyText(session));
         }
     }
 
@@ -1174,7 +1183,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         inboundContext.reset();
         inboundContext.expectedSender = session.compositeKey().remoteCompId();
         try {
-            inboundContextParser.onMessage(buffer, offset, length);
+            inboundContext.scan(inboundContextParser, buffer, offset, length, messageType);
         } catch (final RuntimeException e) {
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
         }
@@ -1224,8 +1233,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // only; reject all application messages with 35=j
         // (BusinessMessageReject). Mirrors the QFJ-side
         // `DropCopyFIXAcceptor` behaviour (AC-DC-01 / AC-DC-03).
-        if (dropCopySessions.containsKey(compositeKey(session))) {
-            // T-0181: in the default dialect; a drop-copy session's id may be an order-entry one's.
+        if (dropCopySessions.containsKey(binding.keyText(session))) {
+            // T-0182: in drop copy's own dialect; a drop-copy session's id may be an order-entry one's.
             rejects.sendDropCopyBusinessMessageReject(session, messageType,
                     "Order-entry messages not accepted on drop-copy session");
             return null;
@@ -1247,8 +1256,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // the order-entry library's sessions only (a drop-copy session's id may be one's).
         final String mismatch = binding.onEarlyMessage(session, orderEntryLibrary);
         if (mismatch != null) {
-            LOG.error("Logging out order-entry session {}: {}", compositeKey(session), mismatch);
-            SessionOutboundWriter.logoutAndDisconnect(session, mismatch);
+            binding.logout(session, mismatch);
             return null;
         }
         registerSession(session);
@@ -1311,7 +1319,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private void dispatchApplication(final DirectBuffer buffer, final int offset, final int length,
             final Session session, final long messageType, final int intSessionId, final String compositeKey) {
         // T-0181 (Rule NEG-3): the translator decodes with the session's dialect.
-        artioFixTranslator.dialect(dialects.forSession(session.id()).plugin());
+        final OeSessionDialects.Dialect dialect = dialects.forSession(session.id());
+        if (dialect == null) { // T-0182: refused since the message was queued
+            LOG.warn("Dropped 35={} from {}: no dialect is bound to it", msgTypeToString(messageType), compositeKey);
+            return;
+        }
+        artioFixTranslator.dialect(dialect.plugin());
         CompositeKey ck = session.compositeKey();
         String participantCompId = ck.remoteCompId();
         SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), participantCompId);
@@ -1359,7 +1372,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     rateLimitCtx, rejectCallback);
         } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
             cmd = artioFixTranslator.translateCancel(
-                    buffer, offset, length, intSessionId, rateLimitCtx, rejectCallback);
+                    buffer, offset, length, intSessionId, participantCompId, rateLimitCtx, rejectCallback);
         } else if (messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
             cmd = artioFixTranslator.translateCancelReplace(
                     buffer, offset, length, intSessionId, firmId,
@@ -1451,7 +1464,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             var descriptor = artioFixTranslator.translateMassCancelRequest(buffer, offset, length, rejectCallback);
             if (descriptor != null) {
                 orderEntryCore.massCancel(descriptor, new OrderEntryOrigin(intSessionId, firmId,
-                        session.compositeKey().remoteCompId(), new ArtioSessionSink(session, oeSender)));
+                        session.compositeKey().remoteCompId(), new ArtioSessionSink(session, oeSender)),
+                        rejectCallback);
             }
         } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
             handleMassStatus(buffer, offset, length, intSessionId, session);
@@ -1600,16 +1614,21 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final long messageType = request.messageType();
             scan(request);
             String msgType = msgTypeToString(messageType);
-            LOG.warn("Rate limit: {} 35={} id={} rejected: {}", compositeKey(session), msgType, refId(messageType),
+            LOG.warn("Rate limit: {} 35={} id={} rejected: {}", binding.keyText(session), msgType, refId(messageType),
                     text);
             // Feature 042: the order-entry types' rejects are the core's, as on FIXP
             CompositeKey ck = session.compositeKey();
             SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
             OrderEntryOrigin origin = new OrderEntryOrigin(intSessionId, info != null ? info.firmId() : 0,
                     ck.remoteCompId(), new ArtioSessionSink(session, oeSender));
-            if (!orderEntryCore.rejectThrottled(messageType, inboundContext.clOrdId, inboundContext.origClOrdId,
+            // T-0182: no 35=r can be written for a mass cancel whose type is missing or too long
+            final OeSessionDialects.Dialect dialect = dialects.forSession(session.id());
+            boolean noReport = messageType == MSG_TYPE_ORDER_MASS_CANCEL && dialect != null
+                    && RequestProblems.noReport(dialect.plugin(), request);
+            if (noReport || !orderEntryCore.rejectThrottled(messageType, inboundContext.clOrdId,
+                    inboundContext.origClOrdId,
                     inboundContext.massCancelRequestType, origin,
-                    rejectingCallback(compositeKey(session), session, messageType), text)) {
+                    rejectingCallback(binding.keyText(session), session, messageType), text)) {
                 MutableOeRejectView reject = new MutableOeRejectView();
                 reject.set(msgType, BUSINESS_REJECT_APPLICATION_NOT_AVAILABLE, refId(messageType), text);
                 oeSender.sendBusinessReject(session, reject);
@@ -1619,13 +1638,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         @Override
         public void dropped(final QueuedRequest request) {
             scan(request);
-            LOG.warn("Rate limit: {} 35={} id={} dropped without reply", compositeKey(session),
+            LOG.warn("Rate limit: {} 35={} id={} dropped without reply", binding.keyText(session),
                     msgTypeToString(request.messageType()), refId(request.messageType()));
         }
 
         @Override
         public void warn(final String text) {
-            SessionOutboundWriter.send(session, ArtioKillSwitchNotifier.buildMessage(TRAD_SES_STATUS_RATE_WARNING,
+            oeSender.sendEncoded(session, ArtioKillSwitchNotifier.buildMessage(TRAD_SES_STATUS_RATE_WARNING,
                     text));
         }
 
@@ -1638,9 +1657,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             inboundContext.reset();
             inboundContext.expectedSender = session.compositeKey().remoteCompId();
             try {
-                inboundContextParser.onMessage(request.buffer(), request.offset(), request.length());
+                inboundContext.scan(inboundContextParser, request.buffer(), request.offset(), request.length(),
+                        request.messageType());
             } catch (final RuntimeException e) {
-                LOG.debug("Inbound context scan failed on session {}", compositeKey(session), e);
+                LOG.debug("Inbound context scan failed on session {}", binding.keyText(session), e);
             }
         }
 
@@ -1765,11 +1785,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         massStatusRequestDecoder.reset();
         massStatusRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
         final String massStatusReqId = massStatusRequestDecoder.massStatusReqIDAsString();
-        // Instrument is optional on 35=AF — decoder leaves symbolLength==0 when absent.
-        final @Nullable String symbolFilter = massStatusRequestDecoder.symbolLength() > 0
+        // Instrument is optional on 35=AF. T-0182: asked its length when absent, the decoder throws.
+        final @Nullable String symbolFilter = massStatusRequestDecoder.hasSymbol()
                 ? massStatusRequestDecoder.symbolAsString() : null;
 
-        orderContextStore.enumerateOpenOrders(intSessionId, ctx -> {
+        orderContextStore.enumerateOpenOrders(intSessionId, session.compositeKey().remoteCompId(), ctx -> {
             if (symbolFilter != null && !symbolFilter.equals(ctx.symbol())) {
                 return;
             }
@@ -1804,7 +1824,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 answer = List.of(discovery.securityDefinition(securityDefinitionRequestDecoder));
             }
             for (int i = 0; i < answer.size(); i++) {
-                long pos = SessionOutboundWriter.send(session, answer.get(i));
+                long pos = oeSender.sendEncoded(session, answer.get(i));
                 if (pos < 0L) {
                     LOG.warn("Instrument discovery reply not sent rc={} session={} message={} of {}", pos,
                             session.compositeKey(), i + 1, answer.size());
@@ -1942,17 +1962,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @return the string projection, `"FIX.4.4:SENDER->TARGET"` for a FIX 4.4 session
     public static String compositeKey(final Session session) {
         CompositeKey ck = session.compositeKey();
-        return compositeKey(session.beginString(), ck.localCompId(), ck.remoteCompId());
-    }
-
-    /// The string projection of a session's key.
-    ///
-    /// @param beginString the session's `BeginString`
-    /// @param localCompId the venue's CompID
-    /// @param remoteCompId the client's CompID
-    /// @return `"<BeginString>:LOCAL->REMOTE"`
-    static String compositeKey(final String beginString, final String localCompId, final String remoteCompId) {
-        return beginString + ":" + localCompId + "->" + remoteCompId;
+        return OeSessionBinding.keyText(session.beginString(), ck.localCompId(), ck.remoteCompId());
     }
 
     /// T-0261: whether `messageType` is a FIX session-level message (Heartbeat, TestRequest,

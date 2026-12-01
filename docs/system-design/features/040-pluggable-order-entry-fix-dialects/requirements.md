@@ -161,7 +161,7 @@ A dialect MAY declare the FIX throttle extension (`OeCapabilities`), and
 `BusinessMessageReject` with `BusinessRejectReason` 8, 9 and 10 for every
 order-entry message type. The types crossing the SPI for it live in `market-api`
 `fixoe.spi`. Required by Feature 027 Rules TX-1 to TX-8
-([027 requirements](../027-rate-limiting/requirements.md)); T-0182 builds them.
+([027 requirements](../027-rate-limiting/requirements.md)); T-0182 built the types, with their decoding and encoding. Their behaviour is #376's.
 
 ### Migration / Strangler-fig (MIG)
 
@@ -241,8 +241,9 @@ MUST NOT interpret it.
 - [ ] DEC-4 / CAP-2 reject paths exercised.
 
 ### T-0182 — FIX 5.0 SP2 / FIXT.1.1 order-entry dialect
-- [ ] `fix.5.0sp2.oe.standard` plugin (FIXT.1.1, `applVerId=9`); full order
-  lifecycle over FIXT.1.1; NEG-4 (per-message `ApplVerID`).
+- [x] `fix.5.0sp2.oe.standard` plugin (FIXT.1.1, `applVerId=9`); full order
+  lifecycle over FIXT.1.1; NEG-4 (per-message `ApplVerID`). As built: design §6.2. Outbound
+  messages have `1128=9`. Not with session replication until #491.
 
 ### T-0183 — FIX 4.2 order-entry dialect
 - [ ] `fix.4.2.oe.standard` plugin (`BeginString=FIX.4.2`); CAP-1/CAP-2 version

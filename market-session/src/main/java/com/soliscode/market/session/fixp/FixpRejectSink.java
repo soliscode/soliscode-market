@@ -18,6 +18,7 @@ import com.soliscode.market.session.OrderEntrySink;
 import com.soliscode.market.session.RejectSink;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
 
 /// A FIXP session's [RejectSink] (Feature 042 design §4.1, tech design decision 8): the order-entry
 /// core's refusals of one request, written in the venue's SBE schema as FIX's
@@ -110,8 +111,8 @@ final class FixpRejectSink implements RejectSink {
         if (symbol.length() > 0) {
             er.symbol(symbol);
         }
-        // Side is required on an ExecutionReport: the request's, else Buy, as on FIX.
-        er.side(side >= OeCodes.SIDE_BUY && side <= 9 ? side : OeCodes.SIDE_BUY);
+        // the request's; the encoder writes Buy for one it cannot write, as on FIX 4.4
+        er.side(OeNumericCodes.side(side), side);
         if (!reason.isEmpty()) {
             er.text(reason);
         }

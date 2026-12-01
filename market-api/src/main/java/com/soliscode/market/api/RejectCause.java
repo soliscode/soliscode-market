@@ -93,5 +93,15 @@ public enum RejectCause {
     /// Catch-all for `rejectOrder(reason)` callbacks that do not
     /// carry an explicit cause. Back-compat with the no-code
     /// reject path.
-    OTHER
+    OTHER,
+
+    /// A field the request's dialect requires is missing or empty (T-0182).
+    REQUIRED_FIELD_MISSING,
+
+    /// A field, or a field's value, that the request's dialect says the venue does not support
+    /// (T-0182). A cause of its own: a preset's code for another one is not this one's.
+    UNSUPPORTED_REQUEST_FIELD,
+
+    /// A number in the request that its dialect cannot read, and does not guess (T-0182).
+    INVALID_REQUEST_FIELD
 }

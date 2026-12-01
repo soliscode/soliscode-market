@@ -20,6 +20,7 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 
@@ -121,6 +122,26 @@ class SessionAdminCommandHandlerTest {
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(resp.payload()).contains("sessionId");
         assertThat(resp.payload()).contains("openOrders");
+    }
+
+    @Test
+    @DisplayName("T-0182: session detail counts the participant's own open orders, whatever their saved number")
+    void sessionDetailCountsTheParticipantsOwnOpenOrders() {
+        orderContextStore.put(order(1L, 1, "CLIENT1"));
+        orderContextStore.put(order(2L, 7, "CLIENT1")); // from before a restart or a reconnect
+        orderContextStore.put(order(3L, 1, "INFRA"));   // another's, saved with the number CLIENT1 has now
+        orderContextStore.put(order(4L, 1, "INFRA"));
+        orderContextStore.put(order(5L, 1, "INFRA"));
+
+        AdminResponse resp = handler.handle(command(AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), 1, 0, 8L));
+        assertThat(resp.payload()).contains("\"openOrders\":2,");
+        resp = handler.handle(command(AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), 2, 0, 9L));
+        assertThat(resp.payload()).contains("\"openOrders\":3,");
+    }
+
+    private static MutableOrderContext order(final long orderId, final int sessionId, final String compId) {
+        return new MutableOrderContext(new OrderContext(orderId, "C-" + orderId, 1, sessionId, 0, 0, 0,
+                10_000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), "AAPL", null, compId);
     }
 
     @Test

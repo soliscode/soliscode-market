@@ -17,6 +17,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.session.fixoe.OeSessionDialects;
+
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.engine.SessionInfo;
@@ -53,6 +55,8 @@ public final class OfflineSessions {
     private final FixLibrary library;
     private final FixEngine engine;
     private final String localCompId;
+    private final OeSessionDialects dialects;
+    /// The held sessions by CompID: each is its participant's current one.
     private final Map<String, Session> held = new ConcurrentHashMap<>();
     /// The requests for sessions not acquired yet, by Artio session id.
     private final Map<Long, Reply<SessionReplyStatus>> requested = new ConcurrentHashMap<>();
@@ -62,7 +66,10 @@ public final class OfflineSessions {
     /// @param libraryArg the order-entry library
     /// @param engineArg the order-entry engine (in this process)
     /// @param localCompIdArg the venue's CompID on its order-entry sessions
-    public OfflineSessions(final FixLibrary libraryArg, final FixEngine engineArg, final String localCompIdArg) {
+    /// @param dialectsArg the participants' current dialects, so which of their sessions is current
+    public OfflineSessions(final FixLibrary libraryArg, final FixEngine engineArg, final String localCompIdArg,
+            final OeSessionDialects dialectsArg) {
+        this.dialects = dialectsArg;
         this.library = libraryArg;
         this.engine = engineArg;
         this.localCompId = localCompIdArg;
@@ -90,12 +97,22 @@ public final class OfflineSessions {
         return reply.get();
     }
 
-    /// Holds every order-entry session the engine knows: at start-up, before the acceptor is bound,
-    /// every one is offline. Waits for the answers.
+    /// Holds a session whose participant has disconnected, if it is the participant's current one
+    /// (T-0182: one in another version stays in the engine, and nothing is sent on it).
+    ///
+    /// @param session the session
+    void holdDisconnected(final Session session) {
+        if (dialects.isCurrent(session.compositeKey())) {
+            hold(session.id());
+        }
+    }
+
+    /// Holds every participant's current order-entry session the engine knows: at start-up, before the
+    /// acceptor is bound, every one is offline. Waits for the answers.
     public void holdKnown() {
         List<Reply<SessionReplyStatus>> replies = new ArrayList<>();
         for (final SessionInfo info : engine.allSessions()) {
-            if (localCompId.equals(info.sessionKey().localCompId())) {
+            if (localCompId.equals(info.sessionKey().localCompId()) && dialects.isCurrent(info.sessionKey())) {
                 Reply<SessionReplyStatus> reply = hold(info.sessionId());
                 if (reply != null) {
                     replies.add(reply);
@@ -128,6 +145,25 @@ public final class OfflineSessions {
         return true;
     }
 
+    /// T-0182: a logon was refused, so it is not registered. Until it disconnects, its participant's
+    /// reports go to it: Artio has reattached the session, which numbers and keeps them. Then
+    /// [#letGo] lets this object go, which Artio has closed, and the session is held again.
+    ///
+    /// @param session the refused logon's session
+    void onRefused(final Session session) {
+        if (dialects.isCurrent(session.compositeKey())) {
+            held.put(session.compositeKey().remoteCompId(), session);
+        }
+    }
+
+    /// T-0182: this object of a session is not to be sent on any more: it has disconnected, or the
+    /// engine has taken its session back. Only a refused logon's is held then ([#onRefused]).
+    ///
+    /// @param session the object
+    void letGo(final Session session) {
+        held.remove(session.compositeKey().remoteCompId(), session);
+    }
+
     /// Called once a logon is registered: the participant's session is no longer held.
     ///
     /// @param session the logged-on session
@@ -139,7 +175,7 @@ public final class OfflineSessions {
         }
     }
 
-    /// The participant's offline session, held now or asked for and waited for. Not on the library's
+    /// The participant's current session, offline: held now or asked for and waited for. Not on the library's
     /// thread, which answers the request.
     ///
     /// @param compId the participant's CompID
@@ -150,7 +186,9 @@ public final class OfflineSessions {
             return session;
         }
         long deadline = System.nanoTime() + WAIT_NANOS;
-        Reply<Long> id = engine.lookupSessionId(localCompId, compId, null, null, null, null);
+        String version = dialects.currentDialect(compId).beginString();
+        Reply<Long> id = engine.lookupSessionId(localCompId, compId, null, null,
+                dialects.setup().lookupLocationId(version), null);
         if (!await(id, deadline) || id.resultIfPresent() == null) {
             return null;
         }

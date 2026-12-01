@@ -68,6 +68,25 @@ class OrderEntrySessionStoreTest {
     }
 
     @Test
+    @DisplayName("T-0182: a store of another key format is refused before its directories or archive are made")
+    void aStoreOfAnotherKeyFormatIsRefusedBeforeAnythingIsMade() throws IOException {
+        Path kept = Files.createDirectories(dir.resolve("sessions"));
+        Files.writeString(kept.resolve(OrderEntrySessionStore.SEQUENCE_RESETS_FILE), "CLIENT");
+        assertThatThrownBy(() -> new OrderEntrySessionStore(kept, driver.aeronDirectoryName(),
+                ArtioTempArtifacts.in(dir.toString())))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("Start-up refused. The order-entry session store at " + kept);
+        assertThat(kept).isDirectoryNotContaining(p -> !p.endsWith(OrderEntrySessionStore.SEQUENCE_RESETS_FILE));
+
+        Files.delete(kept.resolve(OrderEntrySessionStore.SEQUENCE_RESETS_FILE));
+        for (int start = 1; start <= 2; start++) { // the second finds the archive's own files
+            new OrderEntrySessionStore(kept, driver.aeronDirectoryName(), ArtioTempArtifacts.in(dir.toString()))
+                    .close();
+            assertThat(kept.resolve(SessionStoreMarker.FILE_NAME)).hasContent("2");
+        }
+    }
+
+    @Test
     @DisplayName("without a session path the store is working files, and keeps no daily resets")
     void withoutASessionPathTheStoreIsWorkingFiles() {
         try (OrderEntrySessionStore store = new OrderEntrySessionStore(null, driver.aeronDirectoryName(),
@@ -111,5 +130,16 @@ class OrderEntrySessionStoreTest {
                 ArtioTempArtifacts.in(dir.toString())))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("cannot create the order-entry session archive");
+
+        // T-0182: the exact text of each is the one it had before the store was marked first.
+        for (final String name : new String[] {"engine", "archive"}) {
+            Path linked = Files.createDirectories(dir.resolve("linked-" + name));
+            Path link = Files.createSymbolicLink(linked.resolve(name), dir.resolve("unmounted"));
+            assertThatThrownBy(() -> new OrderEntrySessionStore(linked, driver.aeronDirectoryName(),
+                    ArtioTempArtifacts.in(dir.toString()))).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("cannot create the order-entry session "
+                            + (name.equals("engine") ? "store " : "archive ") + link + ": " + link);
+            assertThat(linked.resolve("session-format")).doesNotExist();
+        }
     }
 }

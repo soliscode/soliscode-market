@@ -6,7 +6,9 @@ package com.soliscode.market.session;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -96,9 +98,9 @@ class OrderContextStoreTest {
         store.put(ctx2);
         store.put(ctx3);
 
-        assertThat(store.countNonTerminal(1)).isEqualTo(2);
-        assertThat(store.countNonTerminal(2)).isEqualTo(1);
-        assertThat(store.countNonTerminal(3)).isEqualTo(0);
+        assertThat(store.countNonTerminal(1, null)).isEqualTo(2);
+        assertThat(store.countNonTerminal(2, null)).isEqualTo(1);
+        assertThat(store.countNonTerminal(3, null)).isEqualTo(0);
     }
 
     @Test
@@ -133,7 +135,7 @@ class OrderContextStoreTest {
         // Simulate cancellation by draining leavesQty
         // fills entirely
         ctx.addFill(100L, 10000L);
-        assertThat(store.countNonTerminal(1)).isEqualTo(0);
+        assertThat(store.countNonTerminal(1, null)).isEqualTo(0);
     }
 
     @Test
@@ -153,7 +155,7 @@ class OrderContextStoreTest {
         filled.addFill(100L, 10000L);
 
         List<Long> visited = new ArrayList<>();
-        store.enumerateOpenOrders(1, ctx -> visited.add(ctx.orderId()));
+        store.enumerateOpenOrders(1, null, ctx -> visited.add(ctx.orderId()));
 
         assertThat(visited).containsExactlyInAnyOrder(101L, 102L);
     }
@@ -177,16 +179,16 @@ class OrderContextStoreTest {
         assertThat(cancelled.leavesQty()).isPositive();
 
         List<Long> bySession = new ArrayList<>();
-        store.enumerateOpenOrders(1, ctx -> bySession.add(ctx.orderId()));
+        store.enumerateOpenOrders(1, "FIRM1", ctx -> bySession.add(ctx.orderId()));
         List<Long> byParticipant = new ArrayList<>();
         // a restarted participant's new session id: matched by its CompID (T-0148)
         store.enumerateOpenOrders(99, "FIRM1", ctx -> byParticipant.add(ctx.orderId()));
 
         assertThat(bySession).containsExactly(301L);
         assertThat(byParticipant).containsExactly(301L);
-        assertThat(store.countNonTerminal(1)).isEqualTo(1);
+        assertThat(store.countNonTerminal(1, "FIRM1")).isEqualTo(1);
         assertThat(store.countNonTerminal(99, "FIRM1")).isEqualTo(1);
-        assertThat(store.snapshotOpenOrderCount(1)).isEqualTo(1);
+        assertThat(store.countNonTerminal(1, "FIRM1")).isEqualTo(1);
         assertThat(store.orderIdsByTimeInForce(0)).containsExactly(301L);
     }
 
@@ -203,7 +205,7 @@ class OrderContextStoreTest {
         store.put(makeCtx(1L, "X", 1));
 
         List<Long> visited = new ArrayList<>();
-        store.enumerateOpenOrders(99, ctx -> visited.add(ctx.orderId()));
+        store.enumerateOpenOrders(99, null, ctx -> visited.add(ctx.orderId()));
 
         assertThat(visited).isEmpty();
     }
@@ -216,7 +218,7 @@ class OrderContextStoreTest {
         MutableOrderContext ctx = makeCtx(1L, "ORD-1", 1);
         store.put(ctx);
 
-        store.enumerateOpenOrders(1, visited ->
+        store.enumerateOpenOrders(1, null, visited ->
                 assertThat(visited).isSameAs(ctx));
     }
 
@@ -277,7 +279,7 @@ class OrderContextStoreTest {
     void snapshotOpenOrderCountMatchesCountNonTerminal() {
         store.put(makeCtx(1L, "A", 1));
         store.put(makeCtx(2L, "B", 1));
-        assertThat(store.snapshotOpenOrderCount(1)).isEqualTo(2);
+        assertThat(store.countNonTerminal(1, null)).isEqualTo(2);
     }
 
     @Test
@@ -300,5 +302,72 @@ class OrderContextStoreTest {
     void removeIsNoOpWhenOrderIdAbsent() {
         store.remove(999L); // must not throw
         assertThat(store.size()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("T-0182: open orders by participant leaves out closed orders, filled ones and those with no CompID")
+    void openOrdersByParticipantLeavesOutClosedOrders() {
+        OrderContextStore orders = new OrderContextStore();
+        for (int id = 1; id <= 7; id++) {
+            orders.put(participantOrder(id, id == 7 ? null : id == 6 ? "A" : "B"));
+        }
+        Objects.requireNonNull(orders.get(1L)).setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
+        Objects.requireNonNull(orders.get(2L)).setClosedStatus(MutableOrderContext.CLOSED_EXPIRED);
+        Objects.requireNonNull(orders.get(3L)).addFill(100L, 10_000L);
+        Objects.requireNonNull(orders.get(4L)).addFill(40L, 10_000L);
+
+        assertThat(orders.openOrdersByParticipant()).hasToString("{A=[6], B=[4, 5]}");
+    }
+
+    private static MutableOrderContext participantOrder(final long orderId, final @Nullable String compId) {
+        return new MutableOrderContext(new OrderContext(orderId, "C-" + orderId, 1, 1, 0, 0, 0,
+                10_000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACC1",
+                compId);
+    }
+
+    @Test
+    @DisplayName("T-0182: an order with a CompID is that participant's alone, whatever the session number")
+    void anOrderWithACompIdIsThatParticipantsAlone() {
+        OrderContextStore orders = new OrderContextStore();
+        orders.put(participantOrder(1L, "A")); // each of them has session number 1
+        orders.put(participantOrder(2L, "B"));
+        orders.put(participantOrder(3L, null));
+
+        assertThat(openOrders(orders, 1, "A")).containsExactlyInAnyOrder(1L, 3L);
+        assertThat(openOrders(orders, 1, "B")).containsExactlyInAnyOrder(2L, 3L);
+        assertThat(openOrders(orders, 2, "A")).as("another number: after a restart or a reconnect")
+                .containsExactly(1L);
+        assertThat(openOrders(orders, 1, "C")).containsExactly(3L);
+        assertThat(openOrders(orders, 1, null)).containsExactly(3L);
+        assertThat(orders.countNonTerminal(2, "A")).isEqualTo(1);
+        assertThat(orders.countNonTerminal(1, "C")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("T-0182: a request finds its own participant's order by ClOrdID, and never another's")
+    void aRequestFindsOnlyItsOwnParticipantsOrder() {
+        OrderContextStore orders = new OrderContextStore();
+        MutableOrderContext a = participantOrder(1L, "A");
+        MutableOrderContext noCompId = participantOrder(3L, null);
+        orders.put(a);
+        orders.put(noCompId);
+        String id = a.clOrdId();
+
+        assertThat(orders.getOrderIdByClOrdId(id, 1, "A")).isEqualTo(1L);
+        assertThat(orders.getOrderIdByClOrdId(id, 2, "A")).as("after a reconnect").isEqualTo(1L);
+        assertThat(orders.getOrderIdByClOrdId(id, 1, "B")).as("with the saved number").isEqualTo(-1L);
+        assertThat(orders.isAnothers(id, 1, "B")).isTrue();
+        assertThat(orders.isAnothers(id, 2, "A")).isFalse();
+        assertThat(orders.isAnothers("UNUSED", 1, "B")).isFalse();
+        assertThat(orders.getOrderIdByClOrdId("UNUSED", 1, "A")).isEqualTo(-1L);
+        assertThat(orders.getOrderIdByClOrdId(noCompId.clOrdId(), 1, "B")).as("no CompID: its number").isEqualTo(3L);
+        assertThat(orders.getOrderIdByClOrdId(noCompId.clOrdId(), 2, "B")).isEqualTo(-1L);
+    }
+
+    private static List<Long> openOrders(final OrderContextStore orders, final int sessionId,
+            final @Nullable String compId) {
+        List<Long> found = new ArrayList<>();
+        orders.enumerateOpenOrders(sessionId, compId, ctx -> found.add(ctx.orderId()));
+        return found;
     }
 }

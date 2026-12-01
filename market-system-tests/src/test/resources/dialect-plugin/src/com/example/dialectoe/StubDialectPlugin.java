@@ -18,10 +18,12 @@ import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
 import com.soliscode.market.api.plugin.PluginApiVersion;
 
 /// T-0181: a second FIX.4.4-family order-entry dialect for `OeDialectNegotiationSystemTest`, compiled
@@ -69,7 +71,7 @@ public final class StubDialectPlugin implements OeFixFormatPlugin {
 
     @Override
     public OeCapabilities capabilities() {
-        return new OeCapabilities(Set.of("D", "F", "G"), Set.of("8", "9", "j"));
+        return new OeCapabilities(Set.of("D", "F", "G"), Set.of("8", "9", "j", "r"), false);
     }
 
     @Override
@@ -131,5 +133,15 @@ public final class StubDialectPlugin implements OeFixFormatPlugin {
     @Override
     public int encodeBusinessRejectBody(final OeRejectView view, final byte[] out, final int offset) {
         return base.encodeBusinessRejectBody(view, out, offset);
+    }
+
+    @Override
+    public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out, final int offset) {
+        return base.encodeMassCancelReportBody(view, out, offset);
+    }
+
+    @Override
+    public OeThrottleExtension throttleExtension() {
+        return base.throttleExtension();
     }
 }

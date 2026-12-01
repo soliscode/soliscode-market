@@ -9,6 +9,12 @@ package com.soliscode.market.api.fixoe.spi;
 /// protocol the session speaks.
 public interface OeMassCancelReportView {
 
+    /// Returns the platform's id for the report, its own for each (`MassActionReportID (1369)`, in a
+    /// dialect that has it).
+    ///
+    /// @return the report's id
+    CharSequence massActionReportId();
+
     /// Returns `OrderID (37)` (`NONE`: a mass cancel names no order).
     ///
     /// @return `OrderID (37)`

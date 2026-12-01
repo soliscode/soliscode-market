@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -19,6 +18,7 @@ import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 import com.soliscode.market.session.fixoe.OeSessionDialects.LogonRefusal;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,16 +28,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Tag("unit")
 class OeSessionDialectsTest {
 
-    private static final Set<String> FIX44_ONLY = Set.of("FIX.4.4");
+    private static final OeSessionSetup FIX44_ONLY = OeSessionSetup.oneVersion("FIX.4.4");
+    private static final OeSessionSetup BY_VERSION = OeSessionSetup.byVersion("FIX.4.4");
     private static final List<OeFixFormatPlugin> PLUGINS = List.of(TestDialects.standard(), TestDialects.other44(),
             TestDialects.fixt(), TestDialects.fix42());
 
     private static OeSessionDialects dialects(final Map<String, String> mapping, final boolean negotiation) {
+        return dialects(PLUGINS, TestDialects.STANDARD, mapping, negotiation, FIX44_ONLY);
+    }
+
+    private static OeSessionDialects dialects(final List<OeFixFormatPlugin> plugins, final String defaultId,
+            final Map<String, String> mapping, final boolean negotiation, final OeSessionSetup setup) {
         Map<String, DialectIdentity> identities = new HashMap<>();
-        PLUGINS.forEach(p -> identities.put(p.manifest().formatId(), DialectIdentity.of(p.manifest())));
+        plugins.forEach(p -> identities.put(p.manifest().formatId(), DialectIdentity.of(p.manifest())));
         SessionDialectResolver resolver = new SessionDialectResolver(mapping,
-                id -> Optional.ofNullable(identities.get(id)), TestDialects.STANDARD);
-        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, negotiation, FIX44_ONLY);
+                id -> Optional.ofNullable(identities.get(id)), defaultId);
+        return new OeSessionDialects(plugins, defaultId, resolver, negotiation, setup,
+                new Fix44OeStandardPlugin());
     }
 
     private static OeSessionDialects negotiating() {
@@ -116,7 +123,8 @@ class OeSessionDialectsTest {
         SessionDialectResolver resolver = new SessionDialectResolver(Map.of(),
                 id -> Optional.ofNullable(identities.get(id)), TestDialects.FIXT);
         OeSessionDialects d = new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true,
-                Set.of("FIX.4.4", "FIX.4.2"));
+                FIX44_ONLY,
+                new Fix44OeStandardPlugin());
 
         LogonRefusal refusal = d.onLogon("ANYONE", "FIXT.1.1", "9", 16L);
 
@@ -169,7 +177,7 @@ class OeSessionDialectsTest {
         assertThat(d.onLogon("ANYONE", "FIX.4.4", null, 22L)).isNull();
         d.onConnectionClosed(22L);
 
-        d.onLogonWithoutAcquisition(5L, 22L);
+        d.onLogonWithoutAcquisition(5L, "ANYONE", 22L, "FIX.4.4");
 
         assertThat(d.forSession(5L)).as("nothing bound").isSameAs(d.defaultDialect());
     }
@@ -216,14 +224,112 @@ class OeSessionDialectsTest {
     }
 
     @Test
-    @DisplayName("a resolved dialect of another BeginString than the session's binds the default and says why")
-    void aResolvedDialectOfAnotherBeginStringBindsTheDefault() {
-        OeSessionDialects d = negotiating();
+    @DisplayName("T-0182: a mapping that cannot be bound leaves the default current, and its Logons are refused")
+    void aMappingThatCannotBeBoundLeavesTheDefaultCurrent() {
+        OeSessionDialects one = negotiating();
+        assertThat(one.currentDialect("MAPPED").formatId()).isEqualTo(TestDialects.OTHER_44);
+        for (final String compId : new String[] {"FIXTCLIENT", "OLDCLIENT", "ANYONE"}) {
+            assertThat(one.currentDialect(compId)).as(compId).isSameAs(one.defaultDialect());
+            assertThat(one.onAcquired(8L, compId, 25L, "FIX.4.4")).as(compId).isNull();
+        }
+        assertThat(one.forSession(8L)).isSameAs(one.defaultDialect());
 
-        String why = d.onAcquired(8L, "FIXTCLIENT", 25L, "FIX.4.4");
+        OeSessionDialects versions = dialects(PLUGINS, TestDialects.STANDARD, Map.of("FIXTCLIENT",
+                TestDialects.FIXT, "OLDCLIENT", TestDialects.FIX42), true, BY_VERSION);
+        assertThat(versions.currentDialect("FIXTCLIENT").formatId()).isEqualTo(TestDialects.FIXT);
+        assertThat(versions.currentDialect("OLDCLIENT")).isSameAs(versions.defaultDialect());
+        assertThat(dialects(PLUGINS, TestDialects.STANDARD, Map.of("FIXTCLIENT", TestDialects.FIXT), false,
+                BY_VERSION).currentDialect("FIXTCLIENT").formatId()).as("negotiation off")
+                .isEqualTo(TestDialects.STANDARD);
+    }
 
-        assertThat(why).contains("test.fix.5.0sp2.oe").contains("FIXT.1.1").contains("FIX.4.4");
-        assertThat(d.forSession(8L)).isSameAs(d.defaultDialect());
+    @Test
+    @DisplayName("T-0182: only ApplVerID 9 is supported, checked after the dictionary and before the Logon's 1137")
+    void onlyApplVerId9IsSupported() {
+        List<OeFixFormatPlugin> plugins = List.of(TestDialects.standard(), TestDialects.fixtSp1());
+        Map<String, String> mapping = Map.of("SP1", TestDialects.FIXT_SP1);
+        OeSessionDialects d = dialects(plugins, TestDialects.STANDARD, mapping, true, BY_VERSION);
+        OeSessionDialects.Dialect sp1 = d.byFormatId(TestDialects.FIXT_SP1);
+        assertThat(d.hasSessionDictionary(sp1)).isTrue();
+        assertThat(d.canBind(sp1)).isFalse();
+        assertThat(d.currentDialect("SP1")).isSameAs(d.defaultDialect());
+        for (final String applVerId : new String[] {"8", "9", null}) {
+            assertThat(d.onLogon("SP1", "FIXT.1.1", applVerId, 30L)).isEqualTo(new LogonRefusal(
+                    "UNSUPPORTED_DIALECT: FIXT.1.1 order entry (test.fix.5.0sp1.oe) is not supported"));
+        }
+        assertThat(d.onLogon("SP1", "FIX.4.4", null, 30L)).isEqualTo(new LogonRefusal(
+                "BEGINSTRING_MISMATCH: expected=FIXT.1.1 received=FIX.4.4"));
+
+        assertThatThrownBy(() -> dialects(plugins, TestDialects.FIXT_SP1, Map.of(), true, BY_VERSION))
+                .hasMessage("The default order-entry dialect 'test.fix.5.0sp1.oe' has ApplVerID 8, but FIXT.1.1 "
+                        + "order entry supports only ApplVerID 9");
+        assertThatThrownBy(() -> dialects(plugins, TestDialects.FIXT_SP1, Map.of(), true, FIX44_ONLY))
+                .hasMessageContaining("has no session dictionary (it has [FIX.4.4]); it is not supported yet");
+        assertThatThrownBy(() -> dialects(PLUGINS, TestDialects.FIX42, Map.of(), true, BY_VERSION))
+                .hasMessageContaining("has no session dictionary (it has [FIX.4.4, FIXT.1.1]); it is not "
+                        + "supported yet");
+    }
+
+    @Test
+    @DisplayName("T-0182: a FIXT.1.1 Logon needs the dialect's 1137")
+    void aFixtLogonNeedsTheDialects1137() {
+        OeSessionDialects d = dialects(PLUGINS, TestDialects.FIXT, Map.of(), true, BY_VERSION);
+        assertThat(d.onLogon("ANYONE", "FIXT.1.1", "9", 30L)).isNull();
+        assertThat(d.onLogon("ANYONE", "FIXT.1.1", "8", 31L))
+                .isEqualTo(new LogonRefusal("APPLVERID_MISMATCH: expected=9 received=8"));
+        assertThat(d.onLogon("ANYONE", "FIXT.1.1", null, 31L))
+                .isEqualTo(new LogonRefusal("APPLVERID_MISMATCH: expected=9 received=<absent>"));
+        OeSessionDialects off = dialects(PLUGINS, TestDialects.FIXT, Map.of(), false, BY_VERSION);
+        assertThat(off.onLogon("ANYONE", "FIXT.1.1", "9", 33L)).isNull();
+        assertThat(off.onLogon("ANYONE", "FIXT.1.1", "7", 34L)).as("with negotiation off too")
+                .isEqualTo(new LogonRefusal("APPLVERID_MISMATCH: expected=9 received=7"));
+        assertThat(off.onLogon("ANYONE", "FIXT.1.1", null, 34L))
+                .isEqualTo(new LogonRefusal("APPLVERID_MISMATCH: expected=9 received=<absent>"));
+        assertThat(off.onLogon("ANYONE", "FIX.4.4", null, 32L)).isEqualTo(LogonRefusal.silent());
+    }
+
+    @Test
+    @DisplayName("T-0182: a session of another version than its dialect is refused, not given the default, until "
+            + "a Logon of its version")
+    void aSessionOfAnotherVersionIsRefusedUntilItsLogon() {
+        OeSessionDialects d = dialects(PLUGINS, TestDialects.FIXT, Map.of("MAPPED", TestDialects.OTHER_44), true,
+                BY_VERSION);
+        String text = "SESSION_VERSION_MISMATCH: session uses FIX.4.4";
+        assertThat(d.forSession(8L)).as("no binding").isSameAs(d.defaultDialect());
+
+        assertThat(d.onAcquired(8L, "ANYONE", 25L, "FIX.4.4")).isEqualTo(text);
+        assertThat(d.forSession(8L)).as("refused").isNull();
+        assertThat(d.forSession(9L)).as("another session").isSameAs(d.defaultDialect());
+        assertThat(d.onAcquired(8L, "MAPPED", 25L, "FIX.4.4")).as("a hand-over with no Logon").isEqualTo(text);
+        assertThat(d.forSession(8L)).isNull();
+        assertThat(d.onLogonWithoutAcquisition(8L, "MAPPED", 25L, "FIX.4.4")).as("no record").isNull();
+        assertThat(d.forSession(8L)).isNull();
+
+        assertThat(d.onLogon("MAPPED", "FIX.4.4", null, 26L)).isNull();
+        assertThat(d.onLogonWithoutAcquisition(8L, "MAPPED", 26L, "FIX.4.4")).isNull();
+        assertThat(d.forSession(8L)).isSameAs(d.byFormatId(TestDialects.OTHER_44));
+    }
+
+    @Test
+    @DisplayName("T-0182: a Logon record or kept binding of another version refuses the session, and a default "
+            + "Logon ends a refusal")
+    void everyBindPathChecksTheVersion() {
+        OeSessionDialects d = dialects(PLUGINS, TestDialects.FIXT, Map.of("MAPPED", TestDialects.OTHER_44), true,
+                BY_VERSION);
+        d.onLogon("ANYONE", "FIXT.1.1", "9", 40L);
+        assertThat(d.onAcquired(1L, "ANYONE", 40L, "FIX.4.4")).as("a record").isNotNull();
+        assertThat(d.forSession(1L)).isNull();
+        d.onLogon("ANYONE", "FIXT.1.1", "9", 41L);
+        assertThat(d.onAcquired(1L, "ANYONE", 41L, "FIXT.1.1")).isNull();
+        assertThat(d.forSession(1L)).as("the default, which is no entry").isSameAs(d.defaultDialect());
+
+        assertThat(d.onAcquired(2L, "MAPPED", 42L, "FIX.4.4")).isNull();
+        assertThat(d.onAcquired(2L, "MAPPED", 42L, "FIXT.1.1")).as("a kept binding")
+                .isEqualTo("SESSION_VERSION_MISMATCH: session uses FIXT.1.1");
+        d.onLogon("ANYONE", "FIXT.1.1", "9", 43L);
+        assertThat(d.onLogonWithoutAcquisition(3L, "ANYONE", 43L, "")).as("a key with no version")
+                .isEqualTo("SESSION_VERSION_MISMATCH: session uses ");
+        assertThat(d.forSession(3L)).isNull();
     }
 
     @Test
@@ -237,8 +343,8 @@ class OeSessionDialectsTest {
         mapped.onAcquired(9L, "MAPPED", 26L, "FIX.4.4");
         mapped.onLogon("MAPPED", "FIX.4.4", null, 27L);
 
-        mapped.onLogonWithoutAcquisition(9L, 27L);
-        d.onLogonWithoutAcquisition(9L, 28L);
+        mapped.onLogonWithoutAcquisition(9L, "MAPPED", 27L, "FIX.4.4");
+        d.onLogonWithoutAcquisition(9L, "ANYONE", 28L, "FIX.4.4");
 
         assertThat(mapped.forSession(9L).formatId()).isEqualTo(TestDialects.OTHER_44);
         assertThat(d.forSession(9L).formatId()).as("a reset while connected: no record, kept")
@@ -246,16 +352,18 @@ class OeSessionDialectsTest {
         assertThat(mapped.boundSessions()).isOne();
         // Back to the default: the other dialect's entry is replaced, not left.
         mapped.onLogon("ANYONE", "FIX.4.4", null, 29L);
-        mapped.onLogonWithoutAcquisition(9L, 29L);
+        mapped.onLogonWithoutAcquisition(9L, "ANYONE", 29L, "FIX.4.4");
         assertThat(mapped.forSession(9L)).isSameAs(mapped.defaultDialect());
     }
 
     @Test
     @DisplayName("a default dialect with no session dictionary, or no plugin, is refused")
     void aDefaultWithNoSessionDictionaryOrNoPluginIsRefused() {
-        assertThatThrownBy(() -> new OeSessionDialects(PLUGINS, TestDialects.FIXT, null, false, FIX44_ONLY))
+        assertThatThrownBy(() -> new OeSessionDialects(PLUGINS, TestDialects.FIXT, null, false, FIX44_ONLY,
+                new Fix44OeStandardPlugin()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("FIXT.1.1");
-        assertThatThrownBy(() -> new OeSessionDialects(PLUGINS, "missing", null, false, FIX44_ONLY))
+        assertThatThrownBy(() -> new OeSessionDialects(PLUGINS, "missing", null, false, FIX44_ONLY,
+                new Fix44OeStandardPlugin()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing");
     }
 
@@ -295,5 +403,19 @@ class OeSessionDialectsTest {
         assertThat(d.negotiation()).isFalse();
         assertThat(d.onLogon("ANYONE", "FIX.4.4", null, 30L)).isNull();
         assertThat(d.defaultDialect().formatId()).isEqualTo(TestDialects.STANDARD);
+    }
+
+    @Test
+    @DisplayName("T-0182: drop copy has its own FIX 4.4 dialect, whatever the default is, and no Logon can have it")
+    void dropCopyHasItsOwnDialect() {
+        OeSessionDialects d = dialects(List.of(TestDialects.fixt()), TestDialects.FIXT, Map.of(), true, BY_VERSION);
+
+        assertThat(d.defaultDialect().isFixt()).isTrue();
+        assertThat(d.dropCopyDialect().beginString()).isEqualTo("FIX.4.4");
+        assertThat(d.byFormatId(TestDialects.STANDARD)).isNull();
+        assertThat(d.formatIds()).containsExactly(TestDialects.FIXT);
+        assertThat(d.beginStrings()).containsExactly("FIXT.1.1");
+        assertThat(d.maxBodyBytes()).isGreaterThanOrEqualTo(d.dropCopyDialect().bodyCapacity());
+        assertThat(d.onLogon("ANYONE", "FIX.4.4", null, 1L)).isNotNull();
     }
 }

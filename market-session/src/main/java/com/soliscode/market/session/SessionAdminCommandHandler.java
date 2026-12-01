@@ -152,7 +152,9 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
 
     private AdminResponse handleQuerySessionDetail(final AdminCommand command) {
         int sessionId = command.sessionId();
-        int openOrders = orderContextStore.snapshotOpenOrderCount(sessionId);
+        // T-0182: the participant's own, by its CompID: another's saved order can have this number.
+        SessionRegistry.SessionInfo info = sessionRegistry.getBySessionId(sessionId);
+        int openOrders = orderContextStore.countNonTerminal(sessionId, info != null ? info.targetCompId() : null);
         SessionRateLimitContext rateLimitCtx = sessionRateLimitContexts.get(sessionId);
         double utilization = -1.0;
         double otrRatio = -1.0;

@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.agrona.DirectBuffer;
@@ -21,7 +20,9 @@ import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
+import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixoe.TestDialects;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
@@ -35,6 +36,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /// T-0181 (Feature 040 Rules NEG-3, NEG-4, DEC-4, design §6.1): which sessions [OeSessionBinding]
@@ -45,16 +47,18 @@ class OeSessionBindingTest {
     private static final List<OeFixFormatPlugin> PLUGINS = List.of(TestDialects.standard(), TestDialects.other44(),
             TestDialects.fixt());
 
-    private final OeSessionDialects dialects = dialects(Set.of("FIX.4.4", "FIXT.1.1"));
+    private final OeSessionDialects dialects = dialects();
     private final OeSessionBinding binding = new OeSessionBinding(dialects);
 
-    private static OeSessionDialects dialects(final Set<String> sessionBeginStrings) {
+    private static OeSessionDialects dialects() {
         Map<String, DialectIdentity> identities = new HashMap<>();
         PLUGINS.forEach(p -> identities.put(p.manifest().formatId(), DialectIdentity.of(p.manifest())));
         SessionDialectResolver resolver = new SessionDialectResolver(
                 Map.of("MAPPED", TestDialects.OTHER_44, "FIXTCLIENT", TestDialects.FIXT),
                 id -> Optional.ofNullable(identities.get(id)), TestDialects.STANDARD);
-        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true, sessionBeginStrings);
+        return new OeSessionDialects(PLUGINS, TestDialects.STANDARD, resolver, true,
+                OeSessionSetup.byVersion("FIX.4.4"),
+                new Fix44OeStandardPlugin());
     }
 
     private static Session session(final long id, final String remote, final long connectionId,
@@ -66,6 +70,7 @@ class OeSessionBindingTest {
         CompositeKey key = mock(CompositeKey.class);
         when(key.localCompId()).thenReturn("MARKET");
         when(key.remoteCompId()).thenReturn(remote);
+        when(key.localLocationId()).thenReturn(beginString);
         when(session.compositeKey()).thenReturn(key);
         return session;
     }
@@ -127,7 +132,7 @@ class OeSessionBindingTest {
         binding.acquiring(session);
         binding.onAcquired(session);
         // The CompID's record of a Logon on this connection, naming another dialect than rule 3 bound.
-        OeSessionDialects mapped = dialects(Set.of("FIX.4.4", "FIXT.1.1"));
+        OeSessionDialects mapped = dialects();
         OeSessionBinding other = new OeSessionBinding(mapped);
         Session held = session(5L, "MAPPED", 45L, "FIX.4.4");
         other.acquiring(held);
@@ -208,6 +213,49 @@ class OeSessionBindingTest {
         when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong())).thenReturn(-1L);
 
         assertThat(binding.refuses(session, 'D', "D", context("7"), mock(OeRejectSender.class))).isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0182: on a refused session every application message is dropped, with no answer")
+    void onARefusedSessionEveryMessageIsDropped() {
+        Session session = session(10L, "FIXTCLIENT", 50L, "FIX.4.4");
+        binding.acquiring(session);
+        assertThat(binding.onAcquired(session)).isEqualTo("SESSION_VERSION_MISMATCH: session uses FIX.4.4");
+        OeRejectSender rejects = mock(OeRejectSender.class);
+
+        for (final String type : new String[] {"D", "F", "G", "q", "R", "V"}) {
+            assertThat(binding.refuses(session, type.charAt(0), type, context("7"), rejects)).as(type).isTrue();
+        }
+
+        verifyNoInteractions(rejects);
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0182: an order-entry session's version and key text are its key's, and a drop-copy session's "
+            + "are its dictionary's, as before, though they have one id")
+    void theVersionIsTheKeysForOrderEntryOnly() {
+        Session orderEntry = session(11L, "FIXTCLIENT", 51L, "FIXT.1.1");
+        when(orderEntry.beginString()).thenReturn("FIX.4.4");
+        Session dropCopy = session(11L, "DC1", 51L, "FIXT.1.1");
+        when(dropCopy.beginString()).thenReturn("FIX.4.4");
+        binding.acquiring(orderEntry);
+
+        assertThat(binding.onAcquired(orderEntry)).isNull();
+        assertThat(binding.onAcquired(dropCopy)).isNull();
+
+        assertThat(dialects.forSession(11L).formatId()).isEqualTo(TestDialects.FIXT);
+        assertThat(binding.keyText(orderEntry)).isEqualTo("FIXT.1.1:MARKET->FIXTCLIENT");
+        assertThat(binding.keyText(dropCopy)).isEqualTo("FIX.4.4:MARKET->DC1");
+    }
+
+    @Test
+    @DisplayName("T-0182: a session first seen by a message is the order-entry library's from then on")
+    void aSessionFirstSeenByAMessageIsTheOrderEntryLibrarys() {
+        Session session = session(12L, "FIXTCLIENT", 52L, "FIXT.1.1");
+        when(session.beginString()).thenReturn("FIX.4.4");
+        assertThat(binding.onEarlyMessage(session, true)).isNull();
+        assertThat(binding.keyText(session)).isEqualTo("FIXT.1.1:MARKET->FIXTCLIENT");
     }
 
     @Test

@@ -6,8 +6,15 @@ package com.soliscode.market.session;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -29,9 +36,12 @@ import com.soliscode.market.api.features.ExecInstFlags;
 /// **Model: single map-mutator thread + concurrent readers, over
 /// `ConcurrentHashMap`.**
 ///
-///   - **Map mutations** (`put`, `remove`, `updateClOrdId`) happen only
-///     on the inbound FixLibrary-poller thread (via
-///     `ArtioFixTranslator`). `reset()` is test-only and requires
+///   - **Map mutations** (`put`, `remove`, `updateClOrdId`) happen on
+///     the inbound FixLibrary-poller thread (via `ArtioFixTranslator`),
+///     but for two: the outbound poller gives a refused request's order
+///     its `ClOrdID` back (`restoreRefused`, T-0219), and `expire` lets
+///     closed orders go (T-0271). So a lookup reads the index once and
+///     uses what it read (T-0182). `reset()` is test-only and requires
 ///     quiesced traffic; `replay()` runs at startup before any FIX
 ///     traffic. No other thread may mutate the maps.
 ///   - **Reads** (`get`, `findBy*`, `lookupByClOrdId`, `isClOrdIdUsed`,
@@ -40,18 +50,18 @@ import com.soliscode.market.api.features.ExecInstFlags;
 ///     (`ConcurrentHashMap` happens-before).
 ///   - **Enumerations / snapshots** (`countNonTerminal`,
 ///     `enumerateOpenOrders`, `enumerateCinbByInstrument`,
-///     `snapshotOpenOrderCount`, `orderIdsByTimeInForce`) are weakly
+///     `orderIdsByTimeInForce`) are weakly
 ///     consistent: they never throw `ConcurrentModificationException`,
 ///     and reflect some interleaving of concurrent mutations — adequate
 ///     for their consumers (admin snapshots, CoD scans, GTC sweeps),
 ///     which tolerate orders appearing/disappearing at the boundary.
 ///   - **Cross-map atomicity**: `put`/`remove`/`updateClOrdId` update
-///     `byOrderId` and `clOrdIdIndex` as two steps. Because all
-///     mutations are single-threaded, inbound-path callers (duplicate
-///     ClOrdID checks, cancel-target lookups) always observe a
-///     consistent pair; concurrent readers on other threads may observe
-///     the one-step-old index and must tolerate a null/missing entry —
-///     every current caller does.
+///     `byOrderId` and `clOrdIdIndex` as two steps. Any reader may
+///     observe the one-step-old index and must tolerate a null/missing
+///     entry — every current caller does. A `ClOrdID` a refusal gives
+///     back is reserved until it is in the index again, so a check that
+///     reads the reservations first and the index second sees one of
+///     them (T-0182).
 ///   - **Context-field visibility**: post-publication mutation of a
 ///     stored `MutableOrderContext` is covered by that class's own
 ///     volatile-field contract (see its javadoc), not by this store.
@@ -76,6 +86,12 @@ public final class OrderContextStore {
 
     private final Map<Long, MutableOrderContext> byOrderId    = new ConcurrentHashMap<>();
     private final Map<String, Long>              clOrdIdIndex = new ConcurrentHashMap<>();
+    /// T-0182: the orders that reserve a `ClOrdID`: the one each had before its pending request, which
+    /// a refusal gives back. A participant may reuse its own, so it can have several. An entry counts
+    /// only while its order's request is pending ([#reserves]). Changed under this object's lock.
+    private final Map<String, Set<Long>>         reservations = new ConcurrentHashMap<>();
+    /// T-0182: the `ClOrdID` each order reserves. Under this object's lock.
+    private final Map<Long, String>              reservedByOrder = new HashMap<>();
     /// T-0346: the orders that carry, or have carried, CINB (`ExecInst=d`), by instrument, then
     /// by orderId. The CINB monitor reads only these on each best-price change, never the whole
     /// store. An entry goes when its context leaves [#byOrderId]. The outer map is replaced, never
@@ -181,6 +197,7 @@ public final class OrderContextStore {
                 if (ctx == null) {
                     continue;
                 }
+                release(orderId);
                 forgetCinb(ctx);
                 released++;
                 if (logWriter != null) {
@@ -344,14 +361,128 @@ public final class OrderContextStore {
         return clOrdIdIndex.get(clOrdId);
     }
 
-    /// Returns the orderId for the given clOrdId, or `-1` if not
-    /// found.
+    /// Returns the orderId for the given clOrdId, or `-1` if not found, whoever's order it is. No request
+    /// may use it: see the one below.
     ///
     /// @param clOrdId the client order identifier
     /// @return the orderId, or `-1`
-    public long getOrderIdByClOrdId(final String clOrdId) {
+    long getOrderIdByClOrdId(final String clOrdId) {
         Long id = clOrdIdIndex.get(clOrdId);
         return id != null ? id : -1L;
+    }
+
+    /// T-0182: the order a participant's request names. Another participant's is not found, so a
+    /// request can neither reach it nor learn of it. Whose order it is, is as for the open orders above.
+    /// Once the order's context is released (T-0271) its owner is not known, and it is found.
+    ///
+    /// @param clOrdId the request's `OrigClOrdID (41)`
+    /// @param sessionId the live integer session id
+    /// @param participantCompId the participant's FIX CompID
+    /// @return the orderId, or `-1`
+    public long getOrderIdByClOrdId(final String clOrdId, final int sessionId,
+            final @Nullable String participantCompId) {
+        long orderId = getOrderIdByClOrdId(clOrdId); // once: a refusal on another thread can change it
+        return isAnothers(orderId, sessionId, participantCompId) ? -1L : orderId;
+    }
+
+    /// T-0182: whether a `ClOrdID` is another participant's order's, or reserved by one. A cancel may
+    /// not take it: the order's own participant could not cancel or replace it by its `ClOrdID` any
+    /// more. Once the order's context is released its owner is not known, and this is `false`.
+    ///
+    /// @param clOrdId the `ClOrdID`
+    /// @param sessionId the live integer session id
+    /// @param participantCompId the participant's FIX CompID
+    /// @return whether it is another's
+    public boolean isAnothers(final String clOrdId, final int sessionId, final @Nullable String participantCompId) {
+        return reservedByAnother(clOrdId, sessionId, participantCompId) // first: see the class's contract
+                || isAnothers(getOrderIdByClOrdId(clOrdId), sessionId, participantCompId);
+    }
+
+    private boolean isAnothers(final long orderId, final int sessionId, final @Nullable String participantCompId) {
+        MutableOrderContext ctx = byOrderId.get(orderId);
+        return ctx != null && !matchesParticipant(ctx, sessionId, participantCompId);
+    }
+
+    /// T-0182: whether a new order or a replace may not have a `ClOrdID`: it has been used, or another
+    /// participant's order reserves it until its pending request is answered.
+    ///
+    /// @param clOrdId the `ClOrdID`
+    /// @param sessionId the live integer session id
+    /// @param participantCompId the participant's FIX CompID
+    /// @return whether it is taken
+    public boolean isClOrdIdTaken(final String clOrdId, final int sessionId,
+            final @Nullable String participantCompId) {
+        return reservedByAnother(clOrdId, sessionId, participantCompId) // first: see the class's contract
+                || isClOrdIdUsed(clOrdId);
+    }
+
+    private boolean reservedByAnother(final String clOrdId, final int sessionId,
+            final @Nullable String participantCompId) {
+        for (final Long orderId : reservations.getOrDefault(clOrdId, Set.of())) {
+            MutableOrderContext ctx = byOrderId.get(orderId);
+            if (ctx != null && reserves(ctx, clOrdId) && !matchesParticipant(ctx, sessionId, participantCompId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean reserves(final MutableOrderContext ctx, final String clOrdId) {
+        MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+        return pending != null && clOrdId.equals(pending.priorClOrdId());
+    }
+
+    /// The order reserves the `ClOrdID` it had before its pending request, if it has one.
+    private synchronized void reserve(final MutableOrderContext ctx) {
+        release(ctx.orderId());
+        MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+        String prior = pending != null ? pending.priorClOrdId() : null;
+        if (prior != null && !prior.isEmpty()) {
+            reservedByOrder.put(ctx.orderId(), prior);
+            reservations.merge(prior, Set.of(ctx.orderId()), OrderContextStore::union);
+        }
+    }
+
+    /// The order's reservation goes, unless its request is pending still: an end recorded late, after
+    /// the order's next request has begun, leaves that one's. Another order's of the same one stays.
+    private synchronized void release(final long orderId) {
+        String prior = reservedByOrder.get(orderId);
+        MutableOrderContext ctx = byOrderId.get(orderId);
+        if (prior == null || (ctx != null && reserves(ctx, prior))) {
+            return;
+        }
+        reservedByOrder.remove(orderId);
+        reservations.computeIfPresent(prior, (id, orders) -> {
+            Set<Long> left = new HashSet<>(orders);
+            left.remove(orderId);
+            return left.isEmpty() ? null : Set.copyOf(left);
+        });
+    }
+
+    private static Set<Long> union(final Set<Long> a, final Set<Long> b) {
+        Set<Long> both = new HashSet<>(a);
+        both.addAll(b);
+        return Set.copyOf(both);
+    }
+
+    /// The order's `ClOrdID` becomes `clOrdId` in the index. It lets its earlier one go only if that
+    /// is still its own (and not at all for `keepEarlier`), and does not take one that another
+    /// participant's order has.
+    private void rename(final MutableOrderContext ctx, final @Nullable String clOrdId, final boolean keepEarlier) {
+        String earlier = ctx.clOrdId();
+        if (earlier != null && !keepEarlier) {
+            clOrdIdIndex.remove(earlier, ctx.orderId());
+        }
+        ctx.updateClOrdId(clOrdId);
+        if (clOrdId != null && !clOrdId.isEmpty()) {
+            clOrdIdIndex.compute(clOrdId, (id, holder) ->
+                    holder != null && isAnotherParticipants(holder, ctx) ? holder : Long.valueOf(ctx.orderId()));
+        }
+    }
+
+    private boolean isAnotherParticipants(final long orderId, final MutableOrderContext ctx) {
+        MutableOrderContext holder = byOrderId.get(orderId);
+        return holder != null && !matchesParticipant(holder, ctx.sessionId(), ctx.senderCompID());
     }
 
     /// Returns `true` if the given clOrdId has ever been used in this
@@ -369,8 +500,9 @@ public final class OrderContextStore {
     public void remove(final long orderId) {
         MutableOrderContext ctx = byOrderId.remove(orderId);
         if (ctx != null && ctx.clOrdId() != null) {
-            clOrdIdIndex.remove(ctx.clOrdId());
+            clOrdIdIndex.remove(ctx.clOrdId(), orderId);
         }
+        release(orderId);
         forgetRefused(ctx);
         forgetCinb(ctx);
         if (logWriter != null) {
@@ -386,23 +518,17 @@ public final class OrderContextStore {
     /// @param newClOrdId the replacement client order identifier
     public synchronized void updateClOrdId(final long orderId, final String newClOrdId) {
         MutableOrderContext existing = byOrderId.get(orderId);
-        if (existing == null) {
-            return;
+        if (existing != null) {
+            updateClOrdId(existing, newClOrdId, false);
         }
-        // Remove old index entry
-        String oldClOrdId = existing.clOrdId();
-        if (oldClOrdId != null) {
-            clOrdIdIndex.remove(oldClOrdId);
-        }
-        // Update the context and index
-        existing.updateClOrdId(newClOrdId);
-        if (newClOrdId != null && !newClOrdId.isEmpty()) {
-            clOrdIdIndex.put(newClOrdId, orderId);
-        }
+    }
+
+    private void updateClOrdId(final MutableOrderContext ctx, final String newClOrdId, final boolean keepEarlier) {
+        rename(ctx, newClOrdId, keepEarlier);
         if (logWriter != null) {
-            logWriter.appendUpdateClOrdId(orderId, newClOrdId);
+            logWriter.appendUpdateClOrdId(ctx.orderId(), newClOrdId);
         }
-        journal.onClOrdId(orderId, newClOrdId);
+        journal.onClOrdId(ctx.orderId(), newClOrdId);
     }
 
     /// T-0219 — Undoes a refused cancel or cancel/replace request on the order's context: the
@@ -443,8 +569,12 @@ public final class OrderContextStore {
         }
         String refused = request.requestClOrdId();
         if (refused.equals(existing.clOrdId())) {
-            updateClOrdId(orderId, request.priorClOrdId());
-            if (!refused.isEmpty() && clOrdIdIndex.putIfAbsent(refused, orderId) == null) {
+            // T-0182: the request's own stays in the index all through, where it is this order's: let go
+            // and put back, another participant's request could take it in between.
+            boolean kept = !refused.equals(request.priorClOrdId())
+                    && Long.valueOf(orderId).equals(clOrdIdIndex.get(refused));
+            updateClOrdId(existing, request.priorClOrdId(), kept);
+            if (kept || (!refused.isEmpty() && clOrdIdIndex.putIfAbsent(refused, orderId) == null)) {
                 String earlier = existing.refused(refused);
                 if (earlier != null) {
                     clOrdIdIndex.remove(earlier, orderId);
@@ -464,6 +594,7 @@ public final class OrderContextStore {
     ///
     /// @param ctx the order's context, its request just begun and applied
     public void requestBegun(final MutableOrderContext ctx) {
+        reserve(ctx); // before its rename frees the ClOrdID
         MutableOrderContext.PendingRequest request = ctx.recordedRequest();
         if (request == null) {
             return;
@@ -483,6 +614,7 @@ public final class OrderContextStore {
     /// @param requestClOrdId the request's `ClOrdID`
     /// @param refused whether the request was undone (refused, or its dispatch failed)
     public void requestEnded(final long orderId, final String requestClOrdId, final boolean refused) {
+        release(orderId);
         if (logWriter != null) {
             logWriter.appendRequestEnd(orderId, requestClOrdId, refused);
         }
@@ -510,17 +642,12 @@ public final class OrderContextStore {
     /// given sessionId. Used by `CancelOnDisconnectHandler` to determine
     /// if a CancelAll is needed.
     ///
-    /// T-0148 / ADR-020 — participant-aware open-order matching. After a
-    /// session-layer restart, recovered contexts carry the PRE-restart
-    /// integer sessionId while the reconnected participant holds a new
-    /// one, so sessionId-keyed scans miss recovered orders. This variant
-    /// matches a context when EITHER its sessionId equals the live id OR
-    /// its stored participant CompID equals the participant's (stable
-    /// across restarts) — each context matches at most once.
+    /// T-0148 / ADR-020, T-0182 — an order is the participant's if it has its CompID, which does not
+    /// change across restarts and reconnects. One saved with no CompID is the session number's.
     ///
     /// @param sessionId the live integer session id
     /// @param participantCompId the participant's FIX CompID; null to
-    ///        match by sessionId only
+    ///        match only orders with no CompID, by sessionId
     /// @return the count of open orders
     public int countNonTerminal(final int sessionId, final @Nullable String participantCompId) {
         int count = 0;
@@ -532,12 +659,12 @@ public final class OrderContextStore {
         return count;
     }
 
-    /// Streams open-order contexts for the live sessionId OR the
-    /// participant CompID (ADR-020 recovered-order coverage, T-0148).
+    /// Streams a participant's open orders (as above), for `35=AF` and `35=q`. The map is a
+    /// `ConcurrentHashMap` (T-0155), so an order changed meanwhile may or may not be among them.
     ///
     /// @param sessionId the live integer session id
     /// @param participantCompId the participant's FIX CompID; null to
-    ///        match by sessionId only
+    ///        match only orders with no CompID, by sessionId
     /// @param consumer invoked once per matching open-order context
     public void enumerateOpenOrders(final int sessionId, final @Nullable String participantCompId,
             final Consumer<MutableOrderContext> consumer) {
@@ -548,6 +675,20 @@ public final class OrderContextStore {
         }
     }
 
+    /// T-0182: every participant's open orders, by its CompID, whatever protocol they were entered on.
+    ///
+    /// @return the order ids of each participant with an open order, both sorted
+    public SortedMap<String, SortedSet<Long>> openOrdersByParticipant() {
+        SortedMap<String, SortedSet<Long>> open = new TreeMap<>();
+        for (final MutableOrderContext ctx : byOrderId.values()) {
+            String compId = ctx.senderCompID();
+            if (compId != null && isOpen(ctx)) {
+                open.computeIfAbsent(compId, id -> new TreeSet<>()).add(ctx.orderId());
+            }
+        }
+        return open;
+    }
+
     /// T-0451: whether an order is still open: it has leaves, and the venue has not reported it
     /// cancelled, expired or rejected. A closed order's context keeps its leaves for the retention
     /// (T-0271), so the leaves alone would count it, and a mass cancel would cancel it again.
@@ -555,51 +696,13 @@ public final class OrderContextStore {
         return ctx.leavesQty() > 0 && ctx.closedStatus() == 0;
     }
 
+    /// T-0182: whether an order is a participant's. An order with its owner's CompID is that
+    /// participant's alone. The session number is used only for an order saved with no CompID: numbers
+    /// start again at 1 in each process, and saved orders keep theirs, so one can be another's.
     private static boolean matchesParticipant(final MutableOrderContext ctx,
             final int sessionId, final @Nullable String participantCompId) {
-        return ctx.sessionId() == sessionId
-                || (participantCompId != null && participantCompId.equals(ctx.senderCompID()));
-    }
-
-    /// Returns the count of non-terminal (active) order entries for the
-    /// given sessionId, matching by integer sessionId only.
-    ///
-    /// @param sessionId the integer session identifier
-    /// @return number of active orders for the session
-    public int countNonTerminal(final int sessionId) {
-        int count = 0;
-        for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.sessionId() == sessionId && isOpen(ctx)) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    /// Streams every non-terminal (active) order context for the given
-    /// session to the supplied consumer. Used by:
-    ///
-    /// - `35=AF (OrderMassStatusRequest)` — emits one
-    ///   `ExecutionReport ExecType=I (OrderStatus)` per open order.
-    /// - `35=q (OrderMassCancelRequest)` per-instrument scope — the
-    ///   session-layer handler emits one `Cancel` matching command
-    ///   per matched context, filtered by symbol at the call site.
-    ///
-    /// **Iteration semantics (T-0155).** The backing map is a
-    /// `ConcurrentHashMap`, so iteration is weakly consistent: it never
-    /// throws `ConcurrentModificationException`, and entries mutated
-    /// concurrently may or may not be reflected. FIX clients explicitly
-    /// tolerate that the streamed snapshot reflects state during the
-    /// iteration window.
-    ///
-    /// @param sessionId the integer session identifier
-    /// @param consumer  invoked once per matching open-order context
-    public void enumerateOpenOrders(final int sessionId, final Consumer<MutableOrderContext> consumer) {
-        for (final MutableOrderContext ctx : byOrderId.values()) {
-            if (ctx.sessionId() == sessionId && isOpen(ctx)) {
-                consumer.accept(ctx);
-            }
-        }
+        String owner = ctx.senderCompID();
+        return owner != null ? owner.equals(participantCompId) : ctx.sessionId() == sessionId;
     }
 
     /// T-0346 — Streams every open order context for `instrumentId` that carries CINB
@@ -636,15 +739,6 @@ public final class OrderContextStore {
         if ((ctx.execInst() & ExecInstFlags.CINB) != 0 && byOrderId.get(ctx.orderId()) == ctx) {
             cinbOrders(ctx.instrumentId()).put(ctx.orderId(), ctx);
         }
-    }
-
-    /// Returns a snapshot of the open order count for the given
-    /// sessionId. Thread-safe snapshot for admin queries.
-    ///
-    /// @param sessionId the integer session identifier
-    /// @return the open order count
-    public int snapshotOpenOrderCount(final int sessionId) {
-        return countNonTerminal(sessionId);
     }
 
     /// Returns `true` if the store contains a context for the given
@@ -684,6 +778,10 @@ public final class OrderContextStore {
     public void reset() {
         byOrderId.clear();
         clOrdIdIndex.clear();
+        synchronized (this) {
+            reservations.clear();
+            reservedByOrder.clear();
+        }
         synchronized (cinbLock) {
             cinbByInstrument = new Int2ObjectHashMap<>();
         }
@@ -793,6 +891,7 @@ public final class OrderContextStore {
         MutableOrderContext existing = byOrderId.get(orderId);
         if (existing != null) {
             existing.restoreRequest(request);
+            reserve(existing);
             indexCinb(existing);
         }
     }
@@ -803,13 +902,15 @@ public final class OrderContextStore {
         if (existing != null && existing.endRequest(requestClOrdId, refused) && refused) {
             indexCinb(existing);
         }
+        release(orderId);
     }
 
     void removeDirect(final long orderId) {
         MutableOrderContext ctx = byOrderId.remove(orderId);
         if (ctx != null && ctx.clOrdId() != null) {
-            clOrdIdIndex.remove(ctx.clOrdId());
+            clOrdIdIndex.remove(ctx.clOrdId(), orderId);
         }
+        release(orderId);
         forgetRefused(ctx);
         forgetCinb(ctx);
     }
@@ -876,14 +977,7 @@ public final class OrderContextStore {
         if (existing == null) {
             return;
         }
-        String oldClOrdId = existing.clOrdId();
-        if (oldClOrdId != null) {
-            clOrdIdIndex.remove(oldClOrdId);
-        }
-        existing.updateClOrdId(newClOrdId);
-        if (newClOrdId != null && !newClOrdId.isEmpty()) {
-            clOrdIdIndex.put(newClOrdId, orderId);
-        }
+        rename(existing, newClOrdId, false);
     }
 
     /// T-0271: closed orders, oldest first: order id, close time and (once the context is gone)

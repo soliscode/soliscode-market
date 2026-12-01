@@ -23,9 +23,9 @@ import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.ExecInstFlags;
-import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 
@@ -118,6 +118,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     // Per-session rate-limit context — set by the session handler at Logon.
     private @Nullable SessionRateLimitContext sessionRateLimitCtx;
     private @Nullable String resolvedRequest;
+    /// A live fill updates the last-trade price at once (one object: the route allocates nothing).
+    private final LastTradeUpdates liveTrades = this::lastTrade;
 
     // Source of TransactTime (60); replaceable so the wire-parity test can hold it fixed.
     private LongSupplier clock = VenueClock.SYSTEM::millis;
@@ -196,7 +198,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// @return populated encoder, or `null` for a duplicate event
     @Nullable
     ExecutionReportEncoder build(final MatchingEvent event, final MutableOrderContext ctx, final int shardId) {
-        if (!applyEvent(event, ctx, shardId, true)) {
+        if (!applyEvent(event, ctx, shardId, true, liveTrades)) {
             return null;
         }
         final int execType = event.execType();
@@ -272,8 +274,34 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     ///
     /// @param event the matching event
     /// @param ctx the order's context
-    public void rebuild(final MatchingEvent event, final MutableOrderContext ctx) {
-        applyEvent(event, ctx, 0, false);
+    ///
+    /// T-0182: the last-trade price is not updated. A fill's goes to `lastTrades`, to be applied later
+    /// ([#lastTrade]).
+    public void rebuild(final MatchingEvent event, final MutableOrderContext ctx,
+            final LastTradeUpdates lastTrades) {
+        applyEvent(event, ctx, 0, false, lastTrades);
+    }
+
+    /// Updates an instrument's last-trade price from an order's fill, if the venue has the instrument.
+    ///
+    /// @param instrumentId the instrument
+    /// @param price the fill's price
+    public void lastTrade(final int instrumentId, final long price) {
+        Instrument instCfg = instrumentService.findInstrument(instrumentId).orElse(null);
+        if (instCfg != null) {
+            lastTradePriceCache.updateClob(instCfg.id(), price);
+        }
+    }
+
+    /// Takes the last-trade update of each fill applied.
+    @FunctionalInterface
+    public interface LastTradeUpdates {
+
+        /// A fill's update.
+        ///
+        /// @param instrumentId the instrument
+        /// @param price the fill's price
+        void lastTrade(int instrumentId, long price);
     }
 
     /// T-0378 — The `ClOrdID` of the pending request the last event applied resolved (its
@@ -295,9 +323,10 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     ///        (apply a replace's terms, clear the request and its flags); only on the live route,
     ///        not in the start-up rebuild ([#rebuild]) nor on a spare while it follows its active,
     ///        which takes requests' ends from the active's journal
+    /// @param lastTrades takes a fill's last-trade update
     /// @return `false` if the event is a duplicate and must not be reported
     private boolean applyEvent(final MatchingEvent event, final MutableOrderContext ctx, final int shardId,
-                               final boolean resolveRequests) {
+                               final boolean resolveRequests, final LastTradeUpdates lastTrades) {
         resolvedRequest = null;
         if (!duplicateEventFilter.accept(event, shardId)) {
             return false;
@@ -307,7 +336,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
 
         // Update fill tracking (identical to QFJ-side).
         if (event.fillQuantity() > 0) {
-            trackFill(event, ctx, execType);
+            trackFill(event, ctx, execType, lastTrades);
         }
         if (resolveRequests && isResolution(execType)) {
             ctx.setPendingReplace(false);
@@ -320,7 +349,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// [#applyEvent]'s fill tracking: a bust cancel takes the fill back, a fill adds to the order
     /// and is the instrument's last trade and a trade for the order-to-trade ratio, and a bust
     /// correct changes neither.
-    private void trackFill(final MatchingEvent event, final MutableOrderContext ctx, final int execType) {
+    private void trackFill(final MatchingEvent event, final MutableOrderContext ctx, final int execType,
+            final LastTradeUpdates lastTrades) {
         if (execType == EXEC_BUST_CANCEL) {
             ctx.reverseFill(event.fillQuantity(), event.fillPrice());
             return;
@@ -329,11 +359,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
             return;
         }
         ctx.addFill(event.fillQuantity(), event.fillPrice());
-        Instrument instCfg =
-                instrumentService.findInstrument(ctx.instrumentId()).orElse(null);
-        if (instCfg != null) {
-            lastTradePriceCache.updateClob(instCfg.id(), event.fillPrice());
-        }
+        lastTrades.lastTrade(ctx.instrumentId(), event.fillPrice());
         if (sessionRateLimitCtx != null && sessionRateLimitCtx.otrMonitor() != null) {
             sessionRateLimitCtx.otrMonitor().recordTrade();
         }
@@ -416,7 +442,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// @return `false` if the event is a duplicate and nothing must be sent
     public boolean fill(final MatchingEvent event, final MutableOrderContext ctx, final int shardId,
                         final MutableOeExecReportView view, final boolean resolveRequests) {
-        if (!applyEvent(event, ctx, shardId, resolveRequests)) {
+        if (!applyEvent(event, ctx, shardId, resolveRequests, liveTrades)) {
             return false;
         }
         final int execType = event.execType();
@@ -562,7 +588,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                                              final MutableOrderContext ctx, final long leavesQty) {
         view.symbol(ctx.symbol());
         view.instrumentReference(referenceOf(ctx.instrumentId()));
-        view.side(ctx.side() == 0 ? OeCodes.SIDE_BUY : OeCodes.SIDE_SELL);
+        view.side(ctx.side() == 0 ? OeSide.BUY : OeSide.SELL, ctx.side() == 0 ? 1 : 2);
         view.orderDetails(ctx.orderType(), ctx.quantity(), ctx.timeInForce(), clock.getAsLong());
         if (ctx.price() > 0) {
             view.price(ctx.price());

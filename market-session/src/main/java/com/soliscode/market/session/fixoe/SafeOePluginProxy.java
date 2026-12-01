@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,10 +16,15 @@ import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeCapabilities;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+import com.soliscode.market.api.fixoe.spi.OeUserNotificationView;
+import com.soliscode.market.api.fixoe.spi.OeUserRequestSink;
+import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
 
 /// Fault-isolation wrapper around an [OeFixFormatPlugin] (F-040 / ADR-036). A
 /// buggy dialect plugin must not crash the Artio library poll thread or the
@@ -32,6 +38,7 @@ public final class SafeOePluginProxy implements OeFixFormatPlugin {
 
     private final OeFixFormatPlugin delegate;
     private final OePluginManifest manifest;
+    private final @Nullable OeThrottleExtension throttleExtension;
     private final Logger log;
     private final AtomicLong errorCount = new AtomicLong();
 
@@ -41,6 +48,8 @@ public final class SafeOePluginProxy implements OeFixFormatPlugin {
     public SafeOePluginProxy(final OeFixFormatPlugin delegateArg) {
         this.delegate = delegateArg;
         this.manifest = delegateArg.manifest();
+        OeThrottleExtension extension = delegateArg.throttleExtension();
+        this.throttleExtension = extension != null ? new SafeThrottleExtension(extension) : null;
         this.log = LoggerFactory.getLogger("oe-fix-plugin." + manifest.formatId());
     }
 
@@ -132,6 +141,62 @@ public final class SafeOePluginProxy implements OeFixFormatPlugin {
         // Throttle: first few then every 100th, so a hot fault does not flood logs.
         if (n <= 5L || (n % 100L) == 0L) {
             log.error("oe-fix plugin {} failed in {} (errorCount={})", manifest.formatId(), op, n, t);
+        }
+    }
+
+    @Override
+    public int encodeMassCancelReportBody(final OeMassCancelReportView view, final byte[] out, final int offset) {
+        try {
+            return delegate.encodeMassCancelReportBody(view, out, offset);
+        } catch (final Throwable t) {
+            onFailure(t, "encodeMassCancelReportBody");
+            return -1;
+        }
+    }
+
+    @Override
+    public @Nullable OeThrottleExtension throttleExtension() {
+        return throttleExtension;
+    }
+
+    /// The plugin's throttle extension, isolated as the plugin is.
+    private final class SafeThrottleExtension implements OeThrottleExtension {
+
+        private final OeThrottleExtension extension;
+
+        SafeThrottleExtension(final OeThrottleExtension extensionArg) {
+            this.extension = extensionArg;
+        }
+
+        @Override
+        public void decodeUserRequest(final byte[] buf, final int offset, final int length,
+                final OeUserRequestSink sink) {
+            try {
+                extension.decodeUserRequest(buf, offset, length, sink);
+            } catch (final Throwable t) {
+                onFailure(t, "decodeUserRequest");
+            }
+        }
+
+        @Override
+        public int encodeUserNotificationBody(final OeUserNotificationView view, final byte[] out,
+                final int offset) {
+            try {
+                return extension.encodeUserNotificationBody(view, out, offset);
+            } catch (final Throwable t) {
+                onFailure(t, "encodeUserNotificationBody");
+                return -1;
+            }
+        }
+
+        @Override
+        public int encodeUserResponseBody(final OeUserResponseView view, final byte[] out, final int offset) {
+            try {
+                return extension.encodeUserResponseBody(view, out, offset);
+            } catch (final Throwable t) {
+                onFailure(t, "encodeUserResponseBody");
+                return -1;
+            }
         }
     }
 }

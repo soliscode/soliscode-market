@@ -14,12 +14,24 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
+import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
+import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+import com.soliscode.market.api.fixoe.spi.OeUserNotificationView;
+import com.soliscode.market.api.fixoe.spi.OeUserRequestView;
+import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0413 (ADR 051 §2): the plugin API's version is one version everywhere it is written, and a
-/// plugin that does not declare one declares 1.0.0.
+/// plugin must declare its own.
 @Tag("unit")
 class PluginApiVersionTest {
 
@@ -52,15 +64,21 @@ class PluginApiVersionTest {
     }
 
     @Test
-    @DisplayName("a plugin that does not override pluginApiVersion declares 1.0.0")
-    void aPluginThatDoesNotOverridePluginApiVersionDeclares100() throws NoSuchMethodException {
-        assertThat(PluginApiVersion.BASELINE).isEqualTo("1.0.0");
+    @DisplayName("every plugin must declare its version, pluginApiVersion has no default")
+    void everyPluginMustDeclareItsVersionPluginApiVersionHasNoDefault() throws NoSuchMethodException {
         for (final Class<?> plugin : new Class<?>[] {OeFixFormatPlugin.class, MdFixFormatPlugin.class}) {
-            assertThat(plugin.getMethod("pluginApiVersion").isDefault()).as(plugin.getSimpleName()).isTrue();
+            assertThat(plugin.getMethod("pluginApiVersion").isDefault()).as(plugin.getSimpleName()).isFalse();
         }
-        OeFixFormatPlugin undeclared = (OeFixFormatPlugin) java.lang.reflect.Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[] {OeFixFormatPlugin.class},
-                (proxy, method, args) -> java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args));
-        assertThat(undeclared.pluginApiVersion()).isEqualTo(PluginApiVersion.BASELINE);
+    }
+
+    @Test
+    @DisplayName("no order entry interface has a default method, which would hide one a plugin lacks")
+    void noOrderEntryInterfaceHasADefaultMethodWhichWouldHideOneAPluginLacks() {
+        for (final Class<?> type : new Class<?>[] {OeFixFormatPlugin.class, OeThrottleExtension.class,
+            OeNewOrderView.class, OeCancelReplaceView.class, OeCancelView.class, OeMassCancelView.class,
+            OeExecReportView.class, OeCancelRejectView.class, OeRejectView.class, OeMassCancelReportView.class,
+            OeUserRequestView.class, OeUserNotificationView.class, OeUserResponseView.class}) {
+            assertThat(type.getMethods()).as(type.getSimpleName()).noneMatch(java.lang.reflect.Method::isDefault);
+        }
     }
 }

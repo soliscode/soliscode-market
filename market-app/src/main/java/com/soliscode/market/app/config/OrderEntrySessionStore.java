@@ -6,6 +6,7 @@ package com.soliscode.market.app.config;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -64,6 +65,7 @@ public final class OrderEntrySessionStore implements AutoCloseable {
         this.kept = replicated ? null : path;
         Path archiveDirectory;
         if (kept != null) {
+            requireFormat(kept); // T-0182: before anything in it is created or opened
             engineDirectory = kept.resolve("engine");
             archiveDirectory = kept.resolve("archive");
         } else {
@@ -99,6 +101,18 @@ public final class OrderEntrySessionStore implements AutoCloseable {
                 .recordingEventsEnabled(false));
         LOG.info("Order-entry sessions kept in {} ({})", kept != null ? kept : engineDirectory,
                 kept != null ? "across restarts" : "for the process's life");
+    }
+
+    private static void requireFormat(final Path store) {
+        try {
+            SessionStoreMarker.require(store);
+        } catch (final IOException e) {
+            // The texts that making engine and archive gives, below.
+            String at = e instanceof FileAlreadyExistsException exists ? exists.getFile() : store.toString();
+            String what = at.equals(store.resolve("archive").toString()) ? "archive " : "store ";
+            throw new IllegalStateException("cannot create the order-entry session " + what + at + ": "
+                    + e.getMessage(), e);
+        }
     }
 
     /// The store of a process with the session replication, whose archive holds the sessions'

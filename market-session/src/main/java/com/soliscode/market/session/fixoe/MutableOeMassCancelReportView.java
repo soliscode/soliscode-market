@@ -16,6 +16,7 @@ public final class MutableOeMassCancelReportView implements OeMassCancelReportVi
 
     private static final String NONE = "NONE";
 
+    private CharSequence massActionReportId = "";
     private CharSequence clOrdId = NONE;
     private char massCancelRequestType;
     private char massCancelResponse;
@@ -148,5 +149,19 @@ public final class MutableOeMassCancelReportView implements OeMassCancelReportVi
     @Override
     public long transactTimeMillis() {
         return transactTimeMillis;
+    }
+
+    /// Sets the report's id.
+    ///
+    /// @param massActionReportIdArg the id, this report's alone
+    /// @return this
+    public MutableOeMassCancelReportView massActionReportId(final CharSequence massActionReportIdArg) {
+        this.massActionReportId = massActionReportIdArg;
+        return this;
+    }
+
+    @Override
+    public CharSequence massActionReportId() {
+        return massActionReportId;
     }
 }

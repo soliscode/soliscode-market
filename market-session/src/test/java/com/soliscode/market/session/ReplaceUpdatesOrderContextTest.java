@@ -82,7 +82,7 @@ class ReplaceUpdatesOrderContextTest {
         apply(ctx, ExecType.PARTIAL_FILL, 30, 70);
         assertThat(ctx.cumQty()).isEqualTo(110L);
         assertThat(ctx.leavesQty()).as("leaves after a fill past the original 100").isEqualTo(70L);
-        assertThat(store.countNonTerminal(1)).as("still an open order").isEqualTo(1);
+        assertThat(store.countNonTerminal(1, null)).as("still an open order").isEqualTo(1);
 
         assertThat(cancel("RPL-1", "CXL-1")).as("the cancel goes to matching").isNotNull();
         assertThat(rejections).isEmpty();
@@ -98,7 +98,7 @@ class ReplaceUpdatesOrderContextTest {
 
         apply(ctx, ExecType.FILL, 50, 0);
         assertThat(ctx.leavesQty()).isZero();
-        assertThat(store.countNonTerminal(1)).as("no longer open").isZero();
+        assertThat(store.countNonTerminal(1, null)).as("no longer open").isZero();
 
         assertThat(cancel("RPL-1", "CXL-1")).isNull();
         assertThat(rejections).containsExactly("CANCEL:Order already terminal");
@@ -262,7 +262,7 @@ class ReplaceUpdatesOrderContextTest {
         enc.side('1');
         enc.transactTime(TRANSACT_TIME);
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback());
+        return translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, "SENDER", null, rejectCallback());
     }
 
     private ArtioFixTranslator.RejectionCallback rejectCallback() {

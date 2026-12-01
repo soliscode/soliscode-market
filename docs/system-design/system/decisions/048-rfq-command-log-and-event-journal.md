@@ -73,6 +73,9 @@ the RFQ response poller reads it from its own position, as matching's poller rea
   kept for a participant who is away, api-contracts 10).
 - **Every event names its target's participant** (`RfqEvent.participantId`), so that it can be
   routed after the session it was made for is gone (4).
+- *(T-0182, ADR 052 §3: the poller is created only after `OrderContextRecovery`, so nothing is sent
+  before its check of moved participants. Its catch-up still comes before the order fills' last-trade
+  updates are applied, and before the outbound poller reads.)*
 - **At start-up** (with persistence) the poller reads from **reported** to the journal's end
   before logons are taken, the restart's own events (5) included, and sends **every** event of
   that stretch to its participant's session held offline (or its live session), by participant id:

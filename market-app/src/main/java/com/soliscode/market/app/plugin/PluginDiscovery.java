@@ -29,7 +29,9 @@ import com.soliscode.market.api.plugin.PluginApiVersion;
 /// Every provider found is instantiated and its format id read; one its settings switch off goes no
 /// further. Each enabled plugin's declared version is checked by [PluginApiCompatibility]. A
 /// provider that does not link against the venue's plugin API (it refers to a type or method the
-/// venue lacks) refuses start-up, naming the plugin directory's jars and the venue's version.
+/// venue lacks, or lacks a method the venue calls), at whichever step, refuses start-up and is told
+/// to be rebuilt: an older plugin can fail that way before its version can be read. Such a failure
+/// before its manifest is read refuses start-up even if its settings switch the plugin off.
 ///
 /// Thread safety: stateless; called on the start-up thread.
 public final class PluginDiscovery {
@@ -69,7 +71,7 @@ public final class PluginDiscovery {
             try {
                 formatId = formatIdOf.apply(plugin);
             } catch (final LinkageError e) {
-                throw notLinked(type, plugin, e);
+                throw notLinked(plugin, e);
             }
             if (!enabled.test(formatId)) {
                 LOG.info("{} plugin '{}' is disabled by configuration", type.getSimpleName(), formatId);
@@ -79,35 +81,29 @@ public final class PluginDiscovery {
             try {
                 declared = versionOf.apply(plugin);
             } catch (final LinkageError e) {
-                throw notLinked(type, plugin, e);
+                throw notLinked(plugin, e);
             }
             PluginApiCompatibility.check(formatId, plugin.getClass(), declared);
-            boolean fromDirectory = plugins.fromDirectory(plugin.getClass());
             LOG.info("{} plugin '{}' loaded from {}, built against plugin API {}", type.getSimpleName(),
                     formatId, PluginApiCompatibility.jarOf(plugin.getClass()), declared);
-            if (fromDirectory && PluginApiVersion.BASELINE.equals(declared)) {
-                LOG.warn("{} plugin '{}' from the plugin directory declares plugin API {}: built against market-api"
-                        + " 0.1.35 or earlier, or a later plugin that does not override pluginApiVersion() (ADR 051)",
-                        type.getSimpleName(), formatId, declared);
-            }
             result.add(plugin);
         }
     }
 
     /// A plugin that was instantiated but does not link: named by its class and its jar.
-    private static IllegalStateException notLinked(final Class<?> type, final Object plugin, final LinkageError e) {
-        return new IllegalStateException("The " + type.getSimpleName() + " plugin " + plugin.getClass().getName()
-                + " (" + PluginApiCompatibility.jarOf(plugin.getClass()) + ") does not load against this venue's"
-                + " plugin API " + PluginApiVersion.CURRENT + " (" + e + "); start-up refused", e);
+    private static IllegalStateException notLinked(final Object plugin, final LinkageError e) {
+        return PluginApiCompatibility.rebuild(plugin.getClass().getName() + " ("
+                + PluginApiCompatibility.jarOf(plugin.getClass()) + ")", PluginApiVersion.CURRENT, e.toString(), e);
     }
 
     /// A provider that could not be instantiated: named by the service files (class path or plugin
-    /// directory) that list a provider `ServiceLoader`'s error names, and by every directory jar.
+    /// directory) that list a provider `ServiceLoader`'s error names, or if none does, by the
+    /// directory's jars.
     private static IllegalStateException notLinked(final Class<?> type, final PluginClassLoader plugins,
             final Throwable e) {
-        return new IllegalStateException("A " + type.getSimpleName() + " plugin does not load against this venue's"
-                + " plugin API " + PluginApiVersion.CURRENT + " (" + e + "); declared in " + declaring(type, plugins, e)
-                + "; plugin directory jars: " + plugins.jars() + "; start-up refused", e);
+        List<String> files = declaring(type, plugins, e);
+        String plugin = files.isEmpty() ? "in one of " + plugins.jars() : "declared in " + files;
+        return PluginApiCompatibility.rebuild(plugin, PluginApiVersion.CURRENT, e.toString(), e);
     }
 
     /// The service files that list a provider class the error names.

@@ -19,6 +19,8 @@ Drop copy sessions are **read-only**: they cannot submit orders, cancels, or can
 
 Drop copy sessions are served on a **dedicated FIX acceptor port** (port C), separate from order entry (port A) and market data (port B) (DC-02).
 
+*As built (T-0182):* a drop-copy session's Logon on the order-entry port is refused, in every FIX version, after its password is checked. There is a WARN and no Logout. Before, it was accepted there and served as drop copy. In the same way, only a session configured for drop copy can log on at the drop-copy port. Before, an order-entry participant could log on and enter orders there.
+
 ### Rule DC-4 — Firm Association
 
 Each drop copy session is associated with one or more **firms**. A firm is identified by a `firmId` string configured per session (DC-03).

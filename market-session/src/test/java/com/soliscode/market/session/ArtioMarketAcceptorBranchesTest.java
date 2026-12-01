@@ -5,6 +5,7 @@
 package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -48,15 +49,18 @@ import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
+import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
-import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.builder.SecurityDefinitionEncoder;
 import com.soliscode.market.session.artiogen.builder.SecurityListEncoder;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+import com.soliscode.market.session.fixoe.plugins.fix50sp2standard.Fix50Sp2OeStandardPlugin;
 
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -113,6 +117,8 @@ class ArtioMarketAcceptorBranchesTest {
                 SessionRegistry.SessionType.DROP_COPY, Set.of(), false));
         when(translator.rfqIds()).thenReturn(new RfqIds(16));
         when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix44OeStandardPlugin()));
+        when(oe.sendEncoded(any(), any())).thenAnswer(
+                inv -> SessionOutboundWriter.send(inv.getArgument(0), inv.getArgument(1)));
         when(translator.rfqLists()).thenReturn(mock(ArtioRfqListTranslator.class));
         when(dispatcher.dispatch(any())).thenReturn(true);
         when(rfq.send(any())).thenReturn(true);
@@ -185,7 +191,8 @@ class ArtioMarketAcceptorBranchesTest {
         FixLibrary library = mock(FixLibrary.class);
         Reply<SessionReplyStatus> executing = executingReply();
         when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(executing);
-        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER);
+        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                OeSessionDialects.single(new Fix44OeStandardPlugin()));
         SequenceResets resets = new SequenceResets();
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         acceptor.setOfflineSessions(offline, resets);
@@ -212,7 +219,8 @@ class ArtioMarketAcceptorBranchesTest {
         Reply<SessionReplyStatus> executing = executingReply();
         when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(executing);
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
-        acceptor.setOfflineSessions(new OfflineSessions(library, mock(FixEngine.class), SENDER),
+        acceptor.setOfflineSessions(new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                OeSessionDialects.single(new Fix44OeStandardPlugin())),
                 new SequenceResets());
 
         Session a = session(TARGET, 30L, SessionState.ACTIVE);
@@ -232,6 +240,114 @@ class ArtioMarketAcceptorBranchesTest {
 
         acceptor.onDisconnect(1, d, DisconnectReason.REMOTE_DISCONNECT);
         verify(library).requestSession(eq(33L), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0182: a refused logon's session takes its participant's reports, held again once it disconnects")
+    void aRefusedLogonsSessionIsHeldAgain() {
+        for (final boolean heldBefore : new boolean[] {true, false}) {
+            FixLibrary library = mock(FixLibrary.class);
+            Reply<SessionReplyStatus> executing = executingReply();
+            when(library.requestSession(anyLong(), anyInt(), anyInt(), anyLong())).thenReturn(executing);
+            OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                    OeSessionDialects.single(new Fix44OeStandardPlugin()));
+            ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+            acceptor.setOfflineSessions(offline, new SequenceResets());
+            boolean[] overdue = {true};
+            acceptor.setOverdueExpiryHold(() -> overdue[0]);
+            if (heldBefore) {
+                offline.hold(50L);
+                acceptor.onSessionAcquired(session(TARGET, 50L, SessionState.DISCONNECTED),
+                        mock(SessionAcquiredInfo.class));
+            }
+
+            Session refused = session(TARGET, 50L, SessionState.ACTIVE);
+            acceptor.onSessionAcquired(refused, mock(SessionAcquiredInfo.class));
+            assertThat(acceptor.sessionForParticipant(TARGET)).as("it is not logged on").isNull();
+            assertThat(offline.sessionFor(TARGET)).as("a report made before it disconnects").isSameAs(refused);
+
+            acceptor.onDisconnect(1, refused, DisconnectReason.APPLICATION_DISCONNECT);
+            assertThat(offline.participants()).as("not the closed session").isEmpty();
+            verify(library, times(heldBefore ? 2 : 1)).requestSession(eq(50L), anyInt(), anyInt(), anyLong());
+            Session again = session(TARGET, 50L, SessionState.DISCONNECTED);
+            acceptor.onSessionAcquired(again, mock(SessionAcquiredInfo.class));
+            assertThat(offline.sessions()).as("held, so a daily reset finds it too").containsExactly(again);
+
+            overdue[0] = false;
+            Session accepted = session(TARGET, 50L, SessionState.ACTIVE);
+            acceptor.onSessionAcquired(accepted, mock(SessionAcquiredInfo.class));
+            assertThat(acceptor.sessionForParticipant(TARGET)).isSameAs(accepted);
+            assertThat(offline.participants()).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("T-0182: a refused logon's session is let go when its library or engine goes, or takes it back")
+    void aRefusedLogonsSessionIsLetGo() {
+        for (final String how : new String[] {"LIBRARY_DISCONNECT", "ENGINE_SHUTDOWN", "timeout"}) {
+            FixLibrary library = mock(FixLibrary.class);
+            OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                    OeSessionDialects.single(new Fix44OeStandardPlugin()));
+            ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+            acceptor.setOfflineSessions(offline, new SequenceResets());
+            acceptor.setOverdueExpiryHold(() -> true);
+            Session refused = session(TARGET, 70L, SessionState.ACTIVE);
+            acceptor.onSessionAcquired(refused, mock(SessionAcquiredInfo.class));
+            assertThat(offline.sessions()).as(how).containsExactly(refused);
+
+            if (how.equals("timeout")) {
+                acceptor.receivedSequenceNumbers().library(1); // the order-entry library
+                acceptor.onTimeout(2, refused);
+                assertThat(offline.sessions()).as("another library's").containsExactly(refused);
+                acceptor.onTimeout(1, refused);
+            } else {
+                acceptor.onDisconnect(1, refused, DisconnectReason.valueOf(how));
+            }
+
+            assertThat(offline.sessions()).as(how).isEmpty();
+            verify(library, never()).requestSession(anyLong(), anyInt(), anyInt(), anyLong());
+        }
+    }
+
+    @Test
+    @DisplayName("T-0182: a drop-copy session that a gate refuses is not held: order entry may have its id")
+    void aRefusedDropCopySessionIsNotHeld() {
+        FixLibrary library = mock(FixLibrary.class);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        // Keys with no version, as with replication: each session is its participant's current one.
+        acceptor.setOfflineSessions(new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                OeSessionDialects.single(new Fix44OeStandardPlugin())), new SequenceResets());
+        registry.register(new SessionRegistry.SessionInfo(SENDER, "DCREFUSED", 1,
+                SessionRegistry.SessionType.DROP_COPY, Set.of(), false));
+        acceptor.setOverdueExpiryHold(() -> true);
+        Session dropCopySession = session("DCREFUSED", 71L, SessionState.ACTIVE);
+
+        acceptor.onSessionAcquired(dropCopySession, mock(SessionAcquiredInfo.class));
+        acceptor.onDisconnect(1, dropCopySession, DisconnectReason.APPLICATION_DISCONNECT);
+
+        verify(library, never()).requestSession(anyLong(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0182: a refused logon does not take the place of its participant's logged-on session")
+    void aRefusedLogonDoesNotReplaceALoggedOnSession() {
+        FixLibrary library = mock(FixLibrary.class);
+        OfflineSessions offline = new OfflineSessions(library, mock(FixEngine.class), SENDER,
+                OeSessionDialects.single(new Fix44OeStandardPlugin()));
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        acceptor.setOfflineSessions(offline, new SequenceResets());
+        Session loggedOn = session(TARGET, 60L, SessionState.ACTIVE);
+        acceptor.onSessionAcquired(loggedOn, mock(SessionAcquiredInfo.class));
+        acceptor.setOverdueExpiryHold(() -> true);
+
+        Session refused = session(TARGET, 61L, SessionState.ACTIVE);
+        acceptor.onSessionAcquired(refused, mock(SessionAcquiredInfo.class));
+        assertThat(acceptor.sessionForParticipant(TARGET)).isSameAs(loggedOn);
+        assertThat(offline.participants()).isEmpty();
+        acceptor.onDisconnect(1, refused, DisconnectReason.APPLICATION_DISCONNECT);
+
+        assertThat(acceptor.sessionForParticipant(TARGET)).isSameAs(loggedOn);
+        verify(library, never()).requestSession(anyLong(), anyInt(), anyInt(), anyLong());
     }
 
     @Test
@@ -434,6 +550,23 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
+    @DisplayName("T-0182: a mass status request with no symbol reports every open order")
+    void aMassStatusRequestWithNoSymbolReportsEveryOpenOrder() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 111L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        seed(2L, "O2", 2, "MSFT");
+
+        deliver(acceptor, s, "35=AF|584=MS2|585=7|", 'A' | ((long) 'F' << 8));
+
+        ArgumentCaptor<MutableOrderContext> order = ArgumentCaptor.forClass(MutableOrderContext.class);
+        verify(reports, times(2)).fillOrderStatus(order.capture(), eq("MS2"), any());
+        assertThat(order.getAllValues()).extracting(MutableOrderContext::orderId).containsExactlyInAnyOrder(1L, 2L);
+        verify(oe, times(2)).sendExecutionReport(any(), any(OeExecReportView.class));
+    }
+
+    @Test
     @DisplayName("instrument discovery answers in order and stops at a fragment not sent; a failure is not thrown")
     void instrumentDiscoveryAnswersInOrder() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
@@ -502,7 +635,7 @@ class ArtioMarketAcceptorBranchesTest {
 
         deliver(acceptor, s, "35=q|11=M1|530=7|", 'q');
 
-        OrderMassCancelReportEncoder report = lastMassCancelReport(s);
+        OeMassCancelReportView report = lastMassCancelReport(s);
         assertThat(report.totalAffectedOrders()).isEqualTo(2);
         assertThat(report.massCancelResponse()).isEqualTo('7');
         assertThat(report.hasText()).isFalse();
@@ -529,7 +662,8 @@ class ArtioMarketAcceptorBranchesTest {
         deliver(acceptor, s, "35=q|11=M4|530=3|", 'q');
         when(translator.translateMassCancelRequest(any(), anyInt(), anyInt(), any())).thenReturn(null);
         deliver(acceptor, s, "35=q|11=M5|", 'q');
-        verify(s, times(1)).trySend(any(Encoder.class));
+        verify(oe, times(1)).sendMassCancelReport(any(), any());
+        verify(s, never()).trySend(any(Encoder.class));
         verify(translator, times(1)).buildCancel(anyInt(), anyInt(), anyLong());
     }
 
@@ -548,14 +682,17 @@ class ArtioMarketAcceptorBranchesTest {
         massCancel("M6", '7', null, null);
 
         deliver(acceptor, s, "35=q|11=M6|530=7|", 'q');
+        verify(oe, never()).sendMassCancelReport(any(), any());
         verify(s, never()).trySend(any(Encoder.class));
         acceptor.recordMassCancelConfirmation(1L);
+        verify(oe, never()).sendMassCancelReport(any(), any());
         verify(s, never()).trySend(any(Encoder.class));
         acceptor.recordMassCancelConfirmation(2L);
         acceptor.recordMassCancelConfirmation(2L);
 
         assertThat(lastMassCancelReport(s).totalAffectedOrders()).isEqualTo(2);
-        verify(s, times(1)).trySend(any(Encoder.class));
+        verify(oe, times(1)).sendMassCancelReport(any(), any());
+        verify(s, never()).trySend(any(Encoder.class));
         verify(timeout).cancel(false);
     }
 
@@ -577,10 +714,11 @@ class ArtioMarketAcceptorBranchesTest {
         task.getValue().run();
         task.getValue().run();
 
-        OrderMassCancelReportEncoder report = lastMassCancelReport(s);
+        OeMassCancelReportView report = lastMassCancelReport(s);
         assertThat(report.totalAffectedOrders()).isEqualTo(1);
-        assertThat(report.textAsString()).isEqualTo("TotalAffectedOrders may be incomplete (timeout after 5s)");
-        verify(s, times(1)).trySend(any(Encoder.class));
+        assertThat(report.text().toString()).isEqualTo("TotalAffectedOrders may be incomplete (timeout after 5s)");
+        verify(oe, times(1)).sendMassCancelReport(any(), any());
+        verify(s, never()).trySend(any(Encoder.class));
 
         store.remove(1L);
         store.remove(2L);
@@ -608,6 +746,7 @@ class ArtioMarketAcceptorBranchesTest {
         } finally {
             System.setErr(standardError);
         }
+        verify(oe, never()).sendMassCancelReport(any(), any());
         verify(s, never()).trySend(any(Encoder.class));
         assertThat(captured.toString(java.nio.charset.StandardCharsets.UTF_8)).contains(
                 "Mass cancel ClOrdID=M9: the requester's session 1 has gone; its report is not sent");
@@ -632,7 +771,7 @@ class ArtioMarketAcceptorBranchesTest {
         OrderEntrySink fixp = mock(OrderEntrySink.class);
         OrderEntryOrigin origin = new OrderEntryOrigin(id, 7, "FIXP1", fixp);
         when(translator.massCancel(any(), any())).thenReturn(
-                new ArtioFixTranslator.MassCancelRequestDescriptor("M1", '7', null, null));
+                new ArtioFixTranslator.MassCancelRequestDescriptor("M1", '7', null, null, null));
         when(translator.buildCancel(anyInt(), anyInt(), anyLong()))
                 .thenAnswer(call -> new StampedCommand(call.getArgument(0), call.getArgument(2)));
 
@@ -649,7 +788,7 @@ class ArtioMarketAcceptorBranchesTest {
         store.remove(1L);
         seed(2L, "O2", 1, "AAPL");
         when(translator.massCancel(any(), any())).thenReturn(
-                new ArtioFixTranslator.MassCancelRequestDescriptor("M2", '7', null, null));
+                new ArtioFixTranslator.MassCancelRequestDescriptor("M2", '7', null, null, null));
         acceptor.orderEntryCore().massCancel(mock(OeMassCancelView.class), origin, mock(RejectSink.class));
         acceptor.orderEntrySessions().disconnected(registration);
         acceptor.recordMassCancelConfirmation(2L);
@@ -687,7 +826,7 @@ class ArtioMarketAcceptorBranchesTest {
         deliver(acceptor, s, "35=D|43=Y|", 'D');
         verify(translator, times(3)).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
                 any(), anyInt(), any(), any());
-        verify(translator).translateCancel(any(), anyInt(), anyInt(), eq(1), any(), any());
+        verify(translator).translateCancel(any(), anyInt(), anyInt(), eq(1), any(), any(), any());
     }
 
     @Test
@@ -749,13 +888,14 @@ class ArtioMarketAcceptorBranchesTest {
         assertThat(cancels.getAllValues()).extracting(r -> r.origClOrdId().toString())
                 .containsExactly("UNKNOWN", "O1");
         assertThat(cancels.getAllValues().get(1).orderId().toString()).as("the order named is known").isEqualTo("1");
-        ArgumentCaptor<Encoder> sent = ArgumentCaptor.forClass(Encoder.class);
-        verify(s, times(2)).trySend(sent.capture());
-        OrderMassCancelReportEncoder massCancel = (OrderMassCancelReportEncoder) sent.getAllValues().get(0);
+        ArgumentCaptor<OeMassCancelReportView> sent = ArgumentCaptor.forClass(OeMassCancelReportView.class);
+        verify(oe, times(2)).sendMassCancelReport(eq(s), sent.capture());
+        OeMassCancelReportView massCancel = sent.getAllValues().get(0);
         assertThat(massCancel.massCancelResponse()).as("rejected").isEqualTo('0');
-        assertThat(massCancel.clOrdIDAsString()).isEqualTo("M1");
-        OrderMassCancelReportEncoder bare = (OrderMassCancelReportEncoder) sent.getAllValues().get(1);
-        assertThat(bare.clOrdIDAsString()).isEqualTo("NONE");
+        assertThat(massCancel.clOrdId().toString()).isEqualTo("M1");
+        OeMassCancelReportView bare = sent.getAllValues().get(1);
+        assertThat(bare.clOrdId().toString()).isEqualTo("NONE");
+        assertThat(bare.massActionReportId().toString()).isNotEqualTo(massCancel.massActionReportId().toString());
         ArgumentCaptor<OeRejectView> others = ArgumentCaptor.forClass(OeRejectView.class);
         verify(oe, times(4)).sendBusinessReject(any(), others.capture());
         assertThat(others.getAllValues()).extracting(r -> r.refMsgType() + ":" + r.refId())
@@ -783,11 +923,98 @@ class ArtioMarketAcceptorBranchesTest {
         deliver(acceptor, s, "35=q|11=M2|530=7|", 'q');   // over the limit: rejected
 
         verify(translator, times(1)).buildCancel(anyInt(), anyInt(), anyLong());
-        OrderMassCancelReportEncoder last = lastMassCancelReport(s);
+        OeMassCancelReportView last = lastMassCancelReport(s);
         assertThat(last.massCancelResponse()).as("the second is rejected").isEqualTo('0');
     }
 
+    @Test
+    @DisplayName("T-0182: a mass cancel refused for its problem is counted by the throttle and cancels nothing")
+    void aMassCancelRefusedForItsProblemIsCountedByTheThrottle() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, oneMessage());
+        Session s = session(TARGET, 211L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        massCancel("M1", '7', null, null);
+        when(translator.translateMassCancelRequest(any(), anyInt(), anyInt(), any())).thenReturn(
+                new ArtioFixTranslator.MassCancelRequestDescriptor("M1", '7', null, null,
+                        new OeRequestProblem(OeRequestProblem.Kind.UNSUPPORTED_FIELD, "Side", 54, null)));
+        when(translator.dialect()).thenReturn(new Fix50Sp2OeStandardPlugin());
+
+        deliver(acceptor, s, "35=q|11=M1|530=7|54=1|", 'q');   // refused, with the bucket's token
+        assertThat(lastMassCancelReport(s).text().toString()).isEqualTo("Unsupported on FIX 5.0 SP2: Side (54)");
+        deliver(acceptor, s, "35=q|11=M2|530=7|54=1|", 'q');   // over the limit
+
+        OeMassCancelReportView last = lastMassCancelReport(s);
+        assertThat(last.clOrdId().toString()).isEqualTo("M2");
+        assertThat(last.text().toString()).as("the throttle's").startsWith("Rate limit exceeded");
+        verify(oe, times(2)).sendMassCancelReport(any(), any());
+        verify(translator, never()).buildCancel(anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0182: a throttled mass cancel with no type to report is a 35=j with 380=4, any other a 35=r")
+    void aThrottledMassCancelWithNoTypeToReportIsABusinessReject() {
+        List<OeRequestProblem> problems = new ArrayList<>();
+        for (final OeRequestProblem.Kind kind : OeRequestProblem.Kind.values()) {
+            problems.add(new OeRequestProblem(kind, "MassCancelRequestType", 530, "17"));
+        }
+        problems.add(new OeRequestProblem(OeRequestProblem.Kind.REPEATED_FIELD, "Symbol", 55, null));
+        for (final OeRequestProblem problem : problems) {
+            OeRequestProblem.Kind kind = problem.kind();
+            org.mockito.Mockito.clearInvocations(oe);
+            OeFixFormatPlugin dialect = dialectFinding(problem);
+            OeSessionDialects dialects = OeSessionDialects.single(dialect);
+            when(oe.dialects()).thenReturn(dialects);
+            ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, oneMessage());
+            Session s = session(TARGET, 212L + problems.indexOf(problem), SessionState.ACTIVE);
+            acceptor.onSessionStart(s);
+            massCancel("M1", '7', null, null);
+            deliver(acceptor, s, "35=q|11=M1|530=7|", 'q');    // the bucket's token
+            deliver(acceptor, s, "35=q|11=M2|530=17|", 'q');   // over the limit
+
+            boolean noReport = kind == OeRequestProblem.Kind.MISSING_FIELD
+                    || kind == OeRequestProblem.Kind.INVALID_VALUE
+                    || kind == OeRequestProblem.Kind.REPEATED_FIELD && problem.tag() == 530;
+            verify(oe, times(noReport ? 1 : 2)).sendMassCancelReport(any(), any());
+            verify(oe, times(noReport ? 1 : 0)).sendBusinessReject(any(), any());
+            if (noReport) {
+                OeRejectView reject = lastBusinessReject();
+                assertThat(reject.businessRejectReason()).as("%s", kind).isEqualTo(4);
+                assertThat(reject.refMsgType() + ":" + reject.refId()).isEqualTo("q:M2");
+                assertThat(reject.text().toString()).startsWith("Rate limit exceeded");
+            } else {
+                assertThat(lastMassCancelReport(s).massCancelResponse()).as("%s", kind).isEqualTo('0');
+            }
+        }
+    }
+
     // ----------------------------------------------------------------- helpers
+
+    /// A throttle that passes one message and rejects the rest.
+    private static SessionRateLimitContextFactory oneMessage() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(1);
+        venue.setSessionRefillPerSecond(0);
+        venue.setAction(RateLimitAction.REJECT);
+        return new SessionRateLimitContextFactory(venue, new RateLimitChecker(MessageWeightTable.allOnes(), venue),
+                SessionRateLimitOverrides.none(), 60, false,
+                SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);
+    }
+
+    /// FIX 4.4's dialect, finding a problem in every mass cancel.
+    private static OeFixFormatPlugin dialectFinding(final OeRequestProblem problem) {
+        OeMassCancelView view = mock(OeMassCancelView.class);
+        when(view.problem()).thenReturn(problem);
+        OeFixFormatPlugin standard = new Fix44OeStandardPlugin();
+        OeFixFormatPlugin dialect = mock(OeFixFormatPlugin.class);
+        when(dialect.manifest()).thenReturn(standard.manifest());
+        when(dialect.capabilities()).thenReturn(standard.capabilities());
+        when(dialect.decodeApplicationMessage(eq((long) 'q'), any(), anyInt(), anyInt(), any())).thenAnswer(call -> {
+            call.<OeRequestSink>getArgument(4).onMassCancel(view);
+            return true;
+        });
+        return dialect;
+    }
 
     private ArtioMarketAcceptor acceptor(final MassCancelTotalAffectedSemantics semantics,
             final @Nullable ScheduledExecutorService executor, final @Nullable SessionRateLimitContextFactory limits) {
@@ -811,7 +1038,7 @@ class ArtioMarketAcceptorBranchesTest {
     private void massCancel(final String clOrdId, final char scope, final @Nullable String symbol,
             final @Nullable Integer instrumentId) {
         when(translator.translateMassCancelRequest(any(), anyInt(), anyInt(), any())).thenReturn(
-                new ArtioFixTranslator.MassCancelRequestDescriptor(clOrdId, scope, symbol, instrumentId));
+                new ArtioFixTranslator.MassCancelRequestDescriptor(clOrdId, scope, symbol, instrumentId, null));
         when(translator.buildCancel(anyInt(), anyInt(), anyLong()))
                 .thenAnswer(call -> new StampedCommand(call.getArgument(0), call.getArgument(2)));
     }
@@ -839,10 +1066,13 @@ class ArtioMarketAcceptorBranchesTest {
         return reject.getValue();
     }
 
-    private static OrderMassCancelReportEncoder lastMassCancelReport(final Session s) {
-        ArgumentCaptor<Encoder> sent = ArgumentCaptor.forClass(Encoder.class);
-        verify(s, atLeastOnce()).trySend(sent.capture());
-        return (OrderMassCancelReportEncoder) sent.getValue();
+    /// The last `35=r`, through the session's dialect; each one sent so far has an id of its own.
+    private OeMassCancelReportView lastMassCancelReport(final Session s) {
+        ArgumentCaptor<OeMassCancelReportView> sent = ArgumentCaptor.forClass(OeMassCancelReportView.class);
+        verify(oe, atLeastOnce()).sendMassCancelReport(eq(s), sent.capture());
+        assertThat(sent.getAllValues()).extracting(r -> r.massActionReportId().toString())
+                .allMatch(id -> id.matches("[0-9a-f]{1,16}-[0-9]+")).doesNotHaveDuplicates();
+        return sent.getValue();
     }
 
     @SuppressWarnings("unchecked")

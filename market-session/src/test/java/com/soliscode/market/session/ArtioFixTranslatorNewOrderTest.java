@@ -247,14 +247,16 @@ class ArtioFixTranslatorNewOrderTest {
         ocr.side('1');
         ocr.transactTime("20260101-00:00:00.000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
-        assertThat(translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback())).isNotNull();
+        assertThat(translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, "CLIENT1", null,
+                rejectCallback())).isNotNull();
         assertThat(rejections).isEmpty();
 
         seedOrder(41L, "C-041", "AAPL", 100L);
         ocr.clOrdID("C-041-X");
         ocr.origClOrdID("C-041");
         f = encode(ocr);
-        assertThat(translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback())).isNull();
+        assertThat(translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, "CLIENT1", null,
+                rejectCallback())).isNull();
         assertThat(rejections).containsExactly("CANCEL:Symbol mismatch");
     }
 
@@ -358,7 +360,7 @@ class ArtioFixTranslatorNewOrderTest {
 
         ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
         MatchingCommand cmd = translator.translateCancel(
-                f.buffer(), f.offset(), f.length(), 1, rejectCallback());
+                f.buffer(), f.offset(), f.length(), 1, "CLIENT1", null, rejectCallback());
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
@@ -373,7 +375,7 @@ class ArtioFixTranslatorNewOrderTest {
         OrderCancelRequestEncoder ocr = buildCancel("C-010-CANCEL", "C-010", "MSFT");
         ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
         MatchingCommand cmd = translator.translateCancel(
-                f.buffer(), f.offset(), f.length(), 1, rejectCallback());
+                f.buffer(), f.offset(), f.length(), 1, "CLIENT1", null, rejectCallback());
 
         assertThat(cmd).isNull();
         assertThat(rejections.get(0)).contains("Symbol mismatch");
@@ -387,7 +389,7 @@ class ArtioFixTranslatorNewOrderTest {
         OrderCancelRequestEncoder ocr = buildCancel("C-011-CANCEL", "C-011", "AAPL");
         ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
         MatchingCommand cmd = Objects.requireNonNull(translator.translateCancel(
-                f.buffer(), f.offset(), f.length(), 1, rejectCallback()));
+                f.buffer(), f.offset(), f.length(), 1, "CLIENT1", null, rejectCallback()));
 
         assertThat(cmd.commandType()).isEqualTo(2);
         assertThat(cmd.orderId()).isEqualTo(11L);

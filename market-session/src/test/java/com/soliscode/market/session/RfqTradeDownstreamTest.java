@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -91,7 +92,8 @@ class RfqTradeDownstreamTest {
     @DisplayName("a trades two legs are paired requester first and a cut is passed on not sent")
     void aTradesTwoLegsArePairedRequesterFirstAndACutIsPassedOnNotSent() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         Recording listener = new Recording();
         poller.addTradeListener(listener);
         queue.offer(leg(42, 0, 5, TRADE));
@@ -128,7 +130,8 @@ class RfqTradeDownstreamTest {
     @DisplayName("the reported position stays before a leg whose partner is unread")
     void theReportedPositionStaysBeforeALegWhosePartnerIsUnread() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.addTradeListener(new Recording());
         queue.offer(cut());
         queue.offer(leg(42, 0, 5, TRADE));
@@ -145,7 +148,8 @@ class RfqTradeDownstreamTest {
     @DisplayName("a leg without its partner is not copied")
     void aLegWithoutItsPartnerIsNotCopied() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions(), new SessionRegistry());
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         Recording listener = new Recording();
         poller.addTradeListener(listener);
         queue.offer(leg(42, 0, 5, TRADE));
@@ -161,7 +165,8 @@ class RfqTradeDownstreamTest {
     @DisplayName("a trades report states its own time and account")
     void aTradesReportStatesItsOwnTimeAndAccount() {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), new HashMap<>(),
-                new SessionRegistry());
+                new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setAccountNames(id -> id == 5 ? "ACC5" : null);
 
         String report = "|" + ArtioOutboundTestSupport.encode(poller.buildTradeExecuted(leg(42, 0, 5, TRADE)))

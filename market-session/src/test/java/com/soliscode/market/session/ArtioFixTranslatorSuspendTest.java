@@ -131,7 +131,7 @@ class ArtioFixTranslatorSuspendTest {
 
     private MatchingCommand callCancel(final Encoder ocr) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(ocr);
-        return translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback());
+        return translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, "CLIENT1", null, rejectCallback());
     }
 
     private MatchingCommand callCancelReplace(final Encoder ocrr) {

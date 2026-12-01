@@ -8,12 +8,13 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
+import com.soliscode.market.session.fixoe.OeSessionDialects;
 
 import uk.co.real_logic.artio.session.Session;
 
@@ -55,10 +56,17 @@ final class OeRejectSender {
             if (ctx.symbol != null) {
                 er.symbol(ctx.symbol);
             }
-            // Side is required on an ExecutionReport: echo the request's side when it is a
-            // side digit, else default to Buy so a reject for a side-less inbound (e.g. a
+            // Side is required on an ExecutionReport. The dialect echoes the request's when it can, and
+            // otherwise writes its own value, so a reject for a side-less inbound (e.g. a
             // QuoteRequest mis-sent to the order-entry port) still reaches the participant.
-            er.side(ctx.side >= '1' && ctx.side <= '9' ? ctx.side - '0' : OeCodes.SIDE_BUY);
+            int rawSide = ctx.side >= '0' && ctx.side <= '9' ? ctx.side - '0' : ctx.side;
+            if (ctx.side < '0') {
+                rawSide = 0; // T-0182: a control byte is not the digit of its number
+            }
+            if (ctx.sideLength > 1 && isFixt(session)) {
+                rawSide = 0; // T-0182: not its first character, which FIX 4.4 repeats
+            }
+            er.side(OeNumericCodes.side(rawSide), rawSide);
             if (reason != null && !reason.isEmpty()) {
                 er.text(reason);
             }
@@ -82,7 +90,7 @@ final class OeRejectSender {
     void sendQuoteReject(final Session session, final String quoteReqId, final @Nullable String quoteId,
                                  final @Nullable String symbol, final int quoteStatus, final String reason) {
         try {
-            final long pos = SessionOutboundWriter.send(session,
+            final long pos = oeSender.sendEncoded(session,
                     RfqStatusRefusals.quoteRefused(quoteReqId, quoteId, symbol, quoteStatus, reason));
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on quote reject rc={} session={}", pos, session.compositeKey());
@@ -162,9 +170,9 @@ final class OeRejectSender {
         warnIfBackPressured(pos, session);
     }
 
-    /// T-0181: sends a drop-copy session's `BusinessMessageReject (35=j)` (380 = 3) in the default
-    /// dialect: drop-copy session ids overlap the order-entry sessions', so its dialect is never
-    /// looked up by id.
+    /// T-0181: sends a drop-copy session's `BusinessMessageReject (35=j)` (380 = 3) in drop copy's own
+    /// FIX 4.4 dialect (T-0182: the default can be another version's). Drop-copy session ids overlap
+    /// the order-entry sessions', so its dialect is never looked up by id.
     ///
     /// @param session the drop-copy session
     /// @param messageType the refused message's type
@@ -173,8 +181,13 @@ final class OeRejectSender {
         MutableOeRejectView reject = new MutableOeRejectView();
         reject.set(ArtioMarketAcceptor.msgTypeToString(messageType), BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE,
                 reason);
-        warnIfBackPressured(oeSender.sendBusinessReject(session, reject, oeSender.dialects().defaultDialect()),
+        warnIfBackPressured(oeSender.sendBusinessReject(session, reject, oeSender.dialects().dropCopyDialect()),
                 session);
+    }
+
+    private boolean isFixt(final Session session) {
+        OeSessionDialects.Dialect dialect = oeSender.dialects().forSession(session.id());
+        return dialect != null && dialect.isFixt();
     }
 
     private static void warnIfBackPressured(final long pos, final Session session) {

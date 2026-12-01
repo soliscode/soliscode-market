@@ -315,6 +315,22 @@ public final class SessionOutboundWriter {
         }
     }
 
+    /// T-0182: runs work under `session`'s send lock, which [#resetSequenceNumbers] and its library's poll
+    /// take too: the poll does not change the session's state meanwhile.
+    ///
+    /// @param session the Artio session
+    /// @param work the work; its result is returned
+    /// @return the work's result
+    public static int locked(final Session session, final IntSupplier work) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
+            return work.getAsInt();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /// T-0255: runs work that writes to `library`'s sessions (disconnects carried out after a
     /// poll, for instance) under the library's send lock.
     ///
