@@ -1460,7 +1460,8 @@ venue's application schema below (`market-session/src/main/resources/sbe/oe-sbe-
   ...). A `char` field is absent when 0; a byte that is not a printable character is no valid value.
 - A request without a field FIX 4.4's dictionary requires (ClOrdID; Side on templates 1 to 3; OrdType
   on 1 and 3; MassCancelRequestType on 4) is refused with a BusinessMessageReject, reason 5, naming
-  the field, as FIX refuses it.
+  the field. On FIX the venue does not check an application message's body against the dictionary: a
+  mass cancel with no type is refused as below ("Mass cancels").
 - Strings are fixed-length `char` arrays, ending at the first 0 or at their length: ClOrdID,
   OrigClOrdID, ExecID, OrderID as text, MassStatusReqID `char[20]`; Account, Symbol,
   SecurityType `char[16]`; SecurityID `char[12]`; ExpireDate, MaturityDate, IssueDate
@@ -1712,13 +1713,48 @@ but for the exceptions in `RELEASES.md`.
   - `CashOrderQty (152)` alone counts as no `OrderQty`. A refused `G` leaves its order as it was.
   - A reject that repeats the request's `Side` writes 1, 2, 5 or 6, and `54=7` for anything else, a longer
     value included. `35=9` has no `Side`.
-- **Mass cancel (`q`).** A request with a field that narrows it and the venue does not use, or with
-  `MassCancelRequestType (530)` other than 1 or 7, **cancels nothing**. The answer is a `35=r` with
-  `531=0`, and `532=99` for a field, a repeated one included, or `532=0` for a type. If 530 is repeated,
-  missing, or too long for a `35=r`, the answer is a `35=j`.
+- **Mass cancel (`q`):** see "Mass cancels" below.
 - **The other messages** (RFQ, `f`, `h`, `y` and `d`) are sent in SP2. In a `y` entry, `MinPriceIncrement
   (969)` is in the Instrument, then come `RoundLot (561)` and `Currency (15)`. `d` has no `RoundLot`.
   The rate warning's `h` has the venue's own `336=SESSION` and `340=101`, which SP2 allows.
+
+**Mass cancels (T-0487, Feature 040 Rules MC-1 to MC-6).** On FIX 4.4, SP2 and FIXP, an
+`OrderMassCancelRequest` (`35=q`, template 4) cancels only the client's own open orders that match **every**
+condition it has. `TotalAffectedOrders (533)` counts only those. If none match, it is accepted with 0.
+
+- **Type:** `MassCancelRequestType (530)` is 1 (one security, which it must name) or 7 (all orders). Type 7 may
+  also name an instrument, and then cancels only that instrument's orders.
+- **Instrument:** `Symbol`, or `SecurityID` with `SecurityIDSource`, or both.
+- **`Side (54)`** (FIX only): 1 cancels buys, and 2 cancels every sell, short sales included. With no `Side`, both
+  are cancelled.
+
+A request that is refused cancels nothing. The venue sends one `OrderMassCancelReport` (`35=r`, template 12)
+with the request's 530 and `531=0`, or a business reject where the table says so:
+
+| Refused | 532 | `Text (58)` |
+|---------|-----|-------------|
+| A type other than 1 or 7 | 0 | `Unsupported MassCancelRequestType (530) value <v>`. On SP2, `Unsupported on FIX 5.0 SP2: MassCancelRequestType (530) value <v>` |
+| It names no instrument the venue knows, and `market.session.mass-cancel.unknown-instrument` is `REJECT` (the default). With `ACCEPT` it is accepted with `533=0` | 1 | why, `Unknown symbol: <symbol>` for one |
+| A `SecurityID` that is another instrument's than the `Symbol`, or an unknown one with a known `Symbol`, with either setting | 1 | why |
+| A `SecurityID` with no `SecurityIDSource`, the reverse, or a source the venue does not take | 99 | why |
+| Type 1 that names no instrument | 99 | `MassCancelRequestType (530) 1 requires Symbol (55) or SecurityID (48)` |
+| FIX: `TradingSessionID (336)`, `TradingSessionSubID (625)` (#485), any `UnderlyingInstrument` field, and on type 7 the other `Instrument` fields. SP2 also: `Parties`, `TargetParties`, 1300 and 1301 (#480) | 99 | `Unsupported on <version>: <name> (<tag>)` |
+| FIX: a `Side` of one character other than 1 and 2, 5 and 6 (#493) included | 99 | `Unsupported on <version>: Side (54) value <v>` |
+| FIX: a `Side` that is empty or longer, or a `Symbol`, `SecurityID` or `SecurityIDSource` that is empty or over 64 characters, with either setting, even if a valid one follows it | 99 | `Invalid <name> (<tag>)` |
+| FIX 4.4: a malformed field (no `=`, or a tag that is not a positive number of up to 9 digits). SP2 skips it | 99 | `Malformed field` |
+| SP2: a repeated field that the venue reads, other than 530. FIX 4.4 uses the last value (#499) | 99 | `Repeated field: <name> (<tag>)` |
+| The venue fails before it sends anything, and could read 530 | 99 | `Internal error` |
+| 530 is missing or empty | a business reject (`380=5`) | `Required field missing: MassCancelRequestType (530)`. On FIXP, `MassCancelRequestType (530) is required` |
+| FIX: 530 is longer than one character, or repeated on SP2 | a business reject (`380=0`) | `Invalid MassCancelRequestType (530)`, or `Repeated field: ...` |
+| The venue fails before it sends anything, and could not read 530 | a business reject (`380=0`) | `Internal error` |
+
+- On type 1, the other `Instrument` fields are ignored, because they describe the security.
+- On both FIX versions, every answer has the whole `ClOrdID`, up to 1,024 characters, and the first 1,024 of a
+  longer one. A `35=r` for a request that had none has no tag 11.
+- On both FIX versions, a data field, such as `EncodedText (355)` or `Signature (89)`, is read by its length, as
+  above. What is inside it is never malformed, or a field of the message.
+- A mass cancel that the throttle rejects has the throttle's text, in a `35=r` with `532=99`. On FIX, one whose
+  530 cannot be reported, or that cannot be decoded or read, gets a `35=j` with `380=4`.
 
 **Order mass status (`35=AF`)** with no `Symbol` is for every open order of the client, and gets a report
 for each one, in every version. Before T-0182 it was not answered. `AF` and mass cancels reach all of the

@@ -2,7 +2,7 @@
 
 > Java design for `market-plugin-api` (T-0413, [ADR 051](../../system-design/system/decisions/051-plugin-api-artifact.md)): the plugin interfaces as a published artifact with a semantic version of their own, and how `market-app` loads plugins from a directory. A plugin built in another repository compiles against this artifact alone.
 
-**Artifact:** `com.soliscode:market-plugin-api:2.0.0`. **Packages:** `com.soliscode.market.api` (the core types below), `com.soliscode.market.api.fixoe.spi`, `com.soliscode.market.api.fixmd.spi`, `com.soliscode.market.api.fixmd.spi.events`, `com.soliscode.market.api.plugin`.
+**Artifact:** `com.soliscode:market-plugin-api:3.0.0`. **Packages:** `com.soliscode.market.api` (the core types below), `com.soliscode.market.api.fixoe.spi`, `com.soliscode.market.api.fixmd.spi`, `com.soliscode.market.api.fixmd.spi.events`, `com.soliscode.market.api.plugin`.
 
 ---
 
@@ -25,16 +25,18 @@ Every type keeps the package it had in `market-api`, so the move changes no impo
 
 ## 2. The version
 
-The module's POM has a literal `<version>2.0.0</version>`; the rest of market stays on `${revision}`. The root POM's `market-plugin-api.version` property names the same version for the dependency management entry `market-api` uses. `release.sh` installs the artifact with every release, under its version; a local install between releases overwrites the jar of the same version (ADR 051 §2).
+The module's POM has a literal `<version>3.0.0</version>`; the rest of market stays on `${revision}`. The root POM's `market-plugin-api.version` property names the same version for the dependency management entry `market-api` uses. `release.sh` installs the artifact with every release, under its version; a local install between releases overwrites the jar of the same version (ADR 051 §2).
 
-**How a plugin project gets it.** Market's artifacts are not deployed to a remote repository (`CLAUDE.md`, "Releases"). A plugin project on the same machine as market (the simulator's) resolves `com.soliscode:market-plugin-api:2.0.0` from the local Maven repository, where every release installs it. On another machine: check out market at a release tag that carries the version (`RELEASES.md` names the release in which each plugin API version first shipped; the module's POM at a tag has its version) and run `mvn -pl market-plugin-api -am install -DskipTests` there, which installs the root POM and the artifact. The artifact's POM has market's root POM as its parent, so the root POM must be installed with it. Its Javadoc is on the members-only Javadoc site with the rest of the venue's.
+**How a plugin project gets it.** Market's artifacts are not deployed to a remote repository (`CLAUDE.md`, "Releases"). A plugin project on the same machine as market (the simulator's) resolves `com.soliscode:market-plugin-api:3.0.0` from the local Maven repository, where every release installs it. On another machine: check out market at a release tag that carries the version (`RELEASES.md` names the release in which each plugin API version first shipped; the module's POM at a tag has its version) and run `mvn -pl market-plugin-api -am install -DskipTests` there, which installs the root POM and the artifact. The artifact's POM has market's root POM as its parent, so the root POM must be installed with it. Its Javadoc is on the members-only Javadoc site with the rest of the venue's.
 
 ```java
 public final class PluginApiVersion {
     /// The version of the plugin API this artifact is: copied into a plugin when it is compiled.
-    public static final String CURRENT = "2.0.0";
+    public static final String CURRENT = "3.0.0";
 }
 ```
+
+Since 3.0.0 the order-entry contract also says (T-0487, ADR 036 amendment 4) that `encode*Body` methods run on several threads, possibly at once, and must be thread-safe, that their views are valid only during the call, and what `OeMassCancelView.problem()` must refuse. The Javadoc of `OeFixFormatPlugin` and `OeMassCancelView` has the rules.
 
 Both plugin interfaces have, since 2.0.0 with no default:
 
@@ -50,7 +52,7 @@ The interfaces' class Javadoc states the obligation too. (In 1.1.0 it had a defa
 
 ### 2.1 The signature lists
 
-`src/test/resources/plugin-api/<version>.signatures`, one per version (`1.0.0`, `1.1.0`, `2.0.0`), one line per public or protected element of each public type in the module, sorted:
+`src/test/resources/plugin-api/<version>.signatures`, one per version (`1.0.0`, `1.1.0`, `2.0.0`, `3.0.0`), one line per public or protected element of each public type in the module, sorted:
 
 ```
 type public abstract interface com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin
@@ -73,7 +75,7 @@ Types (kind, modifiers, generic supertypes and type parameters, and for a sealed
 4. a type in such a list has, in the current signatures, an enum constant or record component that list lacks, or, for an interface or an abstract class, an `abstract` method that list lacks;
 5. a list of the same major and minor version as `CURRENT` is not exactly the current signatures: a patch release changes no signature, since the venue's check ignores the patch number and a plugin compiled against an addition in 1.1.1 would load on 1.1.0.
 
-1.0.0's list is generated from the code as `market-api` 0.1.35 released it (`market-api/src/main` is unchanged since `v0.1.35`); 1.1.0's adds `PluginApiVersion` and the two `pluginApiVersion()` methods. 2.0.0's is T-0182's (ADR 051 §2); the 1.x lists are unchanged. A Javadoc fix changes no line.
+1.0.0's list is generated from the code as `market-api` 0.1.35 released it (`market-api/src/main` is unchanged since `v0.1.35`); 1.1.0's adds `PluginApiVersion` and the two `pluginApiVersion()` methods. 2.0.0's is T-0182's and 3.0.0's is T-0487's (ADR 051 §2); the earlier lists are unchanged. A Javadoc fix changes no line.
 
 ## 3. Loading plugins (market-app)
 
@@ -84,7 +86,7 @@ Types (kind, modifiers, generic supertypes and type parameters, and for a sealed
 
 `OeFixConfiguration` and `MdFixConfiguration` both `@Import` it (the relay process imports `MdFixConfiguration` explicitly) and discover through `PluginDiscovery.discover(<interface>, pluginClassLoader, <manifest reader>)`. It iterates `ServiceLoader.load(<interface>, loader)` and reads each manifest; a `ServiceConfigurationError` or `LinkageError` there refuses start-up with an `IllegalStateException` naming the provider (where `ServiceLoader` says it), the jars of the plugin directory, and the venue's API version, with the error as its cause. The registries depend on the holder, so Spring destroys them, and the plugins' `stop()` runs, before the loader closes.
 
-`PluginApiCompatibility.check(formatId, plugin)` runs on every enabled plugin before it reaches its registry: it calls `pluginApiVersion()` (a `LinkageError` is refused as above), parses it and `PluginApiVersion.CURRENT` as three non-negative integers, and throws `IllegalStateException` (start-up fails) unless the majors are equal and the declared minor is at most the current one. The message names the format id, the plugin class, its jar (its code source), the declared version and the venue's. A plugin that declares 1.x, does not link, or cannot be read as a service is refused with one text instead: `Start-up refused. Plugin <name or jar> does not work with plugin API 2.0.0: <cause>. Rebuild it for API 2.0.0.` Each plugin loaded is logged at INFO with its format id, jar and declared version.
+`PluginApiCompatibility.check(formatId, plugin)` runs on every enabled plugin before it reaches its registry: it calls `pluginApiVersion()` (a `LinkageError` is refused as above), parses it and `PluginApiVersion.CURRENT` as three non-negative integers, and throws `IllegalStateException` (start-up fails) unless the majors are equal and the declared minor is at most the current one. The message names the format id, the plugin class, its jar (its code source), the declared version and the venue's. A plugin that declares an earlier major version from 1 on (1.x or 2.x), does not link, or cannot be read as a service is refused with one text instead: `Start-up refused. Plugin <name or jar> does not work with plugin API 3.0.0: <cause>. Rebuild it for API 3.0.0.` Each plugin loaded is logged at INFO with its format id, jar and declared version.
 
 An order-entry plugin from the directory is used by naming it in `market.oe-fix.default-dialect`, or, with `OE_DIALECT_NEGOTIATION`, by mapping a session to it in `market.oe-fix.dialects` (T-0181, `OeFixConfiguration`'s class comment).
 
@@ -112,7 +114,7 @@ The plugin (`com.example.externaloe.ExternalOePlugin`, format id `external.fix.4
 
 **A plugin built against the published artifact.** The test also compiles, at run time with the JDK's compiler (`javax.tools`), a second source beside the first (`src-current/`: `com.example.externaloe.CurrentOePlugin`, format id `external.current.fix.4.4.oe`, the same delegation, `Text (58)` = `external plugin 1.1`), with `-classpath` naming **only the installed `market-plugin-api` jar** (found through `PluginApiVersion`'s code source, which in the system tests is the jar in the local Maven repository; the test fails if it is a directory). It overrides `pluginApiVersion()` with `PluginApiVersion.CURRENT`. So the published artifact alone is enough to compile a plugin, and a plugin declaring the current version loads.
 
-`ExternalPluginSystemTest` copies the jar into a temporary directory and starts a venue with `market.plugins.directory` naming it: start-up is refused, and says to rebuild the plugin for 2.0.0. A second test starts a venue with the plugin compiled against the published artifact as `market.oe-fix.default-dialect`, logs on, and sends an order: the plugin is loaded from the directory, at 2.0.0, and used.
+`ExternalPluginSystemTest` copies the jar into a temporary directory and starts a venue with `market.plugins.directory` naming it: start-up is refused, and says to rebuild the plugin for the current version. A second test starts a venue with the plugin compiled against the published artifact as `market.oe-fix.default-dialect`, logs on, and sends an order: the plugin is loaded from the directory, at the current version (3.0.0), and used.
 
 ## 6. Documents the change updates
 

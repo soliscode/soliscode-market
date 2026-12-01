@@ -27,8 +27,8 @@ import com.soliscode.market.api.fixoe.spi.OeUserRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
 
 /// Fault-isolation wrapper around an [OeFixFormatPlugin] (F-040 / ADR-036). A
-/// buggy dialect plugin must not crash the Artio library poll thread or the
-/// matching-event path: the per-message `decode*` / `encode*` calls are wrapped so
+/// buggy dialect plugin must not crash the Artio library poll thread or
+/// a sending thread: the per-message `decode*` / `encode*` calls are wrapped so
 /// a thrown `Throwable` is caught, counted, and throttle-logged, and a safe
 /// default is returned (`false` for decode, `-1` for encode — the platform then
 /// emits no message / a reject). Lifecycle methods (`manifest`,

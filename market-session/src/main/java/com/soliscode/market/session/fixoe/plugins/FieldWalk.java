@@ -2,9 +2,7 @@
  * Copyright 2025 Evan Bergstrom
  * SPDX-License-Identifier: Apache-2.0
  */
-package com.soliscode.market.session.fixoe.plugins.fix50sp2standard;
-
-import com.soliscode.market.session.fixoe.FixDataFields;
+package com.soliscode.market.session.fixoe.plugins;
 
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
@@ -14,23 +12,36 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 ///
 /// A data field, which may have an SOH in it, is read by its length, but only if that length comes just
 /// before it, is its own (`EncodedTextLen (354)` for `EncodedText (355)`) and ends at an SOH. Otherwise
-/// it ends at the next SOH, so a wrong length does not hide what follows. Which fields are data is
-/// [FixDataFields]', by message.
+/// it ends at the next SOH, so a wrong length does not hide what follows. Which fields are data is the
+/// dialect's to say, by message.
 ///
 /// Every value the dialect reads is in one place in its message and in no repeating group, so the
 /// groups' fields need no special care (`Sp2CompletenessTest` checks it).
 ///
 /// Thread safety: not thread-safe; one per plugin, on the library's poll thread.
-final class Fix50Sp2Walk {
+public final class FieldWalk {
 
     private static final byte SOH = 1;
     private static final int MAX_TAG_DIGITS = 9;
 
     private final MutableAsciiBuffer buffer = new MutableAsciiBuffer(new byte[0]);
+    private final DataFields dataFields;
+
+    /// Says which fields are data, in one FIX version.
+    @FunctionalInterface
+    public interface DataFields {
+
+        /// Returns the data field a length field is for.
+        ///
+        /// @param msgType the message's type, packed as Artio packs it
+        /// @param lengthTag a field's tag
+        /// @return the data field's tag, or -1 when the field is not a length on this message
+        int dataTag(long msgType, int lengthTag);
+    }
 
     /// Receives each field.
     @FunctionalInterface
-    interface Fields {
+    public interface Fields {
 
         /// Receives a field.
         ///
@@ -39,6 +50,17 @@ final class Fix50Sp2Walk {
         /// @param offset where the value starts
         /// @param length the value's length, 0 when it is empty
         void onField(int tag, MutableAsciiBuffer buffer, int offset, int length);
+
+        /// Notes a malformed field: one with no `=`, or whose tag is not a positive number of at most
+        /// nine digits. The walk goes on after it. A dialect that skips it does nothing here.
+        default void onMalformed() { }
+    }
+
+    /// Creates a walk.
+    ///
+    /// @param dataFieldsArg says which fields are data
+    public FieldWalk(final DataFields dataFieldsArg) {
+        this.dataFields = dataFieldsArg;
     }
 
     /// Reads a message.
@@ -48,7 +70,8 @@ final class Fix50Sp2Walk {
     /// @param offset where it starts
     /// @param length its length
     /// @param fields receives each field whose tag is a number
-    void read(final long msgType, final byte[] message, final int offset, final int length, final Fields fields) {
+    public void read(final long msgType, final byte[] message, final int offset, final int length,
+            final Fields fields) {
         buffer.wrap(message);
         final int end = offset + length;
         int at = offset;
@@ -67,10 +90,12 @@ final class Fix50Sp2Walk {
             if (tag > 0 && tag == dataTag) {
                 stop = dataEnd(message, equals + 1, dataLength, stop, end);
             }
-            dataTag = FixDataFields.dataTag(msgType, tag);
+            dataTag = dataFields.dataTag(msgType, tag);
             dataLength = dataTag < 0 ? -1 : tag(message, equals + 1, stop); // a length reads as a tag does
             if (tag > 0) {
                 fields.onField(tag, buffer, equals + 1, stop - equals - 1);
+            } else {
+                fields.onMalformed();
             }
             at = stop + 1;
         }

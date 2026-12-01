@@ -20,7 +20,8 @@ public interface OeMassCancelReportView {
     /// @return `OrderID (37)`
     CharSequence orderId();
 
-    /// Returns `ClOrdID (11)` of the mass cancel request (`NONE` when it carried none).
+    /// Returns `ClOrdID (11)` of the mass cancel request. It is empty when the request had none or it
+    /// is not known, and the dialect then MUST leave the field out.
     ///
     /// @return `ClOrdID (11)`
     CharSequence clOrdId();

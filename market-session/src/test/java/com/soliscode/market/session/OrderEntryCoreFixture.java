@@ -4,12 +4,14 @@
  */
 package com.soliscode.market.session;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.Account;
@@ -38,7 +40,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 
 /// The FIX acceptor's [OrderEntryCore] over a real translator and order-context store, for the tests
 /// of another protocol's requests and their parity with FIX (Feature 042, T-0433): instruments `AAPL`
-/// (id 1) and `UST10Y` (id 2, CUSIP `91282CJL6`), firm [#FIRM] with account `ACCT1`, session
+/// (id 1), `UST10Y` (id 2, CUSIP `91282CJL6`) and [#LONG_SYMBOL] (id 3), firm [#FIRM] with account `ACCT1`, session
 /// [#SESSION_ID] for [#COMP_ID]; matching commands and mass cancel reports recorded as text.
 ///
 /// [#fix] runs a FIX message as the acceptor does (`dispatchOrderRequest`, the mass cancel's
@@ -53,6 +55,9 @@ public final class OrderEntryCoreFixture {
 
     /// The session's firm.
     public static final int FIRM = 7;
+
+    /// The symbol of instrument 3: as long as the longest value a FIX decoder keeps.
+    public static final String LONG_SYMBOL = "L".repeat(64);
 
     private final List<String> commands = new ArrayList<>();
     private final List<String> reports = new ArrayList<>();
@@ -94,6 +99,8 @@ public final class OrderEntryCoreFixture {
                 0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0, InstrumentConfigOverrides.NONE,
                 new InstrumentReference("TNOTE", "91282CJL6", SecurityIdSource.CUSIP, null, null, null, "USD")),
                 Principal.SYSTEM);
+        instruments.applyInstrumentCreated(new Instrument(3, LONG_SYMBOL, 1, 0, 0, 1, 0, TradingMode.ORDER,
+                0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0), Principal.SYSTEM);
         InMemoryMembershipService membership = new InMemoryMembershipService();
         membership.applyFirmCreated(new Firm(FIRM, "firm7", false, false, 0L, 0L), Principal.SYSTEM);
         membership.applyAccountCreated(new Account(1, FIRM, "ACCT1", false, 0, 0, 0, 0, 0, 0, 0, 0L, 0L),
@@ -138,6 +145,13 @@ public final class OrderEntryCoreFixture {
         }
         commands.add("dispatched " + cmd.commandType() + " " + cmd.orderId());
         return true;
+    }
+
+    /// Sets the answer to a mass cancel that names no instrument the venue knows.
+    ///
+    /// @param answer the answer
+    public void unknownInstrument(final MassCancelUnknownInstrument answer) {
+        core.massCancelUnknownInstrument(answer);
     }
 
     /// Sets the dialect the requests that follow are read in, as the acceptor does for each session.
@@ -215,11 +229,12 @@ public final class OrderEntryCoreFixture {
     ///
     /// @param orderId its id
     /// @param clOrdId its ClOrdID
-    /// @param symbol its symbol (AAPL is instrument 1, UST10Y instrument 2)
+    /// @param symbol its symbol (AAPL is instrument 1, UST10Y 2 and [#LONG_SYMBOL] 3)
     /// @param qty its quantity
     public void seedOrder(final long orderId, final String clOrdId, final String symbol, final long qty) {
-        OrderContext immutable = new OrderContext(orderId, clOrdId, "UST10Y".equals(symbol) ? 2 : 1, SESSION_ID,
-                0, 2, 0, 10_000L, qty, 0L, 0L, 0, FIRM, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        OrderContext immutable = new OrderContext(orderId, clOrdId,
+                LONG_SYMBOL.equals(symbol) ? 3 : "UST10Y".equals(symbol) ? 2 : 1, SESSION_ID, 0, 2, 0,
+                10_000L, qty, 0L, 0L, 0, FIRM, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
         orderContextStore.put(new MutableOrderContext(immutable, symbol, null, COMP_ID));
     }
 
@@ -260,11 +275,8 @@ public final class OrderEntryCoreFixture {
             cmd = translator.translateCancelReplace(f.buffer(), f.offset(), f.length(), SESSION_ID, FIRM, COMP_ID, 0,
                     null, rejects);
         } else if (message instanceof OrderMassCancelRequestEncoder) {
-            ArtioFixTranslator.MassCancelRequestDescriptor descriptor =
-                    translator.translateMassCancelRequest(f.buffer(), f.offset(), f.length(), asCallback(rejects));
-            if (descriptor != null) {
-                core.massCancel(descriptor, origin, rejects);
-            }
+            core.massCancel(translator.translateMassCancelRequest(f.buffer(), f.offset(), f.length(), null), origin,
+                    rejects);
             return;
         } else {
             throw new IllegalArgumentException("not an order-entry message: " + message);
@@ -272,29 +284,14 @@ public final class OrderEntryCoreFixture {
         dispatch(cmd, rejects);
     }
 
-    private static ArtioFixTranslator.RejectionCallback asCallback(final RejectSink rejects) {
-        return new ArtioFixTranslator.RejectionCallback() {
-            @Override
-            public void rejectOrder(final long orderId, final String reason) {
-                rejects.rejectOrder(orderId, reason);
-            }
-
-            @Override
-            public void rejectOrderWithReason(final long orderId, final int ordRejReason, final String reason) {
-                rejects.rejectOrderWithReason(orderId, ordRejReason, reason);
-            }
-
-            @Override
-            public void rejectCancel(final String reason) {
-                rejects.rejectCancel(reason);
-            }
-
-            @Override
-            public void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
-                    final String reason) {
-                rejects.rejectCancel(cxlRejReason, order, reason);
-            }
-        };
+    /// Runs a FIX mass cancel, given as text, as the acceptor does, in the dialect set by [#dialect].
+    ///
+    /// @param message the whole message, with `|` for each SOH
+    /// @param rejects where its refusals go
+    public void rawMassCancel(final String message, final RejectSink rejects) {
+        byte[] bytes = message.replace('|', '\u0001').getBytes(StandardCharsets.ISO_8859_1);
+        core.massCancel(translator.translateMassCancelRequest(new UnsafeBuffer(bytes), 0, bytes.length, null), origin,
+                rejects);
     }
 
     /// A [RejectSink] keeping each reject as text: `order <OrdRejReason> <text>` and

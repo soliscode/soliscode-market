@@ -325,7 +325,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `FirmPositionStore` | Aggregates cumulative filled quantity per (firmId, instrumentId) pair, summing fills from |
 | `FixSpecRejectCodeMapper` | FIX-spec-correct default mapping for `RejectCause` to |
 | `GtdExpiryMonitor` | Dedicated low-priority thread that monitors GTD order expiry times and synthesizes |
-| `InboundOrderContext` | Package-private: the acceptor's pre-scan of an inbound order-entry message (ClOrdID, OrigClOrdID, Symbol, Side, and since T-0375 QuoteReqID 131, QuoteID 117, MassCancelRequestType 530) for the rejects it sends. Moved out of `ArtioMarketAcceptor` unchanged (T-0375). |
+| `InboundOrderContext` | Package-private: the acceptor's pre-scan of an inbound order-entry message (ClOrdID, OrigClOrdID, Symbol, Side, and since T-0375 QuoteReqID 131, QuoteID 117) for the rejects it sends. A throttled mass cancel is answered from its dialect's view (`ThrottledMassCancel`, T-0487). Moved out of `ArtioMarketAcceptor` unchanged (T-0375). |
 | `JdbcReferencePriceStore` | JDBC-backed implementation of `ReferencePriceStore`. |
 | `KillSwitchRegistry` | Thread-safe sets of blocked sessions, firms, and accounts. |
 | `LastTradePriceCache` | Per-instrument last trade price cache with venue segmentation (CLOB vs RFQ). Feature 018. T-0307: `updateRfq` called by `RfqTradeDownstream` once per RFQ trade; entries in a copy-on-write map, each price written by one poller. |
@@ -349,7 +349,13 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `ParticipantIdAllocator` | Venue-wide allocator that maps a FIX `senderCompID` (stable across |
 | `PasswordAuthenticator` | Verifies FIX Password (tag 554) against bcrypt hashes from the `market_sessions` JDBC table. |
 | `PendingCancelAllRegistry` | Tracks sessionIds with in-flight `CancelAll` commands. |
-| `PendingMassCancelRegistry` | Registry of in-flight mass-cancel requests (one entry per request) |
+| `PendingMassCancelRegistry` | The `CONFIRMED` mass cancels whose reports wait. Each entry is known by itself, never by its ClOrdID (T-0487): order ids map to it, it holds its requester, and whoever answers claims it first |
+| `MassCancelFlow` (package-private) | T-0487 (Feature 040 §6.3): a mass cancel from its translated request to its report, for every protocol: the order of the checks, the one filter (type, side, instrument), each refusal's answer, and at most one answer whatever fails. `ArtioOrderEntryCore` gives it what step 11 lets through. It returns `false` when the request's own immediate report was not stored. FIXP accepts a request by that and `FixpRejectSink.failed()`, not by the session's `storeFailed()` |
+| `MassCancelReader` (package-private) | T-0487 (Feature 040 §6.3): reads a mass cancel's view into a `MassCancelRequestDescriptor`, during its callback on FIX, in the order of the checks, each value once and each text copied before the next. A view that fails, with an `Error` too, is a failed request |
+| `MassCancelRequestDescriptor`, `MassCancelInstrument` | T-0487: a mass cancel as the platform reads it, and what it names (none, known, unknown, conflicting, badly named). One that cannot be read is given back as failed, so that step 11 counts it before it is answered |
+| `MassCancelUnknownInstrument` | `REJECT` or `ACCEPT`: `market.session.mass-cancel.unknown-instrument` (T-0487), set with `ArtioMarketAcceptor.setMassCancelUnknownInstrument` |
+| `ThrottledMassCancel` (package-private) | T-0487: the answer to a throttled FIX mass cancel, from what its session's dialect reads and not from the acceptor's scan |
+| `fixoe.plugins.FieldWalk`, `MassCancelDecoder`, `RefusedFields` | T-0487: shared by the FIX dialects. The walk reads a message to its end, with each version's data fields, and reports malformed fields. The decoder is a mass cancel's. The refused fields come from each version's resource file (`fix44-refused-fields.txt`, `fix50sp2-refused-fields.txt`) |
 | `PendingRequestCodec` | T-0378 — an order's pending request and a request's end as the session journal carries them to the spare (`SessionJournalRecords.REQUEST`, `REQUEST_END`), `OrderContextCodec`'s conventions; a recovered request has no exposure to undo. |
 | `PositionFillHandler` | Updates `PositionStore` and `DailyVolumeStore` on every fill; T-0307 `onRfqTrade` for each RFQ leg, on the leg's account |
 | `PositionRecord` | Tracks cumulative filled quantity for a single |

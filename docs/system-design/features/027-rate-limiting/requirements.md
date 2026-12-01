@@ -148,7 +148,7 @@ When a message is rejected by the throttle (over the limit under action `REJECT`
 | `NewOrderSingle` | `ExecutionReport` with `ExecType=Rejected`, `OrdRejReason=0`, `Text` as below |
 | `OrderCancelReplaceRequest` | `OrderCancelReject` with `CxlRejReason=99`, `Text` as below |
 | `OrderCancelRequest` | `OrderCancelReject` with `CxlRejReason=99`, `Text` as below |
-| `OrderMassCancelRequest` | `OrderMassCancelReport` with `MassCancelResponse=0` (cancel request rejected), `MassCancelRejectReason=99`, `Text` as below |
+| `OrderMassCancelRequest` | `OrderMassCancelReport` with `MassCancelResponse=0` (cancel request rejected), `MassCancelRejectReason=99`, `Text` as below. On FIX its `ClOrdID` (up to 1,024 characters) and type are those the session's dialect reads. If it cannot give the `ClOrdID`, that is the acceptor's scan's. One whose type is missing, too long or (on SP2) repeated, or that cannot be decoded or read, gets a `BusinessMessageReject` (35=j) with `BusinessRejectReason=4` (T-0487) |
 | `QuoteRequest` | `BusinessMessageReject` (35=j) with `BusinessRejectReason=4`, `Text` as below |
 | `Quote` | `BusinessMessageReject` (35=j) with `BusinessRejectReason=4`, `Text` as below |
 | `QuoteResponse` | `BusinessMessageReject` (35=j) with `BusinessRejectReason=4`, `Text` as below |

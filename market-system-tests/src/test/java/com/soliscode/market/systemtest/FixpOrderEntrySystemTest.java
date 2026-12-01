@@ -62,6 +62,7 @@ class FixpOrderEntrySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final String SYMBOL = "AAPL";
+    private static final String OTHER_SYMBOL = "MSFT";
 
     private static final class SharedPorts {
         private static volatile int oePortValue = -1;
@@ -214,6 +215,50 @@ class FixpOrderEntrySystemTest {
         assertThat(noClOrdId.get("refMsgType")).as("NewOrderSingle's template").isEqualTo("1");
 
         assertThat(client.errors()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0487: a mass cancel that is refused has one report and cancels nothing, and one of everything "
+            + "that names an instrument is limited to it")
+    void aMassCancelIsAlwaysAnswered() {
+        FixpTestClient client = established("FXPCLIENT1");
+        String order = id();
+        client.newOrder(FixpOrder.limit(order, SYMBOL, '1', 1, "90"));
+        client.awaitExecutionReport(order, '0', TIMEOUT);
+        String other = id();
+        client.newOrder(FixpOrder.limit(other, OTHER_SYMBOL, '1', 1, "90"));
+        client.awaitExecutionReport(other, '0', TIMEOUT);
+
+        refusedMassCancel(client, '1', "", "99",
+                "MassCancelRequestType (530) 1 requires Symbol (55) or SecurityID (48)");
+        refusedMassCancel(client, '1', "ZZZZ", "1", "Unknown symbol: ZZZZ");
+        refusedMassCancel(client, '7', "ZZZZ", "1", "Unknown symbol: ZZZZ");
+        refusedMassCancel(client, '5', SYMBOL, "0", "Unsupported MassCancelRequestType (530) value 5");
+
+        String mass = id();
+        client.massCancel(mass, '7', SYMBOL);
+        FixpReceived report = client.await(m -> m.kind() == Kind.ORDER_MASS_CANCEL_REPORT && m.isFor(mass), TIMEOUT);
+        assertThat(report.getChar("massCancelResponse")).isEqualTo('7');
+        assertThat(report.get("totalAffectedOrders")).as("the refused ones cancelled nothing").isEqualTo("1");
+        assertThat(report.get("symbol")).isEqualTo(SYMBOL);
+        client.awaitExecutionReport(order, '4', TIMEOUT);
+        String cancel = id();
+        client.cancel(cancel, other, OTHER_SYMBOL, '1');
+        client.awaitExecutionReport(cancel, '4', TIMEOUT); // it was still open
+        assertThat(client.errors()).isEmpty();
+    }
+
+    private static void refusedMassCancel(final FixpTestClient client, final char type, final String symbol,
+            final String reason, final String text) {
+        int mark = client.mark();
+        String mass = id();
+        client.massCancel(mass, type, symbol);
+        FixpReceived report = client.awaitFrom(mark, m -> m.isFor(mass), TIMEOUT);
+        assertThat(report.kind()).isEqualTo(Kind.ORDER_MASS_CANCEL_REPORT);
+        assertThat(report.getChar("massCancelRequestType")).isEqualTo(type);
+        assertThat(report.getChar("massCancelResponse")).as("rejected").isEqualTo('0');
+        assertThat(report.get("massCancelRejectReason")).isEqualTo(reason);
+        assertThat(report.get("text")).isEqualTo(text);
     }
 
     @Test

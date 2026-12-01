@@ -54,6 +54,16 @@ class ArtioSessionSinkTest {
     }
 
     @Test
+    @DisplayName("T-0487: a mass cancel's report that throws is not sent, and throws nothing, so that the cancels go")
+    void aMassCancelReportThatThrows() {
+        OeMassCancelReportView report = mock(OeMassCancelReportView.class);
+        when(sender.sendMassCancelReport(session, report)).thenThrow(new IllegalStateException("cannot encode"));
+
+        assertThat(sink.massCancelReport(report, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION))
+                .isEqualTo(OeOutboundSender.ENCODE_FAILED).isNotEqualTo(OrderEntrySink.NOT_STORED);
+    }
+
+    @Test
     @DisplayName("two sinks of the same Artio session are the same session; another session's are not")
     void identity() {
         when(session.compositeKey().remoteCompId()).thenReturn("CLIENT1");

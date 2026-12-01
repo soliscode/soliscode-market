@@ -35,6 +35,23 @@ public final class FixDataFields {
         return isOrderMessage(msgType) && isOn(msgType, lengthTag) ? orderDataTag(lengthTag) : -1;
     }
 
+    /// Returns the data field a length field is for, on a FIX 4.4 `OrderMassCancelRequest (35=q)`
+    /// (T-0487). The other versions' pairs are not data there: one could hide a field.
+    ///
+    /// @param msgType the message's type, packed as Artio packs it
+    /// @param lengthTag a field's tag
+    /// @return the data field's tag, or -1 when the field is not a length on this message
+    public static int fix44DataTag(final long msgType, final int lengthTag) {
+        int standard = standardDataTag(lengthTag);
+        if (standard > 0 || msgType != MASS_CANCEL) {
+            return standard;
+        }
+        return switch (lengthTag) {
+            case 348, 350, 354, 362, 364 -> lengthTag + 1;
+            default -> -1;
+        };
+    }
+
     /// The header's and the trailer's, which every message has.
     private static int standardDataTag(final int lengthTag) {
         return switch (lengthTag) {

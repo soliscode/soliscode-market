@@ -131,7 +131,7 @@ Artio library poll thread
 ## 5. Outbound flow
 
 ```
-Matching-event path
+A sending thread (here the outbound event poller, for an ExecutionReport)
   ExecutionReport build:
     platform fills OeExecReportView from MatchingEvent + OrderContext
     -> codec.encodeExecutionReportBody(view, bodyBuf, 0)         // raw bytes (ENC-1)
@@ -141,7 +141,7 @@ Matching-event path
 ```
 
 Both directions are allocation-free (ENC-3): reusable flyweight views inbound,
-reusable encode + frame buffers outbound, matching the MD encoders.
+encode and frame buffers of each thread outbound.
 
 ## 6. Negotiation (reuses F-038 infra)
 
@@ -944,7 +944,7 @@ it could change how or when the order trades, whatever its value. Informational 
     `OrderCancelReject` with `CxlRejReason (102) = 99`, the text, and the order's real `OrderID` and
     `OrdStatus (39)`.
   - The arrival throttle still comes first, as for any request. The FIX 4.4 dialect and FIXP always
-    answer `null`, so they are as before, and a test checks it.
+    answer `null` for these, so they are as before, and a test checks it. (FIX 4.4's `q` is §6.3's.)
 
 **Mass cancels** *(user)*. Ignoring a field that narrows a `35=q` would cancel orders the client meant to
 keep. On SP2 a request with one that the venue does not use is refused and cancels nothing. So is one
@@ -1102,6 +1102,278 @@ with the steps and limits above and when the port opens (also in `RELEASES.md`);
 participant to another version (close its orders and collect its old session's reports first), what
 starting the session store empty loses, the limits on replication and short sales, and rebuilding
 every plugin.
+
+### 6.3 Mass cancels: which orders, and an answer to each (T-0487)
+
+This replaces §6.2's "Mass cancels" where they differ: `Side`, the instrument on type 7, and what it says
+of FIX 4.4 and FIXP. §6.2's statement that the FIX 4.4 dialect's `problem()` is always `null` now holds for
+`D`, `F` and `G` only. Decisions marked *(user)* are on #487. The rules are MC-1 to MC-6.
+
+**The filter.** A mass cancel takes the participant's own open orders (§6.2, "Whose orders"), recovered
+ones included, that match **every** condition the request has. There is one filter, which #480 and #481
+extend:
+
+| Condition | From | Protocols |
+|-----------|------|-----------|
+| Instrument | `Symbol`, or `SecurityID` with `SecurityIDSource`, or both (RD-4). Type 1 needs it. Type 7 may have it *(user)* | FIX 4.4, SP2, FIXP |
+| Side | `Side (54)`: 1 is buys, 2 is every sell, short sales included, because only buy or sell is saved *(user)*. Absent is both | FIX 4.4, SP2 |
+
+An order's symbol is compared with the resolved instrument's, as type 1 does today. `35=r` counts the
+orders that match under every `TotalAffectedOrders` semantics. Under `CONFIRMED` only those are waited
+for. A request that matches none is accepted with `533=0`, at once. An accepted report has the resolved
+`Symbol` when the request names a known instrument, on type 7 too.
+
+**How FIX 4.4 reads `q`** *(user)*. Artio's on-the-fly parser stops at a malformed field, which hides those
+after it, and the decoder keeps only 530's first character. So the FIX 4.4 dialect reads `q` with a walk
+that goes to the message's end, shared with SP2's. It is told of each malformed field: one with no `=`
+(an empty one included), or whose tag is not a positive number of at most 9 digits.
+- **Any malformed field refuses the request.** The walk reads on, so that 530 is found wherever it is.
+  SP2 still skips the field, as §6.2 says.
+- **530 is kept whole.** Missing or empty, or longer than one character, it has SP2's answers.
+- **Data fields are read by their length** *(user)*, with §6.2's rule, so an SOH in one is not the start of a
+  malformed field, and its text is never read as fields. A wrong length hides nothing. The pairs are
+  FIX 4.4's own, on `q` and in its header and trailer: 90/91, 212/213, 93/89, 348/349, 350/351, 354/355,
+  362/363 and 364/365. SP2's other pairs are not data on FIX 4.4, where they could hide a field. A test
+  takes them from the standard dictionary. This is `q`'s part of #498, for the decoder.
+- **530's one character** is its byte, 0 to 255, on both versions, so a report has the byte that was sent. SP2
+  decodes it as ASCII today, which changes a byte over 127.
+- What FIX 4.4 does with a repeated field stays #499's: the last value is used. But a refused field or `Side`,
+  or a 55, 48 or 22 that is empty or too long (below), refuses the request wherever it comes. So `54=5` and
+  then `54=2` is refused, and so is a `Symbol` that is too long and then a valid one. `D`, `F` and `G` do not
+  change.
+
+**Refused fields, on FIX 4.4 as on SP2** *(user)*. Nothing is cancelled:
+
+| Field of `q` | Problem |
+|--------------|---------|
+| `TradingSessionID (336)`, `TradingSessionSubID (625)` (#485), any `UnderlyingInstrument` field, empty or not | `UNSUPPORTED_FIELD` |
+| On type 7, the `Instrument` fields other than 55, 48 and 22, empty or not. On type 1 they are ignored, because they describe the security | `UNSUPPORTED_FIELD` |
+| `Side` of one character other than 1 and 2, 5 and 6 (#493) included | `UNSUPPORTED_VALUE`, with the value |
+| `Side` that is empty, or longer than one character | `INVALID_VALUE`, without the value |
+| An empty 55, 48 or 22, on types 1 and 7. Taken as absent, it could remove the filter. The versions also read it differently on type 1 today | `INVALID_VALUE` |
+| A 55, 48 or 22 over 64 characters, on types 1 and 7, whatever the setting below *(user)*. The decoders keep 64, so one cut short could name another instrument, whose orders would be cancelled | `INVALID_VALUE`, without the value |
+| SP2 only: the four filters of #480, as before | `UNSUPPORTED_FIELD` |
+| FIX 4.4 only: a malformed field | `MALFORMED_FIELD`, a new kind |
+
+- These are the fields each version defines for `q`. Others, such as 1301 on FIX 4.4, are ignored as today,
+  as they are on any message. MC-1 says so.
+- The FIX 4.4 dialect has a list of its own. As for SP2, a test takes the message's fields from the
+  **standard** dictionary (`market-test-support`, `fix/standard/FIX44.xml`), and fails if one is not in
+  exactly one class. The session dictionary (`artio/FIX44.xml`) has no `UnderlyingInstrument` on `q`.
+- SP2 also refuses a repeated 54.
+- FIXP has none of these problems. An empty `char` array there is an absent field, by its schema.
+
+**The order of the checks.** The first that applies is answered, and no order is looked for before the
+last has passed. They are in the shared core, **after** the throttle's step 11, so a refused request
+counts. Today a type 1 with no instrument is refused before it. A request that could not be decoded, or
+whose view failed, is also given to the core, as a failure. It takes step 11, with its reject, queue and
+drop actions, and is answered only if step 11 lets it through. So does one that is released from the
+queue. **One exception, as today:** FIXP refuses
+a request with no `ClOrdID` or no 530 (template 13, reason 5) before the core, and so before step 11.
+
+1. **530's state,** whatever `problem()` says, so that no report is ever written without a valid type.
+   Missing is a `35=j` with `380=5`. Too long is one with `380=0`. The texts are §6.2's. The venue does
+   not check an application message's body against the FIX dictionary, so this is the only check.
+   A repeated 530 on SP2 comes first, with its own `35=j`, as today.
+2. **What the dialect finds** (`problem()`): on FIX 4.4 a malformed field, on SP2 a repeated one. Then the first
+   refused field or `Side` in the order sent, then a 55, 48 or 22 that is empty or too long, then the type.
+3. **A type other than 1 or 7.**
+4. **A side that is not a buy or a sell,** when the dialect reports no problem. The platform refuses it,
+   so that no plugin can widen a request by mistake.
+5. **Type 1 with none of 55, 48 and 22.**
+6. **An instrument that cannot be used,** on type 1, or on type 7 with any of the three. `SecurityIDSource`
+   alone counts as naming one, and is refused, not ignored.
+
+**The view is read during its callback,** throttled or not, because it is valid only then (`OeRequestSink`).
+Read later, one that its plugin had cleared could have lost its side or instrument, and the request would cancel
+too much. It is read in the order of the checks: the `ClOrdID`, the type and `problem()`, and then the side and
+the instrument, but each only if the request is not refused by then. So a failure of a later one cannot change
+the answer to a request that checks 1 to 4 refuse. Each is read once, and a text is copied before the next is
+read, because a plugin may reuse one for all of them. FIXP reads its view in the same order. If `problem()`
+itself throws, the view has failed, whatever 530's state: the platform cannot tell whether a repeated 530
+should come first. An `Error` from a view is a failure like any other, and so what it had given is kept.
+
+**The answers.** Except where check 1 gives a `35=j`, each is one `35=r` (template 12 on FIXP) with the
+request's `ClOrdID` and 530. The fields and text are the same on all three protocols, but for the version
+in a dialect's text:
+
+| Case | 531 | 532 | `Text (58)` |
+|------|-----|-----|-------------|
+| Unsupported type | 0 | 0 | `Unsupported MassCancelRequestType (530) value <v>`. SP2 keeps its dialect's text |
+| Refused field or value (check 2) | 0 | 99 | the problem's text (§6.2). For `MALFORMED_FIELD`, `Malformed field` |
+| Side refused by the platform (check 4) | 0 | 99 | `Unsupported Side (54)` |
+| Type 1 that names no instrument | 0 | 99 | `MassCancelRequestType (530) 1 requires Symbol (55) or SecurityID (48)` |
+| **Badly named instrument:** 48 without 22, 22 without 48, or a source the venue does not take | 0 | 99 | RD-4's text |
+| **Conflicting instrument** *(user)*: a pair that is another instrument's than the `Symbol`, known or not, or an unknown pair with a known `Symbol` | 0 | 1 | RD-4's text |
+| **Unknown instrument:** an unknown `Symbol`, an unknown pair, or both | by the setting | | |
+| ... with `REJECT`, the default *(user)* | 0 | 1 | RD-4's text |
+| ... with `ACCEPT` *(user)* | 530 | | none. `533=0`, and the `Symbol` if one was sent |
+| **Internal error** before anything is sent | 0 | 99 | `Internal error` |
+
+- **`ACCEPT` is only for a request that names no instrument the venue knows** *(user)*. So a known `Symbol` is
+  never reported with 0 orders affected while its orders are open. A conflict, a bad name and every
+  other refusal are rejected with either setting.
+- **532 is 0 only for an `UNSUPPORTED_VALUE` of 530.** Today every `UNSUPPORTED_VALUE` gets 0, and so would a
+  `Side` value. A problem has no `35=r` only when its kind is `MISSING_FIELD`, `INVALID_VALUE` or
+  `REPEATED_FIELD` **and** its tag is 530. Today any missing or invalid field would have none. A
+  `MALFORMED_FIELD` always has tag 0 (the record's constructor refuses another), and so always has a `35=r`
+  after check 1.
+- **Every report fits.** A `Side` is never echoed beyond one character. The platform does the same for any
+  plugin: a mass cancel's `UNSUPPORTED_VALUE` whose value is over 64 characters is answered with the text
+  `Invalid <name> (<tag>)`. So is one with an SOH, which would add fields to the report. No other kind's text
+  has the value.
+  Otherwise a long value would make a report that cannot be encoded, and so no answer.
+- **The `ClOrdID` of an answer** *(user)*, on FIX: throttled or not, a `35=r` or a `35=j` has the whole `ClOrdID`,
+  up to 1,024 characters, and the first 1,024 of a longer one. A `35=r` has no tag 11 when the request had none
+  *(user)*: before, a throttled one had `11=NONE`. The limit is the platform's, so it holds for any
+  plugin and for the scan's. With the 64 of each other value, the longest report fits in 8 KiB. An answer that
+  was not throttled had 64 before.
+- **An internal error has at most one answer.** The venue attempts one, and never a second. The mass cancel
+  no longer uses `rejectCancel`, which sends nothing for a request with no `OrigClOrdID`. Who answers
+  depends on how far the request got:
+
+  | Failure | What happens |
+  |---------|--------------|
+  | **Before a report is given to the sink, or a pending entry is registered:** decoding, a view, a check, finding the orders | Nothing is cancelled. The answer is the `35=r` above if 530 was read and is valid. If not, it is a `35=j` (template 13) with `380=0`, and the `ClOrdID` if it is known. On FIX, until the view gives its own, that is the scan's. What the view gave is kept for the answer, also when decoding then fails. But if its `problem()` is that 530 is missing, too long or repeated, the answer is the `35=j`, whatever type it gave |
+  | **`CONFIRMED`, from registering up to the first dispatch:** registering, scheduling the timer, building the first cancel | Nothing is cancelled. The failure, the timer and confirmations (of separate cancels of the same orders) all have to claim the entry's `emitted` flag, so only one answers. If the failure gets it, it cancels the timer, removes what is **its own** (below), and answers as above. If another got it, the failure is only logged. Nothing is dispatched in either case, or if the timer could not be scheduled. Where no scheduler is set, there is no timer, as today |
+  | **`CONFIRMED`, once the first dispatch has been tried** | Only the pending entry answers, when all have confirmed or at its timer. A cancel that cannot be built, or whose dispatch throws, is logged, is counted as failed, and does not stop those after it |
+  | **`DISPATCHED` and `REQUESTED`, once the report has been given to the sink and not refused** | Logged, and not answered again. A cancel that cannot be built, or whose dispatch throws, is counted as failed and does not stop those after it |
+  | **The sink itself fails** | Below. It is never answered with another report |
+
+- **A pending entry is known by itself, not by its `ClOrdID`.** Each order id maps to its entry, and the
+  entry holds its requester. The timer and confirmations are given the entry, and **nothing is kept by
+  `ClOrdID`**. The entry is made before any of it is published, so a failure while registering can claim and
+  remove it. When it ends, in any way, it removes only the order ids that are still its own. So a retry of
+  a failed request, with the same `ClOrdID` and perhaps fewer orders, never counts the failed one's
+  confirmations, and the failed one's late callbacks never answer for it.
+- **Requests with the same `ClOrdID` no longer collide** (#447's first criterion). **What is left of #447** does
+  not depend on the `ClOrdID`: if two pending requests cover the same order, its confirmation counts only for
+  the later one. If the later one fails before its first dispatch, the order is not given back. Either
+  way, the earlier one may report at its timer, with a low count and the text that says it may be
+  incomplete. Today's code has the same limit.
+- **A deferred report that fails is logged and cleaned up.** Whatever the sink does, the entry removes
+  what is its own, the failure (an exception, or a result that says it was not sent or stored) is logged
+  with the `ClOrdID` and session, and nothing is thrown into the
+  timer or the poller. Today, if the sink throws, nothing is cleaned up. On the timer nothing is logged,
+  and on the poller the rest of that event's work is skipped.
+- **The sink on FIX** does not store. `ArtioSessionSink` catches its own exceptions and returns
+  `ENCODE_FAILED`. The core catches none around the immediate call to a sink, so FIXP's get through. If a
+  report cannot be encoded or sent, that is logged, and the cancels still go, as today (T-0182's
+  `aFixReportThatCannotBeSentDoesNotStopTheMassCancel`). So the one attempt can fail. The rules above keep
+  every report small enough to encode.
+- **The sink on FIXP** stores. A refused request is accepted once its answer is stored.
+  - **If the answer is not stored,** because the store fails or the report cannot be encoded, nothing is
+    dispatched, and the request is **not** accepted. A failed store is handled as today. If encoding throws,
+    the core lets the exception through, so the connection ends, as today. It is never only logged, because
+    the request would then be accepted with no answer, and its resend dropped. One case is an instrument
+    added while the venue runs, whose symbol is over FIXP's 16 characters.
+  - **Once it is stored,** the request is accepted. A failure after that, of a dispatch included, is logged
+    and does not throw, so a resend cannot add an answer.
+  - **Acceptance goes by the request's own result, never by the session's `storeFailed` flag.** That flag
+    is set by any report of the session, the poller's too, so today it can refuse a request whose own
+    answer is stored, and its resend gets a second one. The flag still ends the connection.
+    - **Not accepted:** the request's own immediate report returned `NOT_STORED`, or `r.failed()` is set, or an
+      exception got through. The outcome that the core's `massCancel` and `rejectThrottled` return says only
+      whether that report returned `NOT_STORED`. `rejectThrottled`'s also says whether it handled the type,
+      as its boolean does today.
+    - **Any other normal return from the core lets acceptance go on as today,** and the checks before the
+      core are as today. That includes an answer through `r`
+      (template 13, or a throttled `D`, `F` or `G`) that was stored, and a stop at step 11, whose reject, queue and
+      drop actions then apply as today: a dropped request must not be marked refused, or its resend could be
+      applied. It also includes a `CONFIRMED` request once its first dispatch has been tried, or once the timer
+      or confirmations have claimed its `emitted` flag, even if nothing was dispatched.
+    - A request released from the queue follows the same rule.
+  - A deferred `CONFIRMED` report is made after its request was accepted. If it fails, it is as above.
+- **A `35=j` on FIXP** needs `FixpRejectSink.rejectBusiness`, which is not overridden: the default would send
+  an ExecutionReport (template 10). It writes template 13 with the request's number, template 4, the
+  reason, the `ClOrdID` and the text. If that cannot be stored, `failed()` says so.
+
+**When it is throttled,** on every path (arrival, step 11, queued, expired and logout), a FIX request is
+answered from the **dialect's** view: its `ClOrdID`, its parsed 530 and its problem, copied together inside
+the decode callback, where a view's failure is caught too. The acceptor's first scan is not used, except for its
+`ClOrdID` until the view gives its own. If the view, or the decoding, fails after it gave its own, the answer is the `35=j` with that `ClOrdID`. An answer that is not throttled keeps the same
+`ClOrdID`. The scan uses the parser that stops at a malformed field, so it can lose the `ClOrdID` or the type,
+and it keeps one character. The core reports the type it is given, and makes up none, so one that is a NUL byte is
+reported as sent. Missing, too
+long, or repeated on SP2 is a `35=j` with `380=4`. Any other is the `35=r` of Feature 027, with the
+request's own type. If the dialect cannot decode it, it is the `35=j`, with the `ClOrdID` its view gave, or else the scan's. FIXP does not change: a throttled
+request with no 530 is still reported with type 7, which FIXP's request handler gives the core (Feature 042
+§5.3).
+
+**The setting** *(user)*: `market.session.mass-cancel.unknown-instrument`, `REJECT` (the default) or `ACCEPT`.
+It is for the whole venue, is read at start-up, and is beside `total-affected-semantics`. Any other
+value stops start-up, as for that enum. It changes only the "Unknown instrument" row.
+
+**The plugin API is 3.0.0** (ADR 051). Both changes are major. The 2.0.0 list is not edited, and 3.0.0 gets
+its own. Every 2.x plugin must be rebuilt. No release had 2.0.0.
+- **`OeMassCancelView.side()`,** with no default, is an `OeMassCancelSide`, parsed once as 530 is: `ABSENT`,
+  `VALID` with its `OeSide`, or `INVALID`. Only a missing field is `ABSENT`. An empty or unknown value is
+  `INVALID`, so it can never mean both sides. `OeSide.UNKNOWN`, which elsewhere also means absent, is
+  never `VALID`: the type's constructor refuses it.
+- **`OeRequestProblem.Kind.MALFORMED_FIELD`:** a field that cannot be read, so its name and tag are not known
+  (an empty name, tag 0). Of the venue's dialects, only FIX 4.4's uses it, for `q`. If a plugin finds one on
+  a `D`, `F` or `G`, it has the codes of `INVALID_VALUE`, and the text `Malformed field`.
+
+**Allocation.** The dialects allocate nothing to decode a valid mass cancel that has one 530. Apart from that, the
+platform's handling of one already allocates (texts and a descriptor during the callback, and then a list and a
+report). The filter adds nothing
+for each order, and new orders, cancels and replaces do not change.
+
+**Tests.**
+- **The filter,** with real messages through each dialect and through FIXP's view: each type, side (FIX) and
+  instrument, alone and together, under the three semantics. Orders are open on both sides and on two
+  instruments, current and recovered, beside another participant's. Each test checks every order that
+  must stay open.
+- **Reading FIX 4.4's `q`:** each kind of malformed field before and after each of 530, 54, 55, 48, 22, 336,
+  625 and an `Underlying` field, and 530 missing, empty, `75`, `15` and the byte `0xE9`. SP2 is tested with the
+  same messages, and skips the field.
+- **Data fields on FIX 4.4's `q`:** each of the eight pairs, with an SOH, text that looks like a field, and
+  text that looks malformed in its data: taken, and nothing in it is read. A length that is wrong, not
+  just before its field, or another field's hides nothing after it. An SP2-only pair is not data.
+- **The answers:** every row of the tables, on each protocol that can send it, with both values of the
+  setting. Each checks that there is exactly one answer and nothing was cancelled. A request is counted
+  before it is refused, except FIXP's above. Two problems at once get the first. A plugin's problem with
+  54 and no 530 gets the `35=j`. A `Side`, and a plugin's value, over 8 KiB are answered on both versions.
+- **Instruments:** each mix of a known, unknown, empty and absent `Symbol` with a known, unknown, conflicting,
+  incomplete and absent pair, on types 1 and 7, with both settings.
+- **Failures:** decoding, a view, registering, scheduling, building the first and a later cancel, and the
+  sink before and after it stores, under each semantics. With each, the timer, confirmations of separate
+  cancels of the same orders, and a FIXP resend run afterwards. Each checks how many answers there are
+  (never two), what was dispatched, and on FIXP whether the request was accepted. Template 13's stored
+  bytes, and a store that fails.
+- **A failed request retried** with the same `ClOrdID` and a narrower side: an order only the failed one had
+  is then confirmed, and the failed one's old timer and confirmation callbacks run. The retry's report
+  waits for its own orders, and counts only those. Nothing of either is left afterwards.
+- **A deferred report whose sink throws,** on the timer and on the poller: logged, all cleaned up, and the
+  poller still finishes the event (`reported()` and the journal).
+- **FIXP acceptance:** another report of the session fails to store after the answer is stored, after the
+  first `CONFIRMED` dispatch, and after a throttled answer. The client then reconnects and resends, and
+  gets no second answer. If the request's own answer is not stored, it is not accepted, and its
+  resend is answered. Also: each step 11 action (with a reconnect and a resend after a drop), a released
+  request, template 13 and a throttled `D`, `F` and `G` (each stored and not stored), and a first build that
+  fails after the timer or a confirmation has claimed the entry, then a resend.
+- **Two requests pending together** from different participants, with one `ClOrdID` and different orders, over
+  FIX and FIXP: each gets its own report and count, also when one fails before its first dispatch.
+- **Throttled:** 530 missing, too long, and after a malformed field, and 11 after one, on every path. A
+  request that fails to decode, with one token left, and with the reject, queue and drop actions.
+- **The fields:** each dialect against its standard dictionary. The FIX 4.4 input recording changes only for
+  mass cancels, and each changed line is explained.
+- **The setting:** its binding, its default and its catalog entry. The plugin API: a plugin for 2.0.0 refuses
+  start-up, and one for 3.0.0 loads.
+- **The shared test builder** (`ArtioOrderMassCancelRequestBuilder`) adds `54=1` to each request with no side
+  today. It must leave 54 out, or every test and benchmark that uses it (`FixLane`, so
+  `FixpVsFixBenchmark`, among them) would cancel only buys. A test checks its default message, and each
+  caller is checked.
+- **System tests,** in a fork group, over FIX 4.4, SP2 and FIXP: a one-sided cancel (FIX), type 7 with an
+  instrument, the orders left open shown to be still open, and each case that had no answer. A FIX 4.4
+  request with a malformed field and one with `530=75` cancel nothing. One venue has `ACCEPT`. A restart on
+  a persistent topology covers recovered orders.
+
+**Documents updated with the build:** `api-contracts.md` (its claim that the FIX dictionary refuses a missing
+field included), ADR 051, an amendment to ADR 036, Feature 027 (the throttled answers), Feature 042
+(§5.3's row on missing fields), `market-plugin-api.md`, `market-session.md`, the settings catalog, `CLAUDE.md`'s
+plugin API version, and `RELEASES.md` "Unreleased", where #182's text about mass cancels and plugin API
+2.0.0 also changes.
 
 ## 7. Strangler-fig migration (FIX 4.4)
 
@@ -1279,7 +1551,8 @@ plugin.
 
 - Inbound decode: Artio library poll thread; reusable flyweight views; no
   per-message heap allocation.
-- Outbound encode + frame: matching-event path; reusable encode/frame buffers.
+- Outbound encode + frame: several sending threads, possibly at once; encode/frame buffers of each thread. A
+  plugin's encode methods are thread-safe.
 - Per-session codec binding is a cheap index lookup; no per-message map allocation.
 - The platform's `OrderContextStore` / `PreTradeValidator` / dispatch are unchanged
   and remain on their existing threads.

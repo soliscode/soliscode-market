@@ -1461,12 +1461,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
             handleSecurityStatusRequest(buffer, offset, length, compositeKey);
         } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
-            var descriptor = artioFixTranslator.translateMassCancelRequest(buffer, offset, length, rejectCallback);
-            if (descriptor != null) {
-                orderEntryCore.massCancel(descriptor, new OrderEntryOrigin(intSessionId, firmId,
-                        session.compositeKey().remoteCompId(), new ArtioSessionSink(session, oeSender)),
-                        rejectCallback);
-            }
+            orderEntryCore.massCancel(artioFixTranslator.translateMassCancelRequest(buffer, offset, length,
+                    inboundContext.clOrdId), new OrderEntryOrigin(intSessionId, firmId,
+                    session.compositeKey().remoteCompId(), new ArtioSessionSink(session, oeSender)),
+                    rejectCallback);
         } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
             handleMassStatus(buffer, offset, length, intSessionId, session);
         } else if ((messageType == MSG_TYPE_SECURITY_LIST_REQ || messageType == MSG_TYPE_SECURITY_DEFINITION_REQ)
@@ -1621,14 +1619,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
             OrderEntryOrigin origin = new OrderEntryOrigin(intSessionId, info != null ? info.firmId() : 0,
                     ck.remoteCompId(), new ArtioSessionSink(session, oeSender));
-            // T-0182: no 35=r can be written for a mass cancel whose type is missing or too long
-            final OeSessionDialects.Dialect dialect = dialects.forSession(session.id());
-            boolean noReport = messageType == MSG_TYPE_ORDER_MASS_CANCEL && dialect != null
-                    && RequestProblems.noReport(dialect.plugin(), request);
-            if (noReport || !orderEntryCore.rejectThrottled(messageType, inboundContext.clOrdId,
-                    inboundContext.origClOrdId,
-                    inboundContext.massCancelRequestType, origin,
-                    rejectingCallback(binding.keyText(session), session, messageType), text)) {
+            RejectSink rejectSink = rejectingCallback(binding.keyText(session), session, messageType);
+            if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
+                ThrottledMassCancel.reject(dialects.forSession(session.id()), request, inboundContext.clOrdId,
+                        orderEntryCore, origin, rejectSink, text);
+            } else if (orderEntryCore.rejectThrottled(messageType, inboundContext.clOrdId, inboundContext.origClOrdId,
+                    (char) 0, origin, rejectSink, text) == OrderEntryCore.ThrottledReject.NONE) {
                 MutableOeRejectView reject = new MutableOeRejectView();
                 reject.set(msgType, BUSINESS_REJECT_APPLICATION_NOT_AVAILABLE, refId(messageType), text);
                 oeSender.sendBusinessReject(session, reject);
@@ -1758,16 +1754,21 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return true;
     }
 
-    /// The configured `TotalAffectedOrders` semantics (T-0041). The
-    /// outbound poller consults this to decide whether to drive
-    /// per-order confirmation accounting.
+    /// The configured `TotalAffectedOrders` semantics (T-0041), by which the outbound poller decides
+    /// whether to count each order's confirmation.
     MassCancelTotalAffectedSemantics massCancelSemantics() {
         return orderEntryCore.massCancelSemantics();
     }
 
-    /// T-0041 — records confirmation of one per-order Cancel (ER=4) under `CONFIRMED` semantics
-    /// ([ArtioOrderEntryCore#recordMassCancelConfirmation]). Called by [ArtioOutboundEventPoller]
-    /// after the per-order ExecutionReport has been given to its session's sink.
+    /// Sets the answer to a mass cancel that names no known instrument (T-0487), `REJECT` unless set.
+    ///
+    /// @param answer the answer
+    public void setMassCancelUnknownInstrument(final MassCancelUnknownInstrument answer) {
+        orderEntryCore.massCancelUnknownInstrument(answer);
+    }
+
+    /// T-0041: records one order's cancel under `CONFIRMED`. Called by [ArtioOutboundEventPoller] after
+    /// the order's own ExecutionReport has been given to its session's sink.
     ///
     /// @param orderId the cancelled order
     void recordMassCancelConfirmation(final long orderId) {

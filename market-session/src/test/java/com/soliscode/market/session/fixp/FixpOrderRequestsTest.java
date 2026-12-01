@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.session.fixp;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -12,13 +14,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.MessageWeightTable;
+import com.soliscode.market.session.OrderEntryCore;
 import com.soliscode.market.session.OrderEntryCoreFixture;
+import com.soliscode.market.session.OrderEntryOrigin;
 import com.soliscode.market.session.OrderEntrySessionsFixture;
+import com.soliscode.market.session.OrderEntrySink;
 import com.soliscode.market.session.RateLimitAction;
+import com.soliscode.market.session.RejectSink;
 import com.soliscode.market.session.fixp.sbe.oe.generated.BusinessMessageRejectDecoder;
 import com.soliscode.market.session.fixp.sbe.oe.generated.ExecutionReportDecoder;
 import com.soliscode.market.session.fixp.sbe.oe.generated.OrderCancelRejectDecoder;
@@ -27,6 +38,13 @@ import com.soliscode.market.session.fixp.sbe.session.generated.TerminateDecoder;
 
 import static com.soliscode.market.session.fixp.FixpFixture.CLIENT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyChar;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /// Feature 042 design §4.1, §5, §9 and Rules APP-2, APP-3, APP-5, THR-2 (T-0433): SBE requests from a
 /// client, through the acceptor, the throttle and the shared order-entry core, applied as on FIX;
@@ -389,6 +407,283 @@ class FixpOrderRequestsTest {
         assertThat(fixture.session(CLIENT).state().highestAccepted()).isEqualTo(2);
     }
 
+    /// A fixture whose core is `stub`.
+    private FixpOrderRequests over(final OrderEntryCore stub) {
+        fixture.close();
+        FixpOrderRequests requests = new FixpOrderRequests(stub);
+        fixture = new FixpFixture(sessions -> new FixpOrderEntry(limits.sessions(), sessions, requests, requests,
+                SbeReportEncoder::new));
+        return requests;
+    }
+
+    /// Makes an append of another report of the session fail, as the outbound poller's can.
+    private void failAnotherAppend() {
+        FixpSession session = fixture.session(CLIENT);
+        assertThat(session.append(out, 0, FixpSettings.MAX_FRAME_BYTES + 1, OrderEntrySink.NO_SHARD,
+                OrderEntrySink.NO_POSITION)).isEqualTo(FixpSession.NOT_APPENDED);
+        assertThat(session.storeFailed()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("T-0487: a mass cancel is accepted by its own result: another report's store failure does not "
+            + "refuse it, so its resend is not answered again")
+    void aMassCancelIsAcceptedByItsOwnResult(final boolean stored) {
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        when(stub.massCancel(any(), any(), any())).thenAnswer(call -> {
+            if (stored) {
+                failAnotherAppend(); // after its own report was stored
+            }
+            return stored;
+        });
+        over(stub);
+        TestClient client = fixture.established();
+        massCancel(client, request(r -> r.clOrdId = "M1"));
+        fixture.poll();
+
+        verify(stub).massCancel(any(), any(), any());
+        assertThat(fixture.session(CLIENT).highestAccepted()).isEqualTo(stored ? 1L : 0L);
+    }
+
+    /// A client that has reconnected, after the connection's end, and sends its first message again.
+    private void resend(final SbeRequest first) {
+        fixture.poll();
+        fixture.poll(); // the failed store ends the connection
+        assertThat(fixture.session(CLIENT).connection()).as("ended").isNull();
+        TestClient again = fixture.reestablished(1);
+        again.establishmentAck();
+        massCancel(again, first);
+        fixture.poll();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("T-0487: a refused mass cancel sent again after a reconnect has one stored answer: the first's when "
+            + "that was stored, though another report's was not, else the resend's")
+    void aRefusedMassCancelIsAnsweredOnceAcrossAReconnect(final boolean stored) {
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        OrderEntrySink full = mock(OrderEntrySink.class);
+        when(full.massCancelReport(any(), anyInt(), anyLong())).thenReturn(OrderEntrySink.NOT_STORED);
+        List<Boolean> results = new ArrayList<>();
+        when(stub.massCancel(any(), any(), any())).thenAnswer(call -> {
+            OrderEntryOrigin origin = call.getArgument(1);
+            boolean first = results.isEmpty();
+            boolean result = core.core().massCancel(call.getArgument(0), first && !stored ? new OrderEntryOrigin(
+                    origin.sessionId(), origin.firmId(), origin.participantCompId(), full) : origin,
+                    call.getArgument(2));
+            results.add(result);
+            if (first) {
+                failAnotherAppend();
+            }
+            return result;
+        });
+        over(stub);
+        SbeRequest noInstrument = request(r -> {
+            r.clOrdId = "M1";
+            r.massCancelRequestType = '1';
+            r.symbol = "";
+        });
+        massCancel(fixture.established(), noInstrument);
+        resend(noInstrument);
+
+        assertThat(results).isEqualTo(stored ? List.of(true) : List.of(false, true));
+        assertThat(fixture.store(CLIENT).nextSeqNo()).as("one answer is stored").isEqualTo(2);
+        assertThat(fixture.session(CLIENT).highestAccepted()).isEqualTo(1);
+        assertThat(core.commands()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0487: a CONFIRMED mass cancel whose first cancel is dispatched is accepted though another report "
+            + "is not stored: its resend is not applied, and it has one report")
+    void aDispatchedConfirmedMassCancelIsNotAppliedAgain() {
+        core = new OrderEntryCoreFixture(limits.registry(), MassCancelTotalAffectedSemantics.CONFIRMED);
+        core.seedOrder(900L, "O1", "AAPL", 100L);
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        when(stub.massCancel(any(), any(), any())).thenAnswer(call -> {
+            boolean result = core.core().massCancel(call.getArgument(0), call.getArgument(1), call.getArgument(2));
+            failAnotherAppend();
+            return result;
+        });
+        over(stub);
+        SbeRequest all = request(r -> {
+            r.clOrdId = "M1";
+            r.symbol = "";
+        });
+        massCancel(fixture.established(), all);
+        resend(all);
+
+        verify(stub).massCancel(any(), any(), any());
+        assertThat(core.commands()).containsExactly("cancel 1 1 900", "dispatched 2 900");
+        assertThat(fixture.session(CLIENT).highestAccepted()).isEqualTo(1);
+        assertThat(fixture.store(CLIENT).nextSeqNo()).as("not reported yet").isEqualTo(1);
+        core.confirmCancel(900L);
+        assertThat(fixture.store(CLIENT).nextSeqNo()).as("one report").isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RateLimitAction.class, names = {"REJECT", "QUEUE", "DROP"})
+    @DisplayName("T-0487: a mass cancel that step 11 stops is accepted whatever the action, and one that was dropped "
+            + "is not applied when it is sent again")
+    void aMassCancelStep11StopsIsAccepted(final RateLimitAction action) {
+        fixture.close();
+        limits = new OrderEntrySessionsFixture(action, MessageWeightTable.allOnes());
+        core = new OrderEntryCoreFixture(limits);
+        fixture = fixture();
+        TestClient client = fixture.established();
+        newOrder(client, new SbeRequest()); // the bucket's token
+        core.seedOrder(900L, "O1", "AAPL", 100L);
+        SbeRequest all = request(r -> {
+            r.clOrdId = "M1";
+            r.symbol = "";
+        });
+        massCancel(client, all);
+        fixture.poll();
+
+        assertThat(fixture.session(CLIENT).highestAccepted()).isEqualTo(2);
+        assertThat(core.commands()).doesNotContain("dispatched 2 900");
+        List<TestClient.Frame> answers = client.drain();
+        if (action == RateLimitAction.REJECT) {
+            assertThat(answers).singleElement().satisfies(f ->
+                    assertThat(f.templateId()).isEqualTo(OrderMassCancelReportDecoder.TEMPLATE_ID));
+        } else {
+            assertThat(answers).isEmpty();
+        }
+        if (action != RateLimitAction.DROP) {
+            return;
+        }
+
+        client.channel().endOfStream();
+        fixture.poll();
+        TestClient again = fixture.reestablished(2);
+        again.establishmentAck();
+        limits.contexts().values().forEach(limits::refill);
+        massCancel(again, all);
+        fixture.poll();
+        assertThat(again.drain()).as("the resend is not answered").isEmpty();
+        assertThat(core.commands()).as("nor applied").doesNotContain("dispatched 2 900");
+
+        massCancel(again, request(r -> {
+            r.clOrdId = "M2";
+            r.symbol = "";
+        }));
+        fixture.poll();
+        assertThat(core.commands()).as("a new one had the token").contains("dispatched 2 900");
+        assertThat(fixture.session(CLIENT).highestAccepted()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("T-0487: a mass cancel whose business reject is not stored is not accepted")
+    void aMassCancelWhoseBusinessRejectIsNotStoredIsNotAccepted() {
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        when(stub.massCancel(any(), any(), any())).thenAnswer(call -> {
+            fixture.store(CLIENT).close();
+            call.<RejectSink>getArgument(2).rejectBusiness(0, "M1", "Internal error");
+            return true;
+        });
+        over(stub);
+        massCancel(fixture.established(), request(r -> r.clOrdId = "M1"));
+        fixture.poll();
+
+        verify(stub).massCancel(any(), any(), any());
+        assertThat(fixture.session(CLIENT).highestAccepted()).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0487: a throttled order, cancel or replace is taken when its own reject is stored, though another "
+            + "report then is not, and not when its own is not")
+    void aThrottledOrdersRejectIsTakenByItsOwnResult() {
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        boolean[] anotherFails = {true};
+        when(stub.rejectThrottled(anyLong(), any(), any(), anyChar(), any(), any(), any())).thenAnswer(call -> {
+            OrderEntryCore.ThrottledReject sent = core.core().rejectThrottled(call.getArgument(0),
+                    call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4),
+                    call.getArgument(5), call.getArgument(6));
+            if (anotherFails[0]) {
+                failAnotherAppend();
+            }
+            return sent;
+        });
+        FixpOrderRequests requests = over(stub);
+        fixture.established();
+        FixpSession session = fixture.session(CLIENT);
+        for (final boolean stored : new boolean[] {true, false}) {
+            if (!stored) {
+                anotherFails[0] = false;
+                fixture.store(CLIENT).close();
+            }
+            for (final int template : List.of(SbeRequestViews.NEW_ORDER_SINGLE, SbeRequestViews.ORDER_CANCEL_REQUEST,
+                    SbeRequestViews.ORDER_CANCEL_REPLACE_REQUEST)) {
+                SbeRequest r = request(q -> q.origClOrdId = "O1");
+                int length = template == SbeRequestViews.ORDER_CANCEL_REQUEST ? r.sbeCancel(out)
+                        : r.sbeOrder(out, template == SbeRequestViews.ORDER_CANCEL_REPLACE_REQUEST);
+                assertThat(requests.reject(session, 1L, template, out, 0, length, "Rate limit"))
+                        .as("template %s, stored: %s", template, stored).isEqualTo(stored);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("design §5.3: a throttled mass cancel with no type is reported with type 7, another with its own")
+    void aThrottledMassCancelWithNoTypeIsReportedWithType7() {
+        TestClient client = fixture.established();
+        FixpOrderRequests requests = new FixpOrderRequests(core.core());
+        for (final char type : new char[] {(char) 0, '1'}) {
+            int length = request(r -> r.massCancelRequestType = type).sbeMassCancel(out);
+            assertThat(requests.reject(fixture.session(CLIENT), 1L, SbeRequestViews.ORDER_MASS_CANCEL_REQUEST, out, 0,
+                    length, "Rate limit")).isTrue();
+            fixture.poll();
+            TestClient.Frame f = client.application();
+            assertThat((char) new OrderMassCancelReportDecoder().wrap(f.buffer(), f.body(), f.blockLength(),
+                    f.version()).massCancelRequestType()).isEqualTo(type == 0 ? '7' : type);
+        }
+    }
+
+    @Test
+    @DisplayName("T-0487: a throttled mass cancel's reject is taken by its own result, not the session's flag")
+    void aThrottledMassCancelsRejectIsTakenByItsOwnResult() {
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        FixpOrderRequests requests = over(stub);
+        TestClient client = fixture.established();
+        fixture.poll();
+        assertThat(client).isNotNull();
+        FixpSession session = fixture.session(CLIENT);
+        UnsafeBuffer frame = new UnsafeBuffer(new byte[FixpSettings.MAX_FRAME_BYTES]);
+        int length = request(r -> r.clOrdId = "M1").sbeMassCancel(frame);
+
+        for (final OrderEntryCore.ThrottledReject result : OrderEntryCore.ThrottledReject.values()) {
+            when(stub.rejectThrottled(anyLong(), any(), any(), anyChar(), any(), any(), any())).thenReturn(result);
+            assertThat(requests.reject(session, 1L, SbeRequestViews.ORDER_MASS_CANCEL_REQUEST, frame, 0, length,
+                    "Rate limit")).as("%s", result).isEqualTo(result != OrderEntryCore.ThrottledReject.NOT_STORED);
+        }
+        when(stub.rejectThrottled(anyLong(), any(), any(), anyChar(), any(), any(), any()))
+                .thenReturn(OrderEntryCore.ThrottledReject.SENT);
+        failAnotherAppend();
+        assertThat(requests.reject(session, 1L, SbeRequestViews.ORDER_MASS_CANCEL_REQUEST, frame, 0, length,
+                "Rate limit")).as("its own was stored").isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0487: a business reject of a request is template 13, with its reason, id and text")
+    void aBusinessRejectIsTemplate13() {
+        OrderEntryCore stub = mock(OrderEntryCore.class);
+        when(stub.massCancel(any(), any(), any())).thenAnswer(call -> {
+            call.<RejectSink>getArgument(2).rejectBusiness(0, "M1", "Internal error");
+            return true;
+        });
+        over(stub);
+        TestClient client = fixture.established();
+        massCancel(client, request(r -> r.clOrdId = "M1"));
+        fixture.poll();
+
+        BusinessMessageRejectDecoder reject = businessReject(client.application());
+        assertThat(reject.refSeqNum()).isEqualTo(1);
+        assertThat(reject.refMsgType()).isEqualTo(SbeRequestViews.ORDER_MASS_CANCEL_REQUEST);
+        assertThat(reject.businessRejectReason()).isEqualTo((short) 0);
+        assertThat(reject.businessRejectRefId()).isEqualTo("M1");
+        assertThat(reject.text()).isEqualTo("Internal error");
+        assertThat(fixture.session(CLIENT).highestAccepted()).isEqualTo(1);
+    }
+
     @Test
     @DisplayName("without a registration nothing is applied and the message is not accepted")
     void withoutARegistration() {
@@ -435,6 +730,8 @@ class FixpOrderRequestsTest {
 
         sink.begin(fixture.session(FixpFixture.SECURE), 8L, views).rejectOrder(6L, "no store yet");
         assertThat(sink.failed()).as("a session with no FIXP session has no store").isTrue();
+        sink.begin(fixture.session(FixpFixture.SECURE), 9L, views).rejectBusiness(0, "M1", "no store yet");
+        assertThat(sink.failed()).as("a business reject too").isTrue();
     }
 
     @Test

@@ -5,6 +5,7 @@
 package com.soliscode.market.session;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -15,103 +16,143 @@ import org.jspecify.annotations.Nullable;
 /// awaiting per-order `ExecType=4` confirmations under `CONFIRMED`
 /// semantics (T-0041).
 ///
-/// Each pending entry is keyed by the inbound 35=q's `ClOrdID`. The
-/// registry maps each cancelled `orderId` back to its parent
-/// `ClOrdID` so the outbound-event path (`ArtioOutboundEventPoller` →
-/// [ArtioMarketAcceptor]) can decrement the
-/// expected count when a Cancel completion arrives. On hitting zero
-/// (or the timeout fallback), the registry's `emitted` guard ensures
-/// the 35=r summary is emitted exactly once.
+/// The registry maps each order's id to the entry that waits for it, and
+/// keeps nothing by `ClOrdID`, which two requests may share (T-0487,
+/// Feature 040 §6.3). The outbound-event path
+/// (`ArtioOutboundEventPoller` → [ArtioMarketAcceptor] →
+/// [MassCancelFlow]) records each order's confirmation. The last one,
+/// the timer, or a failure before the first dispatch claims the entry
+/// ([PendingEntry#claim]) before it answers, so there is at most one
+/// answer. An entry that ends removes only the order ids still its own.
 ///
-/// Thread safety: invoked from the session thread (T1) for
-/// register/decrement, and from the scheduler thread for the timeout
-/// callback. Methods on individual entries are guarded by the
-/// per-entry `AtomicBoolean emitted` flag plus synchronisation on the
-/// registry instance for map mutation.
+/// Thread safety: entries are registered, and removed on a failure, on
+/// the order-entry library poller's thread; confirmations come on the
+/// outbound poller's, and the timeout on its scheduler's. The map and
+/// the counts are guarded by the registry, and each claim is atomic.
 final class PendingMassCancelRegistry {
 
-    /// Per-mass-cancel pending entry. Tracks how many per-order ER=4
-    /// confirmations are still expected, the count that have
-    /// confirmed so far, the request scope echoed onto the deferred
-    /// 35=r, and the scheduled timeout future (cancellable when the
-    /// last confirmation arrives first).
+    /// One `CONFIRMED` mass cancel whose report waits. It is known by itself, never by its ClOrdID,
+    /// which another request may share. Whoever answers it claims it first.
     static final class PendingEntry {
-        final String clOrdId;
-        final char massCancelResponse;
-        final @Nullable String symbol;
-        int expectedCount;
-        int confirmedCount;
-        @Nullable ScheduledFuture<?> timeoutFuture;
-        final AtomicBoolean emitted = new AtomicBoolean(false);
+        private final String clOrdId;
+        private final char type;
+        private final @Nullable String symbol;
+        private final long[] orderIds;
+        private final int sessionId;
+        private final OrderEntrySink sink;
+        private final AtomicBoolean claimed = new AtomicBoolean();
+        private volatile @Nullable ScheduledFuture<?> timeout;
+        private int confirmedCount; // guarded by the registry
 
-        PendingEntry(final String clOrdIdArg, final char massCancelResponseArg,
-                     final @Nullable String symbolArg, final int expectedCountArg) {
+        /// Creates an entry.
+        ///
+        /// @param clOrdIdArg the request's ClOrdID
+        /// @param typeArg the request's type, which its report repeats
+        /// @param symbolArg the symbol its report has, or `null`
+        /// @param orders the instrument id and order id of each order it cancels
+        /// @param sessionIdArg the session id it was asked under
+        /// @param sinkArg the sink it was asked through
+        PendingEntry(final String clOrdIdArg, final char typeArg, final @Nullable String symbolArg,
+                final List<long[]> orders, final int sessionIdArg, final OrderEntrySink sinkArg) {
             this.clOrdId = clOrdIdArg;
-            this.massCancelResponse = massCancelResponseArg;
+            this.type = typeArg;
             this.symbol = symbolArg;
-            this.expectedCount = expectedCountArg;
+            this.orderIds = orders.stream().mapToLong(order -> order[1]).toArray();
+            this.sessionId = sessionIdArg;
+            this.sink = sinkArg;
+        }
+
+        /// Claims the one answer.
+        ///
+        /// @return whether nothing had claimed it
+        boolean claim() {
+            return claimed.compareAndSet(false, true);
+        }
+
+        /// Sets the timer.
+        ///
+        /// @param future the timer
+        void timeout(final ScheduledFuture<?> future) {
+            this.timeout = future;
+        }
+
+        /// Cancels the timer, if there is one. One that has started finds the entry claimed.
+        void cancelTimeout() {
+            ScheduledFuture<?> future = timeout;
+            if (future != null) {
+                future.cancel(false);
+            }
+        }
+
+        String clOrdId() {
+            return clOrdId;
+        }
+
+        char type() {
+            return type;
+        }
+
+        @Nullable String symbol() {
+            return symbol;
+        }
+
+        int sessionId() {
+            return sessionId;
+        }
+
+        OrderEntrySink sink() {
+            return sink;
         }
     }
 
-    /// ClOrdID of the inbound 35=q -> per-mass-cancel pending entry.
-    private final Map<String, PendingEntry> byClOrdId = new HashMap<>();
-
-    /// orderId of an issued Cancel -> the parent 35=q's ClOrdID.
-    private final Map<Long, String> orderIdToClOrdId = new HashMap<>();
+    /// Each order's pending mass cancel. If two cover one order, it is the later one's.
+    private final Map<Long, PendingEntry> byOrderId = new HashMap<>();
 
     PendingMassCancelRegistry() {}
 
-    /// Registers a new pending mass-cancel. Returns the entry for
-    /// the caller to populate the timeout future once scheduled.
-    synchronized PendingEntry register(final String clOrdId, final char massCancelResponse,
-                                       final @Nullable String symbol,
-                                       final Iterable<Long> dispatchedOrderIds,
-                                       final int expectedCount) {
-        PendingEntry entry = new PendingEntry(
-                clOrdId, massCancelResponse, symbol, expectedCount);
-        byClOrdId.put(clOrdId, entry);
-        for (final Long oid : dispatchedOrderIds) {
-            orderIdToClOrdId.put(oid, clOrdId);
+    /// Registers a mass cancel.
+    ///
+    /// @param entry the mass cancel
+    synchronized void register(final PendingEntry entry) {
+        for (final long orderId : entry.orderIds) {
+            byOrderId.put(orderId, entry);
         }
-        return entry;
     }
 
-    /// Records confirmation of one per-order Cancel (ER=4). Returns
-    /// the parent entry when this orderId belonged to a pending
-    /// mass-cancel; null otherwise.
+    /// Records that an order is cancelled.
+    ///
+    /// @param orderId the order
+    /// @return its mass cancel when that was the last of its orders, else `null`
     synchronized @Nullable PendingEntry recordConfirmation(final long orderId) {
-        String clOrdId = orderIdToClOrdId.remove(orderId);
-        if (clOrdId == null) {
-            return null;
-        }
-        PendingEntry entry = byClOrdId.get(clOrdId);
+        PendingEntry entry = byOrderId.remove(orderId);
         if (entry == null) {
             return null;
         }
         entry.confirmedCount++;
-        return entry;
+        return entry.confirmedCount >= entry.orderIds.length ? entry : null;
     }
 
-    /// Removes the pending entry for `clOrdId` and any remaining
-    /// orderId reverse-mappings owned by it. Called once the 35=r
-    /// summary has been emitted (whether via confirmation or
-    /// timeout).
-    synchronized void clear(final String clOrdId) {
-        PendingEntry entry = byClOrdId.remove(clOrdId);
-        if (entry == null) {
-            return;
+    /// Returns how many of a mass cancel's orders are confirmed.
+    ///
+    /// @param entry the mass cancel
+    /// @return the count
+    synchronized int confirmedCount(final PendingEntry entry) {
+        return entry.confirmedCount;
+    }
+
+    /// Lets a mass cancel go: the orders that are still its own, and no other's.
+    ///
+    /// @param entry the mass cancel
+    synchronized void remove(final PendingEntry entry) {
+        for (final long orderId : entry.orderIds) {
+            byOrderId.remove(orderId, entry);
         }
-        orderIdToClOrdId.values().removeIf(clOrdId::equals);
     }
 
-    /// Returns the pending entry for `clOrdId`, or null when none.
-    /// For test inspection.
-    synchronized @Nullable PendingEntry get(final String clOrdId) {
-        return byClOrdId.get(clOrdId);
-    }
-
-    /// Returns the number of pending entries. For test inspection.
+    /// Returns the number of orders that wait. For tests.
+    ///
+    /// @return the number
     synchronized int size() {
-        return byClOrdId.size();
+        return byOrderId.size();
     }
 }

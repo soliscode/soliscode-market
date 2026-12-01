@@ -12,8 +12,8 @@ import com.soliscode.market.api.plugin.PluginApiVersion;
 
 /// The plugin API's compatibility rule (T-0413, ADR 051 §2): a venue whose plugin API is `M.n.p`
 /// loads a plugin that declares `M.m.q` with `m ≤ n`, whatever `q`; anything else refuses
-/// start-up. A plugin built for API 1.x, whose first major version had another interface, is
-/// told to be rebuilt ([#rebuild]).
+/// start-up. A plugin built for an earlier major version, from 1 on, is told to be rebuilt
+/// ([#rebuild]).
 ///
 /// Thread safety: stateless.
 public final class PluginApiCompatibility {
@@ -44,7 +44,7 @@ public final class PluginApiCompatibility {
             final String venue) {
         int @Nullable [] v = parse(venue);
         int @Nullable [] p = declared == null ? null : parse(declared);
-        if (p != null && v != null && p[0] == FIRST_MAJOR && v[0] > FIRST_MAJOR) {
+        if (p != null && v != null && p[0] >= FIRST_MAJOR && p[0] < v[0]) {
             throw rebuild("'" + formatId + "' (" + pluginClass.getName() + ", " + jarOf(pluginClass) + ")", venue,
                     "it declares plugin API version " + declared, null);
         }

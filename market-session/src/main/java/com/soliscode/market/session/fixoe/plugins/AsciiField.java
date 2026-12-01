@@ -9,21 +9,29 @@ import java.nio.charset.StandardCharsets;
 import uk.co.real_logic.artio.util.AsciiBuffer;
 
 /// A reusable ASCII field value: a fixed byte array filled from the inbound message and read as
-/// a `CharSequence`. Values longer than the capacity are truncated, as the pre-plugin decoder
+/// a `CharSequence`. Values longer than its capacity are truncated, as the pre-plugin decoder
 /// did.
 ///
 /// Thread safety: not thread-safe; owned by one decoder on the Artio library poll thread.
 public final class AsciiField implements CharSequence {
 
-    /// Field capacity in bytes (the pre-plugin decoder's limit).
+    /// A field's usual capacity in bytes (the pre-plugin decoder's limit).
     public static final int CAPACITY = 64;
 
-    private final byte[] bytes = new byte[CAPACITY];
+    private final byte[] bytes;
     private int length;
     private boolean present;
 
-    /// Creates an absent field.
+    /// Creates an absent field of the usual capacity.
     public AsciiField() {
+        this(CAPACITY);
+    }
+
+    /// Creates an absent field.
+    ///
+    /// @param capacity its capacity in bytes
+    public AsciiField(final int capacity) {
+        this.bytes = new byte[capacity];
     }
 
     /// Makes the field absent.
@@ -32,7 +40,7 @@ public final class AsciiField implements CharSequence {
         present = false;
     }
 
-    /// Keeps a field's bytes, up to [#CAPACITY] of them.
+    /// Keeps a field's bytes, up to its capacity.
     ///
     /// @param buffer the message
     /// @param offset where the value starts

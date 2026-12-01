@@ -67,7 +67,8 @@ public final class ArtioOrderMassCancelRequestBuilder {
         return this;
     }
 
-    /// `Side (54)` — optional in FIX 4.4 (Artio's strict encoder requires it).
+    /// `Side (54)`, which is optional. It is left out unless it is set: the venue cancels only that
+    /// side's orders (T-0487).
     /// @param value FIX side char (`'1'` Buy, `'2'` Sell)
     /// @return this builder
     public ArtioOrderMassCancelRequestBuilder side(final char value) {
@@ -84,9 +85,9 @@ public final class ArtioOrderMassCancelRequestBuilder {
         if (symbol != null) {
             encoder.instrument().symbol(symbol);
         }
-        // Side is technically required on the wire; default to Buy if not set
-        // so the strict encoder doesn't refuse to emit.
-        encoder.side(side != 0 ? side : '1');
+        if (side != 0) {
+            encoder.side(side);
+        }
         // TransactTime (60) is required by FIX 4.4. Stamp now-UTC so the
         // strict encoder accepts the message; the venue's translateMassCancel
         // path ignores the value.

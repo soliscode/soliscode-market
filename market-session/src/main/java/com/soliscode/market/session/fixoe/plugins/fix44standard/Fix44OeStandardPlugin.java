@@ -24,8 +24,10 @@ import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
 import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
 import com.soliscode.market.api.plugin.PluginApiVersion;
+import com.soliscode.market.session.fixoe.FixDataFields;
+import com.soliscode.market.session.fixoe.plugins.FieldWalk;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.CancelDecoder;
-import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.MassCancelDecoder;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.MassCancel;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeDecoders.OrderDecoder;
 
 import uk.co.real_logic.artio.dictionary.LongDictionary;
@@ -69,10 +71,10 @@ public final class Fix44OeStandardPlugin implements OeFixFormatPlugin {
 
     private final OrderDecoder orderDecoder = new OrderDecoder();
     private final CancelDecoder cancelDecoder = new CancelDecoder();
-    private final MassCancelDecoder massCancelDecoder = new MassCancelDecoder();
+    private final MassCancel massCancelDecoder = new MassCancel();
+    private final FieldWalk massCancelWalk = new FieldWalk(FixDataFields::fix44DataTag);
     private final OtfParser orderParser = new OtfParser(orderDecoder, new LongDictionary());
     private final OtfParser cancelParser = new OtfParser(cancelDecoder, new LongDictionary());
-    private final OtfParser massCancelParser = new OtfParser(massCancelDecoder, new LongDictionary());
     private final UnsafeBuffer inbound = new UnsafeBuffer(new byte[0]);
 
     /// Creates the plugin (`ServiceLoader` requires the public no-arg constructor).
@@ -133,9 +135,8 @@ public final class Fix44OeStandardPlugin implements OeFixFormatPlugin {
             cancelParser.onMessage(inbound, offset, length);
             sink.onCancel(cancelDecoder);
         } else if (msgType == MSG_TYPE_ORDER_MASS_CANCEL) {
-            massCancelDecoder.reset();
-            inbound.wrap(buf);
-            massCancelParser.onMessage(inbound, offset, length);
+            massCancelDecoder.start();
+            massCancelWalk.read(msgType, buf, offset, length, massCancelDecoder);
             sink.onMassCancel(massCancelDecoder);
         } else {
             return false;

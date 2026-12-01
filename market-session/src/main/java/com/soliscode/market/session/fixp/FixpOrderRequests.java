@@ -39,6 +39,9 @@ public final class FixpOrderRequests implements FixpApplicationHandler, FixpThro
 
     private static final Logger LOG = LoggerFactory.getLogger(FixpOrderRequests.class);
 
+    /// The type a throttled mass cancel with none is reported with (Feature 042 §5.3).
+    private static final char NO_TYPE_REPORTED = '7';
+
     private final OrderEntryCore core;
     private final SbeRequestViews views = new SbeRequestViews();
     private final FixpRejectSink rejects = new FixpRejectSink(new SbeReportEncoder());
@@ -66,25 +69,34 @@ public final class FixpOrderRequests implements FixpApplicationHandler, FixpThro
         }
         FixpRejectSink r = rejects.begin(session, seqNo, views);
         String missing = missingRequired(templateId);
+        boolean stored = true;
         if (missing != null) {
             // FIX's dictionary refuses such a request before the translator sees it
             r.rejectRequired(missing);
         } else {
-            apply(templateId, origin, r);
+            stored = apply(templateId, origin, r);
         }
-        if (r.failed() || (templateId == SbeRequestViews.ORDER_MASS_CANCEL_REQUEST && session.storeFailed())) {
-            // a reject, or a mass cancel's report, not stored: not accepted, so that its resend is taken
+        if (r.failed() || !stored) {
+            // its own reject or report was not stored: not accepted, so that its resend is taken. The
+            // session's storeFailed() is not asked: another report may have set it, after this
+            // request's answer was stored, and the resend would be answered again.
             session.refused(seqNo);
         }
     }
 
-    private void apply(final int templateId, final OrderEntryOrigin origin, final FixpRejectSink r) {
+    /// Applies a request.
+    ///
+    /// @return `false` when its own immediate report was not stored
+    private boolean apply(final int templateId, final OrderEntryOrigin origin, final FixpRejectSink r) {
         switch (templateId) {
             case SbeRequestViews.NEW_ORDER_SINGLE -> core.newOrder(views.order(), origin, r);
             case SbeRequestViews.ORDER_CANCEL_REQUEST -> core.cancel(views.cancel(), origin, r);
             case SbeRequestViews.ORDER_CANCEL_REPLACE_REQUEST -> core.cancelReplace(views.order(), origin, r);
-            default -> core.massCancel(views.massCancel(), origin, r);
+            default -> {
+                return core.massCancel(views.massCancel(), origin, r);
+            }
         }
+        return true;
     }
 
     /// The field a request lacks that FIX 4.4's dictionary requires (and so refuses before the
@@ -152,10 +164,13 @@ public final class FixpOrderRequests implements FixpApplicationHandler, FixpThro
             return unsupported.reject(session, seqNo, templateId, text);
         }
         FixpRejectSink r = rejects.begin(session, seqNo, views);
-        core.rejectThrottled(FixpOrderEntry.messageType(templateId), views.clOrdId(), views.origClOrdId(),
-                views.massCancelRequestType(), origin, r, text);
-        // a mass cancel's report goes through the session's sink, whose store failure ends the session
-        return !r.failed() && !session.storeFailed();
+        // 0 is a mass cancel with no type (template 4's null value), which is reported with 7. On FIX
+        // it can be the byte that was sent, so the core makes up none (Rule MC-4).
+        char type = views.massCancelRequestType();
+        OrderEntryCore.ThrottledReject sent = core.rejectThrottled(FixpOrderEntry.messageType(templateId),
+                views.clOrdId(), views.origClOrdId(), type != 0 ? type : NO_TYPE_REPORTED, origin, r, text);
+        // its own result, as in onMessage: a store failure of another report only ends the connection
+        return !r.failed() && sent != OrderEntryCore.ThrottledReject.NOT_STORED;
     }
 
     @Override

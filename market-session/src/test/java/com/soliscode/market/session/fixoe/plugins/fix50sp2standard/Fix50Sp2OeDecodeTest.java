@@ -23,6 +23,7 @@ import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
@@ -31,6 +32,7 @@ import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.OeInputVenue;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 import com.sun.management.ThreadMXBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -419,17 +421,21 @@ class Fix50Sp2OeDecodeTest {
         "530=1|55=AAPL|58=a|58=b|,none",
         "530=7|1401=10|1402=x|1300=SEG|,UNSUPPORTED_FIELD 1300", "530=7|95=10|96=x|1300=SEG|,UNSUPPORTED_FIELD 1300",
         "530=17|54=1|,INVALID_VALUE 530", "530=77|,INVALID_VALUE 530",
-        "530=7|54=1|,UNSUPPORTED_FIELD 54", "54=1|530=1|55=AAPL|,UNSUPPORTED_FIELD 54",
+        "530=7|54=1|,none", "54=2|530=1|55=AAPL|,none", "530=7|54=5|,UNSUPPORTED_VALUE 54",
+        "530=7|54=6|,UNSUPPORTED_VALUE 54", "530=7|54=|,INVALID_VALUE 54", "530=7|54=12|,INVALID_VALUE 54",
+        "530=7|54=1|54=1|,REPEATED_FIELD 54",
         "530=1|453=1|448=A|,UNSUPPORTED_FIELD 453", "530=7|1461=1|,UNSUPPORTED_FIELD 1461",
         "530=7|1300=X|,UNSUPPORTED_FIELD 1300", "530=7|1301=X|,UNSUPPORTED_FIELD 1301",
         "530=1|336=1|,UNSUPPORTED_FIELD 336", "530=1|625=1|,UNSUPPORTED_FIELD 625",
         "530=1|311=U|,UNSUPPORTED_FIELD 311",
-        "530=7|55=AAPL|,UNSUPPORTED_FIELD 55", "55=AAPL|530=7|,UNSUPPORTED_FIELD 55",
-        "530=7|48=X|,UNSUPPORTED_FIELD 48", "530=7|107=desc|,UNSUPPORTED_FIELD 107",
-        "55=AAPL|54=1|530=7|,UNSUPPORTED_FIELD 55", "54=1|55=AAPL|530=7|,UNSUPPORTED_FIELD 54",
-        "55=AAPL|54=1|530=1|,UNSUPPORTED_FIELD 54",
+        "530=7|55=AAPL|,none", "55=AAPL|530=7|,none", "530=7|48=X|22=1|,none",
+        "530=7|55=|,INVALID_VALUE 55", "530=1|55=|48=X|22=1|,INVALID_VALUE 55", "530=7|48=|,INVALID_VALUE 48",
+        "530=1|55=AAPL|22=|,INVALID_VALUE 22", "530=7|junk|x=1|=1|55=AAPL|54=1|,none",
+        "530=7|107=desc|,UNSUPPORTED_FIELD 107",
+        "107=d|54=5|530=7|,UNSUPPORTED_FIELD 107", "54=5|107=d|530=7|,UNSUPPORTED_VALUE 54",
+        "107=d|54=5|530=1|,UNSUPPORTED_VALUE 54", "55=|54=5|530=7|,UNSUPPORTED_VALUE 54",
         "530=3|,UNSUPPORTED_VALUE 530", "530=A|55=AAPL|,UNSUPPORTED_VALUE 530",
-        "530=3|54=1|,UNSUPPORTED_FIELD 54"})
+        "530=3|54=5|,UNSUPPORTED_VALUE 54", "530=3|55=|,INVALID_VALUE 55"})
     @DisplayName("a mass cancel's 530 comes first, then the first field refused for its type, then its type")
     void aMassCancelsProblems(final String body, final @Nullable String expected) {
         List<String> seen = new ArrayList<>();
@@ -441,6 +447,104 @@ class Fix50Sp2OeDecodeTest {
             }
         });
         assertThat(seen).containsExactly("M-1 " + (expected == null ? "none" : expected));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"junk", "=1", "x=1", "-1=1", "0=1", "1234567890=1", ""})
+    @DisplayName("T-0487: a malformed field anywhere in a mass cancel is skipped, and hides nothing")
+    void aMalformedFieldInAMassCancelIsSkipped(final String malformed) {
+        for (final String refused : List.of("", "336", "625", "311")) {
+            List<String> fields = new ArrayList<>(List.of("11=M-1", "530=7", "55=AAPL", "48=037833100", "22=1",
+                    "54=1"));
+            if (!refused.isEmpty()) {
+                fields.add(refused + "=1");
+            }
+            for (int at = 0; at <= fields.size(); at++) {
+                List<String> body = new ArrayList<>(fields);
+                body.add(at, malformed);
+                assertThat(massCancel(String.join("|", body) + "|")).as("%s", body).isEqualTo("M-1 55 AAPL 037833100 1 "
+                        + "BUY " + (refused.isEmpty() ? "none" : "UNSUPPORTED_FIELD " + refused));
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("T-0487: a mass cancel's type is the byte that was sent, or is refused when longer")
+    void aMassCancelsTypeIsTheByteThatWasSent() {
+        assertThat(massCancel("11=M-1|530=" + (char) 0xE9 + "|")).startsWith("M-1 233 ");
+        for (final String type : List.of("75", "15")) {
+            assertThat(massCancel("11=M-1|530=" + type + "|")).endsWith(" INVALID_VALUE 530");
+        }
+    }
+
+    @Test
+    @DisplayName("T-0487: decoding a mass cancel's supported types and sides makes no new objects, on both versions")
+    void aMassCancelsSupportedTypesAndSidesAreReused() {
+        for (final OeFixFormatPlugin dialect : List.of(plugin, new Fix44OeStandardPlugin())) {
+            for (final String values : List.of("530=1|54=1|", "530=7|54=2|")) {
+                List<Object> seen = new ArrayList<>();
+                byte[] message = fix("q", "11=M-1|" + values);
+                for (int i = 0; i < 2; i++) {
+                    dialect.decodeApplicationMessage('q', message, 0, message.length, new Sink() {
+                        @Override
+                        public void onMassCancel(final OeMassCancelView v) {
+                            seen.add(v.massCancelRequestType());
+                            seen.add(v.side());
+                        }
+                    });
+                }
+                assertThat(seen).as(values).hasSize(4);
+                assertThat(seen.get(2)).as(values).isSameAs(seen.get(0));
+                assertThat(seen.get(3)).as(values).isSameAs(seen.get(1));
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("T-0487: decoding a valid mass cancel allocates nothing on either version, with a field that only "
+            + "type 7 refuses too")
+    void decodingAValidMassCancelAllocatesNothing() {
+        long[] read = new long[1];
+        OeRequestSink sink = new Sink() {
+            @Override
+            public void onMassCancel(final OeMassCancelView v) {
+                read[0] += v.clOrdId().length() + v.massCancelRequestType().value() + v.side().state().ordinal()
+                        + v.symbol().length() + (v.problem() == null ? 1 : 1_000_000_000L);
+            }
+        };
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        for (final OeFixFormatPlugin dialect : List.of(plugin, new Fix44OeStandardPlugin())) {
+            for (final String body : List.of("530=1|55=AAPL|54=1|", "530=7|54=2|", "530=7|48=X|22=1|",
+                    "530=1|55=AAPL|107=desc|", "107=desc|530=1|55=AAPL|")) {
+                byte[] message = fix("q", "11=M-1|" + body);
+                long least = Long.MAX_VALUE;
+                for (int round = 0; round < 20 && least > 0; round++) { // the first rounds load classes and compile
+                    long before = threads.getCurrentThreadAllocatedBytes();
+                    for (int i = 0; i < 20_000; i++) {
+                        dialect.decodeApplicationMessage('q', message, 0, message.length, sink);
+                    }
+                    least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+                }
+                assertThat(least / 20_000).as("bytes for %s of %s", body, dialect.manifest().formatId()).isZero();
+            }
+        }
+        assertThat(read[0]).as("each was read, and none had a problem").isBetween(1L, 999_999_999L);
+    }
+
+    /// What is read of a mass cancel: its type as a number, what it names, its side and its problem.
+    private String massCancel(final String body) {
+        List<String> seen = new ArrayList<>();
+        decode('q', body, new Sink() {
+            @Override
+            public void onMassCancel(final OeMassCancelView v) {
+                OeRequestProblem problem = v.problem();
+                seen.add(v.clOrdId() + " " + (int) v.massCancelRequestType().value() + " " + v.symbol() + " "
+                        + v.securityId() + " " + v.securityIdSource() + " " + v.side().side() + " "
+                        + (problem == null ? "none" : problem.kind() + " " + problem.tag()));
+            }
+        });
+        assertThat(seen).hasSize(1);
+        return seen.getFirst();
     }
 
     @Test

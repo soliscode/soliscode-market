@@ -1253,6 +1253,10 @@
       "defaultValue": "DISPATCHED"
     },
     {
+      "name": "market.session.mass-cancel.unknown-instrument",
+      "defaultValue": "REJECT"
+    },
+    {
       "name": "market.session.reference-price.file-path",
       "description": "file path for FILE store type. Required when market.session.reference-price.store-type=FILE; start-up fails without it."
     },

@@ -17,7 +17,7 @@ public final class MutableOeMassCancelReportView implements OeMassCancelReportVi
     private static final String NONE = "NONE";
 
     private CharSequence massActionReportId = "";
-    private CharSequence clOrdId = NONE;
+    private CharSequence clOrdId = "";
     private char massCancelRequestType;
     private char massCancelResponse;
     private boolean hasRejectReason;
@@ -56,7 +56,7 @@ public final class MutableOeMassCancelReportView implements OeMassCancelReportVi
 
     /// Fills the view with a rejected request's report (`MassCancelResponse` `0`).
     ///
-    /// @param clOrdIdArg the request's client order id, or `null` (reported as `NONE`)
+    /// @param clOrdIdArg the request's client order id, empty or `null` when it had none
     /// @param requestType the request's `MassCancelRequestType`
     /// @param rejectReasonArg the `MassCancelRejectReason`
     /// @param textArg the reject text, or `null`
@@ -65,7 +65,7 @@ public final class MutableOeMassCancelReportView implements OeMassCancelReportVi
     public MutableOeMassCancelReportView rejected(final @Nullable CharSequence clOrdIdArg, final char requestType,
             final CharSequence rejectReasonArg, final @Nullable CharSequence textArg,
             final long transactTimeMillisArg) {
-        fill(clOrdIdArg != null ? clOrdIdArg : NONE, requestType, '0', null, textArg, transactTimeMillisArg);
+        fill(clOrdIdArg != null ? clOrdIdArg : "", requestType, '0', null, textArg, transactTimeMillisArg);
         this.hasRejectReason = true;
         this.rejectReason = rejectReasonArg;
         this.hasTotalAffected = false;

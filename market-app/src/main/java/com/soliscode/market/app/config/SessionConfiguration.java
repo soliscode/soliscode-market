@@ -81,6 +81,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.MassCancelUnknownInstrument;
 import com.soliscode.market.session.OeOutboundSender;
 import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OpenOrderTrackers;
@@ -745,6 +746,7 @@ public class SessionConfiguration {
                 massCancelTimeoutExecutor,
                 participantIdAllocator,
                 oeOutboundSender);
+        acceptor.setMassCancelUnknownInstrument(massCancelUnknownInstrument(massCancel));
         // ADR 041 (T-0092): with the matching cluster, a session process's order ids start above every
         // id an earlier producer epoch issued (a cold spare on another host shares no watermark file
         // with the process it replaces); the epoch, in seconds, leaves 2^20 ids per second between two.
@@ -760,6 +762,16 @@ public class SessionConfiguration {
             final SessionStoreProperties.@Nullable MassCancel massCancel) {
         MassCancelTotalAffectedSemantics semantics = massCancel == null ? null : massCancel.totalAffectedSemantics();
         return semantics != null ? semantics : MassCancelTotalAffectedSemantics.DISPATCHED;
+    }
+
+    /// T-0487: the answer to a mass cancel that names no known instrument, `REJECT` when not set.
+    ///
+    /// @param massCancel the mass-cancel settings, if bound
+    /// @return the answer
+    static MassCancelUnknownInstrument massCancelUnknownInstrument(
+            final SessionStoreProperties.@Nullable MassCancel massCancel) {
+        MassCancelUnknownInstrument answer = massCancel == null ? null : massCancel.unknownInstrument();
+        return answer != null ? answer : MassCancelUnknownInstrument.REJECT;
     }
 
     /// T-0041: the mass-cancel confirmation timeout, 5 s when not set.

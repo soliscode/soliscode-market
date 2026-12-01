@@ -1,10 +1,6 @@
 # The fields the FIX 5.0 SP2 order-entry dialect refuses (T-0182, Feature 040 section 6.2): the tag,
 # its name, and the messages it is refused on: D, G, q, and 7 for a q of MassCancelRequestType 7
 # alone. Sp2CompletenessTest checks every line against the reference dictionaries.
-22 SecurityIDSource 7
-48 SecurityID 7
-54 Side q
-55 Symbol 7
 65 SymbolSfx 7
 106 Issuer 7
 107 SecurityDesc 7

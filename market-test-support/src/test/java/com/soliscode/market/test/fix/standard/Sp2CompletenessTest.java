@@ -237,8 +237,9 @@ class Sp2CompletenessTest {
     @Test
     @DisplayName("every field of a mass cancel is in exactly one class, for type 1 and type 7, by name")
     void everyFieldOfAMassCancelIsInExactlyOneClass() {
-        Set<Integer> usedOrInformational = Set.of(11, 530, 526, 60, 58, 354, 355);
-        Set<Integer> narrowing = Set.of(54, 336, 625, 1300, 1301);
+        Set<Integer> usedOrInformational = Set.of(11, 54, 530, 526, 60, 58, 354, 355);
+        Set<Integer> narrowing = Set.of(336, 625, 1300, 1301);
+        Set<Integer> namesTheInstrument = Set.of(22, 48, 55); // used on both types (T-0487)
         Set<String> refusedComponents = Set.of("Parties", "TargetParties", "UnderlyingInstrument");
         for (final Map.Entry<Integer, List<String>> field : SP2.fields("q").entrySet()) {
             int tag = field.getKey();
@@ -252,7 +253,8 @@ class Sp2CompletenessTest {
                 continue;
             }
             for (final String type : List.of("1", "7")) {
-                boolean refused = always || instrument && type.equals("7");
+                boolean refused = always
+                        || instrument && type.equals("7") && !namesTheInstrument.contains(tag);
                 for (final String body : List.of("530=" + type + "|" + tag + "=1|", tag + "=1|530=" + type + "|")) {
                     assertThat(problem("q", body)).as("%s %s", body, SP2.name(tag)).isEqualTo(refused
                             ? new OeRequestProblem(OeRequestProblem.Kind.UNSUPPORTED_FIELD,
@@ -282,7 +284,7 @@ class Sp2CompletenessTest {
                 }
             }
         }
-        assertThat(listed).hasSize(2659);
+        assertThat(listed).as("2,659 but for 22, 48, 54 and 55 (T-0487)").hasSize(2655);
     }
 
     @Test
@@ -291,7 +293,7 @@ class Sp2CompletenessTest {
         Map<String, Set<Integer>> read = Map.of(
                 "D", Set.of(1, 11, 18, 21, 22, 38, 40, 44, 48, 54, 55, 59, 99, 110, 111, 126, 432, 1138, 1685),
                 "G", Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 432, 1138, 1685),
-                "F", Set.of(11, 22, 41, 48, 55), "q", Set.of(11, 22, 48, 55, 530), "BE", Set.of(553, 923, 924));
+                "F", Set.of(11, 22, 41, 48, 55), "q", Set.of(11, 22, 48, 54, 55, 530), "BE", Set.of(553, 923, 924));
         read.forEach((type, tags) -> {
             for (final int tag : tags) {
                 assertThat(SP2.fields(type).get(tag)).as("%s in %s", tag, type).hasSize(1);

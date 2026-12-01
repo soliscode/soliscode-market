@@ -33,7 +33,6 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     static final int TAG_SENDER_COMP_ID = 49;
     static final int TAG_QUOTE_REQ_ID = 131;
     static final int TAG_QUOTE_ID = 117;
-    static final int TAG_MASS_CANCEL_REQUEST_TYPE = 530;
     static final int TAG_APPL_VER_ID = 1128;
     static final int TAG_MSG_SEQ_NUM = 34;
     private static final int APPL_VER_ID_CAPACITY = 16;
@@ -59,7 +58,6 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     /// T-0375: the RFQ ids a throttle reject names (BusinessRejectRefID).
     @Nullable String quoteReqId;
     @Nullable String quoteId;
-    char massCancelRequestType;
     int side;
     /// T-0182: the length of the Side (54) whose first character [#side] is.
     int sideLength;
@@ -148,7 +146,6 @@ final class InboundOrderContext implements OtfMessageAcceptor {
         symbol = null;
         quoteReqId = null;
         quoteId = null;
-        massCancelRequestType = 0;
         side = 0;
         sideLength = 0;
         possDup = false;
@@ -213,11 +210,6 @@ final class InboundOrderContext implements OtfMessageAcceptor {
             case TAG_SYMBOL -> symbol = readString(buffer, offset, length);
             case TAG_QUOTE_REQ_ID -> quoteReqId = readString(buffer, offset, length);
             case TAG_QUOTE_ID -> quoteId = readString(buffer, offset, length);
-            case TAG_MASS_CANCEL_REQUEST_TYPE -> {
-                if (length > 0) {
-                    massCancelRequestType = (char) buffer.getByte(offset);
-                }
-            }
             case TAG_POSS_DUP_FLAG -> possDup = length > 0 && buffer.getByte(offset) == 'Y';
             case TAG_SENDER_COMP_ID -> senderMismatch = !isExpectedSender(buffer, offset, length);
             case TAG_SIDE -> {

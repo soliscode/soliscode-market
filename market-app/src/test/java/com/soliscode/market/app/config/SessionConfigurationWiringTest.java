@@ -20,6 +20,7 @@ import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.MassCancelUnknownInstrument;
 import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.transport.inprocess.InMemoryEventJournal;
 
@@ -39,20 +40,26 @@ class SessionConfigurationWiringTest {
     private final ArtioOutboundEventPoller poller = mock(ArtioOutboundEventPoller.class);
 
     @Test
-    @DisplayName("the mass-cancel semantics and timeout default when the block or its keys are left out")
+    @DisplayName("each mass-cancel setting has its default when the block or its key is left out")
     void theMassCancelSettingsDefault() {
         assertThat(SessionConfiguration.massCancelSemantics(null))
                 .isEqualTo(MassCancelTotalAffectedSemantics.DISPATCHED);
         assertThat(SessionConfiguration.massCancelTimeoutSeconds(null)).isEqualTo(5);
-        SessionStoreProperties.MassCancel empty = new SessionStoreProperties.MassCancel(null, null);
+        assertThat(SessionConfiguration.massCancelUnknownInstrument(null))
+                .isEqualTo(MassCancelUnknownInstrument.REJECT);
+        SessionStoreProperties.MassCancel empty = new SessionStoreProperties.MassCancel(null, null, null);
         assertThat(SessionConfiguration.massCancelSemantics(empty))
                 .isEqualTo(MassCancelTotalAffectedSemantics.DISPATCHED);
         assertThat(SessionConfiguration.massCancelTimeoutSeconds(empty)).isEqualTo(5);
-        SessionStoreProperties.MassCancel set =
-                new SessionStoreProperties.MassCancel(MassCancelTotalAffectedSemantics.REQUESTED, 9);
+        assertThat(SessionConfiguration.massCancelUnknownInstrument(empty))
+                .isEqualTo(MassCancelUnknownInstrument.REJECT);
+        SessionStoreProperties.MassCancel set = new SessionStoreProperties.MassCancel(
+                MassCancelTotalAffectedSemantics.REQUESTED, 9, MassCancelUnknownInstrument.ACCEPT);
         assertThat(SessionConfiguration.massCancelSemantics(set))
                 .isEqualTo(MassCancelTotalAffectedSemantics.REQUESTED);
         assertThat(SessionConfiguration.massCancelTimeoutSeconds(set)).isEqualTo(9);
+        assertThat(SessionConfiguration.massCancelUnknownInstrument(set))
+                .isEqualTo(MassCancelUnknownInstrument.ACCEPT);
     }
 
     @Test

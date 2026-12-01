@@ -35,7 +35,6 @@ class InboundDataFieldScanTest {
             assertThat(scan.possDup).as(type).isFalse();
             assertThat(scan.senderMismatch).as(type).isFalse();
             assertThat(scan.msgSeqNum).as(type).isEqualTo(5);
-            assertThat(scan.massCancelRequestType).as(type).isEqualTo('1');
             assertThat(scan.applVerIdDiffers("9".getBytes(StandardCharsets.US_ASCII))).as(type).isFalse();
         }
     }

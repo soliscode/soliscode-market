@@ -14,8 +14,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import com.soliscode.market.session.MassCancelUnknownInstrument;
 import com.soliscode.market.session.OrderEntryCoreFixture;
 import com.soliscode.market.session.OrderEntryCoreFixture.RecordingRejects;
 
@@ -185,6 +187,19 @@ class FixpParityTest {
                     r.massCancelRequestType = '1';
                     r.symbol = "";
                 })),
+                of("a mass cancel of everything in one instrument", RESTING, Kind.MASS_CANCEL,
+                        request(r -> r.symbol = "UST10Y")),
+                of("a mass cancel of an unknown instrument", RESTING, Kind.MASS_CANCEL,
+                        request(r -> r.symbol = "ZZZZ")),
+                of("a mass cancel of a conflicting instrument", RESTING, Kind.MASS_CANCEL, request(r -> {
+                    r.symbol = "AAPL";
+                    r.securityId = "91282CJL6";
+                    r.securityIdSource = '1';
+                })),
+                of("a mass cancel of a badly named instrument", RESTING, Kind.MASS_CANCEL, request(r -> {
+                    r.symbol = "";
+                    r.securityId = "91282CJL6";
+                })),
                 of("a mass cancel of a scope the venue does not take", RESTING, Kind.MASS_CANCEL,
                         request(r -> r.massCancelRequestType = '3')));
     }
@@ -198,10 +213,48 @@ class FixpParityTest {
         Outcome sbe = sbe(seed, kind, request);
 
         assertThat(sbe).as(name).isEqualTo(fix);
-        // a mass cancel of a scope the venue does not take is logged and answered on neither (as on FIX today)
-        boolean silent = kind == Kind.MASS_CANCEL && request.massCancelRequestType == '3';
-        int outcomes = fix.commands().size() + fix.rejects().size() + fix.reports().size();
-        assertThat(outcomes).as("an outcome, or none for the silent case").matches(n -> silent ? n == 0 : n > 0);
+        // T-0487: a mass cancel is always answered, as every other request is
+        assertThat(fix.commands().size() + fix.rejects().size() + fix.reports().size()).as("an outcome").isPositive();
+    }
+
+    @ParameterizedTest
+    @EnumSource(MassCancelUnknownInstrument.class)
+    @DisplayName("T-0487: on FIXP, ACCEPT accepts only a mass cancel that names no instrument the venue knows, and "
+            + "neither setting cancels anything")
+    void theUnknownInstrumentSetting(final MassCancelUnknownInstrument setting) {
+        boolean accept = setting == MassCancelUnknownInstrument.ACCEPT;
+        for (final char type : new char[] {'1', '7'}) {
+            String rejected = "mass cancel C1 " + type + " 0 - 1 ";
+            String unknown = accept ? "mass cancel C1 " + type + " " + type + " 0 - " : rejected;
+            check(setting, type, "ZZZZ", "", unknown);
+            check(setting, type, "", "000000000", unknown);
+            check(setting, type, "ZZZZ", "000000000", unknown);
+            check(setting, type, "AAPL", "000000000", rejected);
+            check(setting, type, "AAPL", "91282CJL6", rejected);
+            check(setting, type, "ZZZZ", "91282CJL6", rejected);
+        }
+    }
+
+    private void check(final MassCancelUnknownInstrument setting, final char type, final String symbol,
+            final String securityId, final String expected) {
+        OrderEntryCoreFixture f = new OrderEntryCoreFixture();
+        RESTING.accept(f);
+        f.unknownInstrument(setting);
+        request(r -> {
+            r.massCancelRequestType = type;
+            r.symbol = symbol;
+            r.securityId = securityId;
+            r.securityIdSource = securityId.isEmpty() ? (char) 0 : '1';
+        }).sbeMassCancel(frame);
+        SbeRequestViews views = new SbeRequestViews();
+        assertThat(views.wrap(SbeRequestViews.ORDER_MASS_CANCEL_REQUEST, frame, 0)).isEqualTo(SbeRequestViews.Wrap.OK);
+        RecordingRejects rejects = new RecordingRejects();
+        f.core().massCancel(views.massCancel(), f.origin(), rejects);
+
+        assertThat(f.reports()).as("%s %s %s", type, symbol, securityId).singleElement().asString()
+                .startsWith(expected);
+        assertThat(f.commands()).isEmpty();
+        assertThat(rejects.rejects()).isEmpty();
     }
 
     @Test

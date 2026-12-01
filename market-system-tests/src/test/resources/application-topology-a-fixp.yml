@@ -97,6 +97,16 @@ market:
       max-qty: 10000000
       lot-size: 1
       shard: 0
+    # T-0487: a second one, whose orders a mass cancel of AAPL leaves open.
+    - id: 2
+      symbol: MSFT
+      tick: "0.01"
+      lowest-price: "0.01"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
   firms:
     - name: "FIXP Test Firm"
       id: 1

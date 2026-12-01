@@ -31,10 +31,14 @@ import org.jspecify.annotations.Nullable;
 /// call.
 ///
 /// **Threading.** [#decodeApplicationMessage] runs on the Artio library poll
-/// thread; the `encode*Body` methods run on the matching-event path. Both MUST be
-/// allocation-free (reusable decode views, reusable encode state constructed in
-/// [#start(OeStartupContext)]). `start` / `stop` run on the startup / shutdown
-/// thread.
+/// thread. The `encode*Body` methods run on several threads, possibly at once (the
+/// library poll thread, the outbound event poller and timers among them), and the
+/// venue does not lock around them. They MUST be thread-safe, and any state they
+/// reuse MUST be one per thread: shared, it could put one client's report in
+/// another's. A view given to an `encode*Body` method is valid only during that
+/// call. Decode and encode MUST be allocation-free (reusable decode views, and
+/// encode state that is none or one per thread). `start` / `stop` run on the
+/// startup / shutdown thread.
 ///
 /// **Wire-format ownership.** Inbound, the plugin OTF-decodes the supplied bytes
 /// into a dialect-agnostic view and hands it to the [OeRequestSink]. Outbound, the
@@ -77,7 +81,7 @@ public interface OeFixFormatPlugin {
     ///         boot and for inbound routing
     OeCapabilities capabilities();
 
-    /// Initialises plugin-internal state (reusable decode views + encode buffers).
+    /// Initialises plugin-internal state (reusable decode views, and any per-thread encode state).
     /// Called once at boot before any decode/encode; an exception fails boot.
     ///
     /// @param ctx startup-time dependency surface; not retained past return
@@ -110,7 +114,7 @@ public interface OeFixFormatPlugin {
                                      OeRequestSink sink);
 
     /// Encodes an `ExecutionReport (35=8)` body into `out` starting at `offset`.
-    /// Allocation-free; matching-event path.
+    /// Allocation-free; on any sending thread (see **Threading**).
     ///
     /// @param view read-only exec-report source
     /// @param out  caller-owned byte buffer

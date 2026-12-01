@@ -180,6 +180,12 @@ final class SbeRequest {
         if (!symbol.isEmpty()) {
             e.instrument().symbol(symbol);
         }
+        if (!securityId.isEmpty()) {
+            e.instrument().securityID(securityId);
+        }
+        if (securityIdSource != 0) {
+            e.instrument().securityIDSource(String.valueOf(securityIdSource));
+        }
         e.transactTime(TRANSACT_TIME);
         return e;
     }

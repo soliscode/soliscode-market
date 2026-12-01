@@ -35,12 +35,28 @@ public record OeRequestProblem(Kind kind, String fieldName, int tag, @Nullable S
 
         /// A field that may come once comes more than once, whatever its values. A dialect finds this
         /// before any other problem, since it cannot say which value the client meant.
-        REPEATED_FIELD
+        REPEATED_FIELD,
+
+        /// A field cannot be read: it has no `=`, or its tag is not a number. Its name and tag are not
+        /// known, so the problem has an empty name, the tag 0 and no value ([#malformedField]).
+        MALFORMED_FIELD
     }
 
-    /// Checks that the problem names its kind and field.
+    /// Checks that the problem names its kind and field, and that a malformed field has neither a name,
+    /// a tag nor a value.
     public OeRequestProblem {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(fieldName, "fieldName");
+        if (kind == Kind.MALFORMED_FIELD && (tag != 0 || !fieldName.isEmpty() || value != null)) {
+            throw new IllegalArgumentException("a malformed field has no name, tag or value: " + fieldName + " ("
+                    + tag + ")");
+        }
+    }
+
+    /// Returns the problem of a field that cannot be read.
+    ///
+    /// @return the problem
+    public static OeRequestProblem malformedField() {
+        return new OeRequestProblem(Kind.MALFORMED_FIELD, "", 0, null);
     }
 }

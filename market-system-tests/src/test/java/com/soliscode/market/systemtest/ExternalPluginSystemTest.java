@@ -49,7 +49,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 ///
 /// - `external-plugin/external-oe-plugin.jar` is committed, built by its `build.sh` against
 ///   `market-api` 0.1.35 alone, which is plugin API 1.0.0. It has no `pluginApiVersion()`, so this
-///   venue's plugin API 2.0.0 refuses start-up and says to rebuild it (T-0182).
+///   venue's plugin API refuses start-up and says to rebuild it (T-0182).
 /// - `external-plugin/src-current` is compiled here, with only the `market-plugin-api` jar on the
 ///   class path (the installed one, or in a reactor build one packed from the module's classes):
 ///   the published artifact alone is enough to build a plugin, which declares

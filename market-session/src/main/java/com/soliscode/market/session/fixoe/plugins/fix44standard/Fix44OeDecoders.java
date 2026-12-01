@@ -10,8 +10,6 @@ import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeDecimals;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
-import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
-import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeSide;
@@ -19,6 +17,8 @@ import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixoe.plugins.AsciiField;
+import com.soliscode.market.session.fixoe.plugins.MassCancelDecoder;
+import com.soliscode.market.session.fixoe.plugins.RefusedFields;
 
 import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
@@ -33,7 +33,8 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// unchanged, so the same input yields the same values.
 ///
 /// The numbers it reads for the codes are [OeNumericCodes]', and the raw value is kept beside each.
-/// It finds no [OeRequestProblem] and has no throttle fields: it answers as it did before both.
+/// It finds an [OeRequestProblem] on a mass cancel alone, and has no throttle fields: for the other
+/// messages it answers as it did before both.
 ///
 /// Thread safety: not thread-safe; one set per plugin, used on the Artio library poll thread.
 final class Fix44OeDecoders {
@@ -57,7 +58,6 @@ final class Fix44OeDecoders {
     private static final int TAG_PEG_OFFSET_VALUE = 211;
     private static final int TAG_EXPIRE_DATE = 432;
     private static final int TAG_EXPIRE_TIME = 126;
-    private static final int TAG_MASS_CANCEL_REQ_TYPE = 530;
     private static final int TAG_PEG_PRICE_TYPE = 1094;
     private static final int TAG_PEG_PRICE_LIMIT = 1096;
 
@@ -473,57 +473,32 @@ final class Fix44OeDecoders {
         @Override public @Nullable OeRequestProblem problem() { return null; }
     }
 
-    /// Decoder and view for `OrderMassCancelRequest (35=q)`.
-    static final class MassCancelDecoder extends AbstractAcceptor implements OeMassCancelView {
-        private final AsciiField symbol = new AsciiField();
-        private final AsciiField securityId = new AsciiField();
-        private final AsciiField securityIdSource = new AsciiField();
-        private final AsciiField clOrdId = new AsciiField();
-        private char massCancelRequestType;
+    /// Decoder and view for `OrderMassCancelRequest (35=q)` (T-0487, Feature 040 §6.3). Unlike the
+    /// others it reads its message to the end, because Artio's parser stops at a malformed field
+    /// and would hide the fields after it. A request with a malformed field is refused.
+    static final class MassCancel extends MassCancelDecoder {
+        private static final String REFUSED = "/fixoe/fix44-refused-fields.txt";
 
-        void reset() {
-            symbol.reset();
-            securityId.reset();
-            securityIdSource.reset();
-            clOrdId.reset();
-            massCancelRequestType = 0;
+        private boolean malformed;
+
+        MassCancel() {
+            super(new RefusedFields(REFUSED, 'q'), new RefusedFields(REFUSED, '7'));
         }
 
         @Override
-        public MessageControl onField(final int tag, final AsciiBuffer buffer,
-                                      final int offset, final int length) {
-            switch (tag) {
-                case TAG_SYMBOL -> symbol.set(buffer, offset, length);
-                case TAG_SECURITY_ID -> securityId.set(buffer, offset, length);
-                case TAG_SECURITY_ID_SOURCE -> securityIdSource.set(buffer, offset, length);
-                case TAG_CL_ORD_ID -> clOrdId.set(buffer, offset, length);
-                case TAG_MASS_CANCEL_REQ_TYPE -> {
-                    if (length > 0) {
-                        massCancelRequestType = (char) buffer.getByte(offset);
-                    }
-                }
-                default -> {
-                    // not a mass-cancel field this dialect maps
-                }
-            }
-            return MessageControl.CONTINUE;
+        public void start() {
+            super.start();
+            malformed = false;
         }
 
-        @Override public CharSequence clOrdId() { return clOrdId; }
-
-        @Override public OeMassCancelRequestType massCancelRequestType() {
-            return massCancelRequestType == 0 ? OeMassCancelRequestType.MISSING
-                    : OeMassCancelRequestType.of(String.valueOf(massCancelRequestType));
+        @Override
+        public void onMalformed() {
+            malformed = true;
         }
 
-        @Override public @Nullable OeRequestProblem problem() { return null; }
-
-        @Override public boolean hasSymbol() { return symbol.present(); }
-
-        @Override public CharSequence symbol() { return symbol; }
-
-        @Override public CharSequence securityId() { return securityId; }
-
-        @Override public CharSequence securityIdSource() { return securityIdSource; }
+        @Override
+        protected @Nullable OeRequestProblem messageProblem() {
+            return malformed ? OeRequestProblem.malformedField() : null;
+        }
     }
 }

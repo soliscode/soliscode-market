@@ -17,6 +17,8 @@ import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixoe.plugins.AsciiField;
+import com.soliscode.market.session.fixoe.plugins.FieldWalk;
+import com.soliscode.market.session.fixoe.plugins.RefusedFields;
 
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
@@ -28,7 +30,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// in the message, then a number it cannot read (or an `OrderQty (38)` that is not more than 0).
 ///
 /// Thread safety: not thread-safe; one per plugin, on the library's poll thread.
-final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, Fix50Sp2Walk.Fields {
+final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Fields {
 
     private static final int TAG_ACCOUNT = 1;
     private static final int TAG_CL_ORD_ID = 11;
@@ -64,7 +66,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, Fix50Sp2Walk.Fi
     private final Fix50Sp2Repeats newOrderRepeats = Fix50Sp2Repeats.newOrder();
     private final Fix50Sp2Repeats replaceRepeats = Fix50Sp2Repeats.replace();
     private Fix50Sp2Repeats repeats = newOrderRepeats;
-    private Fix50Sp2Fields refused = Fix50Sp2Fields.NEW_ORDER;
+    private RefusedFields refused = Fix50Sp2Fields.NEW_ORDER;
     private OeSide side = OeSide.UNKNOWN;
     private int rawSide;
     private boolean hasSide;
@@ -99,7 +101,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, Fix50Sp2Walk.Fi
     /// Starts on a message.
     ///
     /// @param refusedArg the fields it refuses
-    void start(final Fix50Sp2Fields refusedArg) {
+    void start(final RefusedFields refusedArg) {
         refused = refusedArg;
         repeats = refusedArg == Fix50Sp2Fields.REPLACE ? replaceRepeats : newOrderRepeats;
         repeats.start();

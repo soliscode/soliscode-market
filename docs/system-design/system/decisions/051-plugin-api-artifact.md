@@ -4,7 +4,7 @@
 decisions recorded on the issue. It amends ADR 036 and Feature 040 §10.2 (the drop-in route is a
 venue setting, not Spring Boot's `PropertiesLauncher`) and Feature 038's deployment notes. The
 binary order-entry, market-data feed and drop-copy plugin interfaces (#414, #415, #416) are later
-minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). What §2 says of 1.0.0 plugins
+minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). Amended by T-0487 (2026-12-01): version 3.0.0 (§2). What §2 says of 1.0.0 plugins
 loading, and of a default version, was so until then.
 
 ## Context
@@ -79,7 +79,12 @@ venue's 0.1.N, and is installed with every venue release under that version.
   `pluginApiVersion()`, and `PluginApiVersion.BASELINE` is gone. So every 1.x plugin, market-data ones
   included, must be rebuilt. One that declares 1.x, does not link or cannot be read as a service
   refuses start-up with a message that says to rebuild it for 2.0.0. The 1.x signature lists are kept
-  as they were.
+  as they were. No release had it.
+- **3.0.0** is T-0487's (2026-12-01). `OeMassCancelView` has `side()`, with no default, and
+  `OeMassCancelSide` says whether `Side (54)` is absent, valid or invalid, so one that cannot be read is
+  never taken for both sides. `OeRequestProblem.Kind` has `MALFORMED_FIELD`. Every 2.x plugin, market-data
+  ones included, must be rebuilt. One that declares any earlier major version, from 1 on, is now told to be
+  rebuilt. Before, only a 1.x plugin was. The 2.0.0 list is kept as it was.
 
 **The rule.** A venue whose plugin API is `M.n.p` loads a plugin that declares `M.m.q` with
 `m ≤ n`, whatever `q`. A plugin that declares another major version, or a minor version newer than
@@ -152,7 +157,7 @@ warning saying so.
   it the default, or, with `OE_DIALECT_NEGOTIATION`, by mapping a session to it in
   `market.oe-fix.dialects` (ADR 036, Amendment 2).
 
-- A plugin built in another repository depends on `com.soliscode:market-plugin-api:2.0.0` (or any
+- A plugin built in another repository depends on `com.soliscode:market-plugin-api:3.0.0` (or any
   2.x it needs), compiles against nothing else, and is deployed by putting its jar in the venue's
   plugin directory and naming its format id in the settings (the default dialect for order entry,
   per session for market data).

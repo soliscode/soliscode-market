@@ -220,9 +220,9 @@ class Fix44OeStandardPluginTest {
         assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.of("7"));
         assertThat(sink.massCancel().hasSymbol()).isFalse();
 
-        // as before: the first character of a longer value, and missing
+        // T-0487: a longer value is never taken for its first character
         decode('q', "35=q|11=MC-3|530=17|");
-        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.of("1"));
+        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.of("17"));
         decode('q', "35=q|11=MC-4|530=|");
         assertThat(sink.massCancel().massCancelRequestType()).isEqualTo(OeMassCancelRequestType.MISSING);
     }

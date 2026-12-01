@@ -162,7 +162,7 @@ public final class TestOePlugins {
 
         @Override
         public String pluginApiVersion() {
-            return "3.0.0";
+            return "4.0.0";
         }
     }
 
@@ -175,7 +175,7 @@ public final class TestOePlugins {
 
         @Override
         public String pluginApiVersion() {
-            return "2.99.0";
+            return "3.99.0";
         }
     }
 

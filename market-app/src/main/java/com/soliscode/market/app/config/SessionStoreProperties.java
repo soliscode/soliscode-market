@@ -13,6 +13,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.MassCancelUnknownInstrument;
 import com.soliscode.market.session.RejectCodePreset;
 
 /// `market.session.*` session-store settings (T-0145 — formerly the
@@ -139,9 +140,16 @@ public record SessionStoreProperties(
     ///                                emitted with `Text(58)`
     ///                                noting incompleteness.
     ///                                Defaults to 5 when null.
+    /// @param unknownInstrument  the answer to a mass cancel that names no
+    ///                           instrument the venue knows, on every
+    ///                           protocol: `REJECT` (default), a report
+    ///                           with 531=0 and 532=1, or `ACCEPT`, one
+    ///                           with 533=0. Nothing is cancelled with
+    ///                           either (T-0487)
     public record MassCancel(
             @Nullable MassCancelTotalAffectedSemantics totalAffectedSemantics,
-            @Nullable Integer confirmationTimeoutSeconds
+            @Nullable Integer confirmationTimeoutSeconds,
+            @Nullable MassCancelUnknownInstrument unknownInstrument
     ) {
         /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
@@ -152,7 +160,7 @@ public record SessionStoreProperties(
         ///
         /// @param totalAffectedSemanticsArg tag-533 total-affected semantics
         public MassCancel(final @Nullable MassCancelTotalAffectedSemantics totalAffectedSemanticsArg) {
-            this(totalAffectedSemanticsArg, null);
+            this(totalAffectedSemanticsArg, null, null);
         }
     }
 

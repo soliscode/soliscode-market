@@ -447,7 +447,7 @@ the same domain values. What differs is only encoding, and these are all the dif
 | RefSeqNum and RefMsgType of the FIX message | the FIXP number and the template id | the same rejects, referring to FIXP's identifiers |
 | TransactTime read by no one inbound; venue clock used | not carried inbound | the same |
 | Logon gates end the Logon without a text | EstablishmentReject with a code and text (§3.2) | more information, the same refusal |
-| a request without ClOrdID (11), a new order, cancel or replace without Side (54), a new order or replace without OrdType (40), or a mass cancel without MassCancelRequestType (530), is refused by the FIX dictionary (Reject 35=3, required tag missing) | a `char` array or `char` left empty | BusinessMessageReject, reason 5, naming the field (`Side (54) is required`), before the core; nothing applied. The throttle has counted it (FIX's dictionary refuses it before its throttle), and one the throttle rejects gets the type's reject with an empty ClOrdID |
+| a request without ClOrdID (11), a new order, cancel or replace without Side (54), a new order or replace without OrdType (40), or a mass cancel without MassCancelRequestType (530): the venue does not check an application message's body against the FIX dictionary. A mass cancel with no type gets a `35=j` with `380=5` (T-0487), and the others are the shared validation's | a `char` array or `char` left empty | BusinessMessageReject, reason 5, naming the field (`Side (54) is required`), before the core; nothing applied. It does not reach the core's step 11. One that the throttle rejects on arrival gets the type's reject, with an empty ClOrdID if it has none, and type 7 for a mass cancel with no type |
 | (no counterpart: a FIX tag value is text) | an enumeration byte that is not a printable character (`0x01`) | read as no valid value (`SbeRequestViews.INVALID_CODE`), so the validation rejects it; it is never the digit of the same value |
 | a Side, TimeInForce, HandlInst or PegPriceType that is not a digit is misread by FIX's decoder (Side `X` rejected as an unsupported OrdType, TimeInForce `Q` taken as Day; T-0446) | the character, passed to the validation | rejected with the field's own reject |
 
@@ -551,8 +551,8 @@ decision of 2026-11-17).
   reports pending, reconnect, retransmission, nothing lost or repeated; renegotiation with unsent
   reports carried over; cancel on disconnect; throttle reject and queue; graceful terminate; on
   Topology B, a venue restart between disconnect and reconnect (RTX-6). T-0434 runs them all; a mass
-  cancel's reject is the throttle's (a mass cancel by security naming no instrument, or an unknown
-  one, is answered with nothing, on FIX as on FIXP). A superseding session's carried-over reports
+  cancel's reject is the throttle's. Since T-0487 each mass cancel that is refused is answered, on FIX
+  as on FIXP, and type 7 with an instrument cancels only its orders (Feature 040 §6.3). A superseding session's carried-over reports
   take its first numbers before its Establish, so its EstablishmentAck names the number after them
   and the client recovers them by retransmission, as any report stored while it was away (§3.4).
 - **Parity (TST-2).** At unit level (T-0433), each request and report through both protocols' views

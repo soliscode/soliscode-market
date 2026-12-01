@@ -30,7 +30,8 @@ import com.soliscode.market.session.fixoe.OeNumericCodes;
 /// - A cancel reject: OrderCancelReject with the reason, the order's id and status when the venue
 ///   resolved it ([CancelRejects]), echoing ClOrdID and OrigClOrdID. A cancel or a replace lacking
 ///   either gets a BusinessMessageReject (BusinessRejectReason 5, conditionally required field
-///   missing) naming it; a mass cancel's refusal through this path gets nothing, as on FIX.
+///   missing) naming it. A mass cancel is never refused through this path.
+/// - A business reject: BusinessMessageReject, with the reason, the request's id and the text.
 ///
 /// A reject the store could not take (the store failed, which ends the connection) is remembered
 /// ([#failed]), so that its request is not accepted and its resend is taken (design §3.3, §9).
@@ -147,6 +148,13 @@ final class FixpRejectSink implements RejectSink {
         }
         CancelRejects.fill(cancelReject, replace, cxlRejReason, order, requestId, origId, reason);
         store(encoder.cancelReject(cancelReject, frame, 0));
+    }
+
+    @Override
+    public void rejectBusiness(final int businessRejectReason, final String refId, final String reason) {
+        LOG.warn("Request refused session=FIXP {} seqNo={} businessRejectReason={} reason={}", current().compId(),
+                seqNo, businessRejectReason, reason);
+        store(encoder.businessReject(seqNo, templateId, businessRejectReason, refId, reason, frame, 0));
     }
 
     /// Refuses a request that lacks a field FIX 4.4 requires: a BusinessMessageReject, BusinessRejectReason

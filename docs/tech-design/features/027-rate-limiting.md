@@ -75,7 +75,7 @@ The per-session keys exist for each configured order-entry session: every entry 
 
 | Class | From | What it is |
 |-------|------|-----------|
-| `InboundOrderContext` | `ArtioMarketAcceptor` | The acceptor's pre-scan of the raw message: `ClOrdID`, `OrigClOrdID`, `Symbol`, `Side`, and since T-0375 `QuoteReqID` (131), `QuoteID` (117) and `MassCancelRequestType` (530), for the rejects' identifiers |
+| `InboundOrderContext` | `ArtioMarketAcceptor` | The acceptor's pre-scan of the raw message: `ClOrdID`, `OrigClOrdID`, `Symbol`, `Side`, and since T-0375 `QuoteReqID` (131) and `QuoteID` (117), for the rejects' identifiers. A mass cancel's reject is made from its dialect's view instead (`ThrottledMassCancel`, T-0487); only its `ClOrdID` comes from the scan, when the dialect cannot decode it |
 | `OeRejectSender` | `ArtioMarketAcceptor` | The acceptor's reject senders: `ExecutionReport` rejects, `OrderCancelReject`, `QuoteStatusReport` refusals, `BusinessMessageReject` |
 | `OeOrderMappings` | `ArtioFixTranslator` | The translator's static mappings of FIX values (side, order type, peg type, auction order types, feature catalog) |
 
@@ -111,7 +111,7 @@ All of it runs on the order-entry library's poller thread, the thread Artio deli
 |------|-------|
 | 35=D | `ExecutionReport` `ExecType=8`, `OrdRejReason=0` |
 | 35=F, 35=G | `OrderCancelReject` `CxlRejReason=99` |
-| 35=q | `OrderMassCancelReport` `MassCancelResponse=0`, `MassCancelRejectReason=99` |
+| 35=q | `OrderMassCancelReport` `MassCancelResponse=0`, `MassCancelRejectReason=99`. On FIX, `BusinessMessageReject` `380=4` when the dialect cannot decode it, or its `MassCancelRequestType` (530) is missing, too long or (SP2) repeated (T-0487) |
 | 35=R, S, AJ, Z | `BusinessMessageReject` `380=4`, `BusinessRejectRefID` the `QuoteReqID` (R), `QuoteID` (S, Z) or `QuoteRespID` (AJ) |
 
 ### Logouts

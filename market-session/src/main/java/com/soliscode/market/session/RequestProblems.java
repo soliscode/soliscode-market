@@ -7,21 +7,22 @@ package com.soliscode.market.session;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.RejectCause;
-import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
-import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
-import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OePluginManifest;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
-import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 
 /// The platform's answers to what a dialect finds wrong with a request (Feature 040 §6.2, Rule
 /// OEP-5): the dialect says what is wrong, and this says what the client is told.
 final class RequestProblems {
 
     private static final int TAG_MASS_CANCEL_REQUEST_TYPE = 530;
+
+    /// The longest value a mass cancel's answer repeats.
+    private static final int MAX_ECHOED_VALUE = 64;
+    private static final char FIELD_SEPARATOR = 1;
 
     private RequestProblems() {
     }
@@ -40,7 +41,42 @@ final class RequestProblems {
             case MISSING_FIELD -> "Required field missing: " + field;
             case INVALID_VALUE -> "Invalid " + field;
             case REPEATED_FIELD -> "Repeated field: " + field;
+            case MALFORMED_FIELD -> "Malformed field";
         };
+    }
+
+    /// Returns the `Text (58)` for a mass cancel's problem. A value too long to repeat is left out:
+    /// with it, the report might not fit in a message, and the request would have no answer. So is
+    /// one with a field separator, which would add fields to the report.
+    ///
+    /// @param problem the problem
+    /// @param dialect the dialect that found it
+    /// @return the text
+    static String massCancelText(final OeRequestProblem problem, final OeFixFormatPlugin dialect) {
+        String value = problem.value();
+        boolean leftOut = problem.kind() == OeRequestProblem.Kind.UNSUPPORTED_VALUE && value != null
+                && (value.length() > MAX_ECHOED_VALUE || value.indexOf(FIELD_SEPARATOR) >= 0);
+        return leftOut ? "Invalid " + problem.fieldName() + " (" + problem.tag() + ")" : text(problem, dialect);
+    }
+
+    /// Returns the problem of a mass cancel's type that is missing or too long.
+    ///
+    /// @param state the type's state
+    /// @return the problem
+    static OeRequestProblem massCancelType(final OeMassCancelRequestType.State state) {
+        return new OeRequestProblem(state == OeMassCancelRequestType.State.MISSING
+                ? OeRequestProblem.Kind.MISSING_FIELD : OeRequestProblem.Kind.INVALID_VALUE,
+                "MassCancelRequestType", TAG_MASS_CANCEL_REQUEST_TYPE, null);
+    }
+
+    /// Returns whether a mass cancel's problem is a type that is not supported, which has a
+    /// `MassCancelRejectReason (532)` of its own.
+    ///
+    /// @param problem the mass cancel's problem
+    /// @return whether it is
+    static boolean unsupportedType(final OeRequestProblem problem) {
+        return problem.kind() == OeRequestProblem.Kind.UNSUPPORTED_VALUE
+                && problem.tag() == TAG_MASS_CANCEL_REQUEST_TYPE;
     }
 
     /// A dialect's FIX version, as a client knows it. One the venue has no name for is its
@@ -79,7 +115,7 @@ final class RequestProblems {
         }
         RejectCause cause = switch (problem.kind()) {
             case MISSING_FIELD -> RejectCause.REQUIRED_FIELD_MISSING;
-            case INVALID_VALUE, REPEATED_FIELD -> RejectCause.INVALID_REQUEST_FIELD;
+            case INVALID_VALUE, REPEATED_FIELD, MALFORMED_FIELD -> RejectCause.INVALID_REQUEST_FIELD;
             case UNSUPPORTED_FIELD, UNSUPPORTED_VALUE -> RejectCause.UNSUPPORTED_REQUEST_FIELD;
         };
         rejects.rejectOrderWithReason(orderId, mapper.ordRejReason(cause), text(problem, dialect));
@@ -110,50 +146,8 @@ final class RequestProblems {
     /// @return whether it can have none
     static boolean noReport(final OeRequestProblem problem) {
         return switch (problem.kind()) {
-            case MISSING_FIELD, INVALID_VALUE -> true;
-            case REPEATED_FIELD -> problem.tag() == TAG_MASS_CANCEL_REQUEST_TYPE;
-            case UNSUPPORTED_FIELD, UNSUPPORTED_VALUE -> false;
+            case MISSING_FIELD, INVALID_VALUE, REPEATED_FIELD -> problem.tag() == TAG_MASS_CANCEL_REQUEST_TYPE;
+            case UNSUPPORTED_FIELD, UNSUPPORTED_VALUE, MALFORMED_FIELD -> false;
         };
-    }
-
-    /// Returns whether a throttled mass cancel can have no report (35=r), because its
-    /// `MassCancelRequestType (530)` is missing, too long or repeated. The session's dialect reads it, as it
-    /// does a request that is not throttled, so both have one result. FIX 4.4 finds nothing wrong.
-    ///
-    /// @param dialect the session's dialect
-    /// @param request the throttled mass cancel
-    /// @return whether it can have none
-    static boolean noReport(final OeFixFormatPlugin dialect, final QueuedRequest request) {
-        byte[] message = new byte[request.length()];
-        request.buffer().getBytes(request.offset(), message);
-        MassCancelProblem problem = new MassCancelProblem();
-        dialect.decodeApplicationMessage(request.messageType(), message, 0, message.length, problem);
-        OeRequestProblem found = problem.found;
-        return found != null && noReport(found);
-    }
-
-    /// Keeps a mass cancel's problem.
-    private static final class MassCancelProblem implements OeRequestSink {
-        private @Nullable OeRequestProblem found;
-
-        @Override
-        public void onMassCancel(final OeMassCancelView view) {
-            found = view.problem();
-        }
-
-        @Override
-        public void onNewOrder(final OeNewOrderView view) {
-            // not a mass cancel
-        }
-
-        @Override
-        public void onCancel(final OeCancelView view) {
-            // not a mass cancel
-        }
-
-        @Override
-        public void onCancelReplace(final OeCancelReplaceView view) {
-            // not a mass cancel
-        }
     }
 }

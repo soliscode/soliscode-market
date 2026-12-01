@@ -7,15 +7,18 @@ package com.soliscode.market.session;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.fixoe.MutableOeMassCancelReportView;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+import com.soliscode.market.session.fixoe.plugins.fix50sp2standard.Fix50Sp2OeStandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,6 +55,44 @@ class Fix44MassCancelReportParityTest {
             }
         }
         assertThat(compared).isEqualTo(4 * 3 * (3 * 3 + 2 * 2));
+    }
+
+    @Test
+    @DisplayName("T-0487: on both versions a report with the longest ClOrdID, Symbol and text fits in 8 KiB, and one "
+            + "whose type is a NUL byte is written")
+    void theLongestReportFits() {
+        byte[] body = new byte[8192];
+        String id = "M".repeat(1024);
+        for (final OeFixFormatPlugin dialect : List.of(new Fix44OeStandardPlugin(), new Fix50Sp2OeStandardPlugin())) {
+            for (final char type : new char[] {'7', (char) 0}) {
+                for (final MutableOeMassCancelReportView view : List.of(
+                        new MutableOeMassCancelReportView().accepted(id, type, 100_000, "S".repeat(64), null, TIME),
+                        new MutableOeMassCancelReportView().rejected(id, type, "1", "SecurityID " + "I".repeat(64)
+                                + " (SecurityIDSource " + "1".repeat(64) + ") is not Symbol " + "S".repeat(64),
+                                TIME))) {
+                    int length = dialect.encodeMassCancelReportBody(view.massActionReportId("1234abcd-1"), body, 0);
+                    assertThat(length).isPositive();
+                    assertThat(new String(body, 0, length, StandardCharsets.US_ASCII))
+                            .contains(SOH + "11=" + id + SOH, SOH + "530=" + type + SOH);
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("T-0487: on both versions, a report of a request with no ClOrdID has no tag 11")
+    void aReportOfARequestWithNoClOrdIdHasNoTag11() {
+        for (final OeFixFormatPlugin dialect : List.of(new Fix44OeStandardPlugin(), new Fix50Sp2OeStandardPlugin())) {
+            for (final MutableOeMassCancelReportView view : List.of(
+                    new MutableOeMassCancelReportView().accepted("", '7', 1, null, null, TIME),
+                    new MutableOeMassCancelReportView().rejected("", '7', "99", "text", TIME),
+                    new MutableOeMassCancelReportView().rejected(null, '7', "99", "text", TIME))) {
+                assertThat(view.clOrdId().toString()).isEmpty();
+                int length = dialect.encodeMassCancelReportBody(view.massActionReportId("1234abcd-1"), out, 0);
+                assertThat(new String(out, 0, length, StandardCharsets.US_ASCII)).contains(SOH + "37=NONE" + SOH)
+                        .doesNotContain(SOH + "11=");
+            }
+        }
     }
 
     @Test

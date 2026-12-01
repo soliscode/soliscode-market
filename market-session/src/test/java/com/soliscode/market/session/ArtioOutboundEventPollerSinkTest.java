@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.session;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,11 +15,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.RefusalReason;
@@ -26,13 +29,18 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelSide;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -106,6 +114,46 @@ class ArtioOutboundEventPollerSinkTest {
 
         verify(acceptor).recordMassCancelConfirmation(ORDER_ID);
         verify(pendingCancelAll, never()).decrementByParticipant(OWNER);
+    }
+
+    @Test
+    @DisplayName("T-0487: a mass cancel's deferred report that throws is let go, and the poller finishes the event: "
+            + "its position is reported and the session's journal has it")
+    void aDeferredMassCancelReportThatThrows(@TempDir final Path dir) {
+        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        when(translator.buildCancel(anyInt(), anyInt(), anyLong())).thenReturn(mock(MatchingCommand.class));
+        OrderEntrySink failing = mock(OrderEntrySink.class);
+        when(failing.massCancelReport(any(), anyInt(), anyLong())).thenThrow(new IllegalStateException("no report"));
+        MassCancelFlow flow = new MassCancelFlow(new MassActionReportIds(), translator, store, (cmd, rejects) -> true,
+                () -> 1L, (id, asked) -> asked, MassCancelTotalAffectedSemantics.CONFIRMED, 5, null);
+        assertThat(flow.run(MassCancelRequestDescriptor.unnamed("M1", OeMassCancelRequestType.of("7"),
+                OeMassCancelSide.ABSENT, null), new OrderEntryOrigin(1, 7, OWNER, failing), mock(RejectSink.class)))
+                .isTrue();
+        assertThat(flow.pendingOrders()).isEqualTo(1);
+        doAnswer(call -> {
+            flow.confirmed(call.getArgument(0));
+            return null;
+        }).when(acceptor).recordMassCancelConfirmation(ORDER_ID);
+        byId.put(1, new RecordingSink(OWNER, true));
+        MatchingEvent cancelled = event(ExecType.CANCELLED);
+        when(cancelled.streamEventId()).thenReturn(77L);
+        EventLogTailer tailer = mock(EventLogTailer.class);
+        when(tailer.poll()).thenReturn(cancelled, (MatchingEvent) null);
+        when(tailer.currentPosition()).thenReturn(42L);
+        SessionJournal journal = mock(SessionJournal.class);
+        try (SessionJournalPosition positions = SessionJournalPosition.open(dir.resolve("positions"))) {
+            poller.setJournal(journal);
+            poller.setEventJournal(() -> tailer, () -> true, positions);
+            poller.start();
+            try {
+                verify(journal, timeout(5_000)).onRouted(77L);
+            } finally {
+                poller.stop();
+            }
+            assertThat(positions.reported()).isEqualTo(42L);
+        }
+        verify(failing).massCancelReport(any(), anyInt(), anyLong());
+        assertThat(flow.pendingOrders()).as("let go").isZero();
     }
 
     @Test

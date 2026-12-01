@@ -48,10 +48,11 @@ import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelSide;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
-import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteRequestAcceptor;
@@ -105,6 +106,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private RejectCause instrumentRefusalCause = RejectCause.UNKNOWN_SYMBOL;
     /// Feature 041: the symbol of the instrument the last [#resolveInstrument] found.
     private String resolvedSymbol = "";
+    /// T-0487: whether an unknown pair came with a known symbol, or a known pair is not the symbol.
+    private boolean instrumentConflict;
     /// The ClOrdID of the cancel/replace the last [#replacementTermsAccepted] accepted, built once
     /// for its duplicate check and its [#replacementContext].
     private String replacementClOrdId = "";
@@ -1124,20 +1127,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
     // 35=q OrderMassCancelRequest
     // ==================================================================
 
-    /// Parsed descriptor mirroring the QFJ {@code FIXTranslator.MassCancelRequestDescriptor}.
-    ///
-    /// @param clOrdId               echoed ClOrdID
-    /// @param massCancelRequestType wire char
-    /// @param symbol                resolved symbol when scope is per-security
-    /// @param instrumentId          resolved instrument id when scope is per-security
-    /// @param problem               what the dialect finds wrong, or `null`
-    public record MassCancelRequestDescriptor(
-            String clOrdId,
-            char massCancelRequestType,
-            @Nullable String symbol,
-            @Nullable Integer instrumentId,
-            @Nullable OeRequestProblem problem) { }
-
     /// Builds an individual Cancel matching command for an existing open
     /// order. Mirrors the QFJ {@code FIXTranslator#buildCancel}.
     ///
@@ -1149,62 +1138,55 @@ public final class ArtioFixTranslator implements VenueClockAware {
         return commandFactory.cancel(sessionId, instrumentId, orderId);
     }
 
-    /// Parses a FIX `OrderMassCancelRequest (35=q)` into a
-    /// [MassCancelRequestDescriptor].
+    /// Parses a FIX `OrderMassCancelRequest (35=q)`. One that cannot be read is given back as failed,
+    /// so that the throttle counts it before it is answered.
     ///
     /// @param buffer body buffer
     /// @param offset start offset
     /// @param length body length
-    /// @param rejectCallback callback for parser-level rejections
-    /// @return a parsed descriptor, or `null` on parser-level rejection
-    public @Nullable MassCancelRequestDescriptor translateMassCancelRequest(
-            final DirectBuffer buffer, final int offset, final int length,
-            final RejectSink rejectCallback) {
-        final OeMassCancelView a;
+    /// @param scannedClOrdId the ClOrdID of the acceptor's scan, used until the dialect's view gives its
+    ///                       own
+    /// @return the request
+    public MassCancelRequestDescriptor translateMassCancelRequest(final DirectBuffer buffer, final int offset,
+            final int length, final @Nullable CharSequence scannedClOrdId) {
+        String scanned = MassCancelRequestDescriptor.answerClOrdId(scannedClOrdId);
+        decoded.scannedClOrdId = scanned;
         try {
-            a = decode(MSG_TYPE_ORDER_MASS_CANCEL, buffer, offset, length).massCancel();
+            return decode(MSG_TYPE_ORDER_MASS_CANCEL, buffer, offset, length).massCancel();
         } catch (final RuntimeException e) {
-            LOG.error("Failed to translate OrderMassCancelRequest", e);
-            rejectCallback.rejectCancel("Internal error");
-            return null;
+            LOG.error("Failed to decode OrderMassCancelRequest", e);
+            MassCancelRequestDescriptor read = decoded.massCancel; // its view was read: only for the answer
+            return read != null ? read.asFailed()
+                    : MassCancelRequestDescriptor.failed(scanned, OeMassCancelRequestType.MISSING);
         }
-        return massCancel(a, rejectCallback);
     }
 
-    /// Feature 042: an `OrderMassCancelRequest`'s view into a [MassCancelRequestDescriptor],
-    /// whichever protocol decoded it (design §4.1).
+    /// Feature 042: an `OrderMassCancelRequest`'s view, whichever protocol decoded it (design §4.1).
     ///
     /// @param a the request
-    /// @param rejectCallback where the refusals go
-    /// @return a parsed descriptor, or `null` on rejection
-    @Nullable MassCancelRequestDescriptor massCancel(final OeMassCancelView a, final RejectSink rejectCallback) {
-        try {
-            String clOrdId = a.clOrdId().toString();
-            char massCancelRequestType = a.massCancelRequestType().value();
+    /// @return the request as the platform reads it
+    MassCancelRequestDescriptor massCancel(final OeMassCancelView a) {
+        return MassCancelReader.read(a, "", this);
+    }
 
-            if (massCancelRequestType == '1' && a.problem() == null) {
-                if (!a.hasSymbol() && a.securityId().length() == 0) {
-                    rejectCallback.rejectCancel(
-                            "MassCancelRequestType=1 (CancelOrdersForASecurity) "
-                                    + "requires Symbol (tag 55) or SecurityID (tag 48)");
-                    return null;
-                }
-                // Feature 041 RD-4: by Symbol or SecurityID; an unknown one cancels nothing.
-                int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
-                String symbol = instrumentId >= 0 ? resolvedSymbol : a.symbol().toString();
-                Integer instrumentIdBox = instrumentId < 0 ? null : Integer.valueOf(instrumentId);
-                return new MassCancelRequestDescriptor(
-                        clOrdId, massCancelRequestType, symbol, instrumentIdBox, null);
-            }
-
-            return new MassCancelRequestDescriptor(
-                    clOrdId, massCancelRequestType, null, null, a.problem());
-
-        } catch (final Exception e) {
-            LOG.error("Failed to translate OrderMassCancelRequest", e);
-            rejectCallback.rejectCancel("Internal error");
-            return null;
+    /// The mass cancel that names an instrument, with what it names ([MassCancelReader]).
+    ///
+    /// @param symbol its Symbol, or `null` when absent
+    /// @return the request
+    MassCancelRequestDescriptor massCancelNaming(final String clOrdId, final OeMassCancelRequestType type,
+            final OeMassCancelSide side, final @Nullable String symbol, final String securityId,
+            final String securityIdSource) {
+        int instrumentId = resolveInstrument(symbol != null, symbol != null ? symbol : "", securityId,
+                securityIdSource);
+        if (instrumentId >= 0) {
+            return new MassCancelRequestDescriptor(clOrdId, type, side, MassCancelInstrument.KNOWN,
+                    resolvedSymbol, instrumentId, "", null, false);
         }
+        MassCancelInstrument instrument = instrumentRefusalCause != RejectCause.UNKNOWN_SYMBOL
+                ? MassCancelInstrument.BADLY_NAMED
+                : instrumentConflict ? MassCancelInstrument.CONFLICTING : MassCancelInstrument.UNKNOWN;
+        return new MassCancelRequestDescriptor(clOrdId, type, side, instrument, symbol, null, instrumentRefusal,
+                null, false);
     }
 
     // ==================================================================
@@ -1222,6 +1204,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     ///         [#instrumentRefusal] and [#instrumentRefusalCause]
     int resolveInstrument(final boolean hasSymbol, final CharSequence symbol, final CharSequence securityId,
             final CharSequence securityIdSource) {
+        instrumentConflict = false;
         boolean hasId = securityId.length() > 0;
         if (hasId != (securityIdSource.length() > 0)) {
             return refuse(RejectCause.VALIDATION_FAILED,
@@ -1257,10 +1240,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
         }
         Instrument byId = instrumentService.findInstrumentBySecurityId(source, id).orElse(null);
         if (byId == null) {
+            instrumentConflict = bySymbol >= 0;
             return refuse(RejectCause.UNKNOWN_SYMBOL,
                     "Unknown SecurityID " + id + " (SecurityIDSource " + securityIdSource + ")");
         }
         if (hasSymbol && bySymbol != byId.id()) {
+            instrumentConflict = true;
             return refuse(RejectCause.UNKNOWN_SYMBOL, "SecurityID " + id + " (SecurityIDSource " + securityIdSource
                     + ") is not Symbol " + bySymbolName);
         }
@@ -1785,12 +1770,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
         return decoded;
     }
 
-    /// The sink the dialect plugin hands its decoded view to; keeps it for the translate method.
-    private static final class DecodedRequest implements OeRequestSink {
+    /// The sink the dialect plugin hands its decoded view to; keeps it for the translate method. A mass
+    /// cancel's view is read here, during the callback, as [OeRequestSink] says, and not kept: one
+    /// that its plugin then clears could lose its side or its instrument, and cancel too much.
+    private final class DecodedRequest implements OeRequestSink {
         private @Nullable OeNewOrderView newOrder;
         private @Nullable OeCancelView cancel;
         private @Nullable OeCancelReplaceView cancelReplace;
-        private @Nullable OeMassCancelView massCancel;
+        private @Nullable MassCancelRequestDescriptor massCancel;
+        private String scannedClOrdId = "";
 
         void clear() {
             newOrder = null;
@@ -1816,7 +1804,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
         @Override
         public void onMassCancel(final OeMassCancelView view) {
-            massCancel = view;
+            massCancel = null; // an earlier callback's is never used if this one fails
+            massCancel = MassCancelReader.read(view, scannedClOrdId, ArtioFixTranslator.this);
         }
 
         OeNewOrderView newOrder() {
@@ -1831,7 +1820,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             return require(cancelReplace);
         }
 
-        OeMassCancelView massCancel() {
+        MassCancelRequestDescriptor massCancel() {
             return require(massCancel);
         }
 

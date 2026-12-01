@@ -57,7 +57,7 @@ final class Fix50Sp2Repeats {
 
     static Fix50Sp2Repeats massCancel() {
         return new Fix50Sp2Repeats(Map.of(11, "ClOrdID", 22, "SecurityIDSource", 48, "SecurityID",
-                55, "Symbol"));
+                54, "Side", 55, "Symbol"));
     }
 
     /// A mass cancel's type, whose repeat is answered in another message.

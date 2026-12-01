@@ -24,6 +24,8 @@ import com.soliscode.market.api.fixoe.spi.OeUserNotificationView;
 import com.soliscode.market.api.fixoe.spi.OeUserRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
 import com.soliscode.market.api.plugin.PluginApiVersion;
+import com.soliscode.market.session.fixoe.FixDataFields;
+import com.soliscode.market.session.fixoe.plugins.FieldWalk;
 
 /// The standard FIX 5.0 SP2 order-entry dialect, `fix.5.0sp2.oe.standard` (Feature 040 §6.2, T-0182):
 /// FIXT.1.1 sessions with ApplVerID 9. It also has the FIX throttle extension (Rule CAP-3): it
@@ -51,7 +53,7 @@ public final class Fix50Sp2OeStandardPlugin implements OeFixFormatPlugin {
     private static final OeCapabilities CAPABILITIES = new OeCapabilities(
             Set.of("D", "F", "G", "q", "BE"), Set.of("8", "9", "j", "r", "BF", "CB"), true);
 
-    private final Fix50Sp2Walk walk = new Fix50Sp2Walk();
+    private final FieldWalk walk = new FieldWalk(FixDataFields::dataTag);
     private final Fix50Sp2OrderDecoder order = new Fix50Sp2OrderDecoder();
     private final Fix50Sp2OtherDecoders.Cancel cancel = new Fix50Sp2OtherDecoders.Cancel();
     private final Fix50Sp2OtherDecoders.MassCancel massCancel = new Fix50Sp2OtherDecoders.MassCancel();
@@ -147,7 +149,7 @@ public final class Fix50Sp2OeStandardPlugin implements OeFixFormatPlugin {
     /// The throttle extension's messages.
     private static final class Extension implements OeThrottleExtension {
 
-        private final Fix50Sp2Walk walk = new Fix50Sp2Walk();
+        private final FieldWalk walk = new FieldWalk(FixDataFields::dataTag);
         private final Fix50Sp2OtherDecoders.UserRequest userRequest = new Fix50Sp2OtherDecoders.UserRequest();
 
         @Override

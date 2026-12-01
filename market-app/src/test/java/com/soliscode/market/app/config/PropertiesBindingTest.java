@@ -25,8 +25,10 @@ import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.MassCancelUnknownInstrument;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0145 acceptance — verifies the per-subsystem properties roots bind
 /// correctly under **mixed CLI + YAML** property sources, the scenario
@@ -322,7 +324,8 @@ class PropertiesBindingTest {
     void sessionRootsBindNonNullUnderMixedCliAndYaml() {
         try (ConfigurableApplicationContext ctx = boot(
                 "--market.sessions.max-auth-failures=9",
-                "--market.session.mass-cancel.total-affected-semantics=CONFIRMED")) {
+                "--market.session.mass-cancel.total-affected-semantics=CONFIRMED",
+                "--market.session.mass-cancel.unknown-instrument=ACCEPT")) {
             SessionsProperties sessions = ctx.getBean(SessionsProperties.class);
             // YAML value survives alongside the CLI override.
             assertThat(sessions.acceptorCompId()).isEqualTo("BINDTEST");
@@ -341,7 +344,10 @@ class PropertiesBindingTest {
             assertThat(sessionStore.massCancel()).isNotNull();
             assertThat(sessionStore.massCancel().totalAffectedSemantics())
                     .isEqualTo(MassCancelTotalAffectedSemantics.CONFIRMED);
+            assertThat(sessionStore.massCancel().unknownInstrument()).isEqualTo(MassCancelUnknownInstrument.ACCEPT);
         }
+        assertThatThrownBy(() -> boot("--market.session.mass-cancel.unknown-instrument=IGNORE").close())
+                .as("T-0487: any other value stops start-up").hasStackTraceContaining("unknown-instrument");
     }
 
     @Test

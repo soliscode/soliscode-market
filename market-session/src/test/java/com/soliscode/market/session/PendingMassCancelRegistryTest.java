@@ -4,114 +4,106 @@
  */
 package com.soliscode.market.session;
 
+import java.util.Arrays;
 import java.util.List;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import com.soliscode.market.session.PendingMassCancelRegistry.PendingEntry;
 
-/// Unit tests for [PendingMassCancelRegistry] (T-0164): registration,
-/// per-order confirmation accounting, reverse-mapping cleanup, and
-/// post-clear behaviour.
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+/// Unit tests for [PendingMassCancelRegistry] (T-0164, T-0487): each mass cancel is known by itself,
+/// never by its ClOrdID, and lets go only what is still its own.
 @Tag("unit")
 class PendingMassCancelRegistryTest {
 
-    private PendingMassCancelRegistry registry;
+    private final PendingMassCancelRegistry registry = new PendingMassCancelRegistry();
 
-    @BeforeEach
-    void setUp() {
-        registry = new PendingMassCancelRegistry();
+    private static PendingEntry entry(final String clOrdId, final long... orderIds) {
+        List<long[]> orders = Arrays.stream(orderIds).mapToObj(id -> new long[] {1L, id}).toList();
+        return new PendingEntry(clOrdId, '7', "AAPL", orders, 1, mock(OrderEntrySink.class));
     }
 
     @Test
-    @DisplayName("register stores single pending entry for three order ids")
-    void registerStoresSinglePendingEntryForThreeOrderIds() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L, 2L, 3L), 3);
+    @DisplayName("only the last of a mass cancel's orders completes it, and each counts once")
+    void onlyTheLastOrderCompletesIt() {
+        PendingEntry entry = entry("Q-1", 1L, 2L, 3L);
+        registry.register(entry);
 
-        assertThat(registry.size()).isEqualTo(1);
-        PendingMassCancelRegistry.PendingEntry entry = registry.get("Q-1");
-        assertThat(entry).isNotNull();
-        assertThat(entry.expectedCount).isEqualTo(3);
-        assertThat(entry.confirmedCount).isZero();
-        assertThat(entry.symbol).isEqualTo("AAPL");
-        assertThat(entry.massCancelResponse).isEqualTo('7');
-    }
-
-    @Test
-    @DisplayName("record confirmation three times reaches confirmed count three same entry")
-    void recordConfirmationThreeTimesReachesConfirmedCountThreeSameEntry() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L, 2L, 3L), 3);
-
-        PendingMassCancelRegistry.PendingEntry e1 = registry.recordConfirmation(1L);
-        PendingMassCancelRegistry.PendingEntry e2 = registry.recordConfirmation(2L);
-        PendingMassCancelRegistry.PendingEntry e3 = registry.recordConfirmation(3L);
-
-        assertThat(e1).isNotNull();
-        assertThat(e1).isSameAs(e2).isSameAs(e3);
-        assertThat(e3.confirmedCount).isEqualTo(3);
-    }
-
-    @Test
-    @DisplayName("record confirmation unknown order id returns null")
-    void recordConfirmationUnknownOrderIdReturnsNull() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L, 2L), 2);
-
-        assertThat(registry.recordConfirmation(999L)).isNull();
-    }
-
-    @Test
-    @DisplayName("record confirmation same order id twice second returns null")
-    void recordConfirmationSameOrderIdTwiceSecondReturnsNull() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L), 1);
-
-        assertThat(registry.recordConfirmation(1L)).isNotNull();
-        // Reverse mapping is removed on first confirmation.
         assertThat(registry.recordConfirmation(1L)).isNull();
+        assertThat(registry.recordConfirmation(1L)).as("again").isNull();
+        assertThat(registry.recordConfirmation(999L)).as("not its order").isNull();
+        assertThat(registry.recordConfirmation(2L)).isNull();
+        assertThat(registry.confirmedCount(entry)).isEqualTo(2);
+        assertThat(registry.recordConfirmation(3L)).isSameAs(entry);
+        assertThat(registry.confirmedCount(entry)).isEqualTo(3);
+        assertThat(registry.size()).isZero();
     }
 
     @Test
-    @DisplayName("clear removes entry and reverse mappings")
-    void clearRemovesEntryAndReverseMappings() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L, 2L, 3L), 3);
-        // Confirm one; two reverse-mappings remain.
+    @DisplayName("one that is removed takes its orders with it, and no confirmation finds it")
+    void oneThatIsRemovedTakesItsOrdersWithIt() {
+        PendingEntry entry = entry("Q-1", 1L, 2L, 3L);
+        registry.register(entry);
         registry.recordConfirmation(1L);
-
-        registry.clear("Q-1");
+        registry.remove(entry);
 
         assertThat(registry.size()).isZero();
-        assertThat(registry.get("Q-1")).isNull();
-        // Remaining reverse-mappings were purged: confirming a previously
-        // registered orderId now returns null.
         assertThat(registry.recordConfirmation(2L)).isNull();
-        assertThat(registry.recordConfirmation(3L)).isNull();
+        assertThat(registry.confirmedCount(entry)).isEqualTo(1);
     }
 
     @Test
-    @DisplayName("clear unknown cl ord id is no op")
-    void clearUnknownClOrdIdIsNoOp() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L), 1);
-        registry.clear("Q-NOPE");
-        assertThat(registry.size()).isEqualTo(1);
+    @DisplayName("two with one ClOrdID and different orders are apart, also when one is removed")
+    void twoWithOneClOrdIdAreApart() {
+        PendingEntry first = entry("Q-1", 1L);
+        PendingEntry second = entry("Q-1", 2L, 3L);
+        registry.register(first);
+        registry.register(second);
+        registry.remove(second);
+
+        assertThat(registry.recordConfirmation(2L)).isNull();
+        assertThat(registry.recordConfirmation(1L)).isSameAs(first);
     }
 
     @Test
-    @DisplayName("confirmation after clear returns null")
-    void confirmationAfterClearReturnsNull() {
-        registry.register("Q-1", '7', "AAPL", List.of(1L, 2L), 2);
-        registry.clear("Q-1");
+    @DisplayName("a retry of a removed one, with fewer orders, counts only its own")
+    void aRetryCountsOnlyItsOwn() {
+        PendingEntry failed = entry("Q-1", 1L, 2L, 3L);
+        registry.register(failed);
+        registry.remove(failed);
+        PendingEntry retry = entry("Q-1", 1L, 3L);
+        registry.register(retry);
+
+        assertThat(registry.recordConfirmation(2L)).isNull();
+        assertThat(registry.recordConfirmation(1L)).as("one of its two").isNull();
+        assertThat(registry.recordConfirmation(3L)).isSameAs(retry);
+    }
+
+    @Test
+    @DisplayName("an order two cover is the later one's, and removing the earlier one leaves it there (#447)")
+    void anOrderTwoCoverIsTheLaterOnes() {
+        PendingEntry earlier = entry("Q-1", 1L, 2L);
+        PendingEntry later = entry("Q-2", 2L);
+        registry.register(earlier);
+        registry.register(later);
+        registry.remove(earlier);
 
         assertThat(registry.recordConfirmation(1L)).isNull();
+        assertThat(registry.recordConfirmation(2L)).isSameAs(later);
+        assertThat(registry.confirmedCount(earlier)).isZero();
     }
 
     @Test
-    @DisplayName("register with null symbol is accepted")
-    void registerWithNullSymbolIsAccepted() {
-        registry.register("Q-2", '8', null, List.of(5L), 1);
-        PendingMassCancelRegistry.PendingEntry entry = registry.get("Q-2");
-        assertThat(entry).isNotNull();
-        assertThat(entry.symbol).isNull();
+    @DisplayName("only one can claim it, and it can have no timer")
+    void onlyOneCanClaimIt() {
+        PendingEntry entry = entry("Q-1", 1L);
+        entry.cancelTimeout();
+        assertThat(entry.claim()).isTrue();
+        assertThat(entry.claim()).isFalse();
     }
 }

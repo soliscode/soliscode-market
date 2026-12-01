@@ -96,9 +96,11 @@ The platform MUST frame the plugin body (`8=<beginString>` … `35=<type>` heade
 body + `10=` trailer) and send via `Session.trySend(…, seqNum, msgType)`; Artio's
 session layer retains seq-num allocation and ResendRequest replay.
 
-#### Rule ENC-3 — Allocation-free encode on the event path
+#### Rule ENC-3 — Allocation-free encode
 Outbound encoding MUST be allocation-free (reusable buffers); inbound decode views
 MUST be reusable flyweights. The hot path stays heap-allocation-free per message.
+Encoding runs on several threads, possibly at once: it MUST be thread-safe, and any
+buffer or state it reuses MUST be one per thread.
 
 ### Negotiation (NEG)
 
@@ -162,6 +164,52 @@ A dialect MAY declare the FIX throttle extension (`OeCapabilities`), and
 order-entry message type. The types crossing the SPI for it live in `market-api`
 `fixoe.spi`. Required by Feature 027 Rules TX-1 to TX-8
 ([027 requirements](../027-rate-limiting/requirements.md)); T-0182 built the types, with their decoding and encoding. Their behaviour is #376's.
+
+### Mass Cancels (MC)
+
+Built by T-0487, for FIX 4.4, FIX 5.0 SP2 and FIXP. Design §6.3.
+
+#### Rule MC-1 — Only orders that match every condition
+A mass cancel cancels only the participant's own open orders, recovered ones included, that match
+every condition in the request. A field that its FIX version defines for the message, and that narrows it,
+is used or refused, and never ignored. On FIX 4.4 a malformed field refuses the request. Data fields are
+read by their length, so what is in one is neither malformed nor a field of the message.
+
+#### Rule MC-2 — Side
+On FIX, `Side (54)` 1 cancels buys only, and 2 cancels every sell, short sales included. With no `Side`,
+both are cancelled. Any other value, an empty one included, is refused.
+
+#### Rule MC-3 — Instrument
+`MassCancelRequestType (530)` 1 needs an instrument. Type 7 may name one, and then cancels only its
+orders. On FIX a `Symbol`, `SecurityID` or `SecurityIDSource` that is
+empty, or over 64 characters, is refused on both types, whatever MC-5's setting, even if a valid one
+follows it. On FIXP an empty
+one is absent. An incomplete pair is refused on all three.
+
+#### Rule MC-4 — Every refusal is answered
+A mass cancel that is refused, or fails before its report is given to the sink or its first cancel is
+dispatched, cancels nothing. The venue attempts one answer, and never a second. On FIXP a request that is
+answered at once is accepted only if that answer is stored. Under `CONFIRMED`, one whose report waits is
+accepted once its first dispatch has been tried, or once its timer or confirmations have claimed its
+report, even if nothing was dispatched. A request that the throttle queues, rejects or drops follows Feature 027: a
+drop is not a refusal, and has no answer. The answer to a refusal or such a failure is
+an `OrderMassCancelReport (35=r, template 12 on FIXP)` with `531=0`: `532=0` for an unsupported type, 1 for an
+unknown or conflicting instrument (MC-5), else 99. If its 530 is missing, too long, or repeated on SP2, or
+could not be read, it is a `BusinessMessageReject`. No answer has a type that the request did not have,
+except FIXP's throttled answer to a request with no 530, which has 7. The throttle counts the request first,
+except one that FIXP refuses for a missing `ClOrdID` or 530.
+
+#### Rule MC-5 — An unknown instrument
+When a request names no instrument that the venue knows, `market.session.mass-cancel.unknown-instrument`
+decides the answer. `REJECT`, the default, is `531=0` and `532=1`, with the reason in `Text`. `ACCEPT` is an
+accepted report with `533=0`. Nothing is cancelled with either. These are always rejected:
+- with `532=1`, a pair that is another instrument's than the `Symbol`, even an unknown `Symbol`, and an
+  unknown pair with a known `Symbol`;
+- with `532=99`, an incomplete pair, or a source the venue does not take.
+
+#### Rule MC-6 — The count
+`TotalAffectedOrders (533)` counts only the orders that match, under each
+`total-affected-semantics`. A request that matches none is accepted, with 0.
 
 ### Migration / Strangler-fig (MIG)
 

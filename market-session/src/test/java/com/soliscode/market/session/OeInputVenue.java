@@ -45,7 +45,9 @@ import com.soliscode.market.api.features.TifFeature;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelSide;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 
@@ -122,7 +124,7 @@ public final class OeInputVenue {
     String massCancel(final String body) {
         UnsafeBuffer message = fix("q", body);
         run(() -> outcome.add(described(translator.translateMassCancelRequest(
-                message, 0, message.capacity(), new Rejects(outcome))).replace('\0', '0')));
+                message, 0, message.capacity(), null)).replace('\0', '0')));
         return catalog + "q " + body + " => " + outcome;
     }
 
@@ -188,6 +190,34 @@ public final class OeInputVenue {
                 .containsExactlyElementsOf(recording("/" + name + ".txt.gz"));
     }
 
+    /// [#compareWithRecording(String, List)], but for the mass cancels whose outcome was changed by
+    /// decision. The recording itself is never changed: a plain text file has each of them, with its
+    /// new outcome. Each must be one recorded mass cancel, whose recorded outcome is another.
+    ///
+    /// @param name the recording's name
+    /// @param changes the resource with the changed mass cancels
+    /// @param actual this run's outcomes
+    /// @throws IOException if a file cannot be read or written
+    static void compareWithRecording(final String name, final String changes, final List<String> actual)
+            throws IOException {
+        Path written = Path.of("target", name + ".actual.txt");
+        Files.createDirectories(Objects.requireNonNull(written.getParent()));
+        Files.write(written, actual, StandardCharsets.UTF_8);
+        List<String> expected = new ArrayList<>(recording("/" + name + ".txt.gz"));
+        try (InputStream in = Objects.requireNonNull(OeInputVenue.class.getResourceAsStream(changes), changes)) {
+            for (final String change : new String(in.readAllBytes(), StandardCharsets.UTF_8).lines()
+                    .filter(line -> !line.startsWith("#")).toList()) {
+                String request = change.substring(0, change.indexOf(" => ") + 4);
+                assertThat(request).as("only a mass cancel may be changed").startsWith("every-feature q ");
+                List<String> recorded = expected.stream().filter(line -> line.startsWith(request)).toList();
+                assertThat(recorded).as("recorded once, and changed: %s", request).hasSize(1).doesNotContain(change);
+                expected.set(expected.indexOf(recorded.getFirst()), change);
+            }
+        }
+        assertThat(actual).as("the recording, with the changes in %s; this run's is in %s", changes, written)
+                .containsExactlyElementsOf(expected);
+    }
+
     private static List<String> recording(final String resource) throws IOException {
         try (InputStream in = OeInputVenue.class.getResourceAsStream(resource)) {
             assertThat(in).as("the recording %s", resource).isNotNull();
@@ -205,15 +235,21 @@ public final class OeInputVenue {
         }
     }
 
-    /// A mass cancel as it was recorded, when its descriptor had these four components. The one it
-    /// has gained must be empty: FIX 4.4 finds no problem.
-    private static String described(final ArtioFixTranslator.@Nullable MassCancelRequestDescriptor d) {
-        if (d == null) {
-            return "null";
+    /// A mass cancel as it was recorded, when its descriptor had these four components, and since
+    /// T-0487 what the dialect finds wrong with it.
+    private static String described(final MassCancelRequestDescriptor d) {
+        OeRequestProblem problem = d.problem();
+        if (!d.failed()) { // the text has neither, and no recorded mass cancel has a side
+            boolean refused = problem != null || (d.type().value() != '1' && d.type().value() != '7');
+            assertThat(d.side()).as("not read when the request is refused first")
+                    .isEqualTo(refused ? OeMassCancelSide.INVALID : OeMassCancelSide.ABSENT);
+            assertThat(d.instrument()).isEqualTo(d.instrumentId() != null ? MassCancelInstrument.KNOWN
+                    : MassCancelInstrument.NONE);
         }
-        assertThat(d.problem()).as("FIX 4.4 finds no problem").isNull();
-        return "MassCancelRequestDescriptor[clOrdId=" + d.clOrdId() + ", massCancelRequestType="
-                + d.massCancelRequestType() + ", symbol=" + d.symbol() + ", instrumentId=" + d.instrumentId() + "]";
+        return (d.failed() ? "FAILED " : "") + "MassCancelRequestDescriptor[clOrdId=" + d.clOrdId()
+                + ", massCancelRequestType=" + d.type().value() + ", symbol=" + d.symbol()
+                + ", instrumentId=" + d.instrumentId() + "]"
+                + (problem != null ? " " + problem.kind() + " " + problem.tag() : "");
     }
 
     /// The stored order, with any replacement pending on it; the receipt time is left out.

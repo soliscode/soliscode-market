@@ -26,6 +26,18 @@ import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 /// only mutator.
 public interface OrderEntryCore {
 
+    /// What became of a throttled request's reject.
+    enum ThrottledReject {
+        /// The message type has none of these rejects.
+        NONE,
+
+        /// It was given to the sink. One given to the [RejectSink] knows itself whether it was stored.
+        SENT,
+
+        /// It is a mass cancel's report, and was not stored.
+        NOT_STORED
+    }
+
     /// A NewOrderSingle (FIX 35=D).
     ///
     /// @param request the request
@@ -52,8 +64,10 @@ public interface OrderEntryCore {
     ///
     /// @param request the request
     /// @param origin the session it came on
-    /// @param rejects where its refusals go
-    void massCancel(OeMassCancelView request, OrderEntryOrigin origin, RejectSink rejects);
+    /// @param rejects where an answer that is not a report goes; it knows itself whether it was stored
+    /// @return `false` when the request's own immediate report was not stored, so that it must not be
+    ///     accepted; `true` for every other outcome, one the throttle stops included
+    boolean massCancel(OeMassCancelView request, OrderEntryOrigin origin, RejectSink rejects);
 
     /// The reject of a request the message-rate throttle stopped (Feature 027 RL-6, Feature 042
     /// THR-2), the one its FIX counterpart gets: an order reject for a new order, a cancel reject
@@ -63,11 +77,13 @@ public interface OrderEntryCore {
     /// @param messageType the request's packed FIX `MsgType` (`D`, `F`, `G` or `q`)
     /// @param clOrdId the request's ClOrdID, or `null`
     /// @param origClOrdId the request's OrigClOrdID, or `null`
-    /// @param massCancelRequestType a mass cancel's MassCancelRequestType, or 0
+    /// @param massCancelRequestType the MassCancelRequestType a mass cancel's report has, whatever it
+    ///     is; not used for another type
     /// @param origin the session it came on
     /// @param rejects where an order or cancel reject goes
     /// @param text the throttle's text
-    /// @return `false` for a message type that has none of these rejects
-    boolean rejectThrottled(long messageType, @Nullable CharSequence clOrdId, @Nullable CharSequence origClOrdId,
-            char massCancelRequestType, OrderEntryOrigin origin, RejectSink rejects, String text);
+    /// @return what became of the reject
+    ThrottledReject rejectThrottled(long messageType, @Nullable CharSequence clOrdId,
+            @Nullable CharSequence origClOrdId, char massCancelRequestType, OrderEntryOrigin origin,
+            RejectSink rejects, String text);
 }

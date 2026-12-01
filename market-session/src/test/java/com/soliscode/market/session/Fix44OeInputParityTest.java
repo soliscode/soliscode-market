@@ -21,9 +21,13 @@ import org.junit.jupiter.api.Test;
 /// change and is compared with the code after it. **Never record it again to make this test pass.**
 /// `gunzip -c` shows it, and a run writes its own to `target/`, to compare.
 ///
-/// The decoder is an on-the-fly tag walk, and a field it cannot read can end the walk, so the fields
-/// after it are lost (#446, kept as it is). So each value is sent with its field first, before every
-/// field that matters, and last, after them.
+/// T-0487 changed some mass cancels, by the user's decisions. The recording is as it was, and
+/// `fix44-oe-input-T-0487.txt` has each of those, with its new outcome and the reason. Nothing but a
+/// mass cancel can be in it.
+///
+/// The decoder of every message but a mass cancel is an on-the-fly tag walk, and a field it cannot
+/// read can end the walk, so the fields after it are lost (#446, kept as it is). So each value is sent
+/// with its field first, before every field that matters, and last, after them.
 @Tag("unit")
 class Fix44OeInputParityTest {
 
@@ -41,7 +45,7 @@ class Fix44OeInputParityTest {
     private static final String REPLACE = "11=R-1|41=O-1|21=1|55=AAPL|54=1|38=120|40=2|44=101|59=0|1=ACCT1|";
 
     @Test
-    @DisplayName("FIX 4.4 input has the outcome it had before plugin API 2.0.0")
+    @DisplayName("FIX 4.4 input has the outcome it had before plugin API 2.0.0, but for T-0487's mass cancels")
     void fix44InputHasTheOutcomeItHadBeforePluginApi200() throws IOException {
         List<String> actual = new ArrayList<>();
         for (final boolean everyFeature : new boolean[] {false, true}) {
@@ -51,7 +55,7 @@ class Fix44OeInputParityTest {
         }
         execInstReplaces(actual);
         massCancels(actual);
-        OeInputVenue.compareWithRecording("fix44-oe-input", actual);
+        OeInputVenue.compareWithRecording("fix44-oe-input", "/fix44-oe-input-T-0487.txt", actual);
     }
 
     // ------------------------------------------------------------------ cases

@@ -52,10 +52,18 @@ public final class OrderEntrySessionsFixture {
     ///
     /// @param action what the throttle does with a message over the rate
     public OrderEntrySessionsFixture(final RateLimitAction action) {
+        this(action, MessageWeightTable.defaults());
+    }
+
+    /// Creates the sessions with the throttle's action and the messages' weights.
+    ///
+    /// @param action what the throttle does with a message over the rate
+    /// @param weights the weights; the defaults do not count a mass cancel
+    public OrderEntrySessionsFixture(final RateLimitAction action, final MessageWeightTable weights) {
         venue.setSessionCapacity(CAPACITY);
         venue.setSessionRefillPerSecond(0);
         venue.setAction(action);
-        checker = new RateLimitChecker(MessageWeightTable.defaults(), venue);
+        checker = new RateLimitChecker(weights, venue);
         throttle = new ArtioThrottle(checker);
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(venue, checker,
                 SessionRateLimitOverrides.none(), 60, false, SessionRateLimitContextFactory.ExtensionDefaults.STANDARD);

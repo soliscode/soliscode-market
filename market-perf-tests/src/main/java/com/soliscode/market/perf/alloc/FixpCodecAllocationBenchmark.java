@@ -315,16 +315,17 @@ public class FixpCodecAllocationBenchmark {
         }
 
         @Override
-        public void massCancel(final OeMassCancelView request, final OrderEntryOrigin originArg,
+        public boolean massCancel(final OeMassCancelView request, final OrderEntryOrigin originArg,
                 final RejectSink rejects) {
             requests++;
+            return true;
         }
 
         @Override
-        public boolean rejectThrottled(final long messageType, final @Nullable CharSequence clOrdId,
+        public ThrottledReject rejectThrottled(final long messageType, final @Nullable CharSequence clOrdId,
                 final @Nullable CharSequence origClOrdId, final char massCancelRequestType,
                 final OrderEntryOrigin originArg, final RejectSink rejects, final String text) {
-            return false;
+            return ThrottledReject.NONE;
         }
     }
 

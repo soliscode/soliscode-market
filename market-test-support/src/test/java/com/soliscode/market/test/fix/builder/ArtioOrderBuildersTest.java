@@ -89,6 +89,20 @@ class ArtioOrderBuildersTest {
     }
 
     @Test
+    void aMassCancelHasASideOnlyWhenItIsSet() {
+        FixView both = Encoded.view(ArtioOrderMassCancelRequestBuilder.create().clOrdId("M1")
+                .massCancelRequestType('7').build());
+        assertThat(both.msgType()).isEqualTo("q");
+        assertThat(both.isSetField(54)).as("T-0487: a side would leave the other side's orders open").isFalse();
+        assertThat(both.isSetField(FixTags.SYMBOL)).isFalse();
+
+        FixView sells = Encoded.view(ArtioOrderMassCancelRequestBuilder.create().clOrdId("M2")
+                .massCancelRequestType('1').symbol("AAPL").side('2').build());
+        assertThat(sells.getChar(54)).isEqualTo('2');
+        assertThat(sells.getString(FixTags.SYMBOL)).isEqualTo("AAPL");
+    }
+
+    @Test
     void aTwoSidedQuoteCarriesBothPricesItsQuantityAndType() {
         FixView quote = Encoded.view(ArtioQuoteBuilder.create().quoteReqId("QR1").quoteId("Q1").symbol("AAPL")
                 .bidPx("99.5").offerPx("100.5").orderQty(25).quoteType(1).build());

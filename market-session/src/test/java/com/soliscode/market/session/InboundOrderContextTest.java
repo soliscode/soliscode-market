@@ -33,7 +33,6 @@ class InboundOrderContextTest {
         field(InboundOrderContext.TAG_QUOTE_ID, "Q-1");
         field(ArtioFixDecoders.TAG_QUOTE_RESP_ID, "RESP-1");
         field(InboundOrderContext.TAG_SIDE, "2");
-        field(InboundOrderContext.TAG_MASS_CANCEL_REQUEST_TYPE, "7");
         field(9999, "ignored");
 
         assertThat(ctx.origClOrdId).isEqualTo("ORIG-1");
@@ -42,11 +41,9 @@ class InboundOrderContextTest {
         assertThat(ctx.quoteId).isEqualTo("Q-1");
         assertThat(ctx.clOrdId).isEqualTo("RESP-1");
         assertThat(ctx.side).isEqualTo('2');
-        assertThat(ctx.massCancelRequestType).isEqualTo('7');
 
         ctx.reset();
         assertThat(ctx.clOrdId).isNull();
-        assertThat(ctx.massCancelRequestType).isEqualTo((char) 0);
     }
 
     @Test
@@ -70,12 +67,10 @@ class InboundOrderContextTest {
     }
 
     @Test
-    @DisplayName("an empty side or mass cancel type keeps none")
-    void anEmptySideOrMassCancelTypeKeepsNone() {
+    @DisplayName("an empty side keeps none")
+    void anEmptySideKeepsNone() {
         field(InboundOrderContext.TAG_SIDE, "");
-        field(InboundOrderContext.TAG_MASS_CANCEL_REQUEST_TYPE, "");
         assertThat(ctx.side).isZero();
-        assertThat(ctx.massCancelRequestType).isEqualTo((char) 0);
     }
 
     @Test

@@ -52,13 +52,20 @@ class ArtioOrderEntryCoreTest {
     void throttledRejects() {
         OrderEntryCoreFixture f = new OrderEntryCoreFixture();
         RecordingRejects rejects = new RecordingRejects();
-        assertThat(f.core().rejectThrottled('D', "C1", null, (char) 0, f.origin(), rejects, "Rate limit")).isTrue();
-        assertThat(f.core().rejectThrottled('F', "C2", null, (char) 0, f.origin(), rejects, "Rate limit")).isTrue();
-        assertThat(f.core().rejectThrottled('q', null, null, (char) 0, f.origin(), rejects, "Rate limit")).isTrue();
-        assertThat(f.core().rejectThrottled('R', "Q1", null, (char) 0, f.origin(), rejects, "Rate limit")).isFalse();
+        assertThat(f.core().rejectThrottled('D', "C1", null, (char) 0, f.origin(), rejects, "Rate limit"))
+                .isEqualTo(OrderEntryCore.ThrottledReject.SENT);
+        assertThat(f.core().rejectThrottled('F', "C2", null, (char) 0, f.origin(), rejects, "Rate limit"))
+                .isEqualTo(OrderEntryCore.ThrottledReject.SENT);
+        for (final char type : new char[] {'7', (char) 0}) { // the type it is given, and none of its own
+            assertThat(f.core().rejectThrottled('q', null, null, type, f.origin(), rejects, "Rate limit"))
+                    .isEqualTo(OrderEntryCore.ThrottledReject.SENT);
+        }
+        assertThat(f.core().rejectThrottled('R', "Q1", null, (char) 0, f.origin(), rejects, "Rate limit"))
+                .isEqualTo(OrderEntryCore.ThrottledReject.NONE);
 
         assertThat(rejects.rejects()).containsExactly("order 0 Rate limit", "cancel 99 none Rate limit");
-        assertThat(f.reports()).containsExactly("mass cancel NONE 7 0 - 99 Rate limit");
+        assertThat(f.reports()).containsExactly("mass cancel  7 0 - 99 Rate limit",
+                "mass cancel  " + (char) 0 + " 0 - 99 Rate limit");
     }
 
     @Test

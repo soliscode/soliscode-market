@@ -74,6 +74,17 @@ class PluginApiCompatibilityTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"1.1.0", "2.0.0", "2.99.7"})
+    @DisplayName("T-0487: a plugin built for any earlier major version is told to be rebuilt")
+    void aPluginBuiltForAnyEarlierMajorIsToldToBeRebuilt(final String declared) {
+        assertThatThrownBy(() -> PluginApiCompatibility.check("acme.oe", String.class, declared, "3.0.0"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Start-up refused. Plugin 'acme.oe' (java.lang.String, an unknown location) does not"
+                        + " work with plugin API 3.0.0: it declares plugin API version " + declared
+                        + ". Rebuild it for API 3.0.0.");
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"0.9.0", "2.1.0", "3.0.0", "1", "1.x.0", ""})
     @DisplayName("any other version API 2.0.0 does not load, malformed ones too, keeps its text")
     void anyOtherVersionKeepsItsText(final String declared) {

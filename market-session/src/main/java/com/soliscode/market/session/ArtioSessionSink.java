@@ -68,7 +68,14 @@ final class ArtioSessionSink implements OrderEntrySink {
 
     @Override
     public long massCancelReport(final OeMassCancelReportView view, final int shard, final long journalPosition) {
-        long pos = sender.sendMassCancelReport(session, view);
+        long pos;
+        try {
+            pos = sender.sendMassCancelReport(session, view);
+        } catch (final RuntimeException e) {
+            // the mass cancel goes on, as when the report cannot be encoded (Feature 040 §6.3)
+            LOG.error("OrderMassCancelReport failed session={}", session.compositeKey(), e);
+            return OeOutboundSender.ENCODE_FAILED;
+        }
         if (pos < 0L) {
             LOG.warn("Could not send OrderMassCancelReport rc={} session={}", pos, session.compositeKey());
         }

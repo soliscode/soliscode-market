@@ -13,6 +13,7 @@ import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelRequestType;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelSide;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
@@ -522,6 +523,8 @@ final class SbeRequestViews {
             return massCancelRequestType == 0 ? OeMassCancelRequestType.MISSING
                     : OeMassCancelRequestType.of(String.valueOf(massCancelRequestType));
         }
+
+        @Override public OeMassCancelSide side() { return OeMassCancelSide.ABSENT; } // the template has none
 
         @Override public @Nullable OeRequestProblem problem() { return null; }
 
