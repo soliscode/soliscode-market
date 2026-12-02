@@ -1,0 +1,502 @@
+diff --git a/market-cluster/src/main/java/com/soliscode/market/cluster/ClusterCommandClient.java b/market-cluster/src/main/java/com/soliscode/market/cluster/ClusterCommandClient.java
+index b5aa8467..a1b0414e 100644
+--- a/market-cluster/src/main/java/com/soliscode/market/cluster/ClusterCommandClient.java
++++ b/market-cluster/src/main/java/com/soliscode/market/cluster/ClusterCommandClient.java
+@@ -166,6 +166,12 @@ public final class ClusterCommandClient implements AutoCloseable {
+         }
+         header(encodeView, ClusterProtocol.COMMAND, requestNumber + 1);
+         int length = ClusterProtocol.HEADER_LENGTH + codec.encode(command, encodeBuffer, ClusterProtocol.HEADER_LENGTH);
++        // T-0519 spike: a client block after the command, which the engine does not decode.
++        int block = MatchingClusteredService.SPIKE_CLIENT_BLOCK;
++        if (block > 0) {
++            encodeView.setMemory(length, block, (byte) 'c');
++            length += block;
++        }
+         return enqueue(encodeView, length);
+     }
+ 
+diff --git a/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusterMember.java b/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusterMember.java
+index 7bfe984d..67b6ccd3 100644
+--- a/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusterMember.java
++++ b/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusterMember.java
+@@ -189,6 +189,11 @@ public final class MatchingClusterMember implements AutoCloseable {
+                 .aeronDirectoryName(aeronDir)
+                 .errorHandler(errors);
+         ClusteredMediaDriver driver = ClusteredMediaDriver.launch(driverContext, archiveContext, consensusContext);
++        if (MatchingClusteredService.SPIKE_RECORD_OUTPUT) {
++            // T-0519 spike: the member's archive records its output, off the service thread.
++            AeronArchive.connect(archiveClient.clone()).startRecording(MatchingClusteredService.SPIKE_RECORD_CHANNEL,
++                    MatchingClusteredService.SPIKE_RECORD_STREAM_ID, io.aeron.archive.codecs.SourceLocation.LOCAL);
++        }
+         ClusteredServiceContainer.Context containerContext = new ClusteredServiceContainer.Context()
+                 .aeronDirectoryName(aeronDir)
+                 .archiveContext(archiveClient.clone())
+diff --git a/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusteredService.java b/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusteredService.java
+index b49a905e..de520eab 100644
+--- a/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusteredService.java
++++ b/market-cluster/src/main/java/com/soliscode/market/cluster/MatchingClusteredService.java
+@@ -83,6 +83,19 @@ public final class MatchingClusteredService implements ClusteredService {
+     /// The first int of a snapshot, and of its header: `MCSV`.
+     static final int SNAPSHOT_MAGIC = 0x4D43_5356;
+ 
++    /// T-0519 spike: bytes of client block after each command (`-Dspike.clientBlock`).
++    static final int SPIKE_CLIENT_BLOCK = Integer.getInteger("spike.clientBlock", 0);
++    /// T-0519 spike: every member offers its output to a local stream that its archive records.
++    static final boolean SPIKE_RECORD_OUTPUT = Boolean.getBoolean("spike.recordOutput");
++    /// T-0519 spike: each output record carries its entry's log position.
++    static final boolean SPIKE_LOG_POSITION = Boolean.getBoolean("spike.logPosition");
++    /// T-0519 spike: the leader writes an empty snapshot, and only the followers write the state.
++    static final boolean SPIKE_LEADER_SKIPS_SNAPSHOT = Boolean.getBoolean("spike.leaderSkipsSnapshot");
++    /// T-0519 spike: the local stream that the archive records.
++    static final String SPIKE_RECORD_CHANNEL = "aeron:ipc?term-length=64m";
++    /// T-0519 spike: its stream id.
++    static final int SPIKE_RECORD_STREAM_ID = 4200;
++
+     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
+     private static final int SNAPSHOT_VERSION = 3;
+     private static final int SNAPSHOT_CHUNK = 64 * 1024;
+@@ -118,6 +131,8 @@ public final class MatchingClusteredService implements ClusteredService {
+     private volatile long digestCommandNumber;
+     private volatile long serviceThreadId = -1;
+     private long lastRefusal;
++    private volatile long snapshotsTaken;
++    private volatile long snapshotMicros;
+     /// Source: the instruments being copied out, and the last command tapped for each (`[0]`).
+     private final Int2ObjectHashMap<long[]> tapped = new Int2ObjectHashMap<>();
+     /// Target: the instruments arriving.
+@@ -169,6 +184,10 @@ public final class MatchingClusteredService implements ClusteredService {
+         }
+         this.outputPublication = publication;
+         output.publication(publication);
++        if (SPIKE_RECORD_OUTPUT) {
++            output.recordPublication(clusterArg.aeron().addExclusivePublication(SPIKE_RECORD_CHANNEL,
++                    SPIKE_RECORD_STREAM_ID));
++        }
+         role = clusterArg.role();
+         output.leader(role == Cluster.Role.LEADER);
+         recordRole(role);
+@@ -220,6 +239,7 @@ public final class MatchingClusteredService implements ClusteredService {
+             final int offset, final int length, final Header header) {
+         clockNanos = timestamp;
+         logPosition = header.position();
++        output.logPosition(logPosition);
+         int kind = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
+         int body = offset + ClusterProtocol.HEADER_LENGTH;
+         switch (kind) {
+@@ -300,7 +320,7 @@ public final class MatchingClusteredService implements ClusteredService {
+     }
+ 
+     private void applyCommand(final DirectBuffer buffer, final int body, final int bodyLength) {
+-        commandView.putBytes(0, buffer, body, bodyLength);
++        commandView.putBytes(0, buffer, body, bodyLength - SPIKE_CLIENT_BLOCK);
+         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
+         // T-0269: the order's events carry the command's ClOrdID (the matching engine leaves it out).
+         output.echoClOrdId(command.orderId(), commandView, CLORDID_OFFSET);
+@@ -569,10 +589,15 @@ public final class MatchingClusteredService implements ClusteredService {
+     @Override
+     public void onTakeSnapshot(final ExclusivePublication snapshotPublication) {
+         long started = System.nanoTime();
+-        byte[] bytes = snapshotState();
++        boolean skip = SPIKE_LEADER_SKIPS_SNAPSHOT && role == Cluster.Role.LEADER;
++        byte[] bytes = skip ? new byte[0] : snapshotState();
++        long serialized = System.nanoTime();
+         writeSnapshot(snapshotPublication::offer, bytes);
+-        LOG.info("Snapshot at command {}: {} bytes in {} µs", commandNumber, bytes.length,
+-                (System.nanoTime() - started) / 1_000);
++        LOG.info("Snapshot at command {} ({}): {} bytes, serialized in {} µs, written in {} µs", commandNumber,
++                role, bytes.length, (serialized - started) / 1_000, (System.nanoTime() - serialized) / 1_000);
++        snapshotMicros = (System.nanoTime() - started) / 1_000;
++        long taken = snapshotsTaken + 1; // one writer, the service thread
++        snapshotsTaken = taken;
+     }
+ 
+     /// The member's state, as its snapshot holds it.
+@@ -912,6 +937,34 @@ public final class MatchingClusteredService implements ClusteredService {
+         return output.offerFailures();
+     }
+ 
++    /// T-0519 spike: how many snapshots this service has taken.
++    ///
++    /// @return the count
++    public long snapshotsTaken() {
++        return snapshotsTaken;
++    }
++
++    /// T-0519 spike: how long the last snapshot stopped this service.
++    ///
++    /// @return microseconds
++    public long snapshotMicros() {
++        return snapshotMicros;
++    }
++
++    /// T-0519 spike: bytes that the local recorded stream has taken.
++    ///
++    /// @return the position, or -1 without one
++    public long outputRecordPosition() {
++        return output.recordPosition();
++    }
++
++    /// T-0519 spike: output records that the local recorded stream did not take.
++    ///
++    /// @return the count
++    public long outputRecordFailures() {
++        return output.recordFailures();
++    }
++
+     /// Target: an instrument arriving from another shard.
+     private static final class Arrival {
+         private final long copiedAt;
+diff --git a/market-cluster/src/main/java/com/soliscode/market/cluster/OutputStream.java b/market-cluster/src/main/java/com/soliscode/market/cluster/OutputStream.java
+index faa12494..faafc1c7 100644
+--- a/market-cluster/src/main/java/com/soliscode/market/cluster/OutputStream.java
++++ b/market-cluster/src/main/java/com/soliscode/market/cluster/OutputStream.java
+@@ -63,6 +63,9 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput
+     private @Nullable DirectBuffer echoBuffer;
+     private int echoOffset;
+     private long offerFailures;
++    private @Nullable ExclusivePublication recordPublication;
++    private long recordFailures;
++    private long logPosition;
+     private boolean replaying;
+     private long replayNext;
+     private long replayEnd;
+@@ -87,6 +90,35 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput
+         this.publication = publicationArg;
+     }
+ 
++    /// T-0519 spike: the local stream every member offers its records to, for its archive.
++    ///
++    /// @param publicationArg the publication
++    void recordPublication(final ExclusivePublication publicationArg) {
++        this.recordPublication = publicationArg;
++    }
++
++    /// T-0519 spike: records that the local recorded stream did not take.
++    ///
++    /// @return the count
++    long recordFailures() {
++        return recordFailures;
++    }
++
++    /// T-0519 spike: bytes that the local recorded stream has taken.
++    ///
++    /// @return the publication's position, or -1 without one
++    long recordPosition() {
++        ExclusivePublication record = recordPublication;
++        return record == null ? -1L : record.position();
++    }
++
++    /// T-0519 spike: the log position of the entry being applied.
++    ///
++    /// @param position the position
++    void logPosition(final long position) {
++        this.logPosition = position;
++    }
++
+     /// Sets whether this member is the leader, and so publishes.
+     ///
+     /// @param leaderArg whether it leads
+@@ -237,7 +269,12 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput
+         publish(ClusterProtocol.OUT_BODY_OFFSET + 8);
+     }
+ 
+-    private void publish(final int length) {
++    private void publish(final int bodyEnd) {
++        int length = bodyEnd;
++        if (MatchingClusteredService.SPIKE_LOG_POSITION && length + Long.BYTES <= SLOT) {
++            encodeView.putLong(length, logPosition);
++            length += Long.BYTES;
++        }
+         long number = eventNumber + 1; // one writer, the service thread
+         eventNumber = number;
+         int slot = (int) (number & mask);
+@@ -245,6 +282,10 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput
+         encodeView.putLong(ClusterProtocol.OUT_COMMAND_OFFSET, commandNumber);
+         ring.putBytes(slot * SLOT, encodeView, 0, length);
+         lengths[slot] = length;
++        ExclusivePublication record = recordPublication;
++        if (record != null && record.offer(ring, slot * SLOT, length) <= 0) {
++            recordFailures++; // the service never waits for the recorder
++        }
+         if (leader) {
+             offer(slot);
+         }
+diff --git a/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterLatencyBenchmark.java b/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterLatencyBenchmark.java
+index 4546c6f6..46648d02 100644
+--- a/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterLatencyBenchmark.java
++++ b/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterLatencyBenchmark.java
+@@ -58,7 +58,8 @@ class MatchingClusterLatencyBenchmark {
+     @Test
+     @DisplayName("new order ack latency baseline and cluster")
+     void newOrderAckLatencyBaselineAndCluster() {
+-        Result baseline;
++        Result baseline = null;
++        if (!Boolean.getBoolean("spike.skipBaseline")) {
+         try (SpikeProcesses processes = new SpikeProcesses(SpikeCluster.workDir("latency-baseline"), 1, IDLE, 2_000)) {
+             processes.startBaseline();
+             Ack ack = new Ack();
+@@ -87,6 +88,7 @@ class MatchingClusterLatencyBenchmark {
+             baseline = run("baseline", path, ack, processes, 0);
+             path.close();
+         }
++        }
+         Result cluster;
+         try (SpikeProcesses processes = new SpikeProcesses(SpikeCluster.workDir("latency-cluster"), 3, IDLE, 2_000)) {
+             processes.startCluster();
+@@ -122,9 +124,14 @@ class MatchingClusterLatencyBenchmark {
+             LOG.info("cluster: {} bytes of log for {} commands ({} per command); leader output offers given up {}",
+                     logBytes, commands, commands > 0 ? logBytes / commands : 0,
+                     processes.number(leader, "outputOfferFailures"));
++            LOG.info("cluster: client block {} B, record output {}, log position {}; record offers not taken: {}",
++                    System.getProperty("spike.clientBlock", "0"), System.getProperty("spike.recordOutput", "false"),
++                    System.getProperty("spike.logPosition", "false"), processes.running().stream()
++                            .map(i -> i + "=" + processes.number(i, "outputRecordFailures") + " (recorded bytes "
++                                    + processes.number(i, "outputRecordPosition") + ")").toList());
+             path.close();
+         }
+-        for (final Phase phase : List.of(Phase.SLOW, Phase.FAST)) {
++        for (final Phase phase : baseline == null ? List.<Phase>of() : List.of(Phase.SLOW, Phase.FAST)) {
+             LOG.info("Spike {} orders/s, idle {}: baseline {} | cluster {} | p99 difference {} µs", phase.rate, IDLE,
+                     baseline.of(phase), cluster.of(phase),
+                     (cluster.of(phase).p99 - baseline.of(phase).p99) / 1_000);
+diff --git a/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterRecoveryTest.java b/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterRecoveryTest.java
+index 25642cf8..a4d17dd5 100644
+--- a/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterRecoveryTest.java
++++ b/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterRecoveryTest.java
+@@ -31,14 +31,14 @@ class MatchingClusterRecoveryTest {
+ 
+     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusterRecoveryTest.class);
+     private static final Duration TIMEOUT = Duration.ofSeconds(180);
+-    private static final int RESTING = 100_000;
++    private static final int RESTING = Integer.getInteger("spike.resting", 100_000);
+     private static final int AFTER_SNAPSHOT = 20_000;
+ 
+     @Test
+     @DisplayName("a restarted member catches up from the log and from a snapshot")
+     void aRestartedMemberCatchesUpFromTheLogAndFromASnapshot() {
+         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("recovery"), 3,
+-                new SpikeVenue(4, 1 << 15), "backoff", 2_000, 1 << 16)) {
++                new SpikeVenue(4, Integer.highestOneBit(RESTING / 3) * 2), "backoff", 2_000, 1 << 16)) {
+             int leader = cluster.awaitLeader(TIMEOUT);
+             long[] lastAckNanos = {0};
+             long[] maxAckGapNanos = {0};
+@@ -76,12 +76,19 @@ class MatchingClusterRecoveryTest {
+             // acks is the service's pause.
+             ConsensusModule.Context context = cluster.member(leader).consensusModule();
+             long snapshotsBefore = context.snapshotCounter().get();
++            // T-0519: every member's count is read before the snapshot is asked for.
++            int[] members = cluster.running().stream().mapToInt(Integer::intValue).toArray();
++            long[] followersBefore = java.util.Arrays.stream(members)
++                    .mapToLong(i -> cluster.member(i).consensusModule().snapshotCounter().get()).toArray();
+             maxAckGapNanos[0] = 0;
+             assertThat(ClusterControl.ToggleState.SNAPSHOT.toggle(context.controlToggleCounter())).isTrue();
+             long snapshotStarted = System.nanoTime();
+             lastAckNanos[0] = snapshotStarted; // the first ping goes now: its wait counts too
+             long nextPing = snapshotStarted;
+-            while (context.snapshotCounter().get() == snapshotsBefore) {
++            // T-0519: until every member has taken its snapshot, so that a follower's snapshot counts too.
++            while (context.snapshotCounter().get() == snapshotsBefore || java.util.stream.IntStream
++                    .range(0, members.length).anyMatch(k -> cluster.member(members[k]).consensusModule()
++                            .snapshotCounter().get() == followersBefore[k])) {
+                 if (System.nanoTime() >= nextPing) {
+                     client.send(flow.next());
+                     nextPing += 1_000_000L;
+diff --git a/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterSnapshotPauseBenchmark.java b/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterSnapshotPauseBenchmark.java
+new file mode 100644
+index 00000000..d1b13d8e
+--- /dev/null
++++ b/market-cluster/src/test/java/com/soliscode/market/cluster/MatchingClusterSnapshotPauseBenchmark.java
+@@ -0,0 +1,143 @@
++/*
++ * Copyright 2025 Evan Bergstrom
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.soliscode.market.cluster;
++
++import java.io.File;
++import java.io.PrintStream;
++import java.nio.file.Path;
++import java.time.Duration;
++import java.util.List;
++import java.util.SplittableRandom;
++
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Tag;
++import org.junit.jupiter.api.Test;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import com.soliscode.market.api.CommandType;
++import com.soliscode.market.api.OrderType;
++import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
++
++import io.aeron.cluster.ClusterTool;
++
++import static org.assertj.core.api.Assertions.assertThat;
++
++/// T-0519 spike: how long the acknowledgements stop while a cluster of three processes takes a
++/// snapshot of a book of `-Dspike.resting` orders, with a request sent every millisecond until every
++/// member has taken its snapshot. With `-Dspike.leaderSkipsSnapshot=true` the leader writes an empty
++/// snapshot and only the followers write the state. Each member is its own JVM, so one member's
++/// allocation and GC do not reach another's.
++@Tag("cluster-spike-processes")
++class MatchingClusterSnapshotPauseBenchmark {
++
++    private static final Logger LOG = LoggerFactory.getLogger(MatchingClusterSnapshotPauseBenchmark.class);
++    private static final Duration TIMEOUT = Duration.ofSeconds(240);
++    private static final int RESTING = Integer.getInteger("spike.resting", 100_000);
++
++    @Test
++    @DisplayName("the longest wait for an ack while every member takes a snapshot")
++    void theLongestWaitForAnAckWhileEveryMemberTakesASnapshot() {
++        Path dir = SpikeCluster.workDir("snapshot-pause");
++        try (SpikeProcesses processes = new SpikeProcesses(dir, 3, System.getProperty("spike.idle", "backoff"),
++                2_000)) {
++            processes.startCluster();
++            int leader = processes.awaitLeader(TIMEOUT, () -> { });
++            long[] lastAckNanos = {0};
++            long[] maxAckGapNanos = {0};
++            ClusterCommandClient client = processes.client(1, 1, (request, outcome, command) -> {
++                long now = System.nanoTime();
++                if (lastAckNanos[0] != 0) {
++                    maxAckGapNanos[0] = Math.max(maxAckGapNanos[0], now - lastAckNanos[0]);
++                }
++                lastAckNanos[0] = now;
++            });
++            Runnable work = client::poll;
++            SplittableRandom random = new SplittableRandom(3);
++            MutableMatchingCommand command = new MutableMatchingCommand();
++            long[] orderId = {1};
++            Runnable next = () -> {
++                long id = orderId[0]++;
++                int side = random.nextInt(2);
++                command.reset();
++                command.commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1).instrumentId(1 + (int) (id % 4))
++                        .orderId(id).side(side).orderType(OrderType.LIMIT.wireValue())
++                        .price(side == 0 ? 900 + random.nextInt(100) : 1_001 + random.nextInt(100))
++                        .quantity(1 + random.nextInt(100)).accountId(1 + random.nextInt(8)).firmId(1).clOrdId("");
++            };
++            for (int i = 0; i < RESTING; i++) {
++                next.run();
++                SpikeCluster.await(() -> client.send(command) > 0, TIMEOUT, work, "outbox room");
++                work.run();
++            }
++            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the book built");
++
++            // A quiet second of pings first, for the longest wait without a snapshot.
++            long quiet = pingFor(client, next, command, work, lastAckNanos, maxAckGapNanos,
++                    () -> false, 1_000_000_000L);
++            File clusterDir = dir.resolve("member-" + leader).resolve("cluster").toFile();
++            // The tool returns only when the leader has taken its snapshot, so it runs beside the pings.
++            // Every member running now must take its snapshot: one that stops meanwhile fails the run.
++            List<Integer> expected = List.copyOf(processes.running());
++            boolean[] asked = {false};
++            Thread tool = new Thread(() -> asked[0] = ClusterTool.snapshot(clusterDir,
++                    new PrintStream(System.out, true)), "snapshot-tool");
++            tool.start();
++            long pause = pingFor(client, next, command, work, lastAckNanos, maxAckGapNanos,
++                    () -> expected.stream().allMatch(i -> processes.number(i, "snapshots") >= 1),
++                    TIMEOUT.toNanos());
++            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the pings");
++            try {
++                tool.join(TIMEOUT.toMillis());
++            } catch (final InterruptedException e) {
++                Thread.currentThread().interrupt();
++            }
++            assertThat(asked[0]).as("the snapshot was taken").isTrue();
++            assertThat(processes.running()).as("no member stopped during the snapshot")
++                    .containsExactlyInAnyOrderElementsOf(expected);
++            assertThat(expected).as("every member took its snapshot before the time was up")
++                    .allMatch(i -> processes.number(i, "snapshots") >= 1);
++            LOG.info("Snapshot pause: {} resting orders, leader skips {}: longest wait for an ack {} µs (quiet {} µs);"
++                    + " each member's snapshot stopped its service for {} µs", RESTING,
++                    System.getProperty("spike.leaderSkipsSnapshot", "false"), pause / 1_000, quiet / 1_000,
++                    processes.running().stream().map(i -> (i == leader ? "leader " : "follower ")
++                            + processes.number(i, "snapshotMicros")).toList());
++        }
++    }
++
++    /// Sends a request every millisecond until `done` or the time is up.
++    ///
++    /// @return the longest wait between two acks meanwhile, in nanoseconds
++    private static long pingFor(final ClusterCommandClient client, final Runnable next,
++            final MutableMatchingCommand command, final Runnable work, final long[] lastAckNanos,
++            final long[] maxAckGapNanos, final java.util.function.BooleanSupplier done, final long limitNanos) {
++        long started = System.nanoTime();
++        maxAckGapNanos[0] = 0;
++        lastAckNanos[0] = started;
++        long nextPing = started;
++        long nextCheck = started;
++        while (System.nanoTime() - started < limitNanos) {
++            long now = System.nanoTime();
++            if (now >= nextPing) {
++                next.run();
++                client.send(command);
++                nextPing += 1_000_000L;
++            }
++            work.run();
++            if (now >= nextCheck) {
++                if (done.getAsBoolean()) {
++                    break;
++                }
++                nextCheck = now + 50_000_000L;
++            }
++        }
++        // Let the last pings be answered before reading the longest wait.
++        long settle = System.nanoTime();
++        while (System.nanoTime() - settle < 200_000_000L) {
++            work.run();
++        }
++        return maxAckGapNanos[0];
++    }
++}
+diff --git a/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcessMain.java b/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcessMain.java
+index 179b5d21..e8be44ff 100644
+--- a/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcessMain.java
++++ b/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcessMain.java
+@@ -45,7 +45,7 @@ public final class SpikeProcessMain {
+     static final String WINDOW = "|so-rcvbuf=2m|rcv-wnd=2m";
+ 
+     private static final int INSTRUMENTS = 4;
+-    private static final int CAPACITY = 1 << 15;
++    private static final int CAPACITY = Integer.getInteger("spike.capacity", 1 << 15);
+ 
+     private SpikeProcessMain() {
+     }
+@@ -84,6 +84,10 @@ public final class SpikeProcessMain {
+             properties.setProperty("canonicalDigest", Long.toString(service.canonicalDigest()));
+             properties.setProperty("digestCommandNumber", Long.toString(service.digestCommandNumber()));
+             properties.setProperty("logPosition", Long.toString(service.logPosition()));
++            properties.setProperty("snapshots", Long.toString(service.snapshotsTaken()));
++            properties.setProperty("snapshotMicros", Long.toString(service.snapshotMicros()));
++            properties.setProperty("outputRecordFailures", Long.toString(service.outputRecordFailures()));
++            properties.setProperty("outputRecordPosition", Long.toString(service.outputRecordPosition()));
+             properties.setProperty("outputOfferFailures", Long.toString(service.outputOfferFailures()));
+         });
+     }
+diff --git a/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcesses.java b/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcesses.java
+index c51bf499..e05145d2 100644
+--- a/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcesses.java
++++ b/market-cluster/src/test/java/com/soliscode/market/cluster/SpikeProcesses.java
+@@ -35,7 +35,8 @@ final class SpikeProcesses implements AutoCloseable {
+             "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+             "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
+             "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+-            "-Xms1g", "-Xmx1g", "-XX:+AlwaysPreTouch");
++            "-Xms" + System.getProperty("spike.heap", "1g"), "-Xmx" + System.getProperty("spike.heap", "1g"),
++            "-XX:+AlwaysPreTouch");
+ 
+     private final Path dir;
+     private final int basePort;
+@@ -273,6 +274,11 @@ final class SpikeProcesses implements AutoCloseable {
+         List<String> command = new ArrayList<>();
+         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+         command.addAll(JVM_OPTIONS);
++        for (final String key : System.getProperties().stringPropertyNames()) {
++            if (key.startsWith("spike.")) {
++                command.add("-D" + key + "=" + System.getProperty(key));
++            }
++        }
+         command.add("-cp");
+         command.add(System.getProperty("java.class.path"));
+         command.add(SpikeProcessMain.class.getName());

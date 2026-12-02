@@ -486,6 +486,160 @@ highest with p99 within N-01's 5 ms. Method in
 records them, in §11.2; until they are, the §3 caveat, that the venue's SLOs reflect FIX 4.4 parsing,
 stands for both ports, and the targets above are not changed by the binary port.
 
+### Architecture 1's changes on the order path, and the snapshot pause — T-0519 measurements
+
+T-0519 (#519) is step 0 of the architecture chosen on #514. It measured what three changes cost on
+the matching hop, and how long a snapshot stops the acknowledgements. **Nothing here was built for
+production:** the changes were switches in a spike, kept as
+`docs/archive/spikes/T-0519-architecture-1-cost-and-snapshot.patch` (it applies to `master` at
+`a1c77a85`).
+
+**Where:** the development laptop, a MacBook Pro with an M5 Pro (6 performance and 12 efficiency
+cores, 64 GB), on mains power, 2026-12-01. The production hardware is not available.
+
+**What these figures are not:** the production target (§4.3, p99 under 500 µs). They are the
+matching hop only, from a command's scheduled send to its `New` event, with no FIX. Three cluster
+members, a client and the recorders share one machine, and macOS cannot pin or isolate cores.
+ADR 041's latency gate on the target hardware stays open. ADR 041's own figures came from an older
+laptop (an i9, on battery and thermally limited) and do not compare with these.
+
+**The load on the laptop:** nothing was closed for the runs, and what else was running was not
+recorded. The spread between runs is the only measure of it.
+
+**To run them again:** apply the patch to `master` at `a1c77a85`, then
+`mvn -o -pl market-cluster -am test -Dtest=<class> -Dsurefire.failIfNoSpecifiedTests=false
+-Dcluster.spike.excludedGroups= -Djacoco.check.skip=true` with the switches below. The figures are
+in the test's Surefire report, not on standard output. Run each class in a Maven run of its own:
+run together, the second class's JVM crashed, and the cause was not found. The raw logs were not
+kept in the repository; every run's result line is on #519.
+- *Latency:* `-Dtest=MatchingClusterLatencyBenchmark`, with `-Dspike.idle=backoff` or `busy`,
+  `-Dspike.clientBlock=128` or `256`, `-Dspike.recordOutput=true`, `-Dspike.logPosition=true`, and
+  `-Dspike.skipBaseline=true` to leave out today's channel.
+- *Snapshot:* `-Dtest=MatchingClusterSnapshotPauseBenchmark -Dspike.heap=4g`, with
+  `-Dspike.resting=100000 -Dspike.capacity=65536` or `-Dspike.resting=1000000
+  -Dspike.capacity=524288`, and `-Dspike.leaderSkipsSnapshot=true` for the spike.
+
+**Latency.** `MatchingClusterLatencyBenchmark`: three members as three processes, a new order and a
+cancel for each tick, 10 s of warm-up, then 20 s at each rate. The changes:
+- *client block:* extra bytes after each command in its log entry, which the service neither copies
+  nor decodes;
+- *recorded output:* every member offers each output record to a local stream that its archive
+  records, and never waits for it;
+- *log position:* 8 more bytes in each output record.
+
+5,000 orders/s, a range over the runs:
+
+| Idle strategy | Case | Runs | p50 | p99 | p99.9 |
+|---|---|---:|---:|---:|---:|
+| `backoff` | Today's channel, no cluster | 3 | 91–93 µs | 289–290 µs | 313–316 µs |
+| `backoff` | Cluster as it is | 5 | 248–250 µs | 489–498 µs | 607–1,435 µs |
+| `backoff` | Client block, 128 B | 1 | 249 µs | 490 µs | 619 µs |
+| `backoff` | Client block, 256 B | 1 | 248 µs | 498 µs | 801 µs |
+| `backoff` | Recorded output | 2 | 238–239 µs | 463–467 µs | 600–737 µs |
+| `backoff` | Log position | 1 | 248 µs | 490 µs | 602 µs |
+| `backoff` | All three (block 256 B) | 1 | 239 µs | 466 µs | 610 µs |
+| `busy` | Cluster as it is | 3 | 110–111 µs | 222–255 µs | 954–972 µs |
+| `busy` | All three (block 256 B) | 3 | 112–113 µs | 249–324 µs | 1,103–1,388 µs |
+| `busy` | Recorded output only | 1 | 109 µs | 260 µs | 2,200 µs |
+| `busy` | Client block only, 256 B | 1 | 111 µs | 346 µs | 1,826 µs |
+
+1,000 orders/s:
+
+| Idle strategy | Case | Runs | p50 | p99 | p99.9 |
+|---|---|---:|---:|---:|---:|
+| `backoff` | Today's channel, no cluster | 3 | 857–863 µs | 2,767–2,769 µs | 2,781 µs |
+| `backoff` | Cluster as it is | 5 | 838–840 µs | 1,634–1,645 µs | 1,742–4,388 µs |
+| `backoff` | Client block, 128 B | 1 | 837 µs | 1,637 µs | 1,727 µs |
+| `backoff` | Client block, 256 B | 1 | 838 µs | 1,645 µs | 1,747 µs |
+| `backoff` | Recorded output | 2 | 825–827 µs | 1,627–1,637 µs | 1,724–1,749 µs |
+| `backoff` | Log position | 1 | 839 µs | 1,629 µs | 1,748 µs |
+| `backoff` | All three (block 256 B) | 1 | 825 µs | 1,630 µs | 1,762 µs |
+| `busy` | Cluster as it is | 3 | 301–305 µs | 528–3,071 µs | 5,669–16,242 µs |
+| `busy` | All three (block 256 B) | 3 | 300–303 µs | 523–1,101 µs | 1,221–10,150 µs |
+| `busy` | Recorded output only | 1 | 299 µs | 517 µs | 1,010 µs |
+| `busy` | Client block only, 256 B | 1 | 300 µs | 518 µs | 2,529 µs |
+
+What they show:
+- **At 1,000 orders/s the figures measure how idle processes wake up,** not the work, as ADR 041
+  found. No change can be seen there.
+- **With `backoff` at 5,000 orders/s, no change costs more than the spread between runs.** The idle
+  strategy sets the floor: recording even looks 10 µs faster, most likely because it keeps threads
+  awake (not measured).
+- **With `busy` at 5,000 orders/s, the three changes together cost 1–3 µs at p50 and 130–430 µs at
+  p99.9. At p99 the runs overlap.** The costs are the smallest and largest differences between any
+  run with the changes and any run without. At p99 that is from 6 µs faster to 100 µs slower (the
+  middle runs: 225 µs without, 263 µs with), so a p99 cost is likely but not shown. The runs with
+  one change are single runs, and too noisy to say which change it is.
+- **Two of the `busy` runs were disturbed.** In one run without the changes (p99 222 µs) and one
+  with them (p99 324 µs), the leader gave up live offers of its output (781,827 and 80,775), and the
+  log was a little longer than in the other runs. That suggests a change of leader before the
+  measured phase, which was not confirmed. Every order was acknowledged in both. The 100 µs at p99
+  above is the difference between these two runs; without them p99 runs from 6 µs faster to 38 µs
+  slower. If the leader did change, those runs' allocation, log size and offer count were read
+  from the member that led at the start, which may by then have been a follower.
+- **The idle strategy matters far more than the changes:** `busy` takes p50 from 248 µs to 110 µs.
+- **Allocation:** no change adds any for each order. The harness reports whole bytes for each
+  command, rounded down. At 5,000 orders/s it reads 0 on the matching thread and 0 for each order
+  on the session side, in every case: under 1 byte. At 1,000 orders/s the matching thread reads 1–2
+  bytes for each command (about 40–120 KB over the phase's 40,000 commands), the same with the
+  changes, without them and on today's channel, so it is not the changes'. The same amount each
+  second would round to 0 at 5,000 orders/s, so it is likely steady background allocation, not
+  allocation for each order; its source was not found. No GC in any run.
+- **The log** is 256 bytes for each command today, 384 with a 128-byte block and 512 with a
+  256-byte block.
+- **No output record was refused by the recording stream:** each member offered 59.6 MB and no
+  offer failed. That shows the stream accepted every record, not that the archive recorded every
+  one: the stream's window is half its 64 MB term, so the archive could have been up to 32 MB
+  behind with no offer refused, and a tail not yet recorded at shutdown would not show. The
+  archive's own position was not read. Other limits: the output is less than one term,
+  so no term or segment boundary was crossed; the output is recorded on the same archive thread as
+  the cluster's log, so recording can delay the log even though the service never waits; and the
+  archive does not sync its files, so "recorded" means written to the page cache.
+- **Against the development targets** (§4.3: p99 under 5 ms, p50 under 1 ms): those targets are for
+  the whole FIX round trip, and these figures are the matching hop alone. The hop's p50 and p99 are
+  inside them in every case, with the changes and without. At 1,000 orders/s the hop alone uses much
+  of the budget: p99 up to 3.1 ms (`busy`, cluster as it is) and 2.8 ms (today's channel), and with
+  `busy` its p99.9 reaches 16 ms without the changes and 10 ms with them.
+
+**The snapshot pause.** `MatchingClusterSnapshotPauseBenchmark` (in the patch): three members as
+three processes, a request every millisecond until every member has taken its snapshot. The
+longest wait between two acknowledgements, two runs each. Only the leader acknowledges, so this
+wait shows the leader's pause; a follower's pause is the time its service spent in the snapshot,
+which each member reports:
+
+| Resting orders | Snapshot as today | Only the followers write the state | No snapshot |
+|---:|---:|---:|---:|
+| 100,000 | 56–65 ms | 13–23 ms | 2–4 ms |
+| 1,000,000 | 286–314 ms | 15–26 ms | 2 ms |
+
+Time each member's service spent in its snapshot, the same runs:
+
+| Resting orders | Case | Leader | Followers |
+|---:|---|---:|---:|
+| 100,000 | Snapshot as today | 42–44 ms | 39–46 ms |
+| 100,000 | Only the followers write the state | 0.6 ms | 36–40 ms |
+| 1,000,000 | Snapshot as today | 270–297 ms | 265–291 ms |
+| 1,000,000 | Only the followers write the state | 0.8–1.1 ms | 254–269 ms |
+
+- **Today's pause grows with the book.** It is the time the leader's service spends writing its
+  state (20 MB for 100,000 orders, 204 MB for 1,000,000).
+- **The spike: the leader writes an empty snapshot, and only the followers write the state.** The
+  leader's service then stops for about 1 ms, and the longest wait is 13–26 ms whatever the book's
+  size. Since that wait does not grow with the book, the rest of it is probably the cluster's own
+  snapshot step; that was not measured. The followers' services stop for as long as today's, and
+  that does not hold up the leader's acknowledgements.
+- **A first set of runs is left out.** In it the wait read 1–2 ms in all four cases, the same as
+  with no snapshot: the request for a snapshot returned only when the leader's was done, so the
+  pings began after it. The benchmark was corrected (the request runs beside the pings) before the
+  two runs above.
+- **Not built, and not tested:** a leader that restarts has only its empty snapshot, and must get
+  the state from a follower, whose snapshot at the same log position is the same. A follower that
+  becomes leader while it is writing its snapshot must finish first.
+- **A caution on method:** with the three members inside one JVM (`MatchingClusterRecoveryTest`),
+  the pauses read 73 ms and 807 ms as today, and 243 ms with the spike at 1,000,000 orders. The
+  members then share one heap, so those figures are not used. ADR 041's 765 ms for 100,000 orders
+  was measured this way on the older laptop; the same set-up reads 73 ms here.
+
 ### Market event feed (ADR-037 rule I-7) — T-0194 measurements
 
 ADR-037 rule I-7 requires that the market event feed's production output (`market-event-feed`, the Kafka process, running every projection) causes no regression in the venue's perf gates. T-0194 measured it on the dev host above as **one unattended batch** on 2026-10-01 (`market-perf-tests/scripts/feed-sla-gate.sh`, parsed by `parse-feed-sla.py`; raw logs under `market-perf-tests/target/feed-sla/20261001-130322/`, full report on #194).
