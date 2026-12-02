@@ -1,5 +1,7 @@
 # Decision 022 — orderId Uniqueness Across Process Restart
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the saved order-id bound, which the design removes. How order ids stay unique across several gateways is open (the review's section 13), and is settled in the design of step 4 (T-0522). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 Cross-process `orderId` collision arises today because:

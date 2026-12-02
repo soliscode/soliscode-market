@@ -1,5 +1,7 @@
 # ADR 049 — RFQ trades downstream: every consumer reads the RFQ event journal, the end of day cuts it too, the trade event names its account and time, and the marks are the venue's to set
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes where consumers read RFQ trades: RFQ's output (steps 6 and 7, T-0524 and T-0310), and the end-of-day cut of RFQ's journal (step 5, T-0523). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-11-04, T-0307, RQ-7 of the RFQ roadmap; proposed 2026-11-03). Decisions 4 (its scope), 6, 7, 8 and 9 and the lone-leg repair (§3) were
 taken by the user (#307, 2026-11-03 and 04); the rest were made in T-0307. Builds on ADR 045 (the event
 journal) and ADR 048 (RFQ's command log and event journal). Amends ADR 037 (a fifth source).

@@ -1,5 +1,7 @@
 # ADR 037 — Market Event Feed: read-only Chronicle projection with Kafka and WebUI outputs
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the feed's source: the recorded output and its identity, in place of the command and event logs (step 6, T-0524). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted — 2026-09-26 (T-0187). **Amended** 2026-09-27 (T-0196): the feed is split into a transport-agnostic core plus two outputs, and the dev monolith needs no Kafka (see [Amendments](#amendments)). **Amended** 2026-11-04 (T-0307, ADR 049): a fifth source, the RFQ event journal; RFQ trades in `trades` and `trade-stats`; record rule 4's `srcSeq` is per source (Amendment 10). **Related:** ADR-005, ADR-013, ADR-015, ADR-016, ADR-033; #186 (admin-ui).
 
 ## Context

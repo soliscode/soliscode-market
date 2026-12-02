@@ -1,5 +1,7 @@
 # Decision 026 — Production orchestration: single-layer venue-specific custom orchestrator
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the promotion of a matching standby by its lease, which is retired (step 9, T-0526). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 The venue's production deployment is supervised by a **single-layer venue-specific custom orchestrator** — a piece of software the venue owns and maintains, built atop the existing etcd lease (Feature 012) and admin command plane (`AdminCommandRouter` / `MarketStateManager` / `KillSwitchRegistry`). The orchestrator combines two responsibilities that elsewhere live in separate layers:

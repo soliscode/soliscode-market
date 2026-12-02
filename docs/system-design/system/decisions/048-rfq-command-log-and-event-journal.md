@@ -1,5 +1,7 @@
 # ADR 048 — RFQ through a command log and an event journal of its own: numbered commands, journaled events, ExecIDs and one trade id derived from them, durable RFQ ids, and an RFQ open at a restart ended by setting
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes RFQ's command log and event journal, which a cluster log replaces (step 7, T-0310). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-11-03, T-0306, RQ-6 of the RFQ roadmap). Decisions 5 and 6 were taken by
 the user; the rest were made in T-0306 (#306). Extends ADR 010 (sequencing) and ADR 045 (the event
 journal) to RFQ. RFQ under HA (the standby, timers across a failover) stays RQ-10 (#310).

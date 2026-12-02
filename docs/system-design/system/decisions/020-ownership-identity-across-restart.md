@@ -1,5 +1,7 @@
 # Decision 020 — Ownership Identity Across Restart
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes how a session process gets its orders back after a restart (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 Two related production gaps surfaced during T-0025 system testing — both flow from the same root: **participant identity is `senderCompID` (stable, FIX-spec), not `sessionId` (ephemeral, server-assigned at logon)**. Chunk 3 of T-0025 / [Feature 035](../../features/035-auction-tifs-and-order-types/_index.md) re-keyed `OrderContextStore` ownership lookups by `senderCompID`, but two downstream paths were left incomplete: the durable replay of `OrderContextStore` across a process restart, and the routing of outbound `ExecutionReport`s to participants who reconnect on a fresh `sessionId`.

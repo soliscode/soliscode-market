@@ -1,5 +1,7 @@
 # ADR 041 — The matching layer runs as an Aeron Cluster service: one replicated, sequenced command log per shard
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output, which is recorded on disk under an identity with a log incarnation (step 1, T-0511), and the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Until each merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-10-17), by the user, after the spike (see "Spike results"): every
 functional criterion passed; the latency criterion failed as measured on a laptop that is not the
 hardware it is set for, and stays a gate before production, measured on the target hardware

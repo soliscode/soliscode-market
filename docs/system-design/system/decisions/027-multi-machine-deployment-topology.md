@@ -1,5 +1,7 @@
 # Decision 027 — Canonical multi-machine deployment topologies
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the topologies, from step 2 on: the aggregation cluster's replicas (step 2, T-0520), several gateways in place of the cold session spare (steps 3 and 4, T-0513 and T-0522), RFQ's cluster (step 7, T-0310), and the cluster log in every persistent deployment (step 9, T-0526). Until each merges, this ADR describes the venue as it is.
+
 ## Decision
 
 Five canonical deployment topologies are supported by the venue, enacted by the production orchestrator (ADR-026). Three are pre-existing in `architecture.md §2`; this ADR locks in their **canonical role-to-host layouts** (previously left to "whatever the operator configures") and defines two new topologies for high-availability deployments:

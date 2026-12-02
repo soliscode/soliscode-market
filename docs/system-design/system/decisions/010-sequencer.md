@@ -1,5 +1,7 @@
 # Decision 010 — Sequencer Layer
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the sequencer and the command log of Topologies B and C, which are retired (step 9, T-0526). Until that merges, this ADR describes the venue as it is.
+
 > **Superseded in part by [ADR 041](041-aeron-cluster-matching.md) (2026-10-17).** In the topologies
 > that run a matching shard as an Aeron Cluster, the cluster log is the shard's single command order
 > and journal: the separate sequencer process, and this ADR's rejection of a consensus-based log, no

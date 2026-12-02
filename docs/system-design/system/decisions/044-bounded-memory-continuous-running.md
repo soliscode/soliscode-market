@@ -1,5 +1,7 @@
 # ADR 044 — The venue's memory is bounded for continuous running: closed orders, settlement records and the bust window are retained for a window, not for the life of the process
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes how a released order context is recorded: the order-context log goes (step 3, T-0513), and settlement records come from the output (step 5, T-0523). Until each merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-10-21). Built in T-0271 (#271), reported by the simulator project
 (its M-14). It applies to every topology, and to the T-0269 session spare (ADR 043).
 

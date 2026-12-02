@@ -1,5 +1,7 @@
 # Decision 028 — Instrument migration: execution in orchestrator, policy in separate components
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the move of an instrument, which is made only while it is not trading, and after a shard is lost (step 8, T-0525). The note below on ADR 041's live move is replaced with it. Until that merges, this ADR describes the venue as it is.
+
 > **Superseded in part by [ADR 041](041-aeron-cluster-matching.md) (2026-10-18, T-0092).** Where a
 > shard's matching layer is an Aeron Cluster, the venue carries a move out itself: the source shard
 > copies the instrument at a command in its log, the target applies the source's tapped commands

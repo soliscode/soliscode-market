@@ -1,5 +1,7 @@
 # Decision 025 — Session layer runs as a single process; defer horizontal scale-out
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the single session process: there can be many gateways (steps 3 and 4, T-0513 and T-0522). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 The session layer is **explicitly single-process per deployment**. Topology B and C support N matching processes behind one session process, and the existing cross-process plumbing (ADRs 020 / 022 / 023) handles **session-process restart** so a participant's orders survive a session restart. But running N session processes **concurrently** — partitioning sessions across multiple session-layer JVMs behind a TCP load balancer — is **not** a supported topology.

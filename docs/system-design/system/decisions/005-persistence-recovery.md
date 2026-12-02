@@ -1,5 +1,7 @@
 # Decision 005 — Persistence and Recovery
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the command log, event log and snapshots of Topologies B and C and the warm standby, which are retired (step 9, T-0526), and the order-context log, which goes (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 Persistence is active only in multi-process topologies (Topology B and C). The single-process topology is fully in-memory. Both recovery scopes require full correctness: the matching layer and the session layer both reconstruct their state completely on restart.

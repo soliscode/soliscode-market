@@ -1,5 +1,7 @@
 # ADR 052 — Each FIX version has its own order-entry session, and a participant with open orders cannot be moved between versions
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the recovery of order contexts from their log, which is replaced by state read back (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-11-30). Decided in T-0182 (#182), which built it, by the user's decisions
 recorded on the issue. The rules in full are in Feature 040's design, §6.2. It amends ADR 020 and
 ADR 048 (the order of a restart's recovery).

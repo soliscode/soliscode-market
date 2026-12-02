@@ -1,5 +1,7 @@
 # ADR 040 — Scheduled tasks: component-owned timers under common rules, a trading calendar, and an operator-triggerable end of day
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes end of day, which becomes one command for every shard, with no saved business date (step 5, T-0523). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-10-11) — decided by the user on #239. Implemented in part: the
 trading calendar from the config files (#240) and the misfire policies, the session-layer close
 expiry and task visibility (#242) and end of day (#238) are done; the database calendar (#241)

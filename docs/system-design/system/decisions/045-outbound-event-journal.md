@@ -1,5 +1,7 @@
 # ADR 045 — Matching's events reach the session layer through the event journal: matching writes and never waits, the session layer reads from its own position, and a slow client is disconnected alone and recovers by resend
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the outbound event journal, which the recorded output replaces (steps 1 and 9, T-0511 and T-0526). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-10-23). Decided in T-0278 (#278), which builds it; found in T-0273
 (#273). It supersedes `architecture.md` §4.1's per-session outbound queue policy ("terminate +
 count", never built) and its §4.4 ownership protocol for matching events, extends ADR 013 (the

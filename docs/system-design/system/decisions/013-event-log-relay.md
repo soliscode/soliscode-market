@@ -1,5 +1,7 @@
 # Decision 013 — Event Log Relay for Topology C Session-Layer Recovery
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the event-log relay of Topology C, which goes with the event log (step 9, T-0526). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 In Topology C (multi-machine), the matching layer's event log files reside on the matching host and are not directly accessible by session-layer and audit-consumer processes on remote hosts. Access is mediated by a stateless TCP relay server (`EventLogRelayServer`) hosted by the matching layer process, with relay host discovery via etcd rather than a static config key.

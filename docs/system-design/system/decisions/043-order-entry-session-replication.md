@@ -1,5 +1,7 @@
 # ADR 043 — Order-entry FIX sessions survive the session host's loss: an asynchronous session journal, ExecutionReports recovered from the cluster's output stream
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the session journal and the spare's replay, which are replaced by state read back and session marks (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+
 **Status:** Accepted (2026-10-21), by the user, who chose the industry pattern for T-0269 (#269).
 Built in T-0269. In the orchestrated topologies on the matching cluster (Topology D's cold spare),
 it supersedes [ADR 024](024-fix-engine-defer-artio-migration.md)'s constraint that a session failover

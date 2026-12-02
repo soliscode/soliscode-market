@@ -1,5 +1,7 @@
 # Decision 011 — Lease Management
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the matching lease, which is retired (step 9, T-0526), and RFQ's lease, which its cluster replaces (step 7, T-0310). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 The matching-layer and RFQ-layer leases (which determine which process is primary and routes events) are first-class architectural concerns with a pluggable `LeaseManager` interface. Two implementations are provided, selected by topology:

@@ -1,5 +1,7 @@
 # Decision 001 — Layer Decoupling
 
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the matching payload and where session data lives (step 2, T-0520). Until that merges, this ADR describes the venue as it is.
+
 ## Decision
 
 Every boundary between layers is crossed exclusively through a `Transport<Command, Event>` interface. No layer has a compile-time dependency on any other layer's internals.
