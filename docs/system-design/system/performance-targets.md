@@ -486,6 +486,70 @@ highest with p99 within N-01's 5 ms. Method in
 records them, in §11.2; until they are, the §3 caveat, that the venue's SLOs reflect FIX 4.4 parsing,
 stands for both ports, and the targets above are not changed by the binary port.
 
+### The output on disk — T-0533 measurements
+
+T-0533 (#533) is the second half of step 1 of architecture 1: each member records every output
+record in its own archive, off the matching thread, and the service never waits for it. Measured on
+the development laptop on 2026-12-02, the same way as T-0511 and T-0519 (below):
+`MatchingClusterLatencyBenchmark` with `-Dspike.idle=busy`, three members as three processes, from a
+new order's scheduled send to its `New` event, the matching hop only. `master` (`1b4ae88a`, in a
+worktree) and the branch were run in turn, five times each. The same limits apply: this is not the
+production target.
+
+| 5,000 orders/s, cluster | p50 | p90 | p99 | p99.9 |
+|---|---|---|---|---|
+| `master`, 5 runs | 109, 113, 112, 112, 109 µs | 133, 139, 136, 139, 134 µs | 277, 227, 202, 249, 220 µs | 2,615, 878, 911, 1,203, 847 µs |
+| T-0533, 5 runs | 111, 112, 110, 113, 113 µs | 135, 137, 134, 138, 139 µs | 227, 292, 217, 204, 207 µs | 1,336, 1,055, 1,076, 1,098, 1,083 µs |
+| T-0533, the leader fills every 2 s, 2 runs | 114, 113 µs | 141, 139 µs | 278, 252 µs | 1,225, 1,127 µs |
+| T-0533, a reader on the leader's recording, 2 runs | 134, 136 µs | 175, 180 µs | 232, 237 µs | 613, 1,316 µs |
+| T-0533, about 45 replay requests a second, 2 runs | 154, 155 µs | 214, 216 µs | 329, 362 µs | 2,808, 3,162 µs |
+
+| 1,000 orders/s, cluster | p50 | p90 | p99 |
+|---|---|---|---|
+| `master`, 5 runs | 302, 301, 300, 301, 300 µs | 465, 470, 469, 472, 464 µs | 521, 559, 1,647, 698, 525 µs |
+| T-0533, 5 runs | 300, 302, 301, 302, 300 µs | 468, 470, 468, 470, 469 µs | 532, 542, 525, 526, 533 µs |
+| T-0533, the leader fills every 2 s, 2 runs | 303, 302 µs | 474, 468 µs | 554, 528 µs |
+| T-0533, a reader on the leader's recording, 2 runs | 288, 291 µs | 456, 461 µs | 801, 891 µs |
+
+- **Recording the output shows no cost.** The runs of `master` and of the branch overlap at every
+  percentile, at both rates. A cost below the spread between runs (about 4 µs at p50) is not ruled
+  out.
+- **No allocation is added for a command on the service thread:** 0 bytes for each command at 5,000
+  orders/s and 1 to 2 bytes at 1,000 orders/s, on `master` and on the branch alike.
+- **The recorder's lag is small.** The lag is the position of the recording's publication, as the
+  service last reported it, less the position that the archive has written, sampled every
+  millisecond on the leader. Its mean was 1 to 2 bytes at 1,000 orders/s and 11 to 14 bytes at
+  5,000 orders/s; its highest sample in a plain run was 1,536 bytes (5,632 bytes in one run with a
+  reader, 4,352 in one with fills). No offer to the recording failed in any run, and no gap opened
+  by itself.
+- **A fill on the leader costs 1 to 3 µs at p50** at 5,000 orders/s, with p99 inside the spread of
+  the plain runs. The benchmark made the leader take the recording back and fill it from the log
+  every 2 seconds (`-Dspike.fillEveryMs=2000`: 26 fills in a run, each from the start of a log of up
+  to 66 MB, with a second venue).
+- **A reader on the leader's recording costs about 23 µs at p50 and 40 µs at p90** at 5,000
+  orders/s; p99 is inside the spread. The reader (`-Dspike.scan=true`, with a media driver of its
+  own) replayed the leader's recording from its start and followed it as it was written: 4 scans
+  and 368,388 records in a run. At 1,000 orders/s p50 was 10 µs lower with the reader and p99 about
+  300 µs higher.
+- **Starting replays costs more than reading:** about 45 replay requests a second on the leader's
+  archive, none of which delivered a record, cost about 40 µs at p50 and 80 µs at p90. (These two
+  runs were a fault in the benchmark's first reader, which gave up before the replay arrived. They
+  are kept because they show what a consumer that opens and closes replays would do.)
+- **Why a reader costs:** the member's archive records the cluster's log on one thread, commit
+  waits for that, and a replay runs on the same thread (`ArchiveThreadingMode.SHARED`). **The
+  user's decision (2026-12-02): "Record it, decide with the readers".** Nothing reads the recording
+  yet. T-0513 and T-0524, which add the first readers, settle whether readers read from followers
+  only, and whether the archive needs threads of its own or a limit on replays.
+- **What else ran on the laptop was not recorded.** The spread between runs is the only measure of
+  it. "The leader's output offers given up" was high in some runs of `master` and of the branch
+  alike, from before the first measured phase: it is the live stream's replay at the consumer's
+  start, and is not the recording. The raw result lines are on #533.
+
+**To run them again:** `mvn -o -pl market-cluster test -Dtest=MatchingClusterLatencyBenchmark
+-Dsurefire.failIfNoSpecifiedTests=false -Dcluster.spike.excludedGroups= -Djacoco.check.skip=true
+-Dspike.idle=busy`, with `-Dspike.fillEveryMs=2000` or `-Dspike.scan=true` for the two loads. The
+figures are in the test's Surefire report.
+
 ### The output's identity and the log incarnation — T-0511 measurements
 
 T-0511 (#511) is step 1 of architecture 1: every output record carries its identity (24 more bytes

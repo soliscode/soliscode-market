@@ -333,6 +333,18 @@ A member of a matching cluster reports three gauges for each shard that it is a 
 
 The incarnation itself is in the member's log lines: at start, when it is set, and at a fork.
 
+### Matching Cluster: The Output Recording (T-0533)
+
+A member of a matching cluster records its shard's output in its own archive (ADR 041, "The output on disk"), and reports seven gauges for each shard that it is a member of (label `shard`):
+
+- `matching.cluster.output.recording.state`: 0 the service writes the recording; 1 the recorder has it, at the member's start or while it fills a gap from the log; 2 a fill, or opening or extending the recording, failed and is tried again every second; 3 the recording is refused and the member of that shard is stopped. **Alert on 2 and on 3.** At 2 the member goes on matching, and the recording falls behind until the cause is removed (the member's log says what failed). At 3 the member's log says what was found: the recording is of another log, or holds a record that the log did not make. Restore the member's whole directory from a copy taken while a member was stopped.
+- `matching.cluster.output.recording.checked`: 1 once the recording's last record has been compared with the log's, 0 before. After a restore and its fork, start the gateways and the readers only when the shard has a leader and every member that is up reports 1 here and the fork's incarnation.
+- `matching.cluster.output.recording.lag-bytes`: the bytes that the service has given to the recording and the archive has not written yet. It is a few kilobytes at most when the archive keeps up.
+- `matching.cluster.output.recording.behind`: the records that the service has made and the recording lacks. While a gap is filled it is the size of the gap.
+- `matching.cluster.output.recording.fills`: gaps filled since the member started. Each one means that the archive fell behind the service by more than `market.cluster.output-ring` records, or that the member started behind its recording. A fill builds a second matching venue in the member's heap for as long as it lasts.
+- `matching.cluster.output.recording.unfilled-seconds`: how long the recording has been out of the service's hands, 0 while the service writes it. **Alert when it stays above 0:** nothing is pruned meanwhile, and the member's disk grows.
+- `matching.cluster.log.kept-before-snapshot-bytes`: the log that the member keeps before its newest snapshot. With no pruning (`market.cluster.log-prune-interval` unset) it is the whole log up to that snapshot.
+
 ### Stop-List Depth
 
 Stop-list depth: `market.matching.stop-list-depth` (gauge, per-instrument label) — total number of resting stop orders in the StopList for each instrument. Useful for capacity planning and detecting stop-order accumulation near key price levels.

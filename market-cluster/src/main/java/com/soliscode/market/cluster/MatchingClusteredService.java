@@ -41,6 +41,7 @@ import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.sbe.generated.MatchingCommandEncoder;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
+import io.aeron.DirectBufferVector;
 import io.aeron.ExclusivePublication;
 import io.aeron.Image;
 import io.aeron.Publication;
@@ -48,6 +49,7 @@ import io.aeron.cluster.codecs.CloseReason;
 import io.aeron.cluster.service.ClientSession;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.cluster.service.ClusteredService;
+import io.aeron.logbuffer.BufferClaim;
 import io.aeron.logbuffer.FragmentHandler;
 import io.aeron.logbuffer.Header;
 
@@ -103,7 +105,7 @@ public final class MatchingClusteredService implements ClusteredService {
     static final int SNAPSHOT_MAGIC = 0x4D43_5356;
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
-    private static final int SNAPSHOT_VERSION = 4;
+    private static final int SNAPSHOT_VERSION = 5;
     /// T-0511: the command number at which the member warns that the fill id's range runs out.
     private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
@@ -117,6 +119,7 @@ public final class MatchingClusteredService implements ClusteredService {
     /// T-0266: the destinations consumers added through the log, in the order they were added.
     private final LinkedHashSet<String> addedDestinations = new LinkedHashSet<>();
     private final OutputStream output;
+    private final int ringCapacity;
     private final ProducerMarks marks = new ProducerMarks();
     private final SbeCodec codec = new SbeCodec();
     private final ByteBuffer commandBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_MESSAGE_LENGTH, 64);
@@ -147,6 +150,8 @@ public final class MatchingClusteredService implements ClusteredService {
     private volatile long incarnation;
     private volatile long otherVersionRequests;
     private volatile int incarnationCount;
+    /// T-0533: the log's first incarnation, which names the log and its output recording.
+    private volatile long rootIncarnation;
     private boolean exhaustedLogged;
     private boolean rangeWarned;
     /// Source: the instruments being copied out, and the last command tapped for each (`[0]`).
@@ -183,13 +188,88 @@ public final class MatchingClusteredService implements ClusteredService {
         this.outputChannel = outputChannelArg;
         this.outputDestinations = List.copyOf(outputDestinationsArg);
         this.outputStreamId = outputStreamIdArg;
+        this.ringCapacity = outputRingCapacity;
         this.output = new OutputStream(outputRingCapacity);
+        this.output.forks(incarnations::forkRecordAfter);
+    }
+
+    /// T-0533: a second service of the same shard with a venue of its own and no cluster behind it,
+    /// for the member's recorder: it applies the member's log again, outside the service, to make
+    /// the records that the recording lacks ([#startDetached], [#applyLogged]).
+    ///
+    /// @param replicaFactory builds a venue as this service's own was built, sharing nothing with it
+    /// @return the service, not started
+    MatchingClusteredService detachedCopy(final MatchingVenue.Factory replicaFactory) {
+        MatchingClusteredService copy = new MatchingClusteredService(replicaFactory, outputChannel,
+                outputDestinations, outputStreamId, ringCapacity);
+        copy.shard(shard);
+        return copy;
+    }
+
+    /// T-0533: starts a detached service as a member's start does, without a cluster: builds the
+    /// venue, restores the snapshot if there is one, and starts the instruments with their
+    /// announcements muted.
+    ///
+    /// @param snapshot a snapshot's state ([#snapshotState]), or `null` to start from an empty log
+    void startDetached(final byte @Nullable [] snapshot) {
+        MatchingVenue built = createVenue();
+        if (snapshot != null) {
+            restoreState(snapshot, built);
+        }
+        output.muted(true);
+        built.instruments().start();
+        output.muted(false);
+    }
+
+    /// T-0533: applies one client message of the log to a detached service, as the cluster gives
+    /// it to a member's service. Nothing is acknowledged.
+    ///
+    /// @param timestamp the entry's log timestamp
+    /// @param buffer the message
+    /// @param offset where it starts
+    /// @param length its length
+    /// @param header the log's header of the entry (its position)
+    void applyLogged(final long timestamp, final DirectBuffer buffer, final int offset, final int length,
+            final Header header) {
+        onSessionMessage(NoSession.INSTANCE, timestamp, buffer, offset, length, header);
+    }
+
+    /// T-0533: the member's output stream, for its recorder.
+    ///
+    /// @return the stream
+    OutputStream output() {
+        return output;
+    }
+
+    /// T-0533: the handover of the output recording's publication, for the member's recorder.
+    ///
+    /// @return the handover
+    RecordingHandover recordingHandover() {
+        return output.handover();
+    }
+
+    /// T-0533: the log's first incarnation, which names the log and its output recording.
+    ///
+    /// @return the incarnation, 0 until the log has one
+    public long rootIncarnation() {
+        return rootIncarnation;
+    }
+
+    /// T-0533: the log position of the last entry that the service has started to apply. It is
+    /// committed: the service is given nothing else.
+    ///
+    /// @return the position
+    public long appliedPosition() {
+        return logPosition;
     }
 
     @Override
     public void onStart(final Cluster clusterArg, final @Nullable Image snapshotImage) {
         this.cluster = clusterArg;
         this.serviceThreadId = Thread.currentThread().threadId();
+        // T-0533: the snapshot's position, or 0: what the member has applied before any client message.
+        // The recorder's filler applies the log up to here.
+        this.logPosition = clusterArg.logPosition();
         MatchingVenue built = createVenue();
         if (snapshotImage != null) {
             loadSnapshot(snapshotImage, built);
@@ -320,7 +400,8 @@ public final class MatchingClusteredService implements ClusteredService {
         if (incarnations.isEmpty() && LogIncarnations.isValid(proposed)) {
             long number = nextCommandNumber();
             output.beginEntry(number, position);
-            incarnations.add(proposed, number, 0L, 0L);
+            incarnations.add(proposed, number, 0L, 0L, output.eventNumber() + 1);
+            rootIncarnation = proposed;
             incarnation = proposed;
             incarnationCount = incarnations.size();
             output.incarnation(proposed);
@@ -411,7 +492,7 @@ public final class MatchingClusteredService implements ClusteredService {
             return ClusterProtocol.REFUSED;
         }
         long parent = incarnations.current();
-        incarnations.add(proposed, commandNumber, position, boundary);
+        incarnations.add(proposed, commandNumber, position, boundary, output.eventNumber() + 1);
         incarnation = proposed;
         incarnationCount = incarnations.size();
         output.incarnation(proposed);
@@ -871,7 +952,9 @@ public final class MatchingClusteredService implements ClusteredService {
         incarnations.read(in);
         incarnation = incarnations.current();
         incarnationCount = incarnations.size();
+        rootIncarnation = incarnations.first();
         output.incarnation(incarnation);
+        output.snapshotRestored();
         readDestinations(in, in.getInt());
         collarSet = in.getBoolean();
         collarProtection = in.getInt();
@@ -961,6 +1044,13 @@ public final class MatchingClusteredService implements ClusteredService {
                 received.putBytes(filled, buffer, offset, length);
                 filled += length;
             }
+        }
+
+        /// How many bytes of the state have arrived.
+        ///
+        /// @return the count
+        int filled() {
+            return filled;
         }
 
         /// Whether the header and every byte of the state have arrived.
@@ -1136,7 +1226,8 @@ public final class MatchingClusteredService implements ClusteredService {
     ///
     /// @param incarnationArg the incarnation
     void incarnationForTest(final long incarnationArg) {
-        incarnations.add(incarnationArg, 0L, 0L, 0L);
+        incarnations.add(incarnationArg, 0L, 0L, 0L, output.eventNumber() + 1);
+        rootIncarnation = incarnations.first();
         incarnation = incarnationArg;
         incarnationCount = incarnations.size();
         output.incarnation(incarnationArg);
@@ -1175,6 +1266,56 @@ public final class MatchingClusteredService implements ClusteredService {
     /// @return the count
     public long outputOfferFailures() {
         return output.offerFailures();
+    }
+
+    /// T-0533: the session of a detached service's entries: nothing is sent to anyone.
+    private static final class NoSession implements ClientSession {
+        private static final NoSession INSTANCE = new NoSession();
+
+        @Override
+        public long id() {
+            return 0L;
+        }
+
+        @Override
+        public int responseStreamId() {
+            return 0;
+        }
+
+        @Override
+        public String responseChannel() {
+            return "";
+        }
+
+        @Override
+        public byte[] encodedPrincipal() {
+            return new byte[0];
+        }
+
+        @Override
+        public void close() {
+            // Nothing to close.
+        }
+
+        @Override
+        public boolean isClosing() {
+            return false;
+        }
+
+        @Override
+        public long offer(final DirectBuffer buffer, final int offset, final int length) {
+            return 1L;
+        }
+
+        @Override
+        public long offer(final DirectBufferVector[] vectors) {
+            return 1L;
+        }
+
+        @Override
+        public long tryClaim(final int length, final BufferClaim bufferClaim) {
+            return Publication.CLOSED;
+        }
     }
 
     /// Target: an instrument arriving from another shard.

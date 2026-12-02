@@ -26,11 +26,12 @@ final class LogIncarnations {
     /// in them.
     static final long EXEC_ID_MASK = (1L << 60) - 1;
 
-    private static final int FIELDS = 4;
+    private static final int FIELDS = 5;
     private static final int NUMBER = 0;
     private static final int FIRST_COMMAND = 1;
     private static final int FORK_POSITION = 2;
     private static final int BOUNDARY = 3;
+    private static final int RECORD = 4;
 
     private long[] entries = new long[FIELDS * 4];
     private int size;
@@ -85,7 +86,9 @@ final class LogIncarnations {
     /// @param firstCommand the first command number that belongs to it
     /// @param forkPosition where the fork entry ends in the log, 0 for the log's first
     /// @param boundary the restore boundary the fork named, 0 for the log's first
-    void add(final long incarnation, final long firstCommand, final long forkPosition, final long boundary) {
+    /// @param record the number of the output record that says so (T-0533): the incarnation's first
+    void add(final long incarnation, final long firstCommand, final long forkPosition, final long boundary,
+            final long record) {
         if (!isValid(incarnation)) {
             throw new IllegalArgumentException("a log incarnation is never 0 or -1");
         }
@@ -97,7 +100,31 @@ final class LogIncarnations {
         entries[at + FIRST_COMMAND] = firstCommand;
         entries[at + FORK_POSITION] = forkPosition;
         entries[at + BOUNDARY] = boundary;
+        entries[at + RECORD] = record;
         size++;
+    }
+
+    /// The log's first incarnation, which a fork never changes (T-0533: it names the log, and the
+    /// recording of its output).
+    ///
+    /// @return the incarnation, 0 before any
+    long first() {
+        return size == 0 ? 0L : entries[NUMBER];
+    }
+
+    /// T-0533: the number of the record of the fork that ended an incarnation. In a recording that
+    /// this log made, every record numbered so or higher is of a later incarnation.
+    ///
+    /// @param incarnation an incarnation
+    /// @return the fork's record number; -1 if the log has not forked from `incarnation`, or has
+    ///         never had it
+    long forkRecordAfter(final long incarnation) {
+        for (int i = 0; i + 1 < size; i++) {
+            if (entries[i * FIELDS + NUMBER] == incarnation) {
+                return entries[(i + 1) * FIELDS + RECORD];
+            }
+        }
+        return -1L;
     }
 
     /// The incarnation before the current one.

@@ -5,6 +5,10 @@
 package com.soliscode.market.cluster;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
@@ -16,6 +20,7 @@ import org.agrona.concurrent.BusySpinIdleStrategy;
 import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.NoOpLock;
 import org.agrona.concurrent.YieldingIdleStrategy;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,8 +43,11 @@ import io.aeron.driver.ThreadingMode;
 /// +4 catch-up, +5 archive control. A fixed membership (ADR 041): the members are configured, and a
 /// member that restarts with the same id catches up from its snapshot and the log.
 ///
-/// Thread safety: [#close] may be called from any thread once.
+/// Thread safety: [#close] may be called from any thread, and more than once.
 public final class MatchingClusterMember implements AutoCloseable {
+
+    /// What a member's `role` file says once the member has stopped itself (T-0533).
+    public static final String STOPPED_ROLE = "STOPPED";
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusterMember.class);
 
@@ -47,6 +55,39 @@ public final class MatchingClusterMember implements AutoCloseable {
     private final ClusteredServiceContainer container;
     private final MatchingClusteredService service;
     private final Spec spec;
+    private final OutputRecorder recorder;
+    private boolean closed;
+    private volatile @Nullable String stoppedBecause;
+
+    /// T-0533: how a member records its output.
+    ///
+    /// @param replicaFactory builds the second venue that fills a gap in the recording, as the
+    ///        member's own venue was built and sharing nothing with it; `null` if there is none (a
+    ///        gap is then not filled, and the recorder reports it)
+    /// @param pruneIntervalNanos how often the member prunes its log, never past the snapshot that
+    ///        the recording needs; 0 for never
+    /// @param termLength the term length of the recording's stream ([OutputRecording#TERM_LENGTH]);
+    ///        half of it is how far the service can be ahead of the archive before an offer fails
+    /// @param logTermLength the term length of the cluster's log ([#LOG_TERM_LENGTH]). A smaller one
+    ///        is also the length of the archive's segment files, so that a test can prune a short log
+    public record Recording(MatchingVenue.@Nullable Factory replicaFactory, long pruneIntervalNanos,
+            int termLength, int logTermLength) {
+
+        /// The term length of the cluster's log.
+        public static final int LOG_TERM_LENGTH = 64 * 1024 * 1024;
+
+        /// No second venue and no pruning.
+        public static final Recording NONE = new Recording(null, 0L, OutputRecording.TERM_LENGTH, LOG_TERM_LENGTH);
+
+        /// A recording with the stream's usual term length.
+        ///
+        /// @param factory builds the second venue, or `null`
+        /// @param pruneNanos how often the member prunes its log; 0 for never
+        /// @return the settings
+        public static Recording of(final MatchingVenue.@Nullable Factory factory, final long pruneNanos) {
+            return new Recording(factory, pruneNanos, OutputRecording.TERM_LENGTH, LOG_TERM_LENGTH);
+        }
+    }
 
     /// How a member runs.
     ///
@@ -128,19 +169,36 @@ public final class MatchingClusterMember implements AutoCloseable {
     }
 
     private MatchingClusterMember(final Spec specArg, final ClusteredMediaDriver driverArg,
-            final ClusteredServiceContainer containerArg, final MatchingClusteredService serviceArg) {
+            final ClusteredServiceContainer containerArg, final MatchingClusteredService serviceArg,
+            final AeronArchive.Context archiveClient, final Recording recording) {
         this.spec = specArg;
         this.driver = driverArg;
         this.container = containerArg;
         this.service = serviceArg;
+        this.recorder = new OutputRecorder(new OutputRecorder.Settings(specArg.memberId(), specArg.aeronDirectory(),
+                archiveClient, new File(specArg.baseDir(), "cluster"), new File(specArg.baseDir(), "archive"),
+                recording.replicaFactory(), recording.pruneIntervalNanos(), recording.termLength(), this::stopRefused),
+                serviceArg);
+    }
+
+    /// Starts a member whose output recording has no second venue to fill a gap with, and whose log
+    /// is not pruned.
+    ///
+    /// @param spec how it runs
+    /// @param service its service
+    /// @return the running member
+    public static MatchingClusterMember launch(final Spec spec, final MatchingClusteredService service) {
+        return launch(spec, service, Recording.NONE);
     }
 
     /// Starts a member.
     ///
     /// @param spec how it runs
     /// @param service its service
+    /// @param recording how it records its output (T-0533)
     /// @return the running member
-    public static MatchingClusterMember launch(final Spec spec, final MatchingClusteredService service) {
+    public static MatchingClusterMember launch(final Spec spec, final MatchingClusteredService service,
+            final Recording recording) {
         // T-0511: directories of another release are refused before Aeron reads one entry of them.
         ClusterDirectoryFormat.check(spec.baseDir(), spec.fresh());
         String aeronDir = spec.aeronDirectory();
@@ -167,6 +225,9 @@ public final class MatchingClusterMember implements AutoCloseable {
                 .idleStrategySupplier(idle)
                 .deleteArchiveOnStart(spec.fresh())
                 .errorHandler(errors);
+        if (recording.logTermLength() < Recording.LOG_TERM_LENGTH) {
+            archiveContext.segmentFileLength(Math.max(recording.logTermLength(), recording.termLength()));
+        }
         AeronArchive.Context archiveClient = new AeronArchive.Context()
                 .lock(NoOpLock.INSTANCE)
                 .controlRequestChannel(localControl)
@@ -179,7 +240,7 @@ public final class MatchingClusterMember implements AutoCloseable {
                 .clusterMembers(spec.clusterMembers())
                 .clusterDir(clusterDir)
                 .ingressChannel("aeron:udp?term-length=64k")
-                .logChannel("aeron:udp?term-length=64m")
+                .logChannel("aeron:udp?term-length=" + recording.logTermLength())
                 .replicationChannel("aeron:udp?endpoint=" + spec.host() + ":0")
                 .archiveContext(archiveClient.clone())
                 .authenticatorSupplier(ClusterFormatAuthenticator::new)
@@ -202,7 +263,52 @@ public final class MatchingClusterMember implements AutoCloseable {
         ClusteredServiceContainer container = ClusteredServiceContainer.launch(containerContext);
         LOG.info("Matching cluster member {} launched ({} members, base port {})", spec.memberId(),
                 spec.hosts().size(), spec.basePort());
-        return new MatchingClusterMember(spec, driver, container, service);
+        MatchingClusterMember member = new MatchingClusterMember(spec, driver, container, service,
+                archiveClient.clone(), recording);
+        member.recorder.start();
+        return member;
+    }
+
+    /// T-0533: the member's output recording is refused: this shard's member is closed, on a thread
+    /// of its own (the recorder's thread, which calls this, is one of the things that close stops).
+    /// The process goes on: it can hold a member of other shards.
+    private void stopRefused(final String reason) {
+        stoppedBecause = reason;
+        Thread closer = new Thread(() -> {
+            close();
+            recordStopped();
+        }, "cluster-member-" + spec.memberId() + "-stop");
+        closer.setDaemon(true);
+        closer.start();
+    }
+
+    /// The member's `role` file, which the orchestrator and operators read to find the leader, says
+    /// `STOPPED` once a refused member is closed: the process is still up, and the file would
+    /// otherwise go on saying what the member was, `LEADER` perhaps.
+    private void recordStopped() {
+        Path file = MatchingClusteredService.roleFile(new File(spec.baseDir(), "cluster"));
+        try {
+            Path temporary = file.resolveSibling("role.tmp");
+            Files.writeString(temporary, STOPPED_ROLE);
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (final IOException e) {
+            LOG.warn("Cluster member {}: could not record that it stopped in {}: {}", spec.memberId(), file,
+                    e.toString());
+        }
+    }
+
+    /// T-0533: the member's recorder: the state of its output recording.
+    ///
+    /// @return the recorder
+    public OutputRecorder recorder() {
+        return recorder;
+    }
+
+    /// T-0533: why the member stopped itself.
+    ///
+    /// @return the reason, or `null` if it has not
+    public @Nullable String stoppedBecause() {
+        return stoppedBecause;
     }
 
     /// This member's service.
@@ -239,8 +345,13 @@ public final class MatchingClusterMember implements AutoCloseable {
 
     /// Stops the member: the service container, then the consensus module, archive and driver.
     @Override
-    public void close() {
-        container.close();
-        driver.close();
+    public synchronized void close() {
+        // Synchronized: a second caller returns only when the member is closed.
+        if (!closed) {
+            closed = true;
+            recorder.close();
+            container.close();
+            driver.close();
+        }
     }
 }

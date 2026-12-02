@@ -265,6 +265,32 @@ final class SpikeProcesses implements AutoCloseable {
         CloseHelper.quietClose(clientDriver);
     }
 
+    /// T-0533: asks a member to fill its output recording from the log now.
+    ///
+    /// @param index the member
+    void askFill(final int index) {
+        try {
+            Files.writeString(SpikeProcessMain.fillFile(statusFile(index)), "fill");
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /// T-0533: the control channel of a member's archive.
+    ///
+    /// @param index the member
+    /// @return the channel
+    String archiveControlChannel(final int index) {
+        return "aeron:udp?endpoint=localhost:" + (basePort + 10 * index + 5);
+    }
+
+    /// T-0533: a channel on which a member's archive replays to a reader in this process.
+    ///
+    /// @return the channel
+    String replayChannel() {
+        return "aeron:udp?endpoint=localhost:" + (basePort + 47);
+    }
+
     private Path statusFile(final int index) {
         return dir.resolve("status-" + index + ".properties");
     }

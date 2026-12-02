@@ -20,6 +20,7 @@ import org.agrona.CloseHelper;
 import org.jspecify.annotations.Nullable;
 
 import io.aeron.Aeron;
+import io.aeron.archive.client.AeronArchive;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
@@ -44,6 +45,14 @@ final class SpikeCluster implements AutoCloseable {
     private final int outputPort;
     private final MatchingClusterMember.Spec[] specs;
     private final @Nullable MatchingClusterMember[] members;
+    /// T-0533: the term length of the members' output recordings; a test of a stalled recorder
+    /// makes it small before it restarts a member.
+    private final int recordingTermLength;
+    /// T-0533: the term length of the cluster's log; a test of pruning makes it small, and the
+    /// archive's segment files with it.
+    private final int logTermLength;
+    /// T-0533: whether the members have a factory for the second venue that fills a gap.
+    private final boolean secondVenue;
     private final MediaDriver clientDriver;
     private final Aeron clientAeron;
 
@@ -57,6 +66,61 @@ final class SpikeCluster implements AutoCloseable {
     /// @param ringCapacityArg each member's output replay ring
     SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
             final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg) {
+        this(dirArg, memberCountArg, venueArg, idleArg, heartbeatTimeoutMsArg, ringCapacityArg,
+                OutputRecording.TERM_LENGTH);
+    }
+
+    /// Starts a fresh cluster whose members' output recordings have a given term length (T-0533).
+    ///
+    /// @param dirArg the directory for every member's files
+    /// @param memberCountArg how many members (3)
+    /// @param venueArg the members' venue
+    /// @param idleArg the idle strategy (`busy`, `yield`, `backoff`)
+    /// @param heartbeatTimeoutMsArg the leader heartbeat timeout
+    /// @param ringCapacityArg each member's output replay ring
+    /// @param recordingTermLengthArg the term length of each member's output recording
+    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+            final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg,
+            final int recordingTermLengthArg) {
+        this(dirArg, memberCountArg, venueArg, idleArg, heartbeatTimeoutMsArg, ringCapacityArg,
+                recordingTermLengthArg, MatchingClusterMember.Recording.LOG_TERM_LENGTH);
+    }
+
+    /// Starts a fresh cluster with a given term length of its log too (T-0533), which is then also
+    /// the length of the archive's segment files.
+    ///
+    /// @param dirArg the directory for every member's files
+    /// @param memberCountArg how many members (3)
+    /// @param venueArg the members' venue
+    /// @param idleArg the idle strategy (`busy`, `yield`, `backoff`)
+    /// @param heartbeatTimeoutMsArg the leader heartbeat timeout
+    /// @param ringCapacityArg each member's output replay ring
+    /// @param recordingTermLengthArg the term length of each member's output recording
+    /// @param logTermLengthArg the term length of the cluster's log
+    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+            final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg,
+            final int recordingTermLengthArg, final int logTermLengthArg) {
+        this(dirArg, memberCountArg, venueArg, idleArg, heartbeatTimeoutMsArg, ringCapacityArg,
+                recordingTermLengthArg, logTermLengthArg, true);
+    }
+
+    /// Starts a fresh cluster whose members may have no second venue to fill a gap with (T-0533).
+    ///
+    /// @param dirArg the directory for every member's files
+    /// @param memberCountArg how many members (3)
+    /// @param venueArg the members' venue
+    /// @param idleArg the idle strategy (`busy`, `yield`, `backoff`)
+    /// @param heartbeatTimeoutMsArg the leader heartbeat timeout
+    /// @param ringCapacityArg each member's output replay ring
+    /// @param recordingTermLengthArg the term length of each member's output recording
+    /// @param logTermLengthArg the term length of the cluster's log
+    /// @param secondVenueArg whether the members can build a second venue
+    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+            final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg,
+            final int recordingTermLengthArg, final int logTermLengthArg, final boolean secondVenueArg) {
+        this.recordingTermLength = recordingTermLengthArg;
+        this.logTermLength = logTermLengthArg;
+        this.secondVenue = secondVenueArg;
         this.memberCount = memberCountArg;
         this.venue = venueArg;
         this.idle = idleArg;
@@ -192,6 +256,35 @@ final class SpikeCluster implements AutoCloseable {
                 Duration.ofMillis(Math.max(500, heartbeatTimeoutMs)).toNanos(), listener);
     }
 
+    /// T-0533: a client of a member's archive, on the consumers' media driver, for a reader of the
+    /// member's output recording.
+    ///
+    /// @param index the member
+    /// @return the client; the caller closes it
+    AeronArchive archive(final int index) {
+        return AeronArchive.connect(new AeronArchive.Context()
+                .aeron(clientAeron)
+                .ownsAeronClient(false)
+                .controlRequestChannel("aeron:udp?endpoint=" + HOST + ":" + (basePort + 10 * index + 5))
+                .controlResponseChannel("aeron:udp?endpoint=" + HOST + ":0"));
+    }
+
+    /// T-0533: a channel on which a member's archive replays to a reader on the consumers' driver.
+    ///
+    /// @param index the member
+    /// @return the channel
+    String replayChannel(final int index) {
+        return "aeron:udp?endpoint=" + HOST + ":" + (outputPort + 1 + index);
+    }
+
+    /// T-0533: the directory of a member's media driver, for a subscriber of its local streams.
+    ///
+    /// @param index the member
+    /// @return the directory
+    String memberAeronDirectory(final int index) {
+        return specs[index].aeronDirectory();
+    }
+
     /// Waits for a condition, polling the given work in between.
     ///
     /// @param condition the condition
@@ -222,7 +315,10 @@ final class SpikeCluster implements AutoCloseable {
     private void launch(final int index, final MatchingClusterMember.Spec spec) {
         MatchingClusteredService service = new MatchingClusteredService(venue, outputChannel(), OUTPUT_STREAM_ID,
                 ringCapacity);
-        members[index] = MatchingClusterMember.launch(spec, service);
+        // T-0533: the same factory builds the second venue that fills a gap in the output recording.
+        members[index] = MatchingClusterMember.launch(spec, service,
+                new MatchingClusterMember.Recording(secondVenue ? venue : null, 0L, recordingTermLength,
+                        logTermLength));
     }
 
     private static int freePortBlock(final int size) {

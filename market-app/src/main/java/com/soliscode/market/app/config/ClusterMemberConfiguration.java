@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +35,7 @@ import com.soliscode.market.cluster.MarketDataOutput;
 import com.soliscode.market.cluster.MatchingClusterMember;
 import com.soliscode.market.cluster.MatchingClusteredService;
 import com.soliscode.market.cluster.MatchingVenue;
+import com.soliscode.market.cluster.OutputRecorder;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.BookChangedBufferPool;
 import com.soliscode.market.matching.FillEntryPool;
@@ -41,6 +43,7 @@ import com.soliscode.market.matching.InstrumentRouter;
 import com.soliscode.market.matching.MatchingInstruments;
 
 import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
 
 /// ADR 041 (T-0092) — a member of a shard's matching cluster (profile `matching-member`): the
@@ -66,6 +69,7 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 /// | `output-destinations` | none | each consumer's endpoint (session, admin, market data) |
 /// | `output-stream-id` | 4100 | the output stream's id |
 /// | `output-ring` | 32768 | records each member keeps to serve replays; a power of two |
+/// | `log-prune-interval` | never | T-0533: how often a member prunes its log (see below) |
 /// | `idle` | `backoff` | the members' idle strategy: `busy`, `yield` or `backoff` |
 /// | `leader-heartbeat-timeout-ms` | 10000 | how long followers wait for the leader before electing another |
 /// | `shards` | 1 | how many shards this process is a member of (one member of each) |
@@ -81,6 +85,15 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 ///
 /// T-0266: each shard's processors write their market data (books, deltas, trades, trading states)
 /// to the shard's output stream ([ClusterMarketData]), for the market-data processes.
+///
+/// T-0533 (ADR 041, "The output on disk"): each member records its shard's output in its own
+/// archive, under `dir`, beside the log. A gap in the recording is filled by a second venue of the
+/// shard, built from the same recipe ([#replicaFactory]) for as long as the fill lasts: a member's
+/// heap must hold two venues. A member whose recording is refused is closed; the process goes on
+/// with its other shards' members, and reports it (`matching.cluster.output.recording.state`).
+/// `log-prune-interval` is a duration (`1h`); a prune never removes log that the newest snapshot
+/// taken before the recording's last record needs. Once a member has pruned, a member with an
+/// empty directory cannot catch up from the log alone (`RELEASES.md`).
 @Configuration
 @Profile("matching-member")
 public class ClusterMemberConfiguration {
@@ -144,8 +157,41 @@ public class ClusterMemberConfiguration {
                         MatchingClusteredService::incarnationCount).tag("shard", tag).register(registry);
                 Gauge.builder("matching.cluster.requests.other-version", service,
                         MatchingClusteredService::otherVersionRequests).tag("shard", tag).register(registry);
+                recordingMeters(registry, members.all().get(shard).recorder(), tag);
             }
         };
+    }
+
+    /// T-0533: the gauges of a member's output recording, tagged with its shard:
+    ///
+    /// - `matching.cluster.output.recording.state`: 0 the service writes it, 1 a gap is being filled
+    ///   (or the member has just started), 2 a fill or an extension failed and is tried again,
+    ///   3 refused (the member is stopped).
+    /// - `matching.cluster.output.recording.checked`: 1 once the recording's last record has been
+    ///   compared with this log's, 0 before.
+    /// - `matching.cluster.output.recording.lag-bytes`: the publication's position less the position
+    ///   that the archive has written.
+    /// - `matching.cluster.output.recording.behind`: records that the service has made and the
+    ///   recording lacks.
+    /// - `matching.cluster.output.recording.fills`: gaps filled since start.
+    /// - `matching.cluster.output.recording.unfilled-seconds`: how long the current gap has lasted.
+    /// - `matching.cluster.log.kept-before-snapshot-bytes`: the log kept before the newest snapshot.
+    private static void recordingMeters(final MeterRegistry registry, final OutputRecorder recorder,
+            final String shard) {
+        Gauge.builder("matching.cluster.output.recording.state", recorder, OutputRecorder::state)
+                .tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.output.recording.checked", recorder, r -> r.checked() ? 1 : 0)
+                .tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.output.recording.lag-bytes", recorder, OutputRecorder::lagBytes)
+                .tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.output.recording.behind", recorder, OutputRecorder::behind)
+                .tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.output.recording.fills", recorder, OutputRecorder::fills)
+                .tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.output.recording.unfilled-seconds", recorder,
+                OutputRecorder::unfilledSeconds).tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.log.kept-before-snapshot-bytes", recorder,
+                OutputRecorder::keptBeforeSnapshotBytes).tag("shard", shard).register(registry);
     }
 
     /// The members of this process: one of each shard's cluster, each with its clustered media
@@ -176,7 +222,7 @@ public class ClusterMemberConfiguration {
             processor.setMatchingEventListener(marketData.producer());
         });
         members.add(launch(environment, 0, factory(output, marketData, instruments, admin),
-                "shard 0, the instrument router's"));
+                replicaFactory(recipe, matching, configProvider, 0, shards), "shard 0, the instrument router's"));
         for (int shard = 1; shard < shards; shard++) {
             OutputForwarder<MatchingCommand, MatchingEvent> shardOutput = new OutputForwarder<>();
             int createdShard = shard;
@@ -193,7 +239,7 @@ public class ClusterMemberConfiguration {
             });
             shardInstruments.fillIdShard(shard);
             members.add(launch(environment, shard, factory(shardOutput, shardMarketData, shardInstruments, shardAdmin),
-                    "shard " + shard));
+                    replicaFactory(recipe, matching, configProvider, shard, shards), "shard " + shard));
         }
         Members running = new Members(List.copyOf(members));
         String readiness = environment.getProperty("market.readiness-file", "");
@@ -222,10 +268,62 @@ public class ClusterMemberConfiguration {
         };
     }
 
+    /// T-0533: builds the second venue of a shard, which fills a gap in the member's output
+    /// recording: as the shard's own venue is built, from the same recipe, with pools, an admin
+    /// processor, a forwarder and market data of its own. It shares nothing with the venue that
+    /// trades, and its processors have no meters.
+    ///
+    /// @param recipe the venue's recipe
+    /// @param matching matching properties (the fill index's size)
+    /// @param configProvider the config provider of the admin processor
+    /// @param shard the shard
+    /// @param shards how many shards the process is a member of
+    /// @return the factory; `null` if the recipe's processors write to a log or a journal that a
+    ///         second venue would write to as well (a gap is then not filled, and the recorder says so)
+    static MatchingVenue.@Nullable Factory replicaFactory(final MatchingInstrumentsRecipe recipe,
+            final MatchingProperties matching, final ConfigProvider configProvider, final int shard,
+            final int shards) {
+        MatchingInstrumentsRecipe replica = recipe.replica();
+        if (replica == null) {
+            LOG.warn("Shard {}: the matching processors write to an event log or journal, so no second venue can "
+                    + "be built: a gap in the member's output recording will not be filled", shard);
+            return null;
+        }
+        return new MatchingVenue.Factory() {
+            @Override
+            public MatchingVenue create(final Transport<Object, Object> transport) {
+                throw new IllegalStateException("a member's second venue is built with its market data");
+            }
+
+            @Override
+            public MatchingVenue create(final Transport<Object, Object> transport,
+                    final MarketDataOutput marketDataOut) {
+                OutputForwarder<MatchingCommand, MatchingEvent> output = new OutputForwarder<>();
+                output.target(transport);
+                BookChangedBufferPool bookPool = replica.newBookChangedPool();
+                ClusterMarketData marketData = replica.clusterMarketData(bookPool, replica.newBookDeltaPool());
+                marketData.output(marketDataOut);
+                // As MatchingConfiguration creates shard 0's instruments, and this class the others'.
+                MatchingInstruments instruments = replica.build(output,
+                        configured -> shards == 1 || configured == shard, bookPool, marketData);
+                int fillIndexSize = matching.orderStatePoolSize();
+                AdminCommandProcessor admin = new AdminCommandProcessor(instruments,
+                        new FillEntryPool(fillIndexSize), fillIndexSize, configProvider);
+                instruments.setInitializer(processor -> {
+                    processor.setAdminCommandProcessor(admin);
+                    processor.setMatchingEventListener(marketData.producer());
+                });
+                instruments.fillIdShard(shard);
+                return new MatchingVenue(instruments, admin);
+            }
+        };
+    }
+
     /// Launches this process's member of one shard: shard 0's settings are the plain keys, shard
     /// `n`'s are under `shard-<n>.`.
     private static MatchingClusterMember launch(final Environment environment, final int shard,
-            final MatchingVenue.Factory factory, final String wiring) {
+            final MatchingVenue.Factory factory, final MatchingVenue.@Nullable Factory replica,
+            final String wiring) {
         String shardPrefix = shard == 0 ? "" : "shard-" + shard + ".";
         int memberId = Integer.parseInt(required(environment, "member-id"));
         List<String> hosts = List.of(required(environment, "hosts").split(","));
@@ -245,7 +343,9 @@ public class ClusterMemberConfiguration {
         service.shard(shard);
         LOG.info("Matching cluster member {} of shard {}, of {} (base port {}, dir {}); {}", memberId, shard, hosts,
                 spec.basePort(), spec.baseDir(), wiring);
-        return MatchingClusterMember.launch(spec, service);
+        Duration prune = environment.getProperty(PREFIX + "log-prune-interval", Duration.class, Duration.ZERO);
+        return MatchingClusterMember.launch(spec, service,
+                MatchingClusterMember.Recording.of(replica, prune.toNanos()));
     }
 
     /// T-0092: creates the orchestrator's readiness file once every member has joined its cluster

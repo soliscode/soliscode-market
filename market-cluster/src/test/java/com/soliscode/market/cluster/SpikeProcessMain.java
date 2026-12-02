@@ -72,11 +72,32 @@ public final class SpikeProcessMain {
         String outputChannel = args[7];
         Path status = Path.of(args[8]);
         List<String> hosts = java.util.Collections.nCopies(count, "localhost");
-        MatchingClusteredService service = new MatchingClusteredService(new SpikeVenue(INSTRUMENTS, CAPACITY),
+        SpikeVenue venue = new SpikeVenue(INSTRUMENTS, CAPACITY);
+        MatchingClusteredService service = new MatchingClusteredService(venue,
                 outputChannel, SpikeCluster.OUTPUT_STREAM_ID, 1 << 16);
-        MatchingClusterMember.launch(new MatchingClusterMember.Spec(memberId, hosts, basePort, dir, fresh, idle,
-                heartbeatTimeoutMs), service);
+        // T-0533: the member records its output, with a second venue to fill a gap from.
+        OutputRecorder recorder = MatchingClusterMember.launch(new MatchingClusterMember.Spec(memberId, hosts,
+                basePort, dir, fresh, idle, heartbeatTimeoutMs), service,
+                MatchingClusterMember.Recording.of(venue, 0L)).recorder();
+        LagSampler lag = new LagSampler(recorder);
+        Path fill = fillFile(status);
         report(status, service::serviceThreadId, properties -> {
+            // T-0533: the recorder's lag (sampled every millisecond), and a fill when the test asks for one.
+            properties.setProperty("recordingState", Integer.toString(recorder.state()));
+            properties.setProperty("recordingFills", Long.toString(recorder.fills()));
+            properties.setProperty("recordingBehind", Long.toString(recorder.behind()));
+            properties.setProperty("recordingLagMaxBytes", Long.toString(lag.max));
+            properties.setProperty("recordingLagSumBytes", Long.toString(lag.sum));
+            properties.setProperty("recordingLagSamples", Long.toString(lag.samples));
+            properties.setProperty("recordingStalledOffers",
+                    Long.toString(service.recordingHandover().stalledOffers()));
+            try {
+                if (Files.deleteIfExists(fill)) {
+                    recorder.fillNow();
+                }
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
             properties.setProperty("role", service.role().name());
             properties.setProperty("commandNumber", Long.toString(service.commandNumber()));
             properties.setProperty("eventNumber", Long.toString(service.eventNumber()));
@@ -113,6 +134,44 @@ public final class SpikeProcessMain {
             properties.setProperty("role", "BASELINE");
             properties.setProperty("commandNumber", Long.toString(instruments.lastSequence()));
         });
+    }
+
+    /// T-0533: the file that asks a member for a fill of its output recording.
+    ///
+    /// @param status the member's status file
+    /// @return the file
+    static Path fillFile(final Path status) {
+        return status.resolveSibling(status.getFileName() + ".fill");
+    }
+
+    /// T-0533: samples the recorder's lag every millisecond: the publication's position less the
+    /// position that the archive has written.
+    private static final class LagSampler {
+        private volatile long max;
+        private volatile long sum;
+        private volatile long samples;
+
+        LagSampler(final OutputRecorder recorder) {
+            Thread thread = new Thread(() -> {
+                long total = 0;
+                long count = 0;
+                long highest = 0;
+                while (true) {
+                    if (recorder.state() == OutputRecorder.WRITING) {
+                        long lag = recorder.lagBytes();
+                        highest = Math.max(highest, lag);
+                        total += lag;
+                        count++;
+                        max = highest;
+                        sum = total;
+                        samples = count;
+                    }
+                    LockSupport.parkNanos(1_000_000L);
+                }
+            }, "recording-lag-sampler");
+            thread.setDaemon(true);
+            thread.start();
+        }
     }
 
     private interface Fields {

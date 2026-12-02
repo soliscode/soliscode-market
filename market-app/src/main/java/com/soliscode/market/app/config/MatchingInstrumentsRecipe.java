@@ -131,6 +131,22 @@ public final class MatchingInstrumentsRecipe {
         this.clusterMember = clusterMemberArg;
     }
 
+    /// T-0533 (ADR 041, "Filling a gap"): a recipe that builds a shard's instruments exactly as this
+    /// one does, for the second venue of a matching cluster member, which makes again the output
+    /// records that the member's recording lacks. It has no meters, so that what the second venue
+    /// does is not counted with the venue's own.
+    ///
+    /// @return the recipe; `null` if this recipe's processors write to an event log, a book-change
+    ///         log or an event journal, which a second venue would write to as well
+    public @Nullable MatchingInstrumentsRecipe replica() {
+        if (eventLogWriter != null || bookChangedLogWriter != null || eventJournal != null) {
+            return null;
+        }
+        return new MatchingInstrumentsRecipe(matching, marketData, instrumentsProps, mdEventChannel, leaseManager,
+                null, null, bookDeltaPool, null, systemConfigService, collarKeys, cancelReplaceStateGating,
+                clusterMember);
+    }
+
     /// Builds a shard's instruments: a processor for each configured instrument whose shard
     /// `createAtStart` accepts, and for any other instrument on first sight.
     ///

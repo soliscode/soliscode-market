@@ -66,7 +66,7 @@ thread and its process.
 | Step | Task | What |
 |---|---|---|
 | 0 | T-0519 (done) | The cost of the changes on the order path, and the snapshot pause, on the development laptop |
-| 1 | T-0511, T-0533 | The identity with a log incarnation (T-0511), and the output on disk (T-0533). Split in two by the user, 2026-12-02 |
+| 1 | T-0511 (done), T-0533 (done) | The identity with a log incarnation (T-0511), and the output on disk (T-0533). Split in two by the user, 2026-12-02. Built: ADR 041, "The output's identity and the log incarnation" and "The output on disk" |
 | 2 | T-0520 | The client block in the entry, and the aggregation cluster's order records |
 | 3 | T-0513 | Gateways read their state back |
 | 4 | T-0522 | Several gateways, the totals, and the breach levels |

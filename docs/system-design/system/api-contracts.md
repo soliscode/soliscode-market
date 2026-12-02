@@ -1397,6 +1397,33 @@ A participant must treat both as opaque text and compare them as text. Neither i
 
 **When a matching shard has used up its command numbers** (2^39 − 1 commands, which a fill id holds; T-0535 widens it), it takes no more orders: a new order is rejected with `Text (58)` = `Order rejected: the matching shard takes no more orders (command range used up)`, and a cancel or a replace is answered with an `OrderCancelReject` whose text is `Request refused: the matching shard takes no more requests (command range used up)` (`CxlRejReason` = other).
 
+#### A matching shard's output recording (T-0533, ADR 054 step 1)
+
+On a venue whose matching runs as a cluster, each member records its shard's output in its own archive (Aeron Archive), beside the cluster's log. This is an interface between the venue's processes, not one for participants. No consumer of the venue reads it yet: the session processes and market data read the leader's live stream as before, until T-0513 and T-0524 move them.
+
+| | |
+|---|---|
+| Where | One Aeron recording in each member's archive: stream id 4200, a local (`aeron:ipc`) stream. A reader finds it by the stream id and the alias of its channel, and replays it through the member's archive control channel (the member's port block, `+5`). |
+| Alias | `market-output-` and the log's first incarnation in 16 hex digits. A fork does not change it. A recording with another first incarnation is of another log. |
+| Contents | The shard's output records, in order, each once, with none missing between two: one record to a frame, the bytes that the live output stream carries (the record header with the identity of T-0511, then the body). Every member's recording is the same sequence of bytes from its first record on. |
+| First record | Record 1, or the record after the oldest snapshot from which the member could apply its log (a member that was seeded). A reader that asks for an earlier record is refused. |
+| Retention | The recording is not pruned (a set time is with T-0524). |
+
+**A reader's place** is a record's identity with what a reader needs to find it again: the log's first incarnation, the record's incarnation, shard, command number, count, record number, and the log position of its entry. A reader starts after a place, or at the recording's first record. To find its place it reads the recording from its start; there is no index.
+
+**A reader stops, and delivers nothing more,** when:
+
+| Reason | When |
+|---|---|
+| Ahead of a fork (R4) | At a fork's record (`OUT_INCARNATION` with a parent), the reader's last record, delivered or the place that it started after, has a log position past the fork's restore boundary. It has read output of the lost end of a log, or of the window between a restore and its fork. Also when the scan for the place passes the fork that follows the place's incarnation and has not found the place. An operator decides, and starts the consumer again at or after the fork's record. |
+| Behind the recording (R8) | The place's record number is lower than the recording's first. |
+| Not of this log | The place names another first incarnation, or an incarnation that the recording does not hold at that record number. |
+| The recordings disagree | The recording holds another record with the place's number, in the place's incarnation. |
+| Broken | Bytes that are not a record of this format version, a record that is not numbered one more than the one before it, or a record of an incarnation that does not follow from the one before it. |
+| Unavailable | The member has no output recording, or its archive ended the replay (the member stopped, or its recorder is opening the recording again). The reader can go to another member with its place. |
+
+A reader whose place is past the end of a member's recording waits: that member's recording may be behind the one that the reader read before.
+
 #### ExecutionReportBuilder: SBE-to-FIX Translation
 
 `ExecutionReportBuilder` performs the following translations when converting a `MatchingEvent` into a FIX `ExecutionReport`:

@@ -24,6 +24,11 @@ import com.soliscode.market.transport.aeron.AeronTransport;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
+import io.aeron.Aeron;
+import io.aeron.archive.client.AeronArchive;
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// ADR 041 spike — the latency of a new order's acknowledgement, through today's Aeron matching
@@ -42,6 +47,12 @@ class MatchingClusterLatencyBenchmark {
     private static final String IDLE = System.getProperty("spike.idle", "backoff");
     private static final int WARM_UP_SECONDS = Integer.getInteger("spike.warmup", 10);
     private static final int RUN_SECONDS = Integer.getInteger("spike.seconds", 20);
+    /// T-0533: the leader fills its output recording from the log every so many milliseconds while
+    /// the cluster is measured (`-Dspike.fillEveryMs`; 0 for never).
+    private static final int FILL_EVERY_MS = Integer.getInteger("spike.fillEveryMs", 0);
+    /// T-0533: a reader scans the leader's output recording from its start, again and again, while
+    /// the cluster is measured (`-Dspike.scan=true`).
+    private static final boolean SCAN = Boolean.getBoolean("spike.scan");
 
     /// A path from the session side to the matching engine and back.
     private interface OrderPath extends AutoCloseable {
@@ -116,7 +127,11 @@ class MatchingClusterLatencyBenchmark {
                 }
             };
             SpikeCluster.await(reader::isConnected, TIMEOUT, path::poll, "the output stream");
-            cluster = run("cluster", path, ack, processes, leader);
+            try (RecordingLoad load = new RecordingLoad(processes, leader)) {
+                cluster = run("cluster", path, ack, processes, leader);
+                LOG.info("cluster: the leader's output recording: {} fills asked, {} scans of the recording "
+                        + "({} records read)", load.fillsAsked, load.scans, load.recordsRead);
+            }
             long logBytes = processes.number(leader, "logPosition");
             long commands = processes.number(leader, "commandNumber");
             LOG.info("cluster: {} bytes of log for {} commands ({} per command); leader output offers given up {}",
@@ -151,6 +166,8 @@ class MatchingClusterLatencyBenchmark {
             int seconds = phase == Phase.WARM_UP ? WARM_UP_SECONDS : RUN_SECONDS;
             int orders = phase.rate * seconds;
             ack.start(nextOrderId, orders);
+            long lagSumBefore = processes.number(matching, "recordingLagSumBytes");
+            long lagSamplesBefore = processes.number(matching, "recordingLagSamples");
             long allocatedBefore = processes.number(matching, "matchingAllocatedBytes");
             long commandsBefore = processes.number(matching, "commandNumber");
             long gcBefore = gcCount(processes);
@@ -205,6 +222,19 @@ class MatchingClusterLatencyBenchmark {
             stats.gcs = gcCount(processes) - gcBefore;
             stats.gcMillis = gcMillis(processes) - gcMillisBefore;
             LOG.info("{} {} ({} orders/s): {}", name, phase, phase.rate, stats);
+            long lagSamples = processes.number(matching, "recordingLagSamples") - lagSamplesBefore;
+            if (lagSamples > 0) {
+                // T-0533: the recorder's lag on the member measured, sampled every millisecond.
+                LOG.info("{} {}: output recording lag: mean {} B over {} samples, max since start {} B; {} offers "
+                        + "made again from the ring, {} fills, {} records behind, state {}", name, phase,
+                        (processes.number(matching, "recordingLagSumBytes") - lagSumBefore) / lagSamples, lagSamples,
+                        processes.number(matching, "recordingLagMaxBytes"),
+                        processes.number(matching, "recordingStalledOffers"),
+                        processes.number(matching, "recordingFills"), processes.number(matching, "recordingBehind"),
+                        processes.number(matching, "recordingState"));
+                LOG.info("{} {}: leader output offers given up so far {}", name, phase,
+                        processes.number(matching, "outputOfferFailures"));
+            }
             result.put(phase, stats);
             nextOrderId += 10_000_000L;
         }
@@ -217,6 +247,90 @@ class MatchingClusterLatencyBenchmark {
 
     private static long gcMillis(final SpikeProcesses processes) {
         return processes.running().stream().mapToLong(i -> Math.max(0, processes.number(i, "gcMillis"))).sum();
+    }
+
+    /// T-0533: what else the leader's archive does while the cluster is measured: fills of the
+    /// output recording from the log, and a reader that scans the recording from its start.
+    private static final class RecordingLoad implements AutoCloseable {
+        private final Thread thread;
+        private volatile boolean stopped;
+        private volatile long fillsAsked;
+        private volatile long scans;
+        private volatile long recordsRead;
+
+        RecordingLoad(final SpikeProcesses processes, final int leader) {
+            this.thread = new Thread(() -> run(processes, leader), "recording-load");
+            thread.setDaemon(true);
+            if (FILL_EVERY_MS > 0 || SCAN) {
+                thread.start();
+            }
+        }
+
+        private void run(final SpikeProcesses processes, final int leader) {
+            if (!SCAN) {
+                while (!stopped) {
+                    askFill(processes, leader);
+                    SpikeCluster.pause(FILL_EVERY_MS);
+                }
+                return;
+            }
+            // A media driver of its own, so that the scan's replay does not load the measuring client's.
+            String dir = SpikeCluster.workDir("latency-scan-driver").toString();
+            try (MediaDriver driver = MediaDriver.launch(new MediaDriver.Context().aeronDirectoryName(dir)
+                    .threadingMode(ThreadingMode.SHARED).dirDeleteOnStart(true).dirDeleteOnShutdown(true));
+                    Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+                    AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeron(aeron)
+                            .ownsAeronClient(false)
+                            .controlRequestChannel(processes.archiveControlChannel(leader))
+                            .controlResponseChannel("aeron:udp?endpoint=localhost:0"))) {
+                long nextFill = System.nanoTime();
+                while (!stopped) {
+                    scan(archive, processes.replayChannel());
+                    if (FILL_EVERY_MS > 0 && System.nanoTime() - nextFill > 0) {
+                        askFill(processes, leader);
+                        nextFill = System.nanoTime() + FILL_EVERY_MS * 1_000_000L;
+                    }
+                }
+            }
+        }
+
+        private void askFill(final SpikeProcesses processes, final int leader) {
+            processes.askFill(leader);
+            long asked = fillsAsked + 1; // one writer, this thread
+            fillsAsked = asked;
+        }
+
+        /// Reads the recording from its start until nothing more comes for 20 ms.
+        private void scan(final AeronArchive archive, final String replayChannel) {
+            long[] read = {0L};
+            try (OutputRecordingReader reader = OutputRecordingReader.open(archive, replayChannel, 4400, null,
+                    (place, buffer, offset, length) -> read[0]++)) {
+                // Up to 2 s for the replay's first record, then until nothing more comes for 20 ms.
+                long idleUntil = System.nanoTime() + 2_000_000_000L;
+                while (!stopped && System.nanoTime() - idleUntil < 0) {
+                    if (reader.poll() > 0) {
+                        idleUntil = System.nanoTime() + 20_000_000L;
+                    }
+                }
+            } catch (final OutputRecordingException e) {
+                LOG.warn("scan ended: {}", e.getMessage()); // the recorder is between two publications
+                SpikeCluster.pause(50);
+            }
+            long total = recordsRead + read[0]; // one writer, this thread
+            recordsRead = total;
+            long done = scans + 1;
+            scans = done;
+        }
+
+        @Override
+        public void close() {
+            stopped = true;
+            try {
+                thread.join(5_000);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /// Each order's scheduled send time, and the latency of its `New` event.

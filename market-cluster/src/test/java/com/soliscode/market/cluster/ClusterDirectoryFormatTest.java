@@ -34,7 +34,7 @@ class ClusterDirectoryFormatTest {
 
         Path marker = member.resolve(ClusterDirectoryFormat.MARKER);
         assertThat(Files.readString(marker, StandardCharsets.US_ASCII))
-                .isEqualTo("market-cluster-format=" + ClusterProtocol.FORMAT_VERSION + "\n");
+                .isEqualTo("market-cluster-format=" + ClusterDirectoryFormat.DIRECTORY_FORMAT + "\n");
         Files.createDirectories(member.resolve("cluster"));
         Files.writeString(member.resolve("cluster").resolve("recording.log"), "log");
         ClusterDirectoryFormat.check(member.toFile(), false);
@@ -84,6 +84,24 @@ class ClusterDirectoryFormatTest {
     }
 
     @Test
+    @DisplayName("a directory of master before T-0533, whose output was never recorded, is refused")
+    void aDirectoryOfTheReleaseBeforeTheRecordedOutputIsRefused() throws IOException {
+        Path member = base.resolve("t-0511");
+        Files.createDirectories(member.resolve("cluster"));
+        Files.createDirectories(member.resolve("archive"));
+        Files.writeString(member.resolve("cluster").resolve("recording.log"), "a log of T-0511");
+        Path marker = member.resolve(ClusterDirectoryFormat.MARKER);
+        Files.writeString(marker, "market-cluster-format=1\n", StandardCharsets.US_ASCII); // as T-0511 wrote it
+
+        assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=1")
+                .hasMessageContaining("this release writes market-cluster-format=2")
+                .hasMessageContaining("new directories");
+        assertThat(Files.readString(marker, StandardCharsets.US_ASCII)).isEqualTo("market-cluster-format=1\n");
+        assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
+    }
+
+    @Test
     @DisplayName("a fresh start deletes the old log and archive, and only then marks the directory")
     void aFreshStartMarksTheDirectory() throws IOException {
         Path member = base.resolve("fresh");
@@ -95,7 +113,7 @@ class ClusterDirectoryFormatTest {
         ClusterDirectoryFormat.check(member.toFile(), true);
 
         assertThat(Files.readString(member.resolve(ClusterDirectoryFormat.MARKER), StandardCharsets.US_ASCII))
-                .isEqualTo("market-cluster-format=" + ClusterProtocol.FORMAT_VERSION + "\n");
+                .isEqualTo("market-cluster-format=" + ClusterDirectoryFormat.DIRECTORY_FORMAT + "\n");
         assertThat(member.resolve("cluster")).as("the old log is gone before the marker says this release")
                 .doesNotExist();
         ClusterDirectoryFormat.check(member.toFile(), false);

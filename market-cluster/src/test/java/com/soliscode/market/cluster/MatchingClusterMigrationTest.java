@@ -113,7 +113,10 @@ class MatchingClusterMigrationTest {
             send(venue, order(MOVING, 1, 99));
         }
         int trades = BEFORE + DURING; // each bid placed on the source fills against one ask
-        SpikeCluster.await(() -> newAcks.size() == sent.size() && fills.size() >= trades, TIMEOUT,
+        // T-0533: both sides of every trade, not only its first event: the last trade's second event
+        // can arrive after the first, and the assertions below count both.
+        SpikeCluster.await(() -> newAcks.size() == sent.size() && fills.size() >= trades
+                && fills.values().stream().allMatch(sides -> sides >= 2), TIMEOUT,
                 work, "every order acknowledged and the moved book filled");
 
         assertThat(newAcks.values()).as("every order acknowledged once").containsOnly(1);

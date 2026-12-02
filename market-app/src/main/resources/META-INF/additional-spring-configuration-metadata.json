@@ -147,7 +147,12 @@
       "name": "market.cluster.output-ring",
       "type": "java.lang.Integer",
       "defaultValue": 32768,
-      "description": "How many output records each member keeps to serve replays; a power of two. Read only with the matching-member profile."
+      "description": "How many output records each member keeps to serve replays, and to give to its output recording when the archive is behind; a power of two. Read only with the matching-member profile."
+    },
+    {
+      "name": "market.cluster.log-prune-interval",
+      "type": "java.time.Duration",
+      "description": "How often a cluster member prunes its log (a duration, such as 1h). Unset: never, and the member keeps its whole log. A prune removes log only before the newest snapshot taken before the last record of the member's output recording, in whole segment files (128 MiB), so a gap in the recording can always be filled; snapshots and the output recording are not removed. Once a member has pruned, a member with an empty directory, or a follower that was down past the pruned point, cannot catch up from the log alone: it must be seeded with a copy of a member's snapshots and log. Read only with the matching-member profile."
     },
     {
       "name": "market.cluster.idle",

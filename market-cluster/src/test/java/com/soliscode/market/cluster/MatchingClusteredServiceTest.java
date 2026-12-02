@@ -270,7 +270,7 @@ class MatchingClusteredServiceTest {
         long eventsBefore = restored.service.eventNumber();
         assertThatThrownBy(() -> restored.service.restoreState(out.toByteArray(), restored.venue))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("version 2").hasMessageContaining("reads version 4 only");
+                .hasMessageContaining("version 2").hasMessageContaining("reads version 5 only");
         assertThat(restored.service.commandNumber()).as("nothing of it was read").isEqualTo(commandsBefore);
         assertThat(restored.service.eventNumber()).isEqualTo(eventsBefore);
     }
@@ -283,12 +283,14 @@ class MatchingClusteredServiceTest {
         byte[] wrongMagic = good.clone();
         wrongMagic[0] ^= 1;
         byte[] newer = good.clone();
-        new UnsafeBuffer(newer).putInt(4, 5);
+        new UnsafeBuffer(newer).putInt(4, 6);
         byte[] older = good.clone();
         new UnsafeBuffer(older).putInt(4, 3); // the version before T-0511
+        byte[] beforeRecording = good.clone();
+        new UnsafeBuffer(beforeRecording).putInt(4, 4); // T-0511's: no fork record numbers (T-0533)
         byte[] laterCommand = good.clone();
         new UnsafeBuffer(laterCommand).putLong(8, 5L);
-        for (final byte[] bytes : List.of(wrongMagic, newer, older)) {
+        for (final byte[] bytes : List.of(wrongMagic, newer, older, beforeRecording)) {
             Member member = new Member(new int[] {MOVING});
             assertThatThrownBy(() -> member.service.restoreState(bytes, member.venue))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("atching service snapshot");

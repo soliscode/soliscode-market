@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.ConfigProvider;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
@@ -21,6 +22,7 @@ import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.app.MarketPropertiesStubs;
+import com.soliscode.market.cluster.MatchingVenue;
 import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MatchingEventCodec;
 import com.soliscode.market.marketdata.MdEvent;
@@ -32,11 +34,13 @@ import com.soliscode.market.matching.InMemoryLeaseManager;
 import com.soliscode.market.matching.InstrumentProcessor;
 import com.soliscode.market.matching.MarketOrderPriceProtection;
 import com.soliscode.market.matching.MatchingInstruments;
+import com.soliscode.market.transport.inprocess.InMemoryEventJournal;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
@@ -360,5 +364,88 @@ class MatchingInstrumentsRecipeTest {
                 List.of(instrument(1, 0), instrument(2, 0), instrument(3, 0), instrument(4, 0))))
                 .isEqualTo(1_024);
         assertThat(MatchingInstrumentsRecipe.instrumentCapacity(500, List.of(instrument(1, 0)))).isEqualTo(500);
+    }
+
+    private static MatchingInstrumentsRecipe memberRecipe() {
+        InMemoryLeaseManager lease = new InMemoryLeaseManager();
+        lease.tryAcquire();
+        return new MatchingInstrumentsRecipe(matching(null), marketData(true),
+                new InstrumentsProperties(List.of(instrument(1, 0), instrument(2, 1))), null, lease, null, null, null,
+                new SimpleMeterRegistry(), mock(SystemConfigService.class), COLLAR_KEYS, true, true);
+    }
+
+    @Test
+    @DisplayName("T-0533: a replica recipe builds the same instruments; there is none where processors write a journal")
+    void aReplicaRecipeBuildsTheSameInstruments() {
+        MatchingInstrumentsRecipe recipe = memberRecipe();
+
+        MatchingInstrumentsRecipe replica = recipe.replica();
+
+        assertThat(replica).isNotNull().isNotSameAs(recipe);
+        Reports reports = new Reports();
+        MatchingInstruments instruments = replica.build(reports.side(), shard -> shard == 0,
+                replica.newBookChangedPool());
+        assertThat(instruments.processor(1)).isNotNull();
+        assertThat(instruments.processor(2)).as("another shard's instrument").isNull();
+        instruments.processor(1).processCommand(1L, limitBuy(1, 11L, 100L));
+        assertThat(reports.sent).isNotEmpty();
+
+        recipe.eventJournal(new InMemoryEventJournal(64));
+        assertThat(recipe.replica()).as("a second venue would write to the journal too").isNull();
+    }
+
+    @Test
+    @DisplayName("T-0533: a member's second venue is built as its own shard's, and shares nothing with it")
+    void aMembersSecondVenueSharesNothing() {
+        MatchingInstrumentsRecipe recipe = memberRecipe();
+        MatchingVenue.Factory factory = ClusterMemberConfiguration.replicaFactory(recipe, matching(null),
+                mock(ConfigProvider.class), 1, 2);
+        assertThat(factory).isNotNull();
+        List<Object> events = new ArrayList<>();
+        Transport<Object, Object> output = new Transport<>() {
+            @Override
+            public boolean send(final Object message) {
+                events.add(message);
+                return true;
+            }
+
+            @Override
+            public @Nullable Object poll() {
+                return null;
+            }
+
+            @Override
+            public int drain(final Consumer<Object> handler, final int limit) {
+                return 0;
+            }
+
+            @Override
+            public void close() {
+                // Nothing to close.
+            }
+        };
+        int[] marketData = new int[1];
+
+        MatchingVenue venue = factory.create(output, (body, offset, length) -> marketData[0]++);
+        MatchingVenue again = factory.create(output, (body, offset, length) -> { });
+
+        assertThat(venue.instruments()).isNotSameAs(again.instruments());
+        assertThat(venue.admin()).isNotNull().isNotSameAs(again.admin());
+        assertThat(venue.instruments().processor(2)).as("shard 1's instrument").isNotNull();
+        assertThat(venue.instruments().processor(1)).as("shard 0's instrument").isNull();
+        venue.instruments().processor(2).processCommand(1L, limitBuy(2, 11L, 100L));
+        assertThat(events).as("its events go to the output it was given").isNotEmpty();
+        assertThat(marketData[0]).as("and its market data, as the shard's own does").isPositive();
+        assertThatThrownBy(() -> factory.create(output)).isInstanceOf(IllegalStateException.class);
+
+        // One shard only: every configured instrument is its own.
+        MatchingVenue single = ClusterMemberConfiguration.replicaFactory(recipe, matching(null),
+                mock(ConfigProvider.class), 0, 1).create(output, (body, offset, length) -> { });
+        assertThat(single.instruments().processor(1)).isNotNull();
+        assertThat(single.instruments().processor(2)).isNotNull();
+
+        recipe.eventJournal(new InMemoryEventJournal(64));
+        assertThat(ClusterMemberConfiguration.replicaFactory(recipe, matching(null), mock(ConfigProvider.class), 0, 1))
+                .as("no second venue where it would write to the venue's journal").isNull();
     }
 }

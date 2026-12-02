@@ -42,6 +42,14 @@ import io.aeron.Publication;
 /// with each. The stream also keeps the position of the last entry that wrote a record
 /// ([#lastOutputPosition]), which is the restore boundary of a fork.
 ///
+/// T-0533 (ADR 041, "The output on disk"): every member also gives each record to the publication
+/// of its output recording, while it owns that publication ([RecordingHandover]). It gives record
+/// `n` only when `n` is the next one that the recording needs, so the recording never has a gap;
+/// an offer that fails is made again from the ring between entries ([#doWork]), and when the ring
+/// is about to lose the record that the recording needs, the stream gives the publication back
+/// and writes nothing more to the recording until it is handed one again. It never waits. The
+/// stream of the second service that fills a gap writes to a [FillSink] instead, and waits there.
+///
 /// Thread safety: the service thread only.
 final class OutputStream implements Transport<Object, Object>, MarketDataOutput {
 
@@ -49,6 +57,31 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final int REPLAY_BATCH = 256;
     private static final int EVENT_CLORDID_OFFSET = MatchingEventEncoder.clOrdIdEncodingOffset();
+    private static final int RECORD_BATCH = 256;
+
+    /// T-0533: where the stream of a gap's filler writes the records that the recording lacks.
+    @FunctionalInterface
+    interface FillSink {
+
+        /// Writes one record, waiting until the recording's publication takes it.
+        ///
+        /// @param number the record's number
+        /// @param buffer the record
+        /// @param offset where it starts
+        /// @param length its length
+        void write(long number, DirectBuffer buffer, int offset, int length);
+    }
+
+    /// T-0533: the log's forks, as the lost-end check needs them.
+    @FunctionalInterface
+    interface Forks {
+
+        /// The number of the record of the fork that ended an incarnation.
+        ///
+        /// @param incarnation an incarnation
+        /// @return the number, or -1 if the log has not forked from it
+        long forkRecordAfter(long incarnation);
+    }
 
     private final int capacity;
     private final int mask;
@@ -81,6 +114,24 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private boolean replaying;
     private long replayNext;
     private long replayEnd;
+    /// T-0533: the handover of the recording's publication; shared with the recorder thread.
+    private final RecordingHandover handover = new RecordingHandover();
+    private Forks forks = incarnationArg -> -1L;
+    /// T-0533: whether the service owns the recording's publication.
+    private boolean recording;
+    private @Nullable ExclusivePublication recordPublication;
+    /// T-0533: the number of the next record that the recording needs, while [#recording].
+    private long recordNext;
+    private long recordPosition;
+    /// T-0533: the first record that the ring can hold: the one after the snapshot's, or 1.
+    private long ringFrom = 1L;
+    private boolean fromSnapshot;
+    private long snapshotIncarnation;
+    private long snapshotOutputPosition;
+    private @Nullable FillSink fillSink;
+    private long fillFrom;
+    private @Nullable DirectBuffer fillTail;
+    private int fillTailLength;
 
     /// Creates the stream.
     ///
@@ -207,6 +258,43 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     /// @param eventNumberArg the event number
     void restoreEventNumber(final long eventNumberArg) {
         this.eventNumber = eventNumberArg;
+        this.ringFrom = eventNumberArg + 1;
+    }
+
+    /// T-0533: the stream's numbers, incarnation and last output position are those of a snapshot
+    /// just restored. A recording that ends exactly at the snapshot's record is compared with them.
+    void snapshotRestored() {
+        this.fromSnapshot = true;
+        this.snapshotIncarnation = incarnation;
+        this.snapshotOutputPosition = lastOutputPosition;
+    }
+
+    /// T-0533: the handover of the recording's publication.
+    ///
+    /// @return the handover, shared with the member's recorder
+    RecordingHandover handover() {
+        return handover;
+    }
+
+    /// T-0533: sets where the stream reads the log's forks.
+    ///
+    /// @param forksArg the forks
+    void forks(final Forks forksArg) {
+        this.forks = forksArg;
+    }
+
+    /// T-0533: makes this the stream of a gap's filler: every record numbered `from` or higher goes
+    /// to `sink`, and the record before it is compared with the recording's last.
+    ///
+    /// @param sink where the records go
+    /// @param from the number of the first record that the recording lacks
+    /// @param lastRecord the recording's last record, or `null` if there is nothing to compare
+    /// @param lastLength its length
+    void fill(final FillSink sink, final long from, final @Nullable DirectBuffer lastRecord, final int lastLength) {
+        this.fillSink = sink;
+        this.fillFrom = from;
+        this.fillTail = lastRecord;
+        this.fillTailLength = lastLength;
     }
 
     /// The number of the last market-data record (T-0266).
@@ -325,11 +413,171 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         encodeView.putInt(ClusterProtocol.OUT_COUNT_OFFSET, ++count);
         encodeView.putLong(ClusterProtocol.OUT_POSITION_OFFSET, entryPosition);
         lastOutputPosition = entryPosition;
+        // T-0533: the ring is about to lose the record that the recording needs: a gap begins.
+        if (recording && recordNext <= number - capacity) {
+            giveBack();
+        }
         ring.putBytes(slot * SLOT, encodeView, 0, length);
         lengths[slot] = length;
         if (leader) {
             offer(slot);
         }
+        if (recording) {
+            if (recordNext == number) {
+                record(slot);
+            }
+        } else if (fillSink != null) {
+            fillRecord(number, slot);
+        } else if (handover.state() == RecordingHandover.OFFERED) {
+            consider();
+        }
+    }
+
+    /// T-0533: gives one record of the ring to the recording, without waiting.
+    private boolean record(final int slot) {
+        ExclusivePublication out = recordPublication;
+        if (out == null) {
+            return false;
+        }
+        long result = out.offer(ring, slot * SLOT, lengths[slot]);
+        if (result <= 0 && result == Publication.ADMIN_ACTION) {
+            result = out.offer(ring, slot * SLOT, lengths[slot]);
+        }
+        if (result <= 0) {
+            handover.stalled();
+            return false;
+        }
+        recordPosition = result;
+        recordNext++;
+        return true;
+    }
+
+    private void giveBack() {
+        recording = false;
+        recordPublication = null;
+        handover.giveBack(recordNext);
+    }
+
+    /// T-0533: the filler's stream: compares the record before the gap, and writes those of it.
+    private void fillRecord(final long number, final int slot) {
+        DirectBuffer last = fillTail;
+        if (number == fillFrom - 1 && last != null && !sameRecord(slot, last, fillTailLength)) {
+            throw new RecordingRefusedException("the output recording's last record, number " + number
+                    + ", is not the one that this log makes: " + describe(last) + " recorded, "
+                    + describe(ring, slot * SLOT) + " made again");
+        }
+        FillSink sink = fillSink;
+        if (number >= fillFrom && sink != null) {
+            sink.write(number, ring, slot * SLOT, lengths[slot]);
+        }
+    }
+
+    private boolean sameRecord(final int slot, final DirectBuffer record, final int length) {
+        if (lengths[slot] != length) {
+            return false;
+        }
+        int at = slot * SLOT;
+        for (int i = 0; i < length; i++) {
+            if (ring.getByte(at + i) != record.getByte(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String describe(final DirectBuffer record) {
+        return describe(record, 0);
+    }
+
+    private static String describe(final DirectBuffer record, final int offset) {
+        return "(incarnation " + Long.toHexString(record.getLong(offset + ClusterProtocol.OUT_INCARNATION_OFFSET))
+                + ", command " + record.getLong(offset + ClusterProtocol.OUT_COMMAND_OFFSET) + ", count "
+                + record.getInt(offset + ClusterProtocol.OUT_COUNT_OFFSET) + ", log position "
+                + record.getLong(offset + ClusterProtocol.OUT_POSITION_OFFSET) + ")";
+    }
+
+    /// T-0533: the recorder offers the recording's publication, for the record numbered
+    /// `handover.next()`. The service takes it when the recording's last record is one that this
+    /// log made and the ring holds everything from the next record on; waits when it has not made
+    /// those records yet; declines when the ring cannot settle either; and refuses the recording
+    /// when its last record is not this log's.
+    private void consider() {
+        long next = handover.next();
+        long last = next - 1;
+        long made = eventNumber;
+        boolean verified = handover.verified();
+        if (!verified) {
+            DirectBuffer tail = handover.tail();
+            long tailIncarnation = tail.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET);
+            long fork = forks.forkRecordAfter(tailIncarnation);
+            if (fork >= 0 && last >= fork) {
+                handover.refuse("the output recording ends with record " + last + " of incarnation "
+                        + Long.toHexString(tailIncarnation) + ", and this log forked from that incarnation at record "
+                        + fork + ": the recording holds the end of a log that was lost");
+                return;
+            }
+        }
+        if (last > made) {
+            return; // not made yet: the offer stands
+        }
+        long ringStart = Math.max(ringFrom, made - capacity + 1);
+        if (!verified) {
+            if (last >= ringStart) {
+                if (!sameRecord((int) (last & mask), handover.tail(), handover.tailLength())) {
+                    handover.refuse("the output recording's last record, number " + last + ", is not the one that "
+                            + "this log makes: " + describe(handover.tail()) + " recorded, "
+                            + describe(ring, (int) (last & mask) * SLOT) + " made");
+                    return;
+                }
+            } else if (!endsAtSnapshot(last)) {
+                handover.decline();
+                return;
+            }
+        }
+        if (next < ringStart) {
+            handover.decline();
+            return;
+        }
+        ExclusivePublication offered = handover.publication();
+        if (handover.take()) {
+            recordPublication = offered;
+            recordNext = next;
+            recording = true;
+        }
+    }
+
+    /// Whether the recording ends exactly at the record of the snapshot that this service started
+    /// from, with that snapshot's incarnation and last output position: a member stopped in order.
+    private boolean endsAtSnapshot(final long last) {
+        DirectBuffer tail = handover.tail();
+        return fromSnapshot && last == ringFrom - 1
+                && tail.getLong(ClusterProtocol.OUT_EVENT_OFFSET) == last
+                && tail.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET) == snapshotIncarnation
+                && tail.getLong(ClusterProtocol.OUT_POSITION_OFFSET) == snapshotOutputPosition;
+    }
+
+    /// T-0533: the recording's work between entries, without waiting: gives the publication back
+    /// if the recorder asks, offers what the recording is owed from the ring, or considers an
+    /// offer of the publication.
+    ///
+    /// @return the records given to the recording
+    private int recordWork() {
+        if (!recording) {
+            if (fillSink == null && handover.state() == RecordingHandover.OFFERED) {
+                consider();
+            }
+            return 0;
+        }
+        if (handover.state() == RecordingHandover.ASKED_BACK) {
+            giveBack();
+            return 0;
+        }
+        int given = 0;
+        while (recordNext <= eventNumber && given < RECORD_BATCH && record((int) (recordNext & mask))) {
+            given++;
+        }
+        handover.progress(recordNext - 1, recordPosition);
+        return given;
     }
 
     /// The leader will publish events `fromEventNumber` up to `toEventNumber` again, as far as its
@@ -365,6 +613,10 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     ///
     /// @return the events published
     int doWork() {
+        return recordWork() + replayWork();
+    }
+
+    private int replayWork() {
         if (!replaying) {
             return 0;
         }

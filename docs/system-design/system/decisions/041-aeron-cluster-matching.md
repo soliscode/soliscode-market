@@ -1,6 +1,6 @@
 # ADR 041 — The matching layer runs as an Aeron Cluster service: one replicated, sequenced command log per shard
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output: its identity with a log incarnation is built (step 1, T-0511: "The output's identity and the log incarnation", below), and its recording on disk is T-0533. It also changes the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Until each merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output: its identity with a log incarnation is built (step 1, T-0511: "The output's identity and the log incarnation", below), and so is its recording on disk (T-0533: "The output on disk", below). It also changes the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Until each merges, this ADR describes the venue as it is.
 
 **Status:** Accepted (2026-10-17), by the user, after the spike (see "Spike results"): every
 functional criterion passed; the latency criterion failed as measured on a laptop that is not the
@@ -152,6 +152,11 @@ member.
    matching thread's critical path, and a slow consumer reads from the archive rather than holding
    the service back. The stream also carries what matching's event log and book-change log carry
    today. Its details (failover gap handling, retention, backpressure) are settled by the spike.
+
+   *As built:* the leader's archive never recorded the stream. Since T-0533 every member records
+   every output record in its own archive, off the matching thread ("The output on disk", below).
+   The live stream, the ring and the replays that consumers ask the leader for are as described
+   here, and consumers still read the live stream; they move to the recording in T-0513 and T-0524.
 
    Market data's primary and standby both read the output stream, so their depth caches are the
    same; the one that holds an etcd lease (as the matching lease of T-0092 does, in place of
@@ -650,6 +655,385 @@ and record numbers. Those are asserted by themselves.
   at p99 or p99.9 (the runs overlap), and no allocation added for a command on the service thread.
 - **Not built here, and named in the design:** the route table's guard for the window between a
   restore and its fork (T-0490, T-0525).
+
+## The output on disk (T-0533, ADR 054 step 1, second half)
+
+**Status of this section:** built by T-0533 (#533). It was written as the design before the code,
+reviewed (seven rounds of the stand-in, three of Codex), and is kept as written. Where the code
+differs, "As built" at the end of the section says how. The user's decisions are marked *(user)*.
+
+### What is wrong today (read in the code on 2026-12-02)
+
+- A member keeps its last output records in a ring in memory (`market.cluster.output-ring`, 32,768
+  records). The leader offers each record once to the output publication and drops it if the offer
+  fails. A consumer asks for a replay from the ring. A record that the ring no longer holds is lost
+  to it.
+- Nothing records the output. Item 3 of the decision says that the leader's archive records it;
+  that was never built.
+- Nothing prunes a member's log or its snapshots. They grow without end.
+
+### One recording for each member, with no gap in it
+
+- **Each member records every output record** in its own archive, the one that holds its log and
+  its snapshots. The recording is one Aeron recording of a local stream (`aeron:ipc`, stream 4200).
+  Its channel carries an alias that names the log's first incarnation, which a fork never changes:
+  `market-output-<the incarnation, 16 hex digits>`.
+- **The recording holds the records in order, each once, with none missing between two.** A gap is
+  never written: when the service cannot give a record to the recording, nothing after it is
+  written until that record is. So "the end of the recording" and "where the recording has no gap"
+  are the same point, and a reader reads one recording from front to back.
+- **A recording holds only what its member's log makes.** Every member's recording of a shard is
+  the same sequence of bytes from its first record on. A recording that holds a record that the
+  log does not make (the end of a lost log, after a restore that did not replace the archive with
+  the log) is refused, below.
+- **Records are the bytes of today's output records,** with the identity of T-0511 in each header.
+  The format of a record does not change.
+
+### The service never waits
+
+- **The service offers a record to the recording's publication and does not wait.** The archive
+  writes it to disk on its own thread. The service keeps the number of the next record that the
+  recording needs. If an offer fails (the archive is behind, or not connected), the service keeps
+  that number and goes on. Between entries it offers the records that it owes from its ring, at
+  most 256 at a time, again without waiting.
+- **A gap begins when the ring no longer holds the next record that the recording needs.** The
+  service then gives the publication up, in one step, and writes nothing more to the recording. It
+  does no other work for it until it is handed a publication again.
+- **On the service thread this adds,** for each record: one comparison and one offer while it
+  records; one read of a shared field while it does not. No allocation.
+- The leader's output publication, its ring and its replays are as they were. The session
+  processes and market data read as today; they move to the recording in T-0513 and T-0524.
+
+### The recorder: a thread of the member, outside the service
+
+Each member runs one recorder thread. It owns the recording and the publication, and lends the
+publication to the service.
+
+- **At the member's start** it waits for the service to know the log's first incarnation (from the
+  snapshot, or from the log's first entry). Then it looks for the output recording in the archive.
+  - None: it starts one.
+  - One, of this log: it reads the last record of it, and extends the recording from its end.
+  - One of another log, or more than one: the member stops (below, "Old data").
+- **It hands the service the publication with the number of the next record to write.** The service
+  takes it when it reaches that number, or at once if its ring still holds that record. A member
+  that restarts replays its log from a snapshot and makes again records that the recording has: the
+  service skips those, by their number.
+- **When the service gives the publication up,** or cannot take it because its ring is already past
+  the record, the recorder fills the gap (next section), and offers the publication again.
+- **The last record of the recording is checked before anything is written after it.** The
+  recorder reads it from disk and gives its identity with the publication. When the service makes
+  the record with that number, it compares the identity (incarnation, command number, count, log
+  position). If they differ, the recording holds something that this log did not make: the service
+  does not take the publication, nothing is appended, and the recording is refused ("Old data").
+  When the service is already past that number, the filler makes the check (next section).
+- **The end of a lost log is also told by its number,** so that such a recording is refused
+  before trading starts again and not when the restored log reaches that number, which can be
+  hours later. The log's list of incarnations now also holds, for each fork, the number of the
+  fork's record (it is in the snapshot, whose version changes). In a recording that this log
+  made, every record numbered as a fork's record or higher is of that fork's incarnation or a
+  later one. So a last record of an incarnation that the log has forked from, numbered as that
+  fork's record or higher, is one that the restored log never made, and the recording is refused.
+  The service makes this check in two places: when it is offered the publication, against the
+  forks that it has applied, and when it applies a fork while it holds or is offered the
+  publication. So the order of the two does not matter: a recorder that is slow to open the
+  archive, with the fork applied meanwhile, gets the refusal when it offers.
+- **A last record with a lower number than the fork's is one that the log has made,** so its
+  identity can be compared at once, with no new output: by the service when it makes that number
+  in its start's replay, from the service's ring when the ring holds that record, and by the
+  filler in every other case. The service takes a publication from its ring only when the ring
+  holds the recording's last record too, so that it is compared. Only a recording that is ahead
+  of a log with no fork after it waits, and it is not reported as checked.
+- **The restore procedure waits for it.** A member reports, in a gauge of its own, that its
+  recording's last record has passed the comparison of its identity (whatever a fill is doing).
+  After the fork, the operator starts the gateways when the shard has a leader and every member that is up reports
+  both the fork's incarnation (T-0511's gauge and log line) and this check: a member that has not
+  applied the fork yet has not made the check against it. A member that is down or slow is not
+  waited for: it makes the check when it offers its recording, and stops itself if
+  the recording fails it.
+- **A service that starts from a snapshot taken exactly at the recording's last record** (a member
+  stopped in order takes one) never makes that record. It compares the record's number,
+  incarnation and log position with the snapshot's record number, its incarnation and its
+  position of the last entry that wrote output. (The number matters: one entry can write several
+  records with one position, and a recording can end among them.) If they are equal it takes the publication at once, so a planned restart needs no fill.
+  The command number and the count are not in the snapshot, so this is weaker than the full
+  comparison; a difference, or a snapshot that is not at that record, goes to the filler.
+- **Nothing is pruned while the last record is not checked.**
+- **The recorder also checks that the last record on disk is whole and of this format:** the archive
+  does not sync by default, and a torn last frame can survive a power loss. A torn end is cut off
+  (`truncateRecording` to the last whole record) before the recording is extended.
+- **One owner of the publication at a time.** One atomic state says who owns it: the recorder,
+  offered to the service with a number, the service, declined by the service, or asked back by the
+  recorder. The service moves "offered" to "the service" or to "declined", and "asked back" to
+  "the recorder", each with one compare-and-set. The recorder writes only in "the recorder" state,
+  and the service offers only in "the service" state. Each move also makes the publication's own
+  fields visible to the other thread.
+- **If the archive stops the recording** while the service owns the publication (an I/O error, a
+  full disk), the recorder sees it (the recording is no longer active), asks the publication back,
+  closes it, and extends the recording from its end on disk with a new publication, taking the
+  next number from the last record on disk. It tries again after a pause while that fails.
+
+### Filling a gap
+
+- **The recorder fills a gap by applying the log again, outside the service.** It runs a second
+  service of the shard in the member's process: the same service class with its own output stream
+  and its own venue, and with no cluster behind it (no role file, no output publication, no
+  acknowledgements). It loads the member's newest snapshot that was taken before the last
+  record of the recording (so that it makes that record again, for the check below), starts the venue as a member's start does, and applies the member's
+  recorded log from that snapshot's position, with the log's own timestamps and positions. A
+  record depends on nothing else (checked in the code: the snapshot holds the producers' marks,
+  the incarnations, the moves, the collar and the three numbers; timers, role changes, replay
+  requests and digests write no record). It writes the records that the recording lacks to the
+  publication, and here it waits when the archive is behind.
+- **The second venue is built as the member's own is,** by one factory that the member is given
+  for both: the same settings and pools, the same market-data wiring (without it no market-data
+  record is made, and every later number differs). It shares nothing with the live venue: not its
+  instruments, its forwarders, its event or book-change writers, or its meters.
+- **It checks itself against the recording before it writes.** It makes again the records from
+  the snapshot's number to the recording's end. It compares the last one, byte for byte, with the
+  last record on disk. If they differ, nothing is written and the recording is refused ("Old
+  data"): the recording holds what the log did not make, or the second venue is not built as the
+  first was, and the filler cannot tell which. Trying again would give the same result.
+- **It replays only what is committed.** Each replay of the log has a start and a length: from
+  the filler's position to the position that the service has applied, which is committed. It asks
+  for the next stretch as the service moves on. A member's log recording can hold entries past
+  that point that an election later cuts off; an open-ended replay could deliver them. A replay
+  that ends early (the consensus module stops the replays of the log at an election) is asked for
+  again from the filler's position.
+- **Handing back.** When the filler has reached that point, the recorder offers the publication to
+  the service again, with the next number. The service takes it if its ring still holds that
+  record, or if it is the next record that the service will make (the filler has caught up and
+  nothing is owed, as when trading is idle). It declines only when the record is already gone
+  from its ring. If so, the filler goes on from where it is, and tries again. Under a load that the
+  filler cannot overtake, it stays the writer of the recording: the recording is then behind, and
+  still whole.
+- **With no snapshot before the recording's last record,** the filler starts from the beginning
+  of the log, if the member has it from position 0.
+- **A new recording on a member that has neither** (a member seeded with snapshots and a pruned
+  log) starts at the first record after the oldest snapshot from which the member's log can be
+  applied without a break: the oldest whose position is at or after the start of the log that the
+  member has. Older snapshots can be there, since they are not removed, and nothing can be made
+  from them. A reader that asks such a member for an earlier record is told that the member does
+  not have it.
+- **The cost:** a second venue's memory while a gap is filled, and the time to apply the log from
+  the snapshot. Both are outside the service thread. The second venue is released after the hand
+  back. A member's heap must hold two venues; `RELEASES.md` and `settings.md` say so. No check of
+  free memory is made before a fill: the member has no reliable measure of a venue's size.
+- **The archive's threads.** The archive records the log, and commit waits for that. The output
+  recording, the filler's replays and a reader's replay run on the same archive thread
+  (`ArchiveThreadingMode.SHARED`). What a fill and a reader's scan cost in acknowledgement latency
+  is measured ("What is measured"), and the archive's threading, or a limit on replays, is decided
+  from the result, with the user.
+- **If a fill fails** (the snapshot or the log cannot be read), the recorder logs the error, reports
+  it in a gauge, and tries again after a pause. The member goes on matching. Nothing is pruned
+  meanwhile.
+
+### What a member keeps *(user, 2026-12-02: "Pin until filled")*
+
+- **A member keeps the newest snapshot taken before the last record of its recording, and its
+  whole log from that snapshot on.** This is what the filler needs for the earliest gap, since a
+  gap begins at the end of the recording, and the filler makes the last record again to check
+  itself. (The user's words were "at or before the end"; "before the last record" keeps a little
+  more.) A later snapshot cannot make a missing record again
+  (Codex's finding on T-0514).
+- **Pruning removes log only before that snapshot's position,** in whole segment files. It reads
+  the end of the recording from disk (not what the service has offered), reads each snapshot's
+  record number from the snapshot, and picks the snapshot. If there is none, it removes nothing.
+- **Pruning counts only output that is forced to disk.** The archive does not sync by default, so
+  a record that can be read back can still be lost with the machine's power, and the recording
+  would then end before the snapshot that pruning chose. Before it picks the snapshot, the
+  recorder forces to disk the recording's segment files, up to the last record that it read, the
+  segment files of the snapshot that it picks, the cluster's recording log, which names that
+  snapshot, the archive's catalog, which names both recordings, and the archive's directory, which
+  names their segment files (`FileChannel.force` on each, on the recorder's thread). A power loss
+  at this point is not tested: no test here can cut the power. The removal itself is not forced
+  afterwards: if a power loss undoes it, the log only starts earlier than it needs to, and nothing
+  is replayed from before the pinned snapshot. Only then does it remove
+  log: a snapshot that was torn by a power loss after the log before it was removed could not be
+  replaced by an older one.
+- **Nothing is given up.** While a gap is not filled, the snapshot before it and the log after it
+  stay, and the disk grows. Two gauges report it: the bytes of log kept before the newest
+  snapshot, and how long the recording has been without the publication in the service's hands.
+- **Pruning is off unless it is set** *(user, 2026-12-02: "Off by default")*:
+  `market.cluster.log-prune-interval`, a duration, empty by default. With it set, the recorder
+  prunes at that interval.
+  - **The consequences of pruning:** a member that is replaced with an empty directory catches up
+    today by taking the whole log from the others. Once they have pruned, it cannot. The same
+    holds for a follower that was down, or cut off, while the leader pruned past the follower's
+    position: it never catches up, and the shard runs on two members. And an operator can no
+    longer fall back to a snapshot older than the pinned one. Such a member must be seeded with a
+    copy of a member's snapshots and log. That procedure is not built, and whether Aeron 1.51 can
+    do it alone is not verified. A prune is not bounded by the other members' positions.
+    `RELEASES.md` and `settings.md` say all of this.
+- **Old snapshots are not removed.** Aeron's recording log has no public call that drops a snapshot
+  entry while the member runs. They are small beside the log.
+- **The recording itself is not pruned here.** R8's "output is kept for a set time" needs a
+  setting and the readers that depend on it; it is with the consumers' move (T-0524).
+
+### Reading by identity
+
+- **A reader** connects to one member's archive, finds the output recording by its stream and
+  alias, and replays it. It is a class of `market-cluster`. No consumer of the venue uses it yet
+  (T-0513, T-0524).
+- **A reader's place is a record's identity:** the incarnation, the shard, the command number and
+  the count, with the record's number and the log position of its entry, all from the record's
+  header, and the log's first incarnation, from the recording's alias. A place of a log with
+  another first incarnation is refused at once ("not of this log"). A reader starts after a given identity, or at the recording's first record.
+- **To find its place,** the reader reads the recording from its start and skips to the record
+  with that identity. This costs a read of the recording up to that place. An index is left to
+  the tasks that move consumers.
+- **It checks what it delivers:** each record's number is the last one's plus one, a fork's
+  record too, and its incarnation is the last one's, or the record is a fork's whose parent is the
+  last one's incarnation. Anything else stops the reader with an error; it is never delivered.
+- **Ahead of a fork (R4),** as T-0511's text has it: at a fork's record, the reader's last record
+  (delivered, or the place that it was started after) must be of the fork's parent incarnation
+  and have a log position at or before the fork's restore boundary. If not, the reader stops with
+  an error that names the fork and its boundary: it has read output of the lost end of the log,
+  or of the window between the restore and the fork. This holds while it delivers and while it
+  looks for its place, and also when the place is found in the recording: a record of the window
+  is in the recording, and a place there still stops at the fork. If the scan passes the fork
+  that follows the place's incarnation and has not found the place, the reader stops in the same
+  way. An operator decides what to do with the consumer, and starts it again at or after the
+  fork's record.
+- **A record with the place's number and another identity,** in the place's own incarnation, stops
+  the reader with an error: the two recordings disagree.
+- **Behind the recording (R8).** A reader that asks for a record with a lower number than the
+  recording's first stops with an error that says so.
+- **Not yet in the recording.** A reader waits when the scan reaches the recording's end and has
+  not passed the place: the place is past the end in the recording's present incarnation, or is
+  of a fork that this member has not recorded yet (the first incarnation is the same, so it is
+  this log). This member's recording may be behind the one that the reader read before.
+  Accepted: after two restores, the second from a save older than the first fork, a place of the
+  incarnation that the second restore removed waits without end. The reader reports that it is
+  waiting and for which place.
+
+### Old data
+
+- **The directory marker's format changes,** so a member does not start on directories written by
+  `master` before this task, and says so. They hold a log whose output was never recorded. The
+  marker gets a version of its own (it was the protocol's format version, which does not change
+  here: a record's and a request's bytes are as T-0511 left them).
+- **A recording of another log is refused.** Once the service knows its log's first incarnation,
+  during the start's replay: an output recording whose alias names another, or more than one
+  output recording, stops the member, with an error that names both.
+- **A recording that holds what the log did not make is refused** (the check of the last record,
+  above): after a restore that put back the log and not the archive's recording with it, or a
+  copy taken while the member ran. The member stops, with an error that says to restore the
+  member's whole directory from a copy taken while it was stopped. The restore procedure of
+  T-0511 already puts the saved directories in place whole; the operations text now says that
+  the copy is taken from a stopped member. **What this does not close** is T-0511's window: a
+  request applied to a restored log before its fork can repeat an identity of the lost end, and
+  the check compares identities.
+- **Nothing is appended to a refused recording.** Once the member is down, a reader does not get
+  it from this member. **Before that, it can:** the archive starts with the member and serves any
+  recording, and the checks come only when the service knows its log. So the restore procedure
+  starts the readers as it starts the gateways, after the gate above. A reader that reads a
+  member's recording during a restore, against the procedure, can get the end of a lost log; it
+  is then in R4's case, as a reader that read those records before the restore is, and its next
+  start says so. A reader cannot tell by itself: such records are numbered and formed as any.
+  When consumers move to the recording (T-0513, T-0524), a reader should find a member's
+  recording only once the member's check has passed; that is designed there.
+- **"The member stops" means that this shard's member is closed: its
+  service, consensus module, archive and driver. The process goes on, since it can hold a member
+  of other shards, and reports the stopped member (the state gauge, an error in the log). A
+  restore that left such a recording on every member stops them all at the fork: the shard has no
+  majority until the directories are put right, and the operations text says so.
+- **A reader refuses** a record of another format version (as today's reader skips it; here it
+  stops, since a skipped record would be a gap).
+
+### What is measured
+
+- `MatchingClusterLatencyBenchmark`, as T-0519 and T-0511 ran it, against `master` in turn.
+- The allocation gate on the service thread.
+- The recorder's lag: the publication's position less the archive's recorded position, sampled
+  through the run (T-0519 did not read it).
+- Acknowledgement latency (p50, p99, p99.9) while the leader fills a gap, and while a reader
+  scans the leader's recording from its start, against the same run without them.
+
+### Gauges, for each shard
+
+| Gauge | What |
+|---|---|
+| `matching.cluster.output.recording.lag-bytes` | the publication's position less the recorded position |
+| `matching.cluster.output.recording.behind` | records that the service has made and the recording lacks |
+| `matching.cluster.output.recording.state` | 0 the service writes it, 1 a gap is being filled, 2 a fill or an extension failed and is tried again, 3 refused (the member is stopping) |
+| `matching.cluster.output.recording.checked` | 1 once the recording's last record has been compared with this log's, 0 before |
+| `matching.cluster.output.recording.fills` | gaps filled since start |
+| `matching.cluster.output.recording.unfilled-seconds` | how long the current gap has lasted, 0 with none |
+| `matching.cluster.log.kept-before-snapshot-bytes` | log kept before the newest snapshot (what a gap, or no pruning, holds) |
+
+### Tests that the acceptance list asks for
+
+| Box | Test |
+|---|---|
+| 1 | Three members: each member's recording holds every record, equal byte for byte to the others'. The recorder stalled (a subscriber of the local stream that does not read): acknowledgements go on, the gap is filled after the stall, and the recording is whole. The recorder thread itself held, in a fill and in a hand back: acknowledgements go on |
+| 2 | A record made by the filler equals the service's own, byte for byte, market data included. A leader change during a fill: the recording is whole and equal to the others'. Pruning with a gap open removes nothing past the snapshot before the gap; with none, it removes up to the newest covered snapshot. A member restarted after a prune starts and records |
+| 3 | A fork applied while the recorder's start is held: the recording with a lost end is refused when the recorder offers. A record written between a restore's first proposal and its fork: the recording is not refused at the fork. A recording that ends a few records past the restored log's end, with the fork's record numbered below its last: refused at the fork. A recording that ends in the middle of an entry's records, and a snapshot after it: the gap is filled, the shortcut is not taken. A member seeded with an old snapshot, a later snapshot and a log that starts between them: the recording starts after the later one. A snapshot, then a lost record (a ring of a few records and a stalled recorder), then another snapshot and a prune: the gap is filled from the first snapshot, and the recording is whole |
+| 4 | A reader started after an identity gets the records that follow, from another member too. A reader whose place is past a restore boundary stops at the fork, naming it, when the place is in the recording (a record of the window) and when it is not. A place of another log stops it; a place of a fork not yet recorded waits. A reader behind the recording's start stops. A record out of order stops it |
+| 5 | The allocation gate, the benchmark, and the lag |
+| 6 | A directory with `master`'s marker: the member does not start. An output recording of another log: the member stops and nothing is appended. A recording whose last record the log does not make: the member stops and nothing is appended, at the fork when one is applied, and the process's other shard goes on. A recording stopped by the archive under the service is extended and whole |
+
+### As built
+
+- **The publication is taken between entries.** The service answers an offer of the publication
+  when it next makes a record, or in its background work when it is idle. The records that it owes
+  go to the recording from the ring in the background work, at most 256 a turn.
+- **The comparison is of the whole record,** byte for byte, in the service (against its ring) as in
+  the filler. The design asked for the identity; the bytes hold it.
+- **The state gauge is 1 from the member's start** until the service first writes the recording.
+- **A reader stops, with "not of this log", when the recording holds a record with its place's
+  number in another incarnation** that no fork leads to from the place's. The design had accepted
+  that such a reader waits without end (two restores, the second from before the first fork); it
+  does not wait.
+- **Pruning runs only while the service writes the recording,** at the interval or when asked
+  (`OutputRecorder.pruneNow`). While a gap is being filled, nothing is pruned.
+- **`OutputRecorder.fillNow`** makes a member fill its recording from the log as after a gap. It is
+  there to measure what a fill costs, and the latency benchmark uses it.
+- **What a replay's handler throws is carried out of the poll by hand.** Aeron's `Image.poll`
+  catches an exception of a fragment handler, gives it to the client's error handler, and reads
+  on (found by Codex's review of the branch, and confirmed in Aeron 1.51's code). So the recorder's
+  replays and the reader keep the exception, deliver nothing more, and throw it when the poll
+  returns: a filler's mismatch refuses the recording, and a reader that has stopped stays stopped
+  and says so at every call.
+- **A recording can end with term padding** (the stream rolled its term and no record followed).
+  It is read to its end, and the padding is cut off before the recording is extended.
+- **While the filler waits for the archive** it checks that the recording is still active; if the
+  archive stopped it, the recorder opens and extends the recording again.
+- **A prune that fails** (the archive refuses it, a file cannot be forced) is counted and logged,
+  and the service goes on writing the recording.
+- **A refused member is closed on a thread of its own,** and keeps the reason
+  (`MatchingClusterMember.stoppedBecause`). The state gauge stays at 3, and the member's `role`
+  file says `STOPPED`: the process is still up, and the file would otherwise go on saying
+  `LEADER` for a member that led.
+- **"A whole record" is checked by its length, not by its bytes.** The end scan and the reader take
+  a frame as a record when it has this format's version, a kind that this release writes, a number,
+  and the shortest body of its kind. A frame of the right length with wrong bytes (what a torn
+  write leaves) is not told from a record: only a checksum in each record could tell it, and the
+  record format has none. Codex asked for market-data records to be checked by subtype and entry
+  count; that was answered and not built *(user, 2026-12-02)*.
+- **The second venue in `market-app`** is built from the recipe that builds the shard's own
+  (`MatchingInstrumentsRecipe.replica`), without meters. Where the recipe's processors write to an
+  event log, a book-change log or an event journal, there is no second venue (it would write to
+  them too): a gap is then not filled, the state gauge is 2, and the member's log says why. A
+  matching cluster member has none of the three today.
+- **A member's settings for tests:** the term length of the recording's stream and of the cluster's
+  log can be made small (`MatchingClusterMember.Recording`), so that a test can stall a recorder
+  and prune a short log. The venue uses 16 MiB and 64 MiB.
+- **Not tested:** a power loss around a prune (no test here can cut the power); a follower that
+  was down while the leader pruned; a member seeded with a snapshot and a pruned log, beyond the
+  choice of the snapshot that it starts from; a torn last frame written by a real power loss (the
+  test appends bytes that are not a record). "The process's other shard goes on" is tested as the
+  other members in the same process.
+- **Measured** on the development laptop, against `master` run in turn with it
+  ([`performance-targets.md`](../performance-targets.md), "The output on disk"): recording the
+  output shows no cost at any percentile at 1,000 or 5,000 orders a second (the runs overlap), and
+  adds no allocation for a command on the service thread. The recorder's lag had a mean of 1 to 14
+  bytes and a highest sample of 1.5 KB in a plain run. A fill on the leader every 2 seconds costs 1
+  to 3 µs at p50. One reader that replays the leader's recording and follows it costs about 23 µs
+  at p50 and 40 µs at p90; opening about 45 replays a second costs about 40 µs at p50.
+- **The archive's threads are not changed** *(user, 2026-12-02: "Record it, decide with the
+  readers")*. No consumer reads the recording yet. T-0513 and T-0524, which add the first readers,
+  settle whether readers read from followers only, and whether the archive gets threads of its own
+  or a limit on replays.
 
 ## Alternatives considered
 
