@@ -12,7 +12,7 @@ package com.soliscode.market.cluster;
 ///
 /// | Offset | Field | |
 /// |-------:|-------|-|
-/// | 0 | kind | int: [#COMMAND], [#COLLAR], [#REPLAY], [#BOOK_REFRESH], [#ADD_OUTPUT_DESTINATION] |
+/// | 0 | kind | int: the format version in its high byte, then the kind ([#COMMAND], [#REPLAY], ...) |
 /// | 4 | producerId | int: the session or admin process that sent it |
 /// | 8 | producerEpoch | int: changes when the producer is replaced |
 /// | 12 | requestNumber | long: per producer and epoch, from 1, no gaps |
@@ -29,9 +29,24 @@ package com.soliscode.market.cluster;
 /// reaches a consumer the members were not started with (a market-data process added by a
 /// scale-up). Adding one already there changes nothing; the added ones are in the snapshot.
 ///
+/// **The format version** (T-0511): every ingress message, acknowledgement and output record has it
+/// in the high byte of its kind ([#versioned], [#versionOf], [#kindOf]). A request of another
+/// version is acknowledged [#WRONG_VERSION] and changes nothing: a log written by a release before
+/// T-0511 has version 0.
+///
+/// **The log incarnation** (T-0511, ADR 054): a random 64-bit number, never 0, that a client
+/// proposes ([#INCARNATION]: the proposed number, a long). The first proposal applied sets the
+/// shard's incarnation and takes a command number; a later one changes nothing. Each is answered
+/// with an [#INCARNATION_REPLY]: the shard's incarnation, and the log position at which the last
+/// client message that wrote an output record ended (the restore boundary, for a fork). A numbered
+/// request applied while the shard has none is refused ([#NO_INCARNATION]). A [#FORK] (the new
+/// number, then the restore boundary, both longs) is a numbered request that starts a new
+/// incarnation in the same log.
+///
 /// **Egress** (leader → the client that sent the message): [#ACK_LENGTH] bytes — kind
 /// [#ACK], producerId, producerEpoch, requestNumber, outcome ([#APPLIED], [#DUPLICATE],
-/// [#STALE_EPOCH], [#GAP]), the command number it was applied as (0 if not applied), and the number
+/// [#STALE_EPOCH], [#GAP], [#NO_INCARNATION], [#WRONG_VERSION], [#EXHAUSTED], [#REFUSED]), the command number it
+/// was applied as (0 if not applied), and the number
 /// of the last record of the output stream when it was answered: a consumer that has not seen that
 /// record asks for it ([OutputStreamReader]), so a record lost at the stream's tail is not waited for
 /// until the next one.
@@ -41,9 +56,18 @@ package com.soliscode.market.cluster;
 /// overtaken by a later one and then discarded as a duplicate.
 ///
 /// **Output stream** (leader → every consumer), per record: eventNumber (long), commandNumber
-/// (long), record kind (int: [#OUT_EVENT], [#OUT_MIGRATION], [#OUT_MD], [#OUT_REFRESHED]), then the
-/// body: an SBE `MatchingEvent`, a migration record, a market-data record, or a refresh token (long).
-/// Record numbers start at 1 and have no gaps. A record is at most [#MAX_RECORD_LENGTH] bytes.
+/// (long), record kind (int, with the format version: [#OUT_EVENT], [#OUT_MIGRATION], [#OUT_MD],
+/// [#OUT_REFRESHED], [#OUT_INCARNATION]), the shard (int), the log incarnation (long), the record's
+/// count within its command, from 1 (int), and the log position at which its entry ends (long);
+/// then the body: an SBE `MatchingEvent`, a migration record, a market-data record, a refresh token
+/// (long), or a change of incarnation. Record numbers start at 1 and have no gaps. A record is at
+/// most [#MAX_RECORD_LENGTH] bytes.
+///
+/// **A record's identity** (T-0511, ADR 054) is `(incarnation, shard, command number, count)`. Every
+/// entry that writes records has a command number of its own, so the count starts at 1 with each.
+/// An [#OUT_INCARNATION] record is the first of a new log and the record of a fork; its body is the
+/// parent incarnation (long, 0 for a new log), the first command number of the new one (long), the
+/// log position of the fork entry (long, 0 for a new log) and the restore boundary (long).
 ///
 /// **Market data** (T-0266): an [#OUT_MD] record's body is its market-data number (long: the shard's
 /// own count of market-data records, from 1, with no gaps, the same on every member), then one
@@ -88,6 +112,11 @@ public final class ClusterProtocol {
     /// one that was is in the output stream before the record its acknowledgement announces.
     public static final int FENCE = 7;
 
+    /// Ingress kind: a client proposes the log's incarnation (T-0511). Not numbered.
+    public static final int INCARNATION = 8;
+    /// Ingress kind: a numbered request that starts a new incarnation in a restored log (T-0511).
+    public static final int FORK = 9;
+
     /// Ingress kind: the source starts copying and tapping an instrument.
     public static final int MIGRATE_BEGIN = 20;
     /// Ingress kind: a chunk of an instrument's copy, for the target.
@@ -103,6 +132,11 @@ public final class ClusterProtocol {
 
     /// Egress kind: the outcome of a request.
     public static final int ACK = 10;
+    /// Egress kind: the answer to an [#INCARNATION] proposal (T-0511).
+    public static final int INCARNATION_REPLY = 11;
+
+    /// The version of the formats of this class (T-0511). 0 is every release before.
+    public static final int FORMAT_VERSION = 1;
 
     /// Outcome: applied, with a new command number.
     public static final int APPLIED = 0;
@@ -113,6 +147,24 @@ public final class ClusterProtocol {
     /// Outcome: refused, because an earlier request of the producer is missing (it was lost in a
     /// leader change); the producer resends from its oldest unacknowledged request.
     public static final int GAP = 3;
+
+    /// Outcome: refused, because the shard has no incarnation yet (T-0511); the producer proposes
+    /// one and resends from its oldest unacknowledged request, as after a gap.
+    public static final int NO_INCARNATION = 4;
+    /// Outcome: refused, because the request is of another format version (T-0511); nothing done,
+    /// and the shard closes the sender's session.
+    public static final int WRONG_VERSION = 5;
+    /// Outcome: done, and nothing changed, because the shard's command numbers are past what a fill
+    /// id holds ([#FILL_ID_COMMAND_LIMIT], T-0511).
+    public static final int EXHAUSTED = 6;
+
+    /// Outcome: done, and nothing changed: a [#FORK] whose incarnation is 0 or could be taken for one
+    /// the log has had (T-0511).
+    public static final int REFUSED = 7;
+
+    /// The highest command number a fill id holds (T-0511; `FillIdAllocator`, 39 bits). Past it
+    /// nothing reaches the matching engine.
+    public static final long FILL_ID_COMMAND_LIMIT = (1L << 39) - 1;
 
     /// Offset of the kind.
     public static final int KIND_OFFSET = 0;
@@ -140,8 +192,16 @@ public final class ClusterProtocol {
     public static final int OUT_COMMAND_OFFSET = 8;
     /// Offset of an output record's kind.
     public static final int OUT_KIND_OFFSET = 16;
+    /// Offset of an output record's shard (T-0511).
+    public static final int OUT_SHARD_OFFSET = 20;
+    /// Offset of an output record's log incarnation (T-0511).
+    public static final int OUT_INCARNATION_OFFSET = 24;
+    /// Offset of an output record's count within its command, from 1 (T-0511).
+    public static final int OUT_COUNT_OFFSET = 32;
+    /// Offset of the log position at which an output record's entry ends (T-0511).
+    public static final int OUT_POSITION_OFFSET = 36;
     /// Offset of an output record's body.
-    public static final int OUT_BODY_OFFSET = 20;
+    public static final int OUT_BODY_OFFSET = 44;
     /// Output record kind: a matching event.
     public static final int OUT_EVENT = 1;
     /// Output record kind: a migration record.
@@ -150,6 +210,16 @@ public final class ClusterProtocol {
     public static final int OUT_MD = 3;
     /// Output record kind: the end of a book refresh (T-0266), with the requester's token.
     public static final int OUT_REFRESHED = 4;
+    /// Output record kind: a change of incarnation (T-0511).
+    public static final int OUT_INCARNATION = 5;
+    /// Length of an [#OUT_INCARNATION] record's body.
+    public static final int OUT_INCARNATION_BODY_LENGTH = 32;
+    /// Offset, in an [#INCARNATION_REPLY], of the shard's incarnation.
+    public static final int REPLY_INCARNATION_OFFSET = 20;
+    /// Offset, in an [#INCARNATION_REPLY], of the restore boundary.
+    public static final int REPLY_BOUNDARY_OFFSET = 28;
+    /// Length of an [#INCARNATION_REPLY].
+    public static final int REPLY_LENGTH = 36;
     /// Offset, in an [#OUT_MD] record, of its market-data number.
     public static final int OUT_MD_NUMBER_OFFSET = OUT_BODY_OFFSET;
     /// Offset, in an [#OUT_MD] record, of the encoded event.
@@ -176,11 +246,39 @@ public final class ClusterProtocol {
     /// The longest ingress or egress message, header included.
     public static final int MAX_MESSAGE_LENGTH = 512;
 
-    /// The longest output-stream record, header included (T-0266): a market-data record holds a book
+    /// The longest output-stream record, header included (T-0266; T-0511 made it 1,048 from 1,024,
+    /// for the longer header): a market-data record holds a book
     /// snapshot of `market.matching.book-changed-max-depth` levels a side, or a delta of
     /// `market.market-data.incremental.max-delta-entries` entries.
-    public static final int MAX_RECORD_LENGTH = 1024;
+    public static final int MAX_RECORD_LENGTH = 1048;
+
+    private static final int VERSION_SHIFT = 24;
+    private static final int KIND_MASK = (1 << VERSION_SHIFT) - 1;
 
     private ClusterProtocol() {
+    }
+
+    /// A kind with this release's format version, as it is written.
+    ///
+    /// @param kind the kind
+    /// @return the value of the kind field
+    public static int versioned(final int kind) {
+        return FORMAT_VERSION << VERSION_SHIFT | kind;
+    }
+
+    /// The format version of a kind field.
+    ///
+    /// @param kindField the value read
+    /// @return the version, 0 for a release before T-0511
+    public static int versionOf(final int kindField) {
+        return kindField >>> VERSION_SHIFT;
+    }
+
+    /// The kind of a kind field, without its format version.
+    ///
+    /// @param kindField the value read
+    /// @return the kind
+    public static int kindOf(final int kindField) {
+        return kindField & KIND_MASK;
     }
 }

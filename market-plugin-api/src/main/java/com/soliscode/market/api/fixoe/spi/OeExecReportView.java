@@ -185,6 +185,14 @@ public interface OeExecReportView {
     /// @return fill id for `TradeReportID (571)` (0 if absent)
     long tradeReportId();
 
+    /// Returns the log incarnation of the trade of [#tradeReportId] (plugin API 4.0.0, T-0511): the
+    /// trade's id is the two together, and the fill id alone can repeat after the matching shard's
+    /// log is emptied or restored. A FIX encoder writes them as one text, the 22 characters of
+    /// `VenueIds.tradeId`. 0 where the venue has no log incarnation (the fill id is then the id).
+    ///
+    /// @return the trade's log incarnation, or 0
+    long tradeIncarnation();
+
     /// Returns whether an `Account (1)` applies.
     ///
     /// @return whether an `Account (1)` applies

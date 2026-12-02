@@ -55,6 +55,7 @@ public final class MutableOeExecReportView implements OeExecReportView {
     private long lastQty;
     private boolean hasTradeReportId;
     private long tradeReportId;
+    private long tradeIncarnation;
     private boolean hasAccount;
     private CharSequence account = "";
     private int execInstFlags;
@@ -111,6 +112,7 @@ public final class MutableOeExecReportView implements OeExecReportView {
         lastQty = 0L;
         hasTradeReportId = false;
         tradeReportId = 0L;
+        tradeIncarnation = 0L;
         hasAccount = false;
         account = "";
         execInstFlags = 0;
@@ -296,6 +298,13 @@ public final class MutableOeExecReportView implements OeExecReportView {
     public void tradeReportId(final long tradeReportIdArg) {
         this.tradeReportId = tradeReportIdArg;
         this.hasTradeReportId = true;
+    }
+
+    /// Sets the log incarnation of the trade of [#tradeReportId] (T-0511).
+    ///
+    /// @param tradeIncarnationArg the incarnation, or 0
+    public void tradeIncarnation(final long tradeIncarnationArg) {
+        this.tradeIncarnation = tradeIncarnationArg;
     }
 
     /// Sets the account (and marks it present).
@@ -516,6 +525,11 @@ public final class MutableOeExecReportView implements OeExecReportView {
     @Override
     public long tradeReportId() {
         return tradeReportId;
+    }
+
+    @Override
+    public long tradeIncarnation() {
+        return tradeIncarnation;
     }
 
     @Override

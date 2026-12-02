@@ -35,7 +35,10 @@ public enum RefusalReason {
     ORDER_CAPACITY(9),
     /// The order would have left the book crossed while matching was on: a venue fault, caught
     /// by the engine's crossed-book check and resolved by cancelling the order (T-0213).
-    BOOK_INVARIANT(10);
+    BOOK_INVARIANT(10),
+    /// The matching shard's command numbers are past what a fill id holds (T-0511): the shard takes
+    /// no order, cancel or replace any more, so that no trade id repeats.
+    COMMAND_RANGE(11);
 
     private final int wireValue;
 

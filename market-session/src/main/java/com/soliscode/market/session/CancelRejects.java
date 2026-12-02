@@ -71,6 +71,7 @@ public final class CancelRejects {
             case PRICE_LEVEL_LIMIT -> "Price level limit reached";
             case ORDER_CAPACITY -> "Order capacity reached";
             case BOOK_INVARIANT -> "Request refused: venue order book check";
+            case COMMAND_RANGE -> "Request refused: the matching shard takes no more requests (command range used up)";
             case NONE, OTHER -> "Request refused";
         };
     }

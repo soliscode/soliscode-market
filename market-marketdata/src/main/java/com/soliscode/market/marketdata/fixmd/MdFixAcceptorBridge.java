@@ -27,6 +27,7 @@ import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.api.fixmd.spi.events.HaltContext;
 import com.soliscode.market.api.fixmd.spi.events.IncrementalRefreshEvent;
 import com.soliscode.market.api.fixmd.spi.events.SecurityStatusEvent;
@@ -125,6 +126,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private long applReportSeq;
     /// T-0177 — reusable buffer for encoding a `35=BY` body (MD dispatch thread).
     private final byte[] applReportBuffer = new byte[256];
+    /// T-0511: each matching shard's log incarnation, as last told ([#onLogIncarnation]); 0 for none.
+    private final long[] logIncarnations = new long[VenueIds.TRADE_SHARDS];
 
     /// `(artio-session-key, instrumentId)` → registered subscription. Needed
     /// for the unsubscribe path: the Artio handler receives a `35=V` with
@@ -790,9 +793,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         last.tradeQuantity = quantity;
         last.tradeMarkTag = 0;
         last.tradeMarkValue = "";
-        tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId, price, quantity,
-                executionTimeNanos, 0, "");
+        // T-0511: the trade's id is its shard's log incarnation and its number.
+        tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId,
+                logIncarnations[VenueIds.shardOfTrade(tradeId)], price, quantity, executionTimeNanos, 0, "");
         dispatcher.dispatchTradePrint(instrumentId, tradeFlyweight);
+    }
+
+    /// T-0511: a matching shard's log incarnation, kept for the ids of its later trade prints.
+    @Override
+    public void onLogIncarnation(final int shard, final long logIncarnation) {
+        if (shard >= 0 && shard < logIncarnations.length) {
+            logIncarnations[shard] = logIncarnation;
+        }
     }
 
     /// T-0307 (Feature 011 Rule MD-1, ADR 049 §5): an RFQ trade print. Kept as the instrument's
@@ -822,7 +834,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         last.tradeQuantity = quantity;
         last.tradeMarkTag = mark.tag;
         last.tradeMarkValue = mark.value;
-        tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId, price, quantity,
+        tradeFlyweight.wrap(instrumentId, entry.symbol(), entry.reference(), tradeId, 0L, price, quantity,
                 executionTimeNanos, mark.tag, mark.value);
         dispatcher.dispatchTradePrint(instrumentId, tradeFlyweight, /*bookChangeFollows=*/ false);
     }
@@ -1239,6 +1251,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         private CharSequence symbol = "";
         private InstrumentReference reference = InstrumentReference.NONE;
         private long tradeId;
+        private long tradeIncarnation;
         private long price;
         private long quantity;
         private long sendingTimeNanos;
@@ -1246,8 +1259,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         private CharSequence markValue = "";
 
         void wrap(final int instrumentIdArg, final CharSequence symbolArg, final InstrumentReference referenceArg,
-                  final long tradeIdArg, final long priceArg, final long quantityArg,
+                  final long tradeIdArg, final long tradeIncarnationArg, final long priceArg, final long quantityArg,
                   final long sendingTimeNanosArg, final int markTagArg, final CharSequence markValueArg) {
+            this.tradeIncarnation = tradeIncarnationArg;
             this.markTag = markTagArg;
             this.markValue = markValueArg;
             this.instrumentId = instrumentIdArg;
@@ -1264,6 +1278,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         @Override public InstrumentReference reference() { return reference; }
         @Override public long rptSeq() { return tradeId; }
         @Override public long tradeId() { return tradeId; }
+        @Override public long tradeIncarnation() { return tradeIncarnation; }
         @Override public FillEvent fill() { return EMPTY_FILL; }
         @Override public long price() { return price; }
         @Override public long quantity() { return quantity; }

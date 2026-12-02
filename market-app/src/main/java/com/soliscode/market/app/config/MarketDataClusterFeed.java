@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingEventListener;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.cluster.MarketDataStreamReader;
 import com.soliscode.market.cluster.OutputStreamReader;
 import com.soliscode.market.marketdata.ClusterFeedSequence;
@@ -38,6 +39,8 @@ public final class MarketDataClusterFeed implements AutoCloseable {
     private static final int FRAGMENT_LIMIT = 256;
 
     private final List<MarketDataStreamReader> readers = new ArrayList<>();
+    /// T-0511: each shard's log incarnation, as last told to the broker; the feed thread only.
+    private final long[] incarnations = new long[VenueIds.TRADE_SHARDS];
     private final MatchingEventListener broker;
     private final ClusterFeedSequence sequence;
     private final MatchingEventCodec codec = new MatchingEventCodec();
@@ -70,15 +73,18 @@ public final class MarketDataClusterFeed implements AutoCloseable {
             int shardId = i;
             LOG.info("Market-data cluster feed: shard {} ingress={} output={} driver={}", i,
                     shard.ingressEndpoints(), shard.outputChannel(), directory);
-            addReader(MarketDataStreamReader.connect(clientArg.aeron(), directory, shard.ingressEndpoints(),
+            MarketDataStreamReader[] own = new MarketDataStreamReader[1];
+            own[0] = MarketDataStreamReader.connect(clientArg.aeron(), directory, shard.ingressEndpoints(),
                     settings.egressChannel(), shard.outputChannel(), settings.outputStreamId(),
                     new OutputStreamReader.MarketDataHandler() {
                         @Override
                         public void onMarketData(final long recordNumber, final long marketDataNumber,
                                 final DirectBuffer buffer, final int offset, final int length) {
+                            logIncarnation(shardId, own[0].recordIncarnation());
                             deliver(shardId, marketDataNumber, buffer, offset, length);
                         }
-                    }));
+                    });
+            addReader(own[0]);
         }
     }
 
@@ -109,6 +115,19 @@ public final class MarketDataClusterFeed implements AutoCloseable {
     /// @return the count
     public long decodeFailures() {
         return decodeFailures;
+    }
+
+    /// T-0511: tells the broker's listeners a shard's log incarnation before the shard's first
+    /// record, and again when it changes, so that each trade print's id is made with the incarnation
+    /// of its own record.
+    ///
+    /// @param shard the shard
+    /// @param incarnation the incarnation of the record about to be delivered
+    void logIncarnation(final int shard, final long incarnation) {
+        if (incarnations[shard] != incarnation) {
+            incarnations[shard] = incarnation;
+            broker.onLogIncarnation(shard, incarnation);
+        }
     }
 
     private void deliver(final int shard, final long marketDataNumber, final DirectBuffer buffer, final int offset,

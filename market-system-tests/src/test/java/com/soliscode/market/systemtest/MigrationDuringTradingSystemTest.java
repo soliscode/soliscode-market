@@ -194,7 +194,7 @@ class MigrationDuringTradingSystemTest {
         List<String> duplicated = tradeReports.entrySet().stream().filter(e -> e.getValue() != 2)
             .map(Map.Entry::getKey).toList();
         long onTheNewShard = tradeReports.keySet().stream()
-            .filter(id -> (Long.parseLong(id) >>> FILL_SHARD_SHIFT & 0xF) == 1).count();
+            .filter(id -> (tradeNumber(id) >>> FILL_SHARD_SHIFT & 0xF) == 1).count();
         List<String> outOfOrder = orders.stream().filter(id -> !inOrder(reportsByOrder.get(id))).toList();
         LOG.info("Migration during trading: {} orders sent ({} by the end of the move, {} ms), {} acknowledged, "
             + "{} rejected, {} lost; {} trades, {} on shard 1; {} out of order", orders.size(), sentAtTheMove,
@@ -291,5 +291,21 @@ class MigrationDuringTradingSystemTest {
             throw new IllegalStateException("no media driver");
         }
         return driver;
+    }
+
+    /// T-0511: a trade's 64-bit number from its id's text. On a cluster the text is 22 characters of
+    /// the URL-safe alphabet, the log incarnation (11) and then the number (11); elsewhere it is the
+    /// number's decimal. A participant treats the text as opaque: only this test looks inside it, for
+    /// the shard that made the trade.
+    private static long tradeNumber(final String tradeId) {
+        if (tradeId.length() != com.soliscode.market.api.VenueIds.TRADE_ID_LENGTH) {
+            return Long.parseLong(tradeId);
+        }
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        long number = 0L;
+        for (int at = 11; at < tradeId.length(); at++) {
+            number = number << 6 | alphabet.indexOf(tradeId.charAt(at));
+        }
+        return number;
     }
 }

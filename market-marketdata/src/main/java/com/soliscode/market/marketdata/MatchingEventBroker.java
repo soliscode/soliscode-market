@@ -133,6 +133,21 @@ public final class MatchingEventBroker {
         }
     }
 
+    /// Fan-out a matching shard's log incarnation (T-0511), in order with the shard's trades.
+    ///
+    /// @param shard          the matching shard
+    /// @param logIncarnation the incarnation of its log
+    public void onLogIncarnation(final int shard, final long logIncarnation) {
+        MatchingEventListener[] snapshot = listeners;
+        for (int i = 0; i < snapshot.length; i++) {
+            try {
+                snapshot[i].onLogIncarnation(shard, logIncarnation);
+            } catch (final Throwable t) {
+                handleListenerError(snapshot[i], "onLogIncarnation", t);
+            }
+        }
+    }
+
     /// Fan-out an RFQ trade print (T-0307, ADR 049 §5). Separate from
     /// [#onTrade] so order-book consumers (the depth cache) never see it;
     /// listeners that publish trade prints implement
@@ -229,6 +244,11 @@ public final class MatchingEventBroker {
                             final long executionTimeNanos) {
             MatchingEventBroker.this.onTrade(instrumentId, tradeId, price,
                     quantity, aggressorIsBuy, executionTimeNanos);
+        }
+
+        @Override
+        public void onLogIncarnation(final int shard, final long logIncarnation) {
+            MatchingEventBroker.this.onLogIncarnation(shard, logIncarnation);
         }
 
         @Override

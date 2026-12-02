@@ -25,7 +25,10 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.CollarReference;
 import com.soliscode.market.matching.InstrumentBookSnapshots;
@@ -36,6 +39,7 @@ import com.soliscode.market.matching.SnapshotBuffer;
 import com.soliscode.market.matching.VenueSnapshots;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.sbe.generated.MatchingCommandEncoder;
+import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 import io.aeron.ExclusivePublication;
 import io.aeron.Image;
@@ -57,8 +61,23 @@ import io.aeron.logbuffer.Header;
 /// the leader publishes, and the leader acknowledges the request to the client that sent it.
 ///
 /// The snapshot holds the command number, the event number, the market-data number (T-0266), the
-/// producer marks, the collar configuration, the migrations in progress and the venue snapshot
+/// position of the last entry that wrote output and the log's incarnations (T-0511), the producer
+/// marks, the collar configuration, the migrations in progress and the venue snapshot
 /// ([VenueSnapshots]).
+///
+/// **The log incarnation** (T-0511, ADR 054): a client proposes it ([ClusterProtocol#INCARNATION]),
+/// and the first proposal applied is the shard's ([LogIncarnations]). Until then a numbered request
+/// is refused and nothing writes output. Every entry that writes output takes a command number, a
+/// book refresh too, so each record's identity `(incarnation, shard, command number, count)` comes
+/// from the log alone. A [ClusterProtocol#FORK] starts a new incarnation in a restored log.
+///
+/// **Past the fill id's range** ([ClusterProtocol#FILL_ID_COMMAND_LIMIT], T-0511) nothing reaches
+/// the matching engine, so no fill id repeats: an order, a cancel or a replace is answered with a
+/// reject or a refusal built here, any other command is acknowledged
+/// [ClusterProtocol#EXHAUSTED], and a move into the shard goes on (its replay is muted).
+///
+/// **A request of another format version** is acknowledged [ClusterProtocol#WRONG_VERSION] and
+/// changes nothing. It never stops the member: an entry in the log is replayed at every start.
 ///
 /// **Market data** (T-0266): the processors write their market data to the output stream too
 /// ([MarketDataOutput]), and a [ClusterProtocol#BOOK_REFRESH] writes every book and trading state of
@@ -84,7 +103,9 @@ public final class MatchingClusteredService implements ClusteredService {
     static final int SNAPSHOT_MAGIC = 0x4D43_5356;
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
-    private static final int SNAPSHOT_VERSION = 3;
+    private static final int SNAPSHOT_VERSION = 4;
+    /// T-0511: the command number at which the member warns that the fill id's range runs out.
+    private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
     private static final long OFFER_TIMEOUT_NANOS = 1_000_000_000L;
     private static final int CLORDID_OFFSET = MatchingCommandEncoder.clOrdIdEncodingOffset();
@@ -102,6 +123,10 @@ public final class MatchingClusteredService implements ClusteredService {
     private final UnsafeBuffer commandView = new UnsafeBuffer(commandBuffer);
     private final UnsafeBuffer ackBuffer = new UnsafeBuffer(new byte[ClusterProtocol.ACK_LENGTH]);
     private final MatchingClock clock = () -> this.clockNanos;
+    private final LogIncarnations incarnations = new LogIncarnations();
+    private final UnsafeBuffer replyBuffer = new UnsafeBuffer(new byte[ClusterProtocol.REPLY_LENGTH]);
+    /// T-0511: the answer to an order, a cancel or a replace past the fill id's range.
+    private final MutableMatchingEvent exhaustedEvent = new MutableMatchingEvent();
 
     private @Nullable Cluster cluster;
     private @Nullable MatchingVenue venue;
@@ -118,6 +143,12 @@ public final class MatchingClusteredService implements ClusteredService {
     private volatile long digestCommandNumber;
     private volatile long serviceThreadId = -1;
     private long lastRefusal;
+    private int shard;
+    private volatile long incarnation;
+    private volatile long otherVersionRequests;
+    private volatile int incarnationCount;
+    private boolean exhaustedLogged;
+    private boolean rangeWarned;
     /// Source: the instruments being copied out, and the last command tapped for each (`[0]`).
     private final Int2ObjectHashMap<long[]> tapped = new Int2ObjectHashMap<>();
     /// Target: the instruments arriving.
@@ -176,8 +207,9 @@ public final class MatchingClusteredService implements ClusteredService {
         output.muted(true);
         built.instruments().start();
         output.muted(false);
-        LOG.info("Matching service started: member {}, role {}, command {}, event {}", clusterArg.memberId(),
-                clusterArg.role(), commandNumber, output.eventNumber());
+        LOG.info("Matching service started: member {}, role {}, shard {}, incarnation {}, command {}, event {}",
+                clusterArg.memberId(), clusterArg.role(), shard, Long.toHexString(incarnation), commandNumber,
+                output.eventNumber());
     }
 
     /// Builds the member's venue, on the service's clock; its instruments are not started yet.
@@ -219,16 +251,23 @@ public final class MatchingClusteredService implements ClusteredService {
     public void onSessionMessage(final ClientSession session, final long timestamp, final DirectBuffer buffer,
             final int offset, final int length, final Header header) {
         clockNanos = timestamp;
-        logPosition = header.position();
-        int kind = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
+        long position = header.position();
+        logPosition = position;
+        int kindField = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
+        if (ClusterProtocol.versionOf(kindField) != ClusterProtocol.FORMAT_VERSION) {
+            refuseVersion(session, buffer, offset, length, kindField);
+            return;
+        }
+        int kind = ClusterProtocol.kindOf(kindField);
         int body = offset + ClusterProtocol.HEADER_LENGTH;
         switch (kind) {
-            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.MIGRATE_BEGIN,
-                    ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE,
-                    ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL ->
-                    onLoggedRequest(session, kind, buffer, offset, length);
+            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.FORK,
+                    ClusterProtocol.MIGRATE_BEGIN, ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY,
+                    ClusterProtocol.MIGRATE_FENCE, ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL ->
+                    onLoggedRequest(session, kind, buffer, offset, length, position);
+            case ClusterProtocol.INCARNATION -> propose(session, buffer, offset, position);
             case ClusterProtocol.REPLAY -> output.replay(buffer.getLong(body), buffer.getLong(body + 8));
-            case ClusterProtocol.BOOK_REFRESH -> refreshMarketData(buffer.getLong(body));
+            case ClusterProtocol.BOOK_REFRESH -> refreshMarketData(buffer.getLong(body), position);
             case ClusterProtocol.ADD_OUTPUT_DESTINATION -> addDestination(buffer.getStringAscii(body));
             case DIGEST -> digest();
             default -> LOG.warn("Unknown ingress kind {} from producer {}; ignored", kind,
@@ -236,24 +275,95 @@ public final class MatchingClusteredService implements ClusteredService {
         }
     }
 
+    /// Takes the next command number, for an entry that is applied or writes output. T-0511: the first
+    /// one at or past 90% of the fill id's range is warned of, whatever kind of entry takes it.
+    ///
+    /// @return the entry's command number
+    private long nextCommandNumber() {
+        long number = commandNumber + 1; // one writer, the service thread
+        commandNumber = number;
+        if (number >= COMMAND_RANGE_WARNING && !rangeWarned) {
+            rangeWarned = true;
+            LOG.warn("Shard {} has used 90% of the command numbers a fill id holds ({} of {}). Past the last one "
+                    + "it takes no more orders; plan new directories for it.", shard, number,
+                    ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        }
+        return number;
+    }
+
+    /// T-0511: a request of another format version (a client of another release) changes nothing,
+    /// on every member, and is told so. The header's first fields are where they always were.
+    private void refuseVersion(final ClientSession session, final DirectBuffer buffer, final int offset,
+            final int length, final int kindField) {
+        long refused = otherVersionRequests + 1; // one writer, the service thread
+        otherVersionRequests = refused;
+        if (length < ClusterProtocol.HEADER_LENGTH) {
+            return; // too short to name its producer: nothing to answer
+        }
+        int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
+        if (refused == 1L) {
+            LOG.error("Request of format version {} from producer {} refused: this release reads version {} only. "
+                    + "A client of another release is connected; stop it.", ClusterProtocol.versionOf(kindField),
+                    producer, ClusterProtocol.FORMAT_VERSION);
+        }
+        ack(session, producer, buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET),
+                buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET), ClusterProtocol.WRONG_VERSION, 0L);
+    }
+
+    /// T-0511: a client's proposal of the log's incarnation. The first one applied is the shard's,
+    /// and takes a command number, since it writes a record; a later one changes nothing. Each is
+    /// answered with the shard's incarnation and the restore boundary as it was before this entry.
+    private void propose(final ClientSession session, final DirectBuffer buffer, final int offset,
+            final long position) {
+        long boundary = output.lastOutputPosition();
+        long proposed = buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH);
+        if (incarnations.isEmpty() && LogIncarnations.isValid(proposed)) {
+            long number = nextCommandNumber();
+            output.beginEntry(number, position);
+            incarnations.add(proposed, number, 0L, 0L);
+            incarnation = proposed;
+            incarnationCount = incarnations.size();
+            output.incarnation(proposed);
+            output.incarnationChanged(0L, number, 0L, 0L);
+            LOG.info("Log incarnation {} set at command {} (shard {})", Long.toHexString(proposed), number, shard);
+        }
+        replyBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.INCARNATION_REPLY));
+        replyBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET));
+        replyBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET));
+        replyBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, 0L);
+        replyBuffer.putLong(ClusterProtocol.REPLY_INCARNATION_OFFSET, incarnation);
+        replyBuffer.putLong(ClusterProtocol.REPLY_BOUNDARY_OFFSET, boundary);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (session.offer(replyBuffer, 0, ClusterProtocol.REPLY_LENGTH) > 0) {
+                return;
+            }
+        }
+    }
+
     /// A request kept in its producer's outbox: applied, and acknowledged, if it is the producer's
     /// next; acknowledged with the reason it was refused if not.
     private void onLoggedRequest(final ClientSession session, final int kind, final DirectBuffer buffer,
-            final int offset, final int length) {
+            final int offset, final int length, final long position) {
         int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
         int epoch = buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET);
         long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
+        if (incarnations.isEmpty()) {
+            // T-0511: no record is written without an incarnation. The producer's mark does not
+            // move: it proposes one and sends the request again.
+            ack(session, producer, epoch, request, ClusterProtocol.NO_INCARNATION, 0L);
+            return;
+        }
         ProducerMarks.Verdict verdict = marks.admit(producer, epoch, request);
         if (verdict != ProducerMarks.Verdict.NEW) {
             warnRefused(producer, epoch, request, verdict);
             ack(session, producer, epoch, request, refusalOutcome(verdict), 0L);
             return;
         }
-        long number = commandNumber + 1; // one writer, the service thread
-        commandNumber = number;
-        output.commandNumber(number);
-        applyRequest(kind, buffer, offset + ClusterProtocol.HEADER_LENGTH, length - ClusterProtocol.HEADER_LENGTH);
-        ack(session, producer, epoch, request, ClusterProtocol.APPLIED, commandNumber);
+        long number = nextCommandNumber();
+        output.beginEntry(number, position);
+        int outcome = applyRequest(kind, buffer, offset + ClusterProtocol.HEADER_LENGTH,
+                length - ClusterProtocol.HEADER_LENGTH, position);
+        ack(session, producer, epoch, request, outcome, commandNumber);
     }
 
     private static int refusalOutcome(final ProducerMarks.Verdict verdict) {
@@ -264,9 +374,18 @@ public final class MatchingClusteredService implements ClusteredService {
         };
     }
 
-    private void applyRequest(final int kind, final DirectBuffer buffer, final int body, final int bodyLength) {
+    private int applyRequest(final int kind, final DirectBuffer buffer, final int body, final int bodyLength,
+            final long position) {
         switch (kind) {
-            case ClusterProtocol.COMMAND -> applyCommand(buffer, body, bodyLength);
+            case ClusterProtocol.COMMAND -> {
+                if (commandNumber > ClusterProtocol.FILL_ID_COMMAND_LIMIT) {
+                    return refuseExhausted(buffer, body, bodyLength);
+                }
+                applyCommand(buffer, body, bodyLength);
+            }
+            case ClusterProtocol.FORK -> {
+                return fork(buffer.getLong(body), buffer.getLong(body + 8), position);
+            }
             case ClusterProtocol.COLLAR -> {
                 collarSet = true;
                 collarProtection = buffer.getInt(body);
@@ -279,6 +398,66 @@ public final class MatchingClusteredService implements ClusteredService {
             }
             default -> migrate(kind, buffer, body, bodyLength);
         }
+        return ClusterProtocol.APPLIED;
+    }
+
+    /// T-0511: a fork starts a new incarnation in this log, at this command. Refused, changing
+    /// nothing, if its number is 0 or has the low bits of an incarnation the log has had (an
+    /// `ExecID` holds only those).
+    private int fork(final long proposed, final long boundary, final long position) {
+        if (!LogIncarnations.isValid(proposed) || incarnations.clashes(proposed)) {
+            LOG.warn("Fork to incarnation {} refused: 0 or -1, or its low 60 bits are those of an incarnation of this "
+                    + "log", Long.toHexString(proposed));
+            return ClusterProtocol.REFUSED;
+        }
+        long parent = incarnations.current();
+        incarnations.add(proposed, commandNumber, position, boundary);
+        incarnation = proposed;
+        incarnationCount = incarnations.size();
+        output.incarnation(proposed);
+        output.incarnationChanged(parent, commandNumber, position, boundary);
+        LOG.info("Log forked at command {}: incarnation {} -> {}, restore boundary {} (shard {})", commandNumber,
+                Long.toHexString(parent), Long.toHexString(proposed), boundary, shard);
+        return ClusterProtocol.APPLIED;
+    }
+
+    /// T-0511: past the fill id's range a command does not reach the matching engine. An order, a
+    /// cancel or a replace is answered as an instrument's processor answers one it turns away: a
+    /// reject, or the refusal of the request, with [RefusalReason#COMMAND_RANGE]. Any other command
+    /// (a phase change, a kill switch, the end-of-day cut) has no such answer, and is acknowledged
+    /// [ClusterProtocol#EXHAUSTED].
+    private int refuseExhausted(final DirectBuffer buffer, final int body, final int bodyLength) {
+        if (!exhaustedLogged) {
+            exhaustedLogged = true;
+            LOG.error("Shard {} is past command {}, the last a fill id holds: nothing reaches the matching engine "
+                    + "any more, and every order, cancel and replace is refused. The shard needs new directories.",
+                    shard, ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        }
+        commandView.putBytes(0, buffer, body, bodyLength);
+        MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
+        int type = command.commandType();
+        boolean order = type == CommandType.NEW_ORDER.wireValue();
+        if (!order && type != CommandType.CANCEL.wireValue() && type != CommandType.CANCEL_REPLACE.wireValue()) {
+            LOG.error("Command {} of type {} not applied: shard {} is past the last command a fill id holds",
+                    commandNumber, type, shard);
+            return ClusterProtocol.EXHAUSTED;
+        }
+        exhaustedEvent.reset();
+        exhaustedEvent.eventType(1)
+                .orderId(command.orderId())
+                .execType(ExecType.REJECTED.wireValue())
+                .leavesQuantity(order ? command.quantity() : 0L)
+                .refusal(order ? 0 : type, RefusalReason.COMMAND_RANGE.wireValue());
+        // The command's ClOrdID is copied into the record from the command's own bytes, as for an
+        // applied command: this path is taken for every request once the range is used up, and it
+        // allocates nothing.
+        output.echoClOrdId(command.orderId(), commandView, CLORDID_OFFSET);
+        try {
+            output.send(exhaustedEvent);
+        } finally {
+            output.echoClOrdId(0L, commandView, CLORDID_OFFSET);
+        }
+        return ClusterProtocol.APPLIED;
     }
 
     // The verdict's ordinal is only part of an in-memory key, compared with the previous one;
@@ -508,7 +687,15 @@ public final class MatchingClusteredService implements ClusteredService {
 
     /// T-0266: a market-data record of every book and trading state of the shard, in instrument order,
     /// then the end of the refresh with the requester's token.
-    private void refreshMarketData(final long token) {
+    ///
+    /// T-0511: the refresh writes records, so it takes a command number of its own, on every member.
+    /// With no incarnation yet it writes nothing, and the consumer asks again.
+    private void refreshMarketData(final long token, final long position) {
+        if (incarnations.isEmpty()) {
+            return;
+        }
+        long number = nextCommandNumber();
+        output.beginEntry(number, position);
         venue().instruments().refreshMarketData();
         output.refreshed(token);
     }
@@ -525,7 +712,7 @@ public final class MatchingClusteredService implements ClusteredService {
 
     private void ack(final ClientSession session, final int producer, final int epoch, final long request,
             final int outcome, final long applied) {
-        ackBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.ACK);
+        ackBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.ACK));
         ackBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producer);
         ackBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
         ackBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, request);
@@ -604,6 +791,8 @@ public final class MatchingClusteredService implements ClusteredService {
         MatchingVenue current = venue();
         out.putInt(SNAPSHOT_MAGIC).putInt(SNAPSHOT_VERSION).putLong(commandNumber).putLong(output.eventNumber());
         out.putLong(output.marketDataNumber());
+        out.putLong(output.lastOutputPosition());
+        incarnations.write(out);
         out.putInt(addedDestinations.size());
         for (final String destination : addedDestinations) {
             byte[] bytes = destination.getBytes(StandardCharsets.US_ASCII);
@@ -666,15 +855,24 @@ public final class MatchingClusteredService implements ClusteredService {
         SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
         int magic = in.getInt();
         int version = in.getInt();
-        // Version 2 (T-0092) had no market-data number: its stream had no market data.
-        if (magic != SNAPSHOT_MAGIC || version < 2 || version > SNAPSHOT_VERSION) {
-            throw new IllegalStateException("Unsupported matching service snapshot");
+        if (magic != SNAPSHOT_MAGIC) {
+            throw new IllegalStateException("Not a matching service snapshot");
+        }
+        // T-0511: an earlier version has no log incarnation, and is refused, never read.
+        if (version != SNAPSHOT_VERSION) {
+            throw new IllegalStateException("Matching service snapshot of version " + version + ": this release "
+                    + "reads version " + SNAPSHOT_VERSION + " only. The cluster directory is of another release; "
+                    + "the upgrade needs new directories (RELEASES.md).");
         }
         commandNumber = in.getLong();
         output.restoreEventNumber(in.getLong());
-        boolean withMarketData = version >= 3;
-        output.restoreMarketDataNumber(withMarketData ? in.getLong() : 0L);
-        readDestinations(in, withMarketData ? in.getInt() : 0);
+        output.restoreMarketDataNumber(in.getLong());
+        output.restoreLastOutputPosition(in.getLong());
+        incarnations.read(in);
+        incarnation = incarnations.current();
+        incarnationCount = incarnations.size();
+        output.incarnation(incarnation);
+        readDestinations(in, in.getInt());
         collarSet = in.getBoolean();
         collarProtection = in.getInt();
         collarWidthBps = in.getInt();
@@ -882,6 +1080,73 @@ public final class MatchingClusteredService implements ClusteredService {
     /// @return the role
     public Cluster.Role role() {
         return role;
+    }
+
+    /// T-0511: sets the shard whose log this is, before the service starts. Its records carry it.
+    ///
+    /// @param shardArg the shard
+    public void shard(final int shardArg) {
+        this.shard = shardArg;
+        output.shard(shardArg);
+    }
+
+    /// T-0511: copies an output record that the member's ring still holds, in a test.
+    ///
+    /// @param number the record's number
+    /// @param target where to copy it, from offset 0
+    /// @return the record's length
+    int outputRecord(final long number, final org.agrona.MutableDirectBuffer target) {
+        return output.read(number, target);
+    }
+
+    /// T-0511: the log's incarnation. The same on every member, after a restart from the log and
+    /// after a restart from a snapshot. May be read from any thread.
+    ///
+    /// @return the incarnation, 0 until a client's proposal was applied
+    public long incarnation() {
+        return incarnation;
+    }
+
+    /// T-0511: how many incarnations the log has had: 1, and one more for each fork of a restored
+    /// log. May be read from any thread.
+    ///
+    /// @return the count, 0 until a client's proposal was applied
+    public int incarnationCount() {
+        return incarnationCount;
+    }
+
+    /// T-0511: how many requests of another format version this member has refused. May be read
+    /// from any thread.
+    ///
+    /// @return the count
+    public long otherVersionRequests() {
+        return otherVersionRequests;
+    }
+
+    /// T-0511: the share of the fill id's command numbers that the shard has used, 0 to 1, and 1
+    /// past it: nothing reaches the matching engine then. May be read from any thread.
+    ///
+    /// @return the share used
+    public double commandRangeUsed() {
+        return Math.min(1.0, (double) commandNumber / (double) ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+    }
+
+    /// T-0511: gives the log an incarnation without a proposal, in a unit test of something else:
+    /// no command number is taken and no record written.
+    ///
+    /// @param incarnationArg the incarnation
+    void incarnationForTest(final long incarnationArg) {
+        incarnations.add(incarnationArg, 0L, 0L, 0L);
+        incarnation = incarnationArg;
+        incarnationCount = incarnations.size();
+        output.incarnation(incarnationArg);
+    }
+
+    /// T-0511: starts the shard's command numbers at a later one, in a test of the fill id's range.
+    ///
+    /// @param commandNumberArg the last command number taken
+    void commandNumberForTest(final long commandNumberArg) {
+        this.commandNumber = commandNumberArg;
     }
 
     /// The command number of the last command applied.

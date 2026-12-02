@@ -222,6 +222,8 @@ class MatchingClusterMigrationTest {
     private static void agreeOnState(final SpikeCluster cluster, final Runnable work) {
         int leader = cluster.awaitLeader(TIMEOUT);
         ClusterCommandClient digests = cluster.client(9, 1, (request, outcome, command) -> { });
+        // T-0511: a client asks for nothing before it knows the shard's incarnation.
+        SpikeCluster.await(() -> digests.incarnation() != 0L, TIMEOUT, digests::poll, "the shard's incarnation");
         assertThat(digests.requestDigest()).isTrue();
         long commands = cluster.service(leader).commandNumber();
         SpikeCluster.await(() -> cluster.running().stream()

@@ -43,7 +43,7 @@ class SbeDefaultPluginTest {
 
     private static final int SCHEMA_ID = 200;
     /// Schema version 2 (ADR 046): prices are a `Price` composite, exponent −9.
-    private static final int SCHEMA_VERSION = 3;
+    private static final int SCHEMA_VERSION = 4;
 
     private InMemoryChannelBinding channel;
     private SbeDefaultPlugin plugin;
@@ -153,6 +153,19 @@ class SbeDefaultPluginTest {
         assertThat(dec.aggressorSide()).isEqualTo(Side.BUY);
         assertThat(dec.executionTime()).isEqualTo(1_700_000_000L);
         assertThat(dec.mechanism()).isEqualTo(TradeMechanism.ORDER_BOOK);
+        assertThat(dec.tradeIncarnation()).as("T-0511: a trade with no log incarnation").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0511: a trade report carries the trade's log incarnation beside its id, 0 for none")
+    void aTradeReportCarriesTheTradesLogIncarnation() {
+        plugin.onTrade(new MdSbeTrade(42, 999L, 100_500_000_000L, 50L, true, 1_700_000_000L,
+                MdSbeTrade.Mechanism.ORDER_BOOK, 0x1122_3344_5566_7788L));
+        DecodedHeader hdr = decodeHeader();
+        TradeReportDecoder dec = new TradeReportDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH, hdr.blockLength, hdr.version);
+        assertThat(dec.tradeId()).isEqualTo(999L);
+        assertThat(dec.tradeIncarnation()).isEqualTo(0x1122_3344_5566_7788L);
     }
 
     @Test
@@ -165,10 +178,14 @@ class SbeDefaultPluginTest {
 
         DecodedHeader hdr = decodeHeader();
         assertThat(hdr.templateId).isEqualTo(TradeReportDecoder.TEMPLATE_ID);
-        assertThat(hdr.version).isEqualTo(3);
+        assertThat(hdr.version).isEqualTo(4);
         assertThat(hdr.blockLength).isEqualTo(TradeReportDecoder.BLOCK_LENGTH);
+        // T-0511: schema version 4 appends `tradeIncarnation` (8 bytes) after `mechanism`.
         assertThat(TradeReportDecoder.mechanismEncodingOffset())
-                .isEqualTo(TradeReportDecoder.BLOCK_LENGTH - 1);
+                .isEqualTo(TradeReportDecoder.BLOCK_LENGTH - 9);
+        assertThat(TradeReportDecoder.tradeIncarnationEncodingOffset())
+                .isEqualTo(TradeReportDecoder.BLOCK_LENGTH - 8);
+        assertThat(TradeReportDecoder.tradeIncarnationSinceVersion()).isEqualTo(4);
         assertThat(TradeReportDecoder.mechanismSinceVersion()).isEqualTo(3);
 
         TradeReportDecoder dec = new TradeReportDecoder();

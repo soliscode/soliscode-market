@@ -685,6 +685,36 @@ final class MdFixAcceptorBridgeTest {
     }
 
     @Test
+    @DisplayName("T-0511: a trade print's MDEntryID is its shard's log incarnation and its number, once told")
+    void aTradePrintsIdIsItsShardsLogIncarnationAndItsNumber() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+        long incarnation = 0x00AA_BBCC_DDEE_FF01L;
+        long tradeOfShardTwo = (2L << 59) | (40L << 20) | 1L;
+        long tradeOfShardZero = (41L << 20) | 1L;
+
+        bridge.onLogIncarnation(2, incarnation);
+        bridge.onLogIncarnation(99, 5L); // no such shard: ignored
+        bridge.onTrade(42, tradeOfShardTwo, 100_500_000_000L, 250L, true, 0L);
+        bridge.onTrade(42, tradeOfShardZero, 100_500_000_000L, 250L, true, 0L);
+        bridge.onLogIncarnation(2, incarnation + 1); // the shard's log was forked
+        bridge.onTrade(42, tradeOfShardTwo, 100_500_000_000L, 250L, true, 0L);
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(3);
+        assertThat(capture.messages.get(0)).as("the text the trade's ExecutionReports carry")
+                .contains("|278=" + com.soliscode.market.api.VenueIds.tradeId(incarnation, tradeOfShardTwo) + "|");
+        assertThat(capture.messages.get(1)).as("a shard whose incarnation was not told: the number alone")
+                .contains("|278=" + tradeOfShardZero + "|");
+        assertThat(capture.messages.get(2)).as("the same number after a fork is another trade")
+                .contains("|278=" + com.soliscode.market.api.VenueIds.tradeId(incarnation + 1,
+                        tradeOfShardTwo) + "|");
+    }
+
+    @Test
     @DisplayName("on rfq trade dispatches a trade print marked md mkt rfq by default")
     void onRfqTradeDispatchesATradePrintMarkedMdMktRfqByDefault() {
         // T-0307 (ADR 049 §8): the default mark is MDMkt (275) = RFQ, after MDEntrySize.

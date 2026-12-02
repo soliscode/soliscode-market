@@ -110,10 +110,12 @@ class MatchingClusterFailoverTest {
             assertThat(applied.size()).as("every request acknowledged, applied or as a duplicate")
                     .isEqualTo((int) requests);
             for (long request = 1; request <= requests; request++) {
-                assertThat(applied.get(request)).as("request %d's command number", request).isEqualTo(request);
+                // T-0511: command 1 is the log's incarnation.
+                assertThat(applied.get(request)).as("request %d's command number", request).isEqualTo(request + 1);
             }
-            assertThat(commands).isEqualTo(requests);
-            assertThat(delivered[0]).as("every event delivered once").isEqualTo(events);
+            assertThat(commands).isEqualTo(requests + 1);
+            // T-0511: the log's first record is its incarnation's, which is not an event.
+            assertThat(delivered[0]).as("every event delivered once").isEqualTo(events - 1);
             assertThat(survivors.stream().map(i -> cluster.service(i).stateDigest()).distinct())
                     .as("the survivors agree").hasSize(1);
             assertThat(cluster.service(newLeader).canonicalDigest()).as("the book equals the reference's")

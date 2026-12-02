@@ -9,6 +9,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.TradeCaptureReportDecoder;
@@ -152,6 +154,43 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
         long afterRfq = Long.parseLong(decodeFrom(builder.build(rfq)).tradeReportIDAsString());
         long afterBook = Long.parseLong(decodeFrom(builder.build(book)).tradeReportIDAsString());
         assertThat(afterBook).as("one increasing counter across mechanisms").isGreaterThan(afterRfq);
+    }
+
+    /// T-0511: an order-book trade of the matching cluster has a log incarnation, and its TrdMatchID is
+    /// the text that its ExecutionReports carry.
+    @Test
+    @DisplayName("build writes a book trade's log incarnation and fill id as one TrdMatchID")
+    void buildWritesABookTradesLogIncarnationAndFillIdAsOneTrdMatchId() {
+        long incarnation = 0x0F0F_1234_ABCD_0001L;
+        DropCopyTradeRecord book = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
+                "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),
+                DropCopyTradeRecord.ORDER_BOOK, 55L, 0L, false, incarnation);
+
+        String report = ArtioOutboundTestSupport.encode(builder.build(book)).toString().replace('\u0001', '|');
+
+        assertThat(report).contains("|880=" + VenueIds.tradeId(incarnation, 55L) + "|");
+        assertThat(VenueIds.tradeId(incarnation, 55L)).as("as on the trade's ExecutionReports")
+                .isEqualTo(ArtioExecutionReportBuilder.tradeIdText(fill(incarnation, 55L)));
+        assertThat(Long.parseLong(decodeFrom(builder.build(book)).tradeReportIDAsString()))
+                .as("TradeReportID is still the drop copy's counter").isPositive();
+    }
+
+    private static MatchingEvent fill(final long logIncarnation, final long fillId) {
+        return new MatchingEvent() {
+            @Override public int eventType() { return 1; }
+            @Override public long orderId() { return 1L; }
+            @Override public int execType() { return 2; }
+            @Override public long fillPrice() { return 0; }
+            @Override public long fillQuantity() { return 0; }
+            @Override public long leavesQuantity() { return 0; }
+            @Override public long cumulativeQuantity() { return 0; }
+            @Override public long eventSeqNo() { return 0; }
+            @Override public long receiptTimestampNs() { return 0; }
+            @Override public long executionTimestampNs() { return 0; }
+            @Override public String clOrdId() { return ""; }
+            @Override public long fillId() { return fillId; }
+            @Override public long logIncarnation() { return logIncarnation; }
+        };
     }
 
     /// T-0307: an auction fill (fill id 0) carries no TrdMatchID; -1 leaves TrdSubType off.

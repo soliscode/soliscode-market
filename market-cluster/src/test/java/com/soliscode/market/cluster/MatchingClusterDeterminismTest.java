@@ -74,8 +74,9 @@ class MatchingClusterDeterminismTest {
 
             assertThat(outcomes).as("every request applied once").hasSize((int) requests)
                     .allMatch(o -> o[1] == ClusterProtocol.APPLIED);
-            assertThat(commands).as("one command number per request").isEqualTo(requests);
-            assertThat(delivered[0]).as("events delivered, once each").isEqualTo(events);
+            assertThat(commands).as("one command number per request, after the incarnation's").isEqualTo(requests + 1);
+            // T-0511: the log's first record is its incarnation's, which is not an event.
+            assertThat(delivered[0]).as("events delivered, once each").isEqualTo(events - 1);
             LOG.info("Output stream: {} gaps recovered by replay, {} duplicates dropped, {} leader offers given up",
                     reader.gaps(), reader.duplicates(), cluster.service(leader).outputOfferFailures());
             assertThat(digests).as("the members' state digests").hasSize(3).doesNotContain(0L);

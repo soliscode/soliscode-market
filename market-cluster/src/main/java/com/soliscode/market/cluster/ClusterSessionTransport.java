@@ -307,6 +307,7 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
                 .fillId(event.fillId())
                 .refusal(event.refusedCommandType(), event.refusalReason())
                 .streamEventId(shardTag | eventNumber)
+                .logIncarnation(reader.recordIncarnation())
                 .replaceFill(event.isReplaceFill())
                 .attribution(event.instrumentId(), event.side(), event.accountId());
         written++;

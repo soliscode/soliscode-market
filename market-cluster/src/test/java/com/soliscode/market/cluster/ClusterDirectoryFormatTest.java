@@ -1,0 +1,103 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package com.soliscode.market.cluster;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/// T-0511 — the format marker of a member's directory: directories of another release are refused
+/// before the cluster reads one entry of them.
+@Tag("unit")
+class ClusterDirectoryFormatTest {
+
+    @TempDir
+    private Path base;
+
+    @Test
+    @DisplayName("a new directory is marked, and the marked directory is accepted again with its log")
+    void aNewDirectoryIsMarkedAndAcceptedAgain() throws IOException {
+        Path member = base.resolve("member-0");
+
+        ClusterDirectoryFormat.check(member.toFile(), false);
+
+        Path marker = member.resolve(ClusterDirectoryFormat.MARKER);
+        assertThat(Files.readString(marker, StandardCharsets.US_ASCII))
+                .isEqualTo("market-cluster-format=" + ClusterProtocol.FORMAT_VERSION + "\n");
+        Files.createDirectories(member.resolve("cluster"));
+        Files.writeString(member.resolve("cluster").resolve("recording.log"), "log");
+        ClusterDirectoryFormat.check(member.toFile(), false);
+        assertThat(marker).exists();
+    }
+
+    @Test
+    @DisplayName("a directory with a log or an archive and no marker, as a release before T-0511 left it, is refused")
+    void aDirectoryOfAReleaseBeforeTheMarkerIsRefused() throws IOException {
+        for (final String written : new String[] {"cluster", "archive"}) {
+            Path member = base.resolve("old-" + written);
+            Files.createDirectories(member.resolve(written));
+            Files.writeString(member.resolve(written).resolve("recording.log"), "a log of master");
+
+            assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("no " + ClusterDirectoryFormat.MARKER + " file")
+                    .hasMessageContaining("new directories");
+            assertThat(member.resolve(ClusterDirectoryFormat.MARKER)).as("nothing was written").doesNotExist();
+        }
+    }
+
+    @Test
+    @DisplayName("a directory with empty cluster and archive directories and no marker is new")
+    void emptyDirectoriesAreNew() throws IOException {
+        Path member = base.resolve("empty");
+        Files.createDirectories(member.resolve("cluster"));
+        Files.createDirectories(member.resolve("archive"));
+
+        ClusterDirectoryFormat.check(member.toFile(), false);
+
+        assertThat(member.resolve(ClusterDirectoryFormat.MARKER)).exists();
+    }
+
+    @Test
+    @DisplayName("a marker of another format is refused, and the directory is left as it was")
+    void aMarkerOfAnotherFormatIsRefused() throws IOException {
+        Path member = base.resolve("other");
+        Files.createDirectories(member);
+        Path marker = member.resolve(ClusterDirectoryFormat.MARKER);
+        Files.writeString(marker, "market-cluster-format=99\n", StandardCharsets.US_ASCII);
+
+        assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=99")
+                .hasMessageContaining("another release");
+        assertThat(Files.readString(marker, StandardCharsets.US_ASCII)).isEqualTo("market-cluster-format=99\n");
+    }
+
+    @Test
+    @DisplayName("a fresh start deletes the old log and archive, and only then marks the directory")
+    void aFreshStartMarksTheDirectory() throws IOException {
+        Path member = base.resolve("fresh");
+        Files.createDirectories(member.resolve("cluster"));
+        Files.writeString(member.resolve("cluster").resolve("recording.log"), "a log of master");
+        Files.writeString(member.resolve(ClusterDirectoryFormat.MARKER), "market-cluster-format=99\n",
+                StandardCharsets.US_ASCII);
+
+        ClusterDirectoryFormat.check(member.toFile(), true);
+
+        assertThat(Files.readString(member.resolve(ClusterDirectoryFormat.MARKER), StandardCharsets.US_ASCII))
+                .isEqualTo("market-cluster-format=" + ClusterProtocol.FORMAT_VERSION + "\n");
+        assertThat(member.resolve("cluster")).as("the old log is gone before the marker says this release")
+                .doesNotExist();
+        ClusterDirectoryFormat.check(member.toFile(), false);
+    }
+}

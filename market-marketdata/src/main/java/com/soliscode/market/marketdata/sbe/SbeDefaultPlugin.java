@@ -361,7 +361,8 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
                 .aggressorSide(trade.aggressorIsBuy() ? Side.BUY : Side.SELL)
                 .executionTime(trade.executionTimeNanos())
                 .mechanism(trade.mechanism() == MdSbeTrade.Mechanism.RFQ
-                        ? TradeMechanism.RFQ : TradeMechanism.ORDER_BOOK);
+                        ? TradeMechanism.RFQ : TradeMechanism.ORDER_BOOK)
+                .tradeIncarnation(trade.tradeIncarnation());
         tradeEnc.price().mantissa(trade.price());
 
         int length = MessageHeaderEncoder.ENCODED_LENGTH + tradeEnc.encodedLength();

@@ -36,6 +36,7 @@ Java/Spring/Maven implementation design. Content here translates the language-ag
 | [modules/market-api.md](modules/market-api.md) | Shared domain types and interfaces; annotation-free; over market-plugin-api, the compile-time root the other modules depend on |
 | [modules/market-transport.md](modules/market-transport.md) | Transport and Codec implementations: queue wrappers, Chronicle Queue, Aeron IPC/UDP, SBE and text encoding |
 | [modules/market-sequencer.md](modules/market-sequencer.md) | Command sequencing, monotonic sequence number assignment, durable command log, SequenceNumberStore |
+| [modules/market-cluster.md](modules/market-cluster.md) | Matching as an Aeron Cluster service: the format version, the log incarnation, the identity of an output record, the fork command line (ADR 041, ADR 054 step 1, T-0511) |
 | [modules/market-session.md](modules/market-session.md) | FIX session lifecycle, FIX↔domain translation, pre-trade validation, OrderContextStore, event-log catch-up, quiescence |
 | [modules/market-matching.md](modules/market-matching.md) | Order book, stop list, matching engine — single-threaded per instrument, allocation-free hot path |
 | [modules/market-rfq.md](modules/market-rfq.md) | RFQ lifecycle: quote collection, selection, disclosure models, execution; pluggable strategies |

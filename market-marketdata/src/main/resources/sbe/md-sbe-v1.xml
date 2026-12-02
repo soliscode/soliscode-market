@@ -5,18 +5,21 @@
   See docs/system-design/features/037-sbe-market-data-feed/design.md §3
   for design rationale and the message-by-message documentation.
 
-  schemaId=200, version=3, byteOrder=littleEndian.
+  schemaId=200, version=4, byteOrder=littleEndian.
   Version 2 (ADR 046, T-0290): Price is a composite stating its exponent, -9. The file keeps its
   v1 name and generated package; the version is in the schema and every message header.
   Version 3 (ADR 049, T-0307): TradeReport gains `mechanism` (TradeMechanism: ORDER_BOOK or RFQ),
   appended at the end of its block, so a version-2 decoder skips it by blockLength.
+  Version 4 (ADR 054, T-0511): TradeReport gains `tradeIncarnation` (uint64, 0 for none), appended
+  at the end of its block. A trade's id is its log incarnation and its tradeId together: the
+  tradeId alone can repeat after the matching shard's log is emptied or restored.
   templateIds 1..5 ship in v1; 6+ reserved for future schema versions.
 -->
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.marketdata.sbe.v1.generated"
                    id="200"
-                   version="3"
-                   semanticVersion="3.0"
+                   version="4"
+                   semanticVersion="4.0"
                    description="Venue default SBE Market Data wire schema (F-037)"
                    byteOrder="littleEndian">
 
@@ -134,6 +137,7 @@
     <field name="aggressorSide" id="7" type="Side"/>
     <field name="executionTime" id="8" type="Timestamp"/>
     <field name="mechanism"     id="9" type="TradeMechanism" sinceVersion="3"/>
+    <field name="tradeIncarnation" id="10" type="TradeId" sinceVersion="4"/>
   </sbe:message>
 
   <!-- templateId=4: SecurityStatus (35=f equivalent) -->

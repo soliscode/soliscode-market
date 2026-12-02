@@ -1,6 +1,6 @@
 # ADR 041 — The matching layer runs as an Aeron Cluster service: one replicated, sequenced command log per shard
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output, which is recorded on disk under an identity with a log incarnation (step 1, T-0511), and the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Until each merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output: its identity with a log incarnation is built (step 1, T-0511: "The output's identity and the log incarnation", below), and its recording on disk is T-0533. It also changes the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Until each merges, this ADR describes the venue as it is.
 
 **Status:** Accepted (2026-10-17), by the user, after the spike (see "Spike results"): every
 functional criterion passed; the latency criterion failed as measured on a laptop that is not the
@@ -399,6 +399,257 @@ cluster:
 Criteria 2 and 4 would then be met for the admin broadcast, and replaced for the matching channel.
 The user decided (2026-10-16) that this happens inside T-0092: the spike first, then the cluster
 build, with one merge at the end.
+
+## The output's identity and the log incarnation (T-0511, ADR 054 step 1)
+
+**Status of this section:** built by T-0511 (#511). It was written as the design before the code,
+reviewed (eight rounds of the stand-in, three of Codex), and is kept as written. Where the code
+differs, "As built" at the end of the section says how. Busts and corrections were taken out of the
+design after Codex's review, into T-0537. The output stays a ring in memory here: recording it on
+disk, filling gaps and readers by identity are T-0533. The user's decisions are marked *(user)*.
+
+### What was wrong before (read in the code on 2026-12-02)
+
+- A shard's command numbers and record numbers start again at 1 when its cluster directories are
+  emptied, and continue from an old point when a log is restored. Fill ids are
+  `(shard, command number, n)` and an `ExecID` is `(shard, record number)`, so both repeat.
+- A bust or a correction never goes through the log: the admin handler calls the matching layer's
+  admin processor directly. On a cluster only that one member would change. No admin interface makes
+  either command today (no REST, FIX or JMX operation builds one). This is T-0537's to change.
+- A log or a snapshot of an older release is not told apart from a current one, except by the
+  snapshot's version.
+- A fill id holds 39 bits of the command number, and a larger number is cut off silently.
+
+### The incarnation
+
+- **A log incarnation is a random 64-bit number, never 0.** The service cannot make it: every member
+  must have the same one, and a member's random number is not in the log. So a client proposes it,
+  as a log entry (`INCARNATION`, with a random number from the client). The first proposal applied
+  sets the shard's incarnation and takes command number 1. A later one changes nothing and takes no
+  number. Each is answered with the incarnation that the shard has, so every client learns it
+  before its first request.
+- **Every cluster client proposes before anything else,** each time it connects. While the shard
+  has no incarnation, a numbered request is refused (`NO_INCARNATION`), as a gap is: the client
+  proposes and sends it again. An entry that is not numbered and would write output (a book
+  refresh) writes nothing then, and its sender asks again. So no record is ever written without an
+  incarnation.
+- **A fork entry (`FORK`, with a new random number) starts a new incarnation in the same log.** The
+  shard keeps its incarnations as a list: each with the first command number that belongs to it,
+  and, for a fork, two log positions: the fork entry's, and **the restore boundary,** which the
+  fork entry carries: the end of the last entry that the restored log held. They differ, because
+  the fork is not the first entry after a restore (a proposal and a fence come before it, and so
+  does any request of the window below). The list is in the snapshot. Command and
+  record numbers go on, they do not start again. A fork is a numbered request, so a repeat of it
+  changes nothing. A fork whose number has the same low 60 bits as one in the list is refused (the
+  `ExecID` holds those 60 bits).
+- **The fork is sent by an operator's command line,** which can be run again after it was cut off.
+  It is a producer of its own (a producer id from its settings, an epoch from the clock as the
+  other producers take theirs).
+  - **The boundary does not move while the fork is tried.** The service keeps the log position of
+    the last client message that wrote an output record, from the log and in its snapshot, and
+    the answer to a proposal gives it. A proposal that changes nothing and a fence write no
+    record, so every attempt reads the same boundary, until the fork itself is applied. It is the
+    end of the restored log's output when the command line is the first to send after the
+    restore. The cluster's own entries never reach the service and write no output.
+  - **The steps:** a proposal (which gives the shard's incarnation and the boundary), a fence, the
+    fork with a new random number and that boundary, and a proposal again. It prints the new
+    number before it sends the fork, and the incarnation and boundary at the end.
+  - **Run again,** it is given the number that it printed. If the first proposal's answer already
+    names that incarnation, the fork was applied, and it only prints the result. If not, it sends
+    the fork with the same number and the boundary that the answer gives, which is the one of the
+    first attempt. Without the number, a second run after an applied fork would fork again, and
+    the operations document says so.
+- **The restore procedure:** stop every gateway and consumer of the shard, put the saved
+  directories in place on every member, start the members, send the fork, and only then start the
+  gateways, with new stores of their own (record numbers go on from the restore point, and a
+  gateway's saved positions would be ahead of them, until T-0513 removes those stores).
+  **What this does not close:** a request that reaches the restored log before the fork is applied
+  under the old incarnation, and can repeat an identity of the lost end of the log. The service
+  cannot refuse it: a member cannot know from the log that it was restored, and anything that it
+  knows from outside the log would make members disagree on replay. Until the route table names
+  each shard's incarnation and gateways send only to that one (ADR 054, decision 9; T-0490 and
+  T-0525), this is the operator's procedure, and `RELEASES.md` and the operations document say so.
+- **Every member reports its incarnation** (a gauge and the start-up log line), after a restart from
+  the log and after a restart from a snapshot.
+
+### The identity of an output record
+
+- **Every log entry that writes output has a command number.** Today a book refresh writes records
+  under the last command's number. It now takes the next number, as a command does. So a record's
+  count within its command, `n`, starts at 1 with each command and needs no saved state. Nothing
+  else reads the command number as a count of producers' requests (acknowledgements, the producers'
+  marks, fill ids and the move's tapped numbers were checked). The tests' reference venue numbers
+  the same entries, so its fill ids and digests still equal the cluster's.
+- **A record's header** is: record number, command number, kind, and now the incarnation, the shard,
+  `n` (32 bits), and the log position of its entry. The identity is
+  `(incarnation, shard, command number, n)`. The record number stays: it is how a consumer of the
+  live stream finds a gap. The position is where the entry ends in the log, which is what the
+  cluster gives the service; T-0520's reader, which needs the entry itself, reads back from it.
+- **A change of incarnation is a record too** (`OUT_INCARNATION`: the new incarnation, its parent
+  or 0, the first command number, the fork's log position, the restore boundary). It is the first
+  record of a new log and the record of a fork. Today's readers skip it. T-0533's readers stop on
+  it when they are ahead of the restore boundary, not of the fork entry (R4): a reader between the
+  two has read output of the lost end of the log, or of the window.
+- **A member that replays the log makes the same identities,** since each part comes from the log:
+  the incarnation from its entry, the command number and `n` from the order of entries, the position
+  from the entry's header. The members' state digest covers the incarnation list.
+- **The service thread allocates nothing new for a command.** The header grows by 24 bytes (the
+  incarnation 8, the shard 4, `n` 4, the position 8),
+  written into the buffer that is there. The longest
+  record grows by the same 24 bytes, from 1,024 to 1,048, so the largest book depth and delta that
+  the market-data settings allow stay exactly as they are.
+
+### The ids that clients and operators see
+
+- **A trade's identity is its incarnation and its 64-bit number** *(user, 2026-12-01)*. The number
+  is the fill id of today, unchanged. The matching engine knows no incarnation: a fill's
+  incarnation is that of the record that reports it, which the output's header carries. A
+  market-data trade print is a new fill too, so market data takes its record's incarnation.
+  - **FIX text fields:** 22 characters, the incarnation (11) then the number (11), each as an
+    unsigned number in the URL-safe 64-character alphabet, most significant first. Two are equal
+    only if both parts are. The fields are those that carry a book trade's id today, and no tag is
+    added to a message: on an `ExecutionReport`, `TradeReportID` (571) in FIX 4.4 and `TrdMatchID`
+    (880) in FIX 5.0 SP2. On the drop copy's trade capture report, `TrdMatchID` (880). On a trade
+    print, `MDEntryID` (278). **The same trade has the same text on all of them:** the drop copy
+    takes the incarnation from the fill's event, as order entry does. A trade capture report's
+    `TradeReportID` (571) is the drop copy's counter and does not change.
+  - **FIXP order entry and SBE market data** keep the 64-bit number and add a 64-bit incarnation
+    field beside it, in a new version of each schema (order entry 2, market data 4).
+  - **Plugins** get the incarnation beside each trade id (`market-plugin-api`, a major version by
+    ADR 051's rule, since the views gain methods without defaults).
+- **`ExecID` (17) is 20 characters on every protocol** *(user, 2026-12-01)*, in the same alphabet:
+  10 characters for the low 60 bits of the incarnation, then 10 for the shard (4 bits) and the
+  record number (56 bits). The same record gives the same `ExecID` in every process and after
+  every restart, because the record number is the same on every member and in the snapshot. The
+  record number and `(command number, n)` name the same record. A shard writes 2^56 records in
+  more than 2,000 years at a million a second. *Changed from the first design* (9 and 11
+  characters over the 64-bit value of today), and in review from the command number and `n`: with
+  the record number, no limit on commands or on records in a command applies to it.
+- **Two logs never share an `ExecID` because their incarnations are random,** not because of a
+  check: record numbers overlap between logs, so the 60 bits must differ. For a shard that has had
+  `k` incarnations, the chance that two share them is about `k² / 2^61`. The fork's check against
+  the list is an extra, and it does not see an incarnation that a restore removed from the list,
+  or one of emptied directories. A history that outlives a restore would be a store outside the
+  log, which this design does not add.
+- **Counter-issued `ExecID`s** (an order status, a suspended order's report) stay decimal numbers of
+  at most 19 digits, so they never equal a 20-character one. Rejects still write `0`.
+- **The fill id's 39 bits are enforced** *(user, 2026-12-02: "Enforce here, widen later")*. A gauge
+  shows how much of the range a shard has used, and the member warns from a set share of it on.
+  **Past the limit nothing reaches the matching engine,** on every member, so no fill is made and
+  no trade number repeats. The shard's book is frozen, and every request is still answered:
+  - A matching command is a done request. It takes a command number (the header's is 64 bits) and
+    is not dispatched. Its sender gets an answer as a record, of the two kinds that an instrument's
+    processor makes today: a reject for a new order, and a refused request for a cancel or a
+    replace. **The service builds it from the command,** in an event that it allocates once, since
+    the processor never sees the command (today a shard drops a command that it cannot take, for a
+    moving or retired instrument, with only a log line, which would leave the order unanswered).
+    The reason is a new refusal reason, which the session layer maps to a text on each protocol,
+    and the new-order reject, which carries no reason today, carries it. A mass cancel reaches
+    matching as single cancels, so each is refused in this way.
+  - A command that no client sent (a phase change, a kill switch, the end-of-day cut, from the
+    admin, the scheduler or end of day) is acknowledged `EXHAUSTED`, and the member logs an error.
+  - **A move into the shard goes on,** every step of it. The source's commands are applied to the
+    arriving copy with the output muted and the bust index off, as today, so the fill ids that
+    they take under this shard's command numbers are never in a record, a report or the index: the
+    source reported those fills under its own ids. Refusing a step would be worse: after the
+    source's fence the instrument would trade on neither shard, and its held orders would never be
+    answered. Once it is activated, the instrument is frozen with the rest of the shard, and every
+    request for it is answered as above.
+  - A fence, a fork and a book refresh go on: none makes a fill id.
+  - Every one of these advances its producer's mark, so no client sends it again for ever.
+
+  Only new directories take such a shard on. T-0535 widens the number.
+- **Where the event has no incarnation** (Topology A, and Topologies B and C until step 9 retires
+  them), every id stays as it is today. RFQ's ids change with RFQ's own log (step 7, T-0310).
+- **Audit, the event feed, Kafka and settlement keep the 64-bit numbers** until step 6 (T-0524).
+
+### Busts and corrections: not here
+
+Busts and corrections through the log were in this design until Codex's review of it, and are now
+T-0537 *(user, 2026-12-02: "Move busts to their own task")*, with what the reviews found: the log
+entry, the check of the trade's incarnation, an outcome that survives a resend, and `ExecRefID`
+(19), which Feature 022's rule TB-8 requires to be the original report's `ExecID`. Nothing of them
+changes here. On a cluster no bust or correction can be made until then, as today, so no report
+with an `ExecRefID` is sent there. The collar change's sender is T-0534.
+
+### Old data
+
+- **A member's cluster directory has a format marker,** a small file that this release writes into
+  an empty directory. A member whose directory has contents and no marker, or another format's
+  marker, does not start, and says that the directory is of another release. This is how a log of
+  `master` is refused: before the cluster replays one entry of it. The member checks and writes the
+  marker before it starts the cluster's own processes, which write their files into the same
+  directory. A start that is asked to empty the directory (the tests' fresh start) empties it at
+  that point, and then writes the marker. A member that is replaced with an empty directory writes
+  its marker and catches up from the others.
+- **A cluster never mixes releases.** The marker does not catch a member of this release that joins
+  members of `master`: it would refuse entries that they apply. The upgrade stops every member
+  first, and `RELEASES.md` says so.
+- **A snapshot of an earlier version is refused** at start (versions 2 and 3 were read until now).
+  The service's snapshot has a new version, since the incarnation list changes it. The venue
+  snapshot inside it does not change, so the saved snapshots of Topologies B and C are still read.
+- **Every ingress message and output record also carries the format version** (in the high byte of
+  its kind). An entry of another version, from a client of another release, is refused on every
+  member with an outcome that says so (`WRONG_VERSION`), is counted, and changes nothing. It never
+  stops a member: an entry that is in the log is replayed at every start. A client of
+  this release stops sending on `WRONG_VERSION` and reports an error.
+- **A client of another release is refused when it connects,** before anything of it reaches the
+  log. A client gives its format version as its credentials when it opens its cluster session, and
+  the leader refuses a session with other credentials or none, as a failed authentication. A
+  client of `master` gives none, so its connection fails with that error, on every attempt, and
+  writes no entry. This is what such a client sees: it does not read this release's
+  acknowledgements, and without the refusal it would send its window of requests again and again,
+  each one an entry in every member's log. The refusal of an entry (above) stays for what is in a
+  log already. The members' output records need no such step: a reader skips a record of another
+  version. A reader skips a record
+  of a kind that it does not know.
+- `RELEASES.md` says that the upgrade needs a stop of every member and new cluster directories
+  (the review's section 9), and names the other caller-visible changes: the `ExecID` and trade-id
+  forms, the plugin API's major version, and the new versions of the two SBE schemas.
+
+### Tests that the acceptance list asks for
+
+A test that says "changes nothing" compares the books and the bust index (the canonical digest of
+the venue), not the service's whole digest, which also holds the producers' marks and the command
+and record numbers. Those are asserted by themselves.
+
+| Box | Test |
+|---|---|
+| 1 | Three members: the same incarnation on each, after one restarts from the log and after one restarts from a snapshot. A second proposal changes nothing. A request before any proposal is refused and applied after one |
+| 2 | Two members' records compared field by field after a workload with a book refresh. A member that replays makes the same identities and positions |
+| 3 | A new log after emptied directories, and a restored log forked by the procedure: the `ExecID`s and trade ids of the earlier log and of the later one share no member. The fork's record carries a restore boundary that is the end of the restored log's output, below the fork entry's position. The command line cut off after its first proposal, and again after its fork, and run again each time, gives one fork with that same boundary. One fill's trade id is the same text on its `ExecutionReport`, on the drop copy's trade capture report and on its trade print |
+| 4 | The allocation gate on the service thread, and `MatchingClusterLatencyBenchmark` as T-0519 ran it |
+| 5 | A cluster directory and a snapshot written by `master` (kept as test resources): the member does not start, with the message. A client that gives no format version, as a client of `master` does, cannot open a session, and the log does not grow. An entry of version 0 applied by the service is refused and the venue does not change. A client of this release that is answered `WRONG_VERSION` reports the error and sends nothing more. A mix of releases is named in `RELEASES.md`, not tested. A shard started near the fill id's limit: a new order past it is rejected to its client with the reason, a cancel is refused with it, the venue does not change, the producer's mark and the command number advance, and no request is sent again. A move into such a shard completes, no record of the target carries a fill id made past the limit, and an order for the arrived instrument is rejected with the reason |
+
+### As built
+
+- **The format marker is in the member's base directory,** the file `market-cluster-format`, beside
+  the `cluster` and `archive` directories that the cluster writes. A fresh start deletes those two
+  and not the marker, so the member only writes it again. A directory is of another release if
+  either of the two has contents and the marker is missing, or names another format.
+- **A fork that is refused** (its number is 0, or has the low 60 bits of an incarnation of the log)
+  is acknowledged `REFUSED`: done, and nothing changed.
+- **Market data is told each shard's incarnation in line with its trades:** before a shard's first
+  record and whenever the incarnation of its records changes. A trade print's id is made with the
+  incarnation that was told last for the shard that the trade's number names.
+- **A test that says "changes nothing" compares the venue's snapshot written at a fixed command
+  number.** The canonical digest holds the command number, so it changes with every command.
+- **A member reports** three gauges for each shard (the share of the fill id's command numbers
+  used, the count of the log's incarnations, the requests of another format refused), and its
+  incarnation in its log lines: at start, when it is set, and at a fork. It warns once at 90% of
+  the fill id's range.
+- **The reject past the fill id's range** carries the text "Order rejected: the matching shard
+  takes no more orders (command range used up)", and the refusal of a cancel or a replace
+  "Request refused: the matching shard takes no more requests (command range used up)".
+- **An `ExecID`'s record number is 48 bits today,** in a field of 56: the session layer still takes
+  it from the stream id of ADR 043, which holds 48 (2^48 records are about nine years at a million a
+  second). The field is filled whole when the session journal goes (T-0513).
+- **Measured** on the development laptop, against `master` run in turn with it
+  ([`performance-targets.md`](../performance-targets.md), "The output's identity and the log
+  incarnation"): 2 to 3 µs more at p50 at 5,000 orders a second on the matching hop, no cost shown
+  at p99 or p99.9 (the runs overlap), and no allocation added for a command on the service thread.
+- **Not built here, and named in the design:** the route table's guard for the window between a
+  restore and its fork (T-0490, T-0525).
 
 ## Alternatives considered
 

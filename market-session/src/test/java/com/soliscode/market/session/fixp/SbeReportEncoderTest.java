@@ -178,6 +178,41 @@ class SbeReportEncoderTest {
     }
 
     @Test
+    @DisplayName("T-0511: an ExecutionReport carries the trade's log incarnation beside its number, or null")
+    void tradeIncarnation() {
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        view.orderId(7L);
+        view.execId("AAAAAAAAAAAAAAAAAAAB");
+        view.side(OeSide.BUY, 1);
+        view.fill(10_000_000_001L, 40L);
+        view.tradeReportId(99L);
+        view.tradeIncarnation(0x7654_3210_FEDC_BA98L);
+        encoder.executionReport(view, false, frame, 0);
+        ExecutionReportDecoder d = new ExecutionReportDecoder().wrap(frame,
+                wrap(ExecutionReportDecoder.TEMPLATE_ID), header.blockLength(), header.version());
+        assertThat(header.version()).as("schema version 2").isEqualTo(2);
+        assertThat(d.tradeReportId()).isEqualTo(99L);
+        assertThat(d.tradeIncarnation()).isEqualTo(0x7654_3210_FEDC_BA98L);
+
+        view.tradeIncarnation(0L);
+        encoder.executionReport(view, false, frame, 0);
+        d.wrap(frame, wrap(ExecutionReportDecoder.TEMPLATE_ID), header.blockLength(), header.version());
+        assertThat(d.tradeReportId()).isEqualTo(99L);
+        assertThat(d.tradeIncarnation()).as("a venue with no log incarnation")
+                .isEqualTo(ExecutionReportDecoder.tradeIncarnationNullValue());
+
+        view.reset();
+        view.orderId(7L);
+        view.execId("5");
+        view.side(OeSide.BUY, 1);
+        encoder.executionReport(view, false, frame, 0);
+        d.wrap(frame, wrap(ExecutionReportDecoder.TEMPLATE_ID), header.blockLength(), header.version());
+        assertThat(d.tradeReportId()).isEqualTo(ExecutionReportDecoder.tradeReportIdNullValue());
+        assertThat(d.tradeIncarnation()).as("no trade, no incarnation")
+                .isEqualTo(ExecutionReportDecoder.tradeIncarnationNullValue());
+    }
+
+    @Test
     @DisplayName("an ExecutionReport carries FIX's tags and values, for each kind of report")
     void executionReports() {
         sameAsFix("a new limit order with every detail", v -> {

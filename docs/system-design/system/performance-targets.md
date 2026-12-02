@@ -486,6 +486,39 @@ highest with p99 within N-01's 5 ms. Method in
 records them, in §11.2; until they are, the §3 caveat, that the venue's SLOs reflect FIX 4.4 parsing,
 stands for both ports, and the targets above are not changed by the binary port.
 
+### The output's identity and the log incarnation — T-0511 measurements
+
+T-0511 (#511) is step 1 of architecture 1: every output record carries its identity (24 more bytes
+in its header: the incarnation, the shard, its count in its command, its entry's log position), the
+service checks each request's format version, and a client proposes the log's incarnation when it
+connects. Measured on the development laptop on 2026-12-02, the same way as T-0519's baseline
+(below): `MatchingClusterLatencyBenchmark` with `-Dspike.idle=busy`, three members as three
+processes, from a new order's scheduled send to its `New` event, the matching hop only. `master`
+(`4db8dcb8`, in a worktree) and the branch were run in turn, three and four times, so that both saw
+the same machine. The same limits apply as to T-0519's figures: this is not the production target.
+
+| 5,000 orders/s, cluster | p50 | p90 | p99 | p99.9 |
+|---|---|---|---|---|
+| `master`, 3 runs | 110, 110, 110 µs | 137, 135, 138 µs | 292, 240, 1,351 µs | 1,074, 1,126, 2,892 µs |
+| T-0511, 4 runs | 112, 113, 113, 113 µs | 139, 138, 138, 140 µs | 227, 221, 261, 326 µs | 936, 1,074, 1,104, 1,041 µs |
+
+| 1,000 orders/s, cluster | p50 | p90 | p99 |
+|---|---|---|---|
+| `master`, 3 runs | 301, 298, 298 µs | 471, 465, 466 µs | 2,428, 519, 521 µs |
+| T-0511, 4 runs | 300, 300, 300, 302 µs | 467, 470, 469, 472 µs | 523, 1,293, 965, 5,127 µs |
+
+- **The cost at p50 is 2 to 3 µs at 5,000 orders/s,** in every run, and 1 to 3 µs at p90. At 1,000
+  orders/s the runs' p50 differ by 0 to 4 µs either way, which is not a cost that is shown.
+- **At p99 and p99.9 the runs overlap** (one run of `master` and one of the branch each had a slow
+  tail), so no cost is shown there, and none is ruled out.
+- **No allocation is added for a command on the service thread:** 0 bytes for each command at 5,000
+  orders/s and 2 bytes at 1,000 orders/s, on `master` and on the branch alike (the benchmark reads
+  the matching thread's allocated bytes).
+- **The log is no larger:** 256 bytes for each command on both. The record on the output stream is
+  24 bytes longer.
+- **What else ran on the laptop was not recorded.** The spread between runs is the only measure of
+  it. The raw result lines are on #511.
+
 ### Architecture 1's changes on the order path, and the snapshot pause — T-0519 measurements
 
 T-0519 (#519) is step 0 of the architecture chosen on #514. It measured what three changes cost on

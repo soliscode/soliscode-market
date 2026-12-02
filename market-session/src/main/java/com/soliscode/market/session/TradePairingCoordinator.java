@@ -195,7 +195,10 @@ public final class TradePairingCoordinator implements VenueClockAware {
                 DropCopyTradeRecord.ORDER_BOOK,
                 // T-0307: the fill id both sides share (0 for an auction fill: 880 left off).
                 event.fillId(),
-                0L);
+                0L,
+                false,
+                // T-0511: with the fill's log incarnation, the same trade id as on its ExecutionReports.
+                event.logIncarnation());
 
         dropCopyDispatcher.fanOut(record);
 

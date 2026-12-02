@@ -417,7 +417,7 @@ messages is outside FIX 4.4.
 |---------|----------------------------------------------------|
 | `35=W` snapshot | `MDReqID (262)`, `RptSeq (83)`, `Symbol (55)`, `NoMDEntries (268)`, then per level `MDEntryType (269)` = `0` bid / `1` offer, `MDEntryPx (270)`, `MDEntrySize (271)`. Bids first, best price first on each side. For a subscriber that listed Trade, and once the instrument has traded, a final entry `MDEntryType (269)` = `2`, `MDEntryPx`, `MDEntrySize` holds the last trade (no trade id: FIX 4.4 has no `MDEntryID` in a snapshot entry). When the last trade is an RFQ trade, the entry carries the RFQ mark after `MDEntrySize`, as the print does (T-0307). A snapshot never carries a status entry. An empty book is `268=0` |
 | `35=X` book update | `MDReqID (262)`, `RptSeq (83)`, `NoMDEntries (268)`, then per entry `MDUpdateAction (279)` = `0` new / `1` change / `2` delete, `MDEntryType (269)`, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. `MDUpdateAction` leads every entry and every entry names its instrument. There is no `Symbol` at message level |
-| `35=X` trade print | `MDReqID (262)`, `NoMDEntries (268)` = `1`, then `MDUpdateAction (279)` = `0`, `MDEntryType (269)` = `2`, `MDEntryID (278)` = the venue's trade id, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. No `RptSeq`: a print is not a step in the book's sequence, so it neither fills nor opens a gap |
+| `35=X` trade print | `MDReqID (262)`, `NoMDEntries (268)` = `1`, then `MDUpdateAction (279)` = `0`, `MDEntryType (269)` = `2`, `MDEntryID (278)` = the venue's trade id (T-0511: on a cluster the 22 characters of "ExecID and trade ids", the same text as on the trade's `ExecutionReport`s), `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. No `RptSeq`: a print is not a step in the book's sequence, so it neither fills nor opens a gap |
 | `35=X` RFQ trade print (T-0307) | As a trade print, `MDEntryID (278)` the RFQ trade id, with the RFQ mark after `MDEntrySize (271)`: by default `MDMkt (275)` = `RFQ`. The field is `market.market-data.rfq-trade-mark.field` (`MD_MKT` 275, `TRADING_SESSION_SUB_ID` 625, `TRADE_CONDITION` 277, or `NONE` for no mark) and the value `market.market-data.rfq-trade-mark.value` (default `RFQ`). Nothing of the quotes, the dealer or the requester (Feature 011 Rule MD-2). An order-book print carries no mark |
 | `35=f` security status | `RptSeq (83)` = the instrument's sequence number at that moment (omitted when there is none), `Symbol (55)`, `SecurityTradingStatus (326)`. No `MDReqID` |
 | `35=h` session status | `TradingSessionID (336)` = `1` (the venue runs one trading session), `TradSesStatus (340)`. No `MDReqID` |
@@ -546,7 +546,7 @@ full-refresh subscriber no longer receives book `35=X`.
 | 103 | OrdRejReason | 0=BrokerCredit, 1=Unknown symbol, 2=Exchange closed, 3=Order exceeds limit, 4=Too late to enter, 5=Unknown order (**`OrderCancelRequest`/`OrderCancelReplaceRequest` only** — FIX 4.4 reserves this code for cancel/cancel-replace requests referencing an unknown order; it is never emitted on `NewOrderSingle` rejects), 11=UnsupportedOrderCharacteristic, 99=Other. **Consolidated mapping:** For the complete mapping from each pre-trade validation rule (P-1, Q-1, I-1, N-1, etc.) to its emitted `OrdRejReason` code and `Text` value, see [Feature 004 Pre-Trade Checks requirements.md](../../features/004-pre-trade-checks/requirements.md) — the per-rule rejection table there is the normative source. |
 | 102 | CxlRejReason | 0=Too late to cancel, 1=Unknown order, 3=Order already in pending status, 6=Duplicate ClOrdID, 99=Other (the cause is in `Text (58)`). See "OrderCancelReject content" below |
 | 37 | OrderID | Server-assigned order identity; required on every `ExecutionReport` and `OrderCancelReject`; on an `OrderCancelReject` for an order the venue cannot resolve it is the literal `NONE`; see OrderID generation below |
-| 17 | ExecID | Server-assigned execution identity; required on every `ExecutionReport`; unique across the lifetime of the system |
+| 17 | ExecID | Server-assigned execution identity; required on every `ExecutionReport`; unique across the lifetime of the system. Its forms are under "ExecID and trade ids" below |
 | 434 | CxlRejResponseTo | 1=OrderCancelRequest, 2=OrderCancelReplaceRequest, set from the type of the rejected request |
 
 #### Prices and quantities are held exactly (T-0288)
@@ -1381,13 +1381,29 @@ The internal `orderId` (a signed 64-bit integer with session and counter bits) i
 
 `ExecID` (tag 17) is generated as a monotonically increasing decimal string by the session layer, unique across all sessions and restarts. The counter is persisted to ensure uniqueness across restarts.
 
+#### ExecID and trade ids (T-0511, ADR 054 step 1)
+
+A participant must treat both as opaque text and compare them as text. Neither is a number to parse or to order by.
+
+**On a venue whose matching runs as a cluster** (ADR 041), the report of a matching event takes its ids from the identity of the event's output record, so that a log that is emptied or restored never gives one again:
+
+| Id | Form | Where |
+|---|---|---|
+| `ExecID` | 20 characters of the URL-safe 64-character alphabet (`A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`): 10 for the low 60 bits of the shard's log incarnation, then 10 for the shard (4 bits) and the record's number (56 bits, of which the venue fills 48 today: a shard's `ExecID`s are unique for its first 2^48 records in an incarnation, about nine years at a million records a second). The same on a resend, in every process and after every restart | `ExecID (17)` on FIX 4.4 and FIX 5.0 SP2; `execId` (`char[20]`) on FIXP |
+| A book trade's id | The trade's log incarnation and its 64-bit number (the fill id). In FIX, one text of 22 characters in the same alphabet: 11 for the incarnation, 11 for the number, each unsigned and most significant first. Equal only if both parts are. The same text for one trade on every interface | `TradeReportID (571)` on a FIX 4.4 `ExecutionReport`; `TrdMatchID (880)` on a FIX 5.0 SP2 `ExecutionReport` and on the drop copy's `TradeCaptureReport`; `MDEntryID (278)` on a trade print |
+| A book trade's id, binary | The number as before, and the incarnation in a field of its own beside it | FIXP `ExecutionReport`: `tradeReportId` and `tradeIncarnation` (`uint64`, null with no trade or no incarnation; schema version 2). SBE market data `TradeReport`: `tradeId` and `tradeIncarnation` (`uint64`, 0 for none; schema version 4) |
+
+**Elsewhere** (Topology A, and Topologies B and C until ADR 054's step 9), and for the reports that the session layer makes itself (an order status, a suspended order's report), the ids are as before: an `ExecID` is a decimal number of at most 19 digits, so it never equals a 20-character one, and a trade id is the fill id's decimal. A reject's `ExecID` is `0`. RFQ's ids are not changed (ADR 048; they change with ADR 054's step 7). `ExecRefID (19)` on a bust or a correction is not changed (T-0537). The drop copy's `TradeReportID (571)` is its own counter, as before.
+
+**When a matching shard has used up its command numbers** (2^39 − 1 commands, which a fill id holds; T-0535 widens it), it takes no more orders: a new order is rejected with `Text (58)` = `Order rejected: the matching shard takes no more orders (command range used up)`, and a cancel or a replace is answered with an `OrderCancelReject` whose text is `Request refused: the matching shard takes no more requests (command range used up)` (`CxlRejReason` = other).
+
 #### ExecutionReportBuilder: SBE-to-FIX Translation
 
 `ExecutionReportBuilder` performs the following translations when converting a `MatchingEvent` into a FIX `ExecutionReport`:
 
 1. **ExecType mapping:** SBE numeric values are translated to FIX 4.4 wire values — `1` (PartialFill) and `2` (Fill) both become `F` (Trade); SBE `3` (Cancelled) becomes FIX `4`; SBE `4` (Rejected) becomes FIX `8`; SBE `6` (Expired) becomes `C`. Only `0` (New) and `5` (Replace) have identical SBE and FIX 4.4 wire values.
 2. **OrdStatus derivation:** `OrdStatus` is derived from `leavesQty` and `execType` — not copied from the SBE event. If `leavesQty > 0` and the event is a fill, `OrdStatus=1` (Partially Filled); if `leavesQty = 0` and the event is a fill, `OrdStatus=2` (Filled).
-3. **OrderID/ExecID assignment:** Internal `orderId` is converted to decimal string for tag 37; `ExecID` is generated from the session layer's monotonic counter.
+3. **OrderID/ExecID assignment:** Internal `orderId` is converted to decimal string for tag 37; `ExecID` is made from the event's output record on a cluster, and from the session layer's monotonic counter elsewhere ("ExecID and trade ids", above).
 4. **AvgPx computation:** `OrderContext.cumNotional / OrderContext.cumQty`, where `cumNotional` is a 128-bit sum, rounded half up to the price scale (10⁻⁹); never carried on the matching wire format.
 5. **OrderContext enrichment:** `ClOrdID`, `Symbol`, `Side`, `Account`, and other session-level fields are read from `OrderContext` — not from the `MatchingEvent`.
 
@@ -1401,7 +1417,7 @@ Sent to drop copy sessions (port C) for every fill of the order book and every R
 | 487 | TradeReportTransType | 0=New (normal fill), 1=Cancel (trade bust), 2=Replace (trade correction). **Note:** when `TradeReportTransType=1 (Cancel)` or `2 (Replace)`, the `OrigTradeReportID` (tag 572) carrying the original `TradeReportID` must be included in the report to identify which trade is being corrected. |
 | 828 | TrdType | 0=Regular Trade, on every report (T-0307) |
 | 829 | TrdSubType | T-0307 (ADR 049 §6): a venue-defined value for the trade's mechanism: `market.drop-copy.trd-sub-type.order-book` (default 1) for an order-book trade, `market.drop-copy.trd-sub-type.rfq` (default 2) for an RFQ trade. A setting of `-1` leaves the tag off |
-| 880 | TrdMatchID | T-0307: the id both sides of the trade share: an order-book trade's fill id, or an RFQ trade's trade id. Omitted when it is 0 (an auction fill) |
+| 880 | TrdMatchID | T-0307: the id both sides of the trade share: an order-book trade's id, or an RFQ trade's trade id. Omitted when it is 0 (an auction fill). T-0511: an order-book trade's id is the fill id's decimal, or, on a cluster, the 22 characters that the trade's `ExecutionReport`s carry ("ExecID and trade ids") |
 | 527 | SecondaryExecID | T-0307: RFQ reports only: the trade id, as on both of the trade's ExecutionReports |
 | 55 | Symbol | Instrument symbol |
 | 32 | LastQty | Fill quantity |

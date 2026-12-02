@@ -323,6 +323,16 @@ Active FIX session count: `market.session.active-sessions` (gauge) — number of
 
 Pre-trade rejection breakdown: `market.pretrade.rejections.total` (counter) with label `rejCode` (values: N1_NOTIONAL, N2_QUANTITY, N3_FAT_FINGER, N4_VOLUME, A1_UNKNOWN_INSTRUMENT, A2_NOT_AUTHORIZED, R1_RATE_LIMIT, R2_ORDER_RATE, KS_KILL_SWITCH) — enables per-rule rejection rate analysis for compliance reporting.
 
+### Matching Cluster: Command Range, Log Incarnations, Requests Of Another Format (T-0511)
+
+A member of a matching cluster reports three gauges for each shard that it is a member of (label `shard`):
+
+- `matching.cluster.command-range.used`: the share, 0 to 1, of the command numbers that a fill id holds (2^39 − 1) that the shard has used. **Alert well before 1:** at 1 the shard takes no more orders (every order is rejected, every cancel and replace refused), and only new directories take it on. The member also logs a warning once after each start, at the first command number at or past 0.9. T-0535 widens the range.
+- `matching.cluster.log.incarnations`: how many incarnations the shard's log has had: 1 for a log that was never restored, and one more for each fork (ADR 041, "The output's identity and the log incarnation"). 0 means that no client has connected to a new log yet. A change is an operator's fork: alert on one that nobody ran.
+- `matching.cluster.requests.other-version`: requests refused because they were of another release's format. Above 0, a client of another release reached the log: stop it. (A client of an earlier release is refused when it connects, and writes nothing.)
+
+The incarnation itself is in the member's log lines: at start, when it is set, and at a fork.
+
 ### Stop-List Depth
 
 Stop-list depth: `market.matching.stop-list-depth` (gauge, per-instrument label) — total number of resting stop orders in the StopList for each instrument. Useful for capacity planning and detecting stop-order accumulation near key price levels.

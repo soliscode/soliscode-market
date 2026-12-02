@@ -17,6 +17,7 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.TradingDates;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder.SidesGroupEncoder;
@@ -244,7 +245,11 @@ public final class ArtioTradeCaptureReportBuilder {
             encoder.trdSubType(subType);
         }
         if (record.matchId() != 0L) {
-            encoder.trdMatchID(Long.toString(record.matchId()));
+            // T-0511: a book trade of the matching cluster has a log incarnation, and its id is the
+            // same text as on its ExecutionReports.
+            encoder.trdMatchID(record.matchIncarnation() != 0L
+                    ? VenueIds.tradeId(record.matchIncarnation(), record.matchId())
+                    : Long.toString(record.matchId()));
         }
         if (record.secondaryExecId() != 0L) {
             encoder.secondaryExecID(Long.toString(record.secondaryExecId()));

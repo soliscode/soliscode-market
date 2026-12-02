@@ -141,6 +141,8 @@ public final class MatchingClusterMember implements AutoCloseable {
     /// @param service its service
     /// @return the running member
     public static MatchingClusterMember launch(final Spec spec, final MatchingClusteredService service) {
+        // T-0511: directories of another release are refused before Aeron reads one entry of them.
+        ClusterDirectoryFormat.check(spec.baseDir(), spec.fresh());
         String aeronDir = spec.aeronDirectory();
         ErrorHandler errors = e -> LOG.warn("Cluster member {}: {}", spec.memberId(), e.toString(), e);
         Supplier<IdleStrategy> idle = spec.idleStrategy();
@@ -180,6 +182,7 @@ public final class MatchingClusterMember implements AutoCloseable {
                 .logChannel("aeron:udp?term-length=64m")
                 .replicationChannel("aeron:udp?endpoint=" + spec.host() + ":0")
                 .archiveContext(archiveClient.clone())
+                .authenticatorSupplier(ClusterFormatAuthenticator::new)
                 .clusterClock(new NanosecondClusterClock())
                 .leaderHeartbeatTimeoutNs(TimeUnit.MILLISECONDS.toNanos(spec.leaderHeartbeatTimeoutMs()))
                 .leaderHeartbeatIntervalNs(TimeUnit.MILLISECONDS.toNanos(

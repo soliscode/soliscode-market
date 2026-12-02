@@ -5,6 +5,7 @@
 package com.soliscode.market.cluster;
 
 import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.util.function.LongConsumer;
 
 import org.agrona.BufferUtil;
@@ -63,6 +64,11 @@ public final class ClusterCommandClient implements AutoCloseable {
     private static final long KEEPALIVE_INTERVAL_NANOS = 1_000_000_000L;
     /// How long [#connect] waits for a leader: the members may still be starting.
     private static final long CONNECT_TIMEOUT_NANOS = 120_000_000_000L;
+    /// T-0511: how long the first proposal of the incarnation waits for its answer before it is sent
+    /// again. The wait doubles with each proposal, up to [#PROPOSE_INTERVAL_MAX_NANOS]: a client that
+    /// cannot hear its answers must not fill the log with proposals.
+    private static final long PROPOSE_INTERVAL_NANOS = 20_000_000L;
+    private static final long PROPOSE_INTERVAL_MAX_NANOS = 1_000_000_000L;
 
     private AeronCluster cluster;
     private final Holder holder;
@@ -96,6 +102,15 @@ public final class ClusterCommandClient implements AutoCloseable {
     private long lastIngressNanos = System.nanoTime();
     private Runnable newLeaderListener = () -> { };
     private LongConsumer recordsListener = number -> { };
+    /// T-0511: proposes the log's incarnation; not on the path of a request.
+    private final SecureRandom random = new SecureRandom();
+    /// T-0511: the shard's log incarnation, 0 until the answer to this connection's proposal.
+    private volatile long incarnation;
+    private volatile long restoreBoundary;
+    private long lastProposalNanos = System.nanoTime() - PROPOSE_INTERVAL_NANOS;
+    private long proposalIntervalNanos = PROPOSE_INTERVAL_NANOS;
+    /// T-0511: the shard refused a request as of another format version: nothing more is sent.
+    private volatile boolean wrongVersion;
 
     private ClusterCommandClient(final AeronCluster clusterArg, final Holder holderArg, final Connector connectorArg,
             final int producerIdArg, final int epochArg, final int capacityArg, final long resendAfterNanosArg,
@@ -140,6 +155,7 @@ public final class ClusterCommandClient implements AutoCloseable {
                             .ingressChannel("aeron:udp?term-length=64k")
                             .ingressEndpoints(ingressEndpoints)
                             .egressChannel(egressChannel)
+                            .credentialsSupplier(new ClusterFormatCredentials())
                             .egressListener(holder));
                 } catch (final TimeoutException e) {
                     // No leader yet (the members are starting, or electing): try again.
@@ -199,6 +215,56 @@ public final class ClusterCommandClient implements AutoCloseable {
         return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH);
     }
 
+    /// T-0511: sends a fork ([ClusterProtocol#FORK]), kept in the outbox and acknowledged like a
+    /// command: the shard starts a new incarnation in its log. Sent by the operator's command line
+    /// after a log was restored, never by a gateway.
+    ///
+    /// @param newIncarnation the new incarnation, a random number, not 0
+    /// @param boundary the restore boundary ([#restoreBoundary], read before anything else was sent)
+    /// @return the request number, or -1 if the outbox is full
+    public long sendFork(final long newIncarnation, final long boundary) {
+        if (requestNumber - ackedThrough >= capacity) {
+            return -1L;
+        }
+        header(encodeView, ClusterProtocol.FORK, requestNumber + 1);
+        encodeView.putLong(ClusterProtocol.HEADER_LENGTH, newIncarnation);
+        encodeView.putLong(ClusterProtocol.HEADER_LENGTH + 8, boundary);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + 16);
+    }
+
+    /// T-0511: the shard's log incarnation, as the answer to this connection's proposal gave it. No
+    /// request is sent before it is known. May be read from any thread.
+    ///
+    /// @return the incarnation, or 0 while the proposal is not answered
+    public long incarnation() {
+        return incarnation;
+    }
+
+    /// T-0511: where the last entry that wrote output ended in the shard's log, when this
+    /// connection's proposal was answered: the restore boundary of a fork. May be read from any
+    /// thread.
+    ///
+    /// @return the log position
+    public long restoreBoundary() {
+        return restoreBoundary;
+    }
+
+    /// T-0511: asks the shard for its incarnation again ([#incarnation] is 0 until it answers), as
+    /// after a fork.
+    public void askIncarnation() {
+        incarnation = 0L;
+        proposalIntervalNanos = PROPOSE_INTERVAL_NANOS;
+        lastProposalNanos = System.nanoTime() - PROPOSE_INTERVAL_NANOS;
+    }
+
+    /// T-0511: whether the shard refused a request of this client as of another format version.
+    /// The client then sends nothing more: it and the shard are of different releases.
+    ///
+    /// @return whether refused
+    public boolean wrongVersion() {
+        return wrongVersion;
+    }
+
     /// ADR 041 (T-0092): sends a migration request ([ClusterProtocol#MIGRATE_BEGIN], ...), kept in the
     /// outbox and acknowledged like a command.
     ///
@@ -243,7 +309,7 @@ public final class ClusterCommandClient implements AutoCloseable {
         header(controlBuffer, ClusterProtocol.REPLAY, 0L);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, fromEventNumber);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH + 8, toEventNumber);
-        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 16) > 0;
+        return offerControl(ClusterProtocol.HEADER_LENGTH + 16);
     }
 
     /// T-0266: asks for every book and trading state of the shard on the output stream, ended by a
@@ -253,9 +319,14 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param token identifies the request's end record
     /// @return whether it was sent
     public boolean requestBookRefresh(final long token) {
+        if (incarnation == 0L) {
+            // T-0511: a shard with no incarnation writes nothing for a refresh, and the caller would
+            // wait for records that never come. The caller asks again once the incarnation is known.
+            return false;
+        }
         header(controlBuffer, ClusterProtocol.BOOK_REFRESH, 0L);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, token);
-        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 8) > 0;
+        return offerControl(ClusterProtocol.HEADER_LENGTH + 8);
     }
 
     /// T-0266: asks every member to add `endpoint` to its output publication's destinations. Not kept
@@ -266,7 +337,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     public boolean requestOutputDestination(final String endpoint) {
         header(controlBuffer, ClusterProtocol.ADD_OUTPUT_DESTINATION, 0L);
         int length = controlBuffer.putStringAscii(ClusterProtocol.HEADER_LENGTH, endpoint);
-        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + length) > 0;
+        return offerControl(ClusterProtocol.HEADER_LENGTH + length);
     }
 
     /// Asks every member for a digest of its state ([MatchingClusteredService#stateDigest]).
@@ -274,7 +345,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @return whether it was sent
     public boolean requestDigest() {
         header(controlBuffer, MatchingClusteredService.DIGEST, 0L);
-        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH) > 0;
+        return offerControl(ClusterProtocol.HEADER_LENGTH);
     }
 
     /// Polls the leader's replies, goes back to the oldest unacknowledged request if needed, and
@@ -290,6 +361,7 @@ public final class ClusterCommandClient implements AutoCloseable {
         if (now - lastIngressNanos > KEEPALIVE_INTERVAL_NANOS && cluster.sendKeepAlive()) {
             lastIngressNanos = now;
         }
+        work += proposeIfDue(now);
         if (ackedThrough < sentThrough) {
             boolean stalled = now - lastProgressNanos > resendAfterNanos;
             if ((rewindPending && now - lastRewindNanos > REWIND_INTERVAL_NANOS) || stalled) {
@@ -385,11 +457,56 @@ public final class ClusterCommandClient implements AutoCloseable {
         sentThrough = ackedThrough;
         rewindPending = false;
         lastProgressNanos = System.nanoTime();
+        askIncarnation();
         newLeaderListener.run();
     }
 
+    /// Offers a request that is not kept in the outbox (a replay, a book refresh, an output
+    /// destination, a digest). T-0511: none is offered once the shard has refused this client as of
+    /// another format version: it would only be one more entry in every member's log.
+    ///
+    /// A replay request does not wait for the shard's incarnation: it changes nothing and writes no
+    /// record, and a reader's request after a reconnect or a new leader is made once, so it must not
+    /// be turned away while the client asks for the incarnation again. Only a book refresh waits
+    /// ([#requestBookRefresh]).
+    ///
+    /// @param length the message's length in the control buffer
+    /// @return whether it was sent
+    private boolean offerControl(final int length) {
+        return !wrongVersion && cluster.offer(controlBuffer, 0, length) > 0;
+    }
+
+    /// T-0511: while the shard's incarnation is not known, proposes one, again after each interval.
+    ///
+    /// @return 1 if a proposal was sent
+    private int proposeIfDue(final long now) {
+        if (wrongVersion || incarnation != 0L || now - lastProposalNanos < proposalIntervalNanos) {
+            return 0;
+        }
+        // An offer that the cluster pushed back is paced as an unanswered one is: no proposal, and
+        // no random number, on every poll.
+        lastProposalNanos = now;
+        if (!propose()) {
+            return 0;
+        }
+        proposalIntervalNanos = Math.min(PROPOSE_INTERVAL_MAX_NANOS, proposalIntervalNanos * 2);
+        return 1;
+    }
+
+    /// T-0511: proposes a random incarnation for the shard's log. The shard takes the first one it
+    /// applies, from any client, and answers each with the one it has. Not kept in the outbox.
+    private boolean propose() {
+        long proposed = random.nextLong();
+        while (!LogIncarnations.isValid(proposed)) {
+            proposed = random.nextLong();
+        }
+        header(controlBuffer, ClusterProtocol.INCARNATION, 0L);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, proposed);
+        return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 8) > 0;
+    }
+
     private void header(final UnsafeBuffer buffer, final int kind, final long request) {
-        buffer.putInt(ClusterProtocol.KIND_OFFSET, kind);
+        buffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(kind));
         buffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producerId);
         buffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
         buffer.putLong(ClusterProtocol.REQUEST_OFFSET, request);
@@ -410,6 +527,9 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// Offers the outbox from the first request not yet offered in this pass, in order, while the
     /// window allows and the cluster accepts.
     private int flush() {
+        if (incarnation == 0L || wrongVersion) {
+            return 0; // T-0511: nothing before the shard's incarnation is known, or after a version refusal
+        }
         int sent = 0;
         while (sentThrough < requestNumber && sentThrough - ackedThrough < WINDOW) {
             long request = sentThrough + 1;
@@ -434,8 +554,22 @@ public final class ClusterCommandClient implements AutoCloseable {
         return sent;
     }
 
-    private void onEgress(final DirectBuffer buffer, final int offset) {
-        if (buffer.getInt(offset + ClusterProtocol.KIND_OFFSET) != ClusterProtocol.ACK) {
+    void onEgress(final DirectBuffer buffer, final int offset) {
+        int kindField = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
+        if (ClusterProtocol.versionOf(kindField) != ClusterProtocol.FORMAT_VERSION) {
+            return;
+        }
+        int kind = ClusterProtocol.kindOf(kindField);
+        if (kind == ClusterProtocol.INCARNATION_REPLY) {
+            restoreBoundary = buffer.getLong(offset + ClusterProtocol.REPLY_BOUNDARY_OFFSET);
+            long answered = buffer.getLong(offset + ClusterProtocol.REPLY_INCARNATION_OFFSET);
+            if (answered != incarnation && answered != 0L) {
+                LOG.info("Producer {}: the shard's log incarnation is {}", producerId, Long.toHexString(answered));
+            }
+            incarnation = answered;
+            return;
+        }
+        if (kind != ClusterProtocol.ACK) {
             return;
         }
         long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
@@ -451,6 +585,23 @@ public final class ClusterCommandClient implements AutoCloseable {
         if (outcome == ClusterProtocol.GAP) {
             // An earlier request was lost: go back to the oldest unacknowledged one.
             rewindPending = true;
+            return;
+        }
+        if (outcome == ClusterProtocol.NO_INCARNATION) {
+            // T-0511: the shard has no incarnation (this client's proposal was lost): propose again,
+            // then go back to the oldest unacknowledged request.
+            askIncarnation();
+            rewindPending = true;
+            return;
+        }
+        if (outcome == ClusterProtocol.WRONG_VERSION) {
+            if (!wrongVersion) {
+                wrongVersion = true;
+                LOG.error("Producer {} epoch {}: request {} refused as of another format version. This process "
+                        + "and the matching shard are of different releases; it sends nothing more.", producerId,
+                        epoch, request);
+            }
+            listener.onAck(request, outcome, command);
             return;
         }
         if (outcome == ClusterProtocol.STALE_EPOCH && !staleLogged) {

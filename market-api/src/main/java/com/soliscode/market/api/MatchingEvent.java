@@ -149,6 +149,17 @@ public interface MatchingEvent {
         return 0L;
     }
 
+    /// T-0511 (ADR 054): the incarnation of the matching shard's log that the event's record belongs
+    /// to: a random number that a log keeps until it is emptied or forked. With the shard and the
+    /// record number of [#streamEventId] it names the record for good, and with [#fillId] the trade:
+    /// a fill's incarnation is its record's. The `ExecID` and the trade id of the event's report are
+    /// made from it ([VenueIds]). 0 where the events do not come from the cluster.
+    ///
+    /// @return the log incarnation, or 0
+    default long logIncarnation() {
+        return 0L;
+    }
+
     /// Returns whether this event reports a refused cancel or cancel/replace request rather
     /// than something that happened to the order.
     ///

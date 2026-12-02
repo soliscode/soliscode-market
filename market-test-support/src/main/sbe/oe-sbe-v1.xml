@@ -7,7 +7,7 @@
   See docs/system-design/features/042-binary-order-entry/design.md §5 for the rules and
   docs/system-design/system/api-contracts.md ("Binary order entry") for the message reference.
 
-  schemaId=300, version=1, byteOrder=littleEndian.
+  schemaId=300, version=2 (T-0511: ExecutionReport.tradeIncarnation), byteOrder=littleEndian.
 
   - Inbound (client to venue): templates 1 to 4, the FIX 4.4 NewOrderSingle (35=D),
     OrderCancelRequest (35=F), OrderCancelReplaceRequest (35=G) and OrderMassCancelRequest (35=q).
@@ -27,8 +27,8 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.session.fixp.sbe.oe.generated"
                    id="300"
-                   version="1"
-                   semanticVersion="1.0"
+                   version="2"
+                   semanticVersion="2.0"
                    description="Venue SBE order-entry application schema over FIXP (F-042)"
                    byteOrder="littleEndian">
 
@@ -190,6 +190,9 @@
     <field name="pegPriceType"       id="1094" type="CharNULL"/>
     <field name="pegLimitPrice"      id="1096" type="PriceNULL"/>
     <field name="handlInst"          id="21"   type="CharNULL"/>
+    <!-- T-0511 (schema version 2): the log incarnation of the trade of tradeReportId. A trade's id
+         is the two together; null where tradeReportId is, or where the venue has no incarnation. -->
+    <field name="tradeIncarnation"   id="1004" type="UInt64NULL" sinceVersion="2"/>
     <data  name="text"               id="58"   type="varStringEncoding"/>
   </sbe:message>
 

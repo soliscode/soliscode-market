@@ -35,7 +35,13 @@ The user chose the industry pattern: nothing on the order or report path waits f
    event of the stream has an identity that every process reading it agrees on:
    `MatchingEvent.streamEventId()` = `(shard + 1) << 48 | recordNumber`. The report of an event takes
    its `ExecID` from it (`1 << 62 | streamEventId`, above every counter-issued id), so the same event
-   reported again carries the same `ExecID`. Counter-issued `ExecID`s (reports the session layer makes
+   reported again carries the same `ExecID`. **Since T-0511 (ADR 054, step 1)** an event of the
+   cluster also carries its log's incarnation, and its `ExecID` is 20 characters made from the
+   incarnation, the shard and the record number
+   ([ADR 041](041-aeron-cluster-matching.md), "The ids that clients and operators see"): the same in
+   every process and after every restart, as before, and never given again by a log that was emptied
+   or restored. The decimal form above is still that of an event with no incarnation (Topologies B
+   and C). Counter-issued `ExecID`s (reports the session layer makes
    itself: pre-trade refusals, order status) start above every earlier producer epoch's
    (`epoch << 20`), as order ids do. The cluster's service copies a command's `ClOrdID` onto the
    events of the command's order (the matching engine leaves it out), so a process that never saw the

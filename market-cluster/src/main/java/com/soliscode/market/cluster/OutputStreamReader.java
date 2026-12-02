@@ -138,6 +138,9 @@ public final class OutputStreamReader implements AutoCloseable {
     private long highestSeen;
     private long duplicates;
     private long gaps;
+    private long otherVersions;
+    /// T-0511: the log incarnation of the event being delivered.
+    private long recordIncarnation;
 
     /// Subscribes to a shard's output stream.
     ///
@@ -239,6 +242,21 @@ public final class OutputStreamReader implements AutoCloseable {
         return duplicates;
     }
 
+    /// T-0511: the log incarnation of the record being delivered to a handler; valid during its
+    /// call. A fill's incarnation, and a trade print's, is its record's.
+    ///
+    /// @return the incarnation
+    public long recordIncarnation() {
+        return recordIncarnation;
+    }
+
+    /// T-0511: records skipped because they were of another release's format.
+    ///
+    /// @return the count
+    public long otherVersions() {
+        return otherVersions;
+    }
+
     /// Gaps seen.
     ///
     /// @return the count
@@ -326,7 +344,14 @@ public final class OutputStreamReader implements AutoCloseable {
     private void deliver(final long number, final DirectBuffer buffer, final int offset, final int length) {
         lastEventNumber = number;
         int body = offset + ClusterProtocol.OUT_BODY_OFFSET;
-        switch (buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)) {
+        int kindField = buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET);
+        if (ClusterProtocol.versionOf(kindField) != ClusterProtocol.FORMAT_VERSION) {
+            // T-0511: a record of another release's format is never decoded.
+            otherVersions++;
+            return;
+        }
+        recordIncarnation = buffer.getLong(offset + ClusterProtocol.OUT_INCARNATION_OFFSET);
+        switch (ClusterProtocol.kindOf(kindField)) {
             case ClusterProtocol.OUT_MIGRATION -> {
                 migrationHandler.onMigration(number, buffer.getInt(body), buffer.getInt(body + 4), buffer, body + 8,
                         length - ClusterProtocol.OUT_BODY_OFFSET - 8);
@@ -342,8 +367,13 @@ public final class OutputStreamReader implements AutoCloseable {
                 marketDataHandler.onRefreshed(number, buffer.getLong(body));
                 return;
             }
-            default -> {
+            case ClusterProtocol.OUT_EVENT -> {
                 // An event: below.
+            }
+            default -> {
+                // T-0511: a kind this reader does not know (a change of incarnation, which T-0533's
+                // readers act on) is skipped, never decoded as an event.
+                return;
             }
         }
         long command = buffer.getLong(offset + ClusterProtocol.OUT_COMMAND_OFFSET);

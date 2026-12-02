@@ -14,6 +14,7 @@ import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.VenueIds;
 
 /// Fan-out point between the broker's `MatchingEventListener` callbacks
 /// and all registered {@link MdSbeFormatPlugin}s.
@@ -44,6 +45,8 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
 
     private final MdSbePluginRegistry registry;
     private final AtomicLong totalErrors = new AtomicLong(0);
+    /// T-0511: each matching shard's log incarnation, as last told ([#onLogIncarnation]); 0 for none.
+    private final long[] logIncarnations = new long[VenueIds.TRADE_SHARDS];
 
     /// Constructs a dispatcher backed by the supplied registry. The
     /// registry's currently-active plugins are queried fresh on each
@@ -95,7 +98,16 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
                         final boolean aggressorIsBuy,
                         final long executionTimeNanos) {
         onTrade(new MdSbeTrade(instrumentId, tradeId, price, quantity,
-                aggressorIsBuy, executionTimeNanos));
+                aggressorIsBuy, executionTimeNanos, MdSbeTrade.Mechanism.ORDER_BOOK,
+                logIncarnations[VenueIds.shardOfTrade(tradeId)]));
+    }
+
+    /// T-0511: a matching shard's log incarnation, kept for the ids of its later trades.
+    @Override
+    public void onLogIncarnation(final int shard, final long logIncarnation) {
+        if (shard >= 0 && shard < logIncarnations.length) {
+            logIncarnations[shard] = logIncarnation;
+        }
     }
 
     /// RFQ trade print (T-0307, ADR 049 §5): a `TradeReport` whose

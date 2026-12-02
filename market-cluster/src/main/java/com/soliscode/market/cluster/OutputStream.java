@@ -36,6 +36,12 @@ import io.aeron.Publication;
 /// What a lost follower's ring does not hold any more is beyond this class: serving it from the
 /// archive is part of the cluster build, not the spike.
 ///
+/// T-0511 (ADR 054): every record carries its identity, `(incarnation, shard, command number,
+/// count)`, and the log position at which its entry ends. The service sets the shard and the
+/// incarnation, and starts each entry that may write records ([#beginEntry]); the count starts at 1
+/// with each. The stream also keeps the position of the last entry that wrote a record
+/// ([#lastOutputPosition]), which is the restore boundary of a fork.
+///
 /// Thread safety: the service thread only.
 final class OutputStream implements Transport<Object, Object>, MarketDataOutput {
 
@@ -58,6 +64,15 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private volatile long eventNumber;
     private long marketDataNumber;
     private long commandNumber;
+    /// T-0511: the log incarnation of the records, 0 until the shard has one.
+    private long incarnation;
+    private int shard;
+    /// T-0511: the records the entry being applied has written.
+    private int count;
+    /// T-0511: where the entry being applied ends in the log.
+    private long entryPosition;
+    /// T-0511: where the last entry that wrote a record ends in the log.
+    private long lastOutputPosition;
     /// T-0269: the order of the command being applied, whose events carry its ClOrdID; 0 for none.
     private long echoOrderId;
     private @Nullable DirectBuffer echoBuffer;
@@ -122,11 +137,62 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         this.echoOffset = offset;
     }
 
-    /// Sets the command number the following events belong to.
+    /// Starts an entry of the log that may write records: they belong to its command number, are
+    /// counted from 1, and carry the log position at which the entry ends (T-0511).
     ///
-    /// @param commandNumberArg the command number
-    void commandNumber(final long commandNumberArg) {
+    /// @param commandNumberArg the entry's command number
+    /// @param positionArg where the entry ends in the log
+    void beginEntry(final long commandNumberArg, final long positionArg) {
         this.commandNumber = commandNumberArg;
+        this.entryPosition = positionArg;
+        this.count = 0;
+    }
+
+    /// Sets the shard whose records these are (T-0511).
+    ///
+    /// @param shardArg the shard
+    void shard(final int shardArg) {
+        this.shard = shardArg;
+    }
+
+    /// Sets the log incarnation the following records belong to (T-0511).
+    ///
+    /// @param incarnationArg the incarnation
+    void incarnation(final long incarnationArg) {
+        this.incarnation = incarnationArg;
+    }
+
+    /// Where the last entry that wrote a record ends in the log (T-0511): the restore boundary that
+    /// a fork records.
+    ///
+    /// @return the log position, 0 before any record
+    long lastOutputPosition() {
+        return lastOutputPosition;
+    }
+
+    /// Restores [#lastOutputPosition] from a snapshot.
+    ///
+    /// @param positionArg the log position
+    void restoreLastOutputPosition(final long positionArg) {
+        this.lastOutputPosition = positionArg;
+    }
+
+    /// T-0511: writes a change of incarnation ([ClusterProtocol#OUT_INCARNATION]), the first record
+    /// of a new log and the record of a fork, under the new incarnation ([#incarnation]).
+    ///
+    /// @param parent the incarnation before, 0 for a new log
+    /// @param firstCommand the first command number of the new incarnation
+    /// @param forkPosition where the fork entry ends in the log, 0 for a new log
+    /// @param boundary the restore boundary the fork named, 0 for a new log
+    void incarnationChanged(final long parent, final long firstCommand, final long forkPosition,
+            final long boundary) {
+        int body = ClusterProtocol.OUT_BODY_OFFSET;
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_INCARNATION));
+        encodeView.putLong(body, parent);
+        encodeView.putLong(body + 8, firstCommand);
+        encodeView.putLong(body + 16, forkPosition);
+        encodeView.putLong(body + 24, boundary);
+        publish(body + ClusterProtocol.OUT_INCARNATION_BODY_LENGTH);
     }
 
     /// The number of the last event.
@@ -164,6 +230,17 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         return capacity;
     }
 
+    /// Copies a record that the ring still holds (T-0511: for a test that compares members' records).
+    ///
+    /// @param number the record's number
+    /// @param target where to copy it, from offset 0
+    /// @return the record's length
+    int read(final long number, final org.agrona.MutableDirectBuffer target) {
+        int slot = (int) (number & mask);
+        target.putBytes(0, ring, slot * SLOT, lengths[slot]);
+        return lengths[slot];
+    }
+
     /// How many offers the leader gave up on (back pressure or no consumer); consumers recover
     /// them by replay.
     ///
@@ -177,7 +254,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (muted || !(message instanceof MatchingEvent event)) {
             return true;
         }
-        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_EVENT);
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_EVENT));
         int body = ClusterProtocol.OUT_BODY_OFFSET;
         int length = codec.encodeEvent(event, encodeBuffer, body);
         DirectBuffer echo = echoBuffer;
@@ -201,7 +278,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     void migration(final int subtype, final int instrumentId, final DirectBuffer payload, final int offset,
             final int length) {
         int body = ClusterProtocol.OUT_BODY_OFFSET;
-        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_MIGRATION);
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_MIGRATION));
         encodeView.putInt(body, subtype);
         encodeView.putInt(body + 4, instrumentId);
         encodeView.putBytes(body + 8, payload, offset, length);
@@ -221,7 +298,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         }
         long number = marketDataNumber + 1;
         marketDataNumber = number;
-        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_MD);
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_MD));
         encodeView.putLong(ClusterProtocol.OUT_MD_NUMBER_OFFSET, number);
         encodeView.putBytes(ClusterProtocol.OUT_MD_BODY_OFFSET, body, offset, length);
         publish(ClusterProtocol.OUT_MD_BODY_OFFSET + length);
@@ -232,7 +309,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     ///
     /// @param token the requester's token
     void refreshed(final long token) {
-        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_REFRESHED);
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_REFRESHED));
         encodeView.putLong(ClusterProtocol.OUT_BODY_OFFSET, token);
         publish(ClusterProtocol.OUT_BODY_OFFSET + 8);
     }
@@ -243,6 +320,11 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         int slot = (int) (number & mask);
         encodeView.putLong(ClusterProtocol.OUT_EVENT_OFFSET, number);
         encodeView.putLong(ClusterProtocol.OUT_COMMAND_OFFSET, commandNumber);
+        encodeView.putInt(ClusterProtocol.OUT_SHARD_OFFSET, shard);
+        encodeView.putLong(ClusterProtocol.OUT_INCARNATION_OFFSET, incarnation);
+        encodeView.putInt(ClusterProtocol.OUT_COUNT_OFFSET, ++count);
+        encodeView.putLong(ClusterProtocol.OUT_POSITION_OFFSET, entryPosition);
+        lastOutputPosition = entryPosition;
         ring.putBytes(slot * SLOT, encodeView, 0, length);
         lengths[slot] = length;
         if (leader) {

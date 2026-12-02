@@ -186,12 +186,14 @@ class MatchingClusterFaultTest {
                 final List<Integer> members) {
             assertThat(applied.size()).as("every request acknowledged, applied or as a duplicate")
                     .isEqualTo((int) requests);
-            assertThat(commands).as("one command per request: none applied twice").isEqualTo(requests);
+            // T-0511: command 1 is the log's incarnation.
+            assertThat(commands).as("one command per request: none applied twice").isEqualTo(requests + 1);
             for (long request = 1; request <= requests; request++) {
-                assertThat(applied.get(request)).as("request %d in order", request).isEqualTo(request);
+                assertThat(applied.get(request)).as("request %d in order", request).isEqualTo(request + 1);
             }
+            // T-0511: the log's first record is its incarnation's, which is not an event.
             assertThat(delivered[0]).as("every event delivered once")
-                    .isEqualTo(processes.number(newLeader, "eventNumber"));
+                    .isEqualTo(processes.number(newLeader, "eventNumber") - 1);
             assertThat(members.stream().map(i -> processes.number(i, "stateDigest")).distinct())
                     .as("every member agrees").hasSize(1);
             assertThat(members.stream().filter(i -> "LEADER".equals(processes.role(i)))).as("one leader").hasSize(1);

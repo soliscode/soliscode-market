@@ -66,7 +66,7 @@ thread and its process.
 | Step | Task | What |
 |---|---|---|
 | 0 | T-0519 (done) | The cost of the changes on the order path, and the snapshot pause, on the development laptop |
-| 1 | T-0511 | The identity with a log incarnation, and the output on disk |
+| 1 | T-0511, T-0533 | The identity with a log incarnation (T-0511), and the output on disk (T-0533). Split in two by the user, 2026-12-02 |
 | 2 | T-0520 | The client block in the entry, and the aggregation cluster's order records |
 | 3 | T-0513 | Gateways read their state back |
 | 4 | T-0522 | Several gateways, the totals, and the breach levels |
@@ -78,6 +78,8 @@ thread and its process.
 | | T-0521 | A snapshot that does not stop the matching service |
 | | T-0530, T-0531 | Upgrades while trading: a shard, and a gateway |
 | | T-0490, T-0527 | A marker and an incarnation on each store; the side as sent |
+| | T-0534, T-0537 | Through the log: the admin collar change; busts and corrections (split from T-0511 by the user, 2026-12-02) |
+| | T-0535, T-0536 | A wider trade number; a number of its own for each correction (both with step 6) |
 
 ## Consequences
 

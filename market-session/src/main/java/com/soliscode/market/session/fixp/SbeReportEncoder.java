@@ -91,6 +91,9 @@ public final class SbeReportEncoder implements FixpReportEncoder {
         e.leavesQty(v.leavesQty()).cumQty(v.cumQty());
         e.avgPx().mantissa(v.avgPx());
         e.tradeReportId(v.hasTradeReportId() ? v.tradeReportId() : ExecutionReportEncoder.tradeReportIdNullValue());
+        // T-0511: a trade's id is its log incarnation and its number.
+        e.tradeIncarnation(v.hasTradeReportId() && v.tradeIncarnation() != 0L ? v.tradeIncarnation()
+                : ExecutionReportEncoder.tradeIncarnationNullValue());
         e.handlInst(v.hasOrderDetails() ? (byte) '1' : NO_CHAR);
         e.text(fit(v.hasText() ? v.text() : "", offset, e.limit()));
         return frame(buffer, offset, e.limit());

@@ -1,0 +1,87 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package com.soliscode.market.cluster;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+
+import org.agrona.IoUtil;
+
+/// T-0511 — the format marker of a member's directory: a small file that says which release's
+/// formats the cluster log, its snapshots and the archive under it are written in.
+///
+/// The marker is in the member's base directory, beside the `cluster` and `archive` directories
+/// that Aeron writes. A member writes it when those two are empty or absent, before the cluster's
+/// own processes start. A member that finds contents in them and no marker, or the marker of
+/// another format, does not start: the directories are of another release, and the log would be
+/// misread. That is how a log written before T-0511 is refused, before one entry of it is replayed.
+///
+/// A fresh start deletes the old marker and the two directories first, and only then writes the
+/// marker: a marker of this release is never over another release's data, even if the start is cut
+/// off between the two steps.
+///
+/// Thread safety: static methods, called once at a member's start.
+final class ClusterDirectoryFormat {
+
+    /// The marker's file name, in the member's base directory.
+    static final String MARKER = "market-cluster-format";
+
+    private static final String CONTENT = "market-cluster-format=" + ClusterProtocol.FORMAT_VERSION + "\n";
+
+    private ClusterDirectoryFormat() {
+    }
+
+    /// Checks a member's directories before the member starts, and marks them if they are new.
+    ///
+    /// @param baseDir the member's base directory (it holds the `cluster` and `archive` directories)
+    /// @param fresh whether the member starts with nothing: the old marker and those two directories
+    ///        are deleted here, and only then is the marker written
+    /// @throws IllegalStateException if the directories have contents of another release
+    static void check(final File baseDir, final boolean fresh) {
+        Path base = baseDir.toPath();
+        Path marker = base.resolve(MARKER);
+        try {
+            if (fresh) {
+                // The old log and archive go first: were the marker written before they are gone, a
+                // start that was cut off here would leave a marker of this release over old data.
+                Files.deleteIfExists(marker);
+                IoUtil.delete(base.resolve("cluster").toFile(), false);
+                IoUtil.delete(base.resolve("archive").toFile(), false);
+            }
+            Files.createDirectories(base);
+            if (!fresh && Files.exists(marker)) {
+                String found = Files.readString(marker, StandardCharsets.US_ASCII);
+                if (!CONTENT.equals(found)) {
+                    throw new IllegalStateException("Cluster directory " + base + " is of another release ("
+                            + found.strip() + "; this release writes " + CONTENT.strip() + "). It is not read: "
+                            + "start with new directories (RELEASES.md).");
+                }
+                return;
+            }
+            if (!fresh && (hasContents(base.resolve("cluster")) || hasContents(base.resolve("archive")))) {
+                throw new IllegalStateException("Cluster directory " + base + " has a log or an archive and no "
+                        + MARKER + " file: it was written by a release before T-0511. It is not read: start with "
+                        + "new directories (RELEASES.md).");
+            }
+            Files.writeString(marker, CONTENT, StandardCharsets.US_ASCII);
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Cluster directory " + base + " cannot be checked", e);
+        }
+    }
+
+    private static boolean hasContents(final Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) {
+            return false;
+        }
+        try (Stream<Path> entries = Files.list(directory)) {
+            return entries.findAny().isPresent();
+        }
+    }
+}

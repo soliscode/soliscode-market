@@ -277,6 +277,8 @@ final class FixpFrameDecoder {
         putPrice(f, "avgPx", d.avgPx().mantissa());
         putUnsigned(f, "transactTime", d.transactTime(), ExecutionReportDecoder.transactTimeNullValue());
         putUnsigned(f, "tradeReportId", d.tradeReportId(), ExecutionReportDecoder.tradeReportIdNullValue());
+        // T-0511 (schema version 2): a trade's id is its log incarnation and its number.
+        putUnsigned(f, "tradeIncarnation", d.tradeIncarnation(), ExecutionReportDecoder.tradeIncarnationNullValue());
         putChar(f, "pegPriceType", d.pegPriceType());
         putPrice(f, "pegLimitPrice", d.pegLimitPrice().mantissa());
         putChar(f, "handlInst", d.handlInst());

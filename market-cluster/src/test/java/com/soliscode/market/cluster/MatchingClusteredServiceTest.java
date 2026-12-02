@@ -23,6 +23,7 @@ import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.matching.InstrumentBookSnapshots;
 import com.soliscode.market.matching.SnapshotBuffer;
@@ -48,6 +49,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MatchingClusteredServiceTest {
 
     private static final int PRODUCER = 7;
+    /// T-0511: the log incarnation the harness gives each member, without a proposal.
+    private static final long INCARNATION = 0x1234_5678_9ABC_DEF1L;
     private static final int MOVING = 1;
     private static final int STAYING = 2;
     private static final int TARGET_OWN = 3;
@@ -133,8 +136,8 @@ class MatchingClusteredServiceTest {
     }
 
     @Test
-    @DisplayName("requests outside the outbox change no command number and get no acknowledgement")
-    void requestsOutsideTheOutboxAreNotNumbered() {
+    @DisplayName("requests outside the outbox get no acknowledgement, and only one that writes output takes a number")
+    void requestsOutsideTheOutboxAreNotAcknowledged() {
         Member member = new Member(new int[] {MOVING});
         command(member, 1, 1, order(MOVING, 0, 100));
         int offers = session.offers;
@@ -143,6 +146,8 @@ class MatchingClusteredServiceTest {
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 77L);
         member.send(ClusterProtocol.BOOK_REFRESH, 0, 0, 8);
         assertThat(member.service.eventNumber()).as("at least the end of the refresh").isGreaterThan(events);
+        assertThat(member.service.commandNumber()).as("T-0511: a refresh writes records, so it takes a number")
+                .isEqualTo(2L);
         events = member.service.eventNumber();
 
         member.send(99, 0, 0, 0);
@@ -152,9 +157,9 @@ class MatchingClusteredServiceTest {
         member.send(MatchingClusteredService.DIGEST, 0, 0, 0);
         assertThat(member.service.stateDigest()).isNotZero();
         assertThat(member.service.canonicalDigest()).isNotZero();
-        assertThat(member.service.digestCommandNumber()).isEqualTo(1L);
+        assertThat(member.service.digestCommandNumber()).isEqualTo(2L);
 
-        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(member.service.commandNumber()).as("an unknown kind and a digest take none").isEqualTo(2L);
         assertThat(session.offers).as("none acknowledged").isEqualTo(offers);
     }
 
@@ -249,8 +254,8 @@ class MatchingClusteredServiceTest {
     }
 
     @Test
-    @DisplayName("a snapshot of version 2, without market data or destinations, is still read")
-    void aVersionTwoSnapshotIsRead() {
+    @DisplayName("a snapshot of a version before the log incarnation is refused, never read")
+    void aSnapshotOfAnEarlierVersionIsRefused() {
         Member source = new Member(new int[] {MOVING});
         command(source, 1, 1, order(MOVING, 0, 100));
         SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
@@ -261,10 +266,13 @@ class MatchingClusteredServiceTest {
         VenueSnapshots.write(out, 1L, source.venue.instruments(), source.venue.admin());
 
         Member restored = new Member(new int[] {MOVING});
-        restored.service.restoreState(out.toByteArray(), restored.venue);
-        assertThat(restored.service.commandNumber()).isEqualTo(1L);
-        assertThat(restored.service.eventNumber()).isEqualTo(41L);
-        assertThat(restored.service.startDestinations()).isEmpty();
+        long commandsBefore = restored.service.commandNumber();
+        long eventsBefore = restored.service.eventNumber();
+        assertThatThrownBy(() -> restored.service.restoreState(out.toByteArray(), restored.venue))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("version 2").hasMessageContaining("reads version 4 only");
+        assertThat(restored.service.commandNumber()).as("nothing of it was read").isEqualTo(commandsBefore);
+        assertThat(restored.service.eventNumber()).isEqualTo(eventsBefore);
     }
 
     @Test
@@ -275,15 +283,15 @@ class MatchingClusteredServiceTest {
         byte[] wrongMagic = good.clone();
         wrongMagic[0] ^= 1;
         byte[] newer = good.clone();
-        new UnsafeBuffer(newer).putInt(4, 4);
+        new UnsafeBuffer(newer).putInt(4, 5);
         byte[] older = good.clone();
-        new UnsafeBuffer(older).putInt(4, 1);
+        new UnsafeBuffer(older).putInt(4, 3); // the version before T-0511
         byte[] laterCommand = good.clone();
         new UnsafeBuffer(laterCommand).putLong(8, 5L);
         for (final byte[] bytes : List.of(wrongMagic, newer, older)) {
             Member member = new Member(new int[] {MOVING});
             assertThatThrownBy(() -> member.service.restoreState(bytes, member.venue))
-                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("Unsupported");
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("atching service snapshot");
         }
         Member member = new Member(new int[] {MOVING});
         assertThatThrownBy(() -> member.service.restoreState(laterCommand, member.venue))
@@ -468,7 +476,260 @@ class MatchingClusteredServiceTest {
         assertThat(target.service.eventNumber() - events).as("nothing arriving any more: refused").isOne();
     }
 
+    // ---- T-0511: the log incarnation, the record's identity, the format version, the fill id's range ----
+
+    @Test
+    @DisplayName("a request before the log has an incarnation is refused, and the first proposal sets it")
+    void aRequestBeforeTheIncarnationIsRefusedAndTheFirstProposalSetsIt() {
+        Member member = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
+        long events = member.service.eventNumber();
+
+        command(member, 1, 1, order(MOVING, 0, 100));
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.NO_INCARNATION);
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH, 77L);
+        member.send(ClusterProtocol.BOOK_REFRESH, 0, 0, 8);
+        assertThat(member.service.commandNumber()).as("neither took a command number").isZero();
+        assertThat(member.service.eventNumber()).as("no record without an incarnation").isEqualTo(events);
+        assertThat(member.newAcks()).isEmpty();
+
+        propose(member, 0L);
+        propose(member, -1L);
+        assertThat(member.service.incarnation()).as("0 and -1 are never incarnations").isZero();
+        propose(member, 0xABCDEFL);
+        assertThat(member.service.incarnation()).isEqualTo(0xABCDEFL);
+        assertThat(session.replyIncarnation).as("the proposer is told").isEqualTo(0xABCDEFL);
+        assertThat(member.service.commandNumber()).as("the incarnation's record has a command number").isEqualTo(1L);
+        assertThat(member.service.eventNumber()).as("its record").isEqualTo(events + 1);
+        UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        member.service.outputRecord(events + 1, record);
+        assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                .isEqualTo(ClusterProtocol.OUT_INCARNATION);
+        assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).isEqualTo(0xABCDEFL);
+        assertThat(record.getLong(ClusterProtocol.OUT_BODY_OFFSET)).as("no parent").isZero();
+        assertThat(record.getLong(ClusterProtocol.OUT_BODY_OFFSET + 8)).as("its first command").isEqualTo(1L);
+
+        propose(member, 0x999L);
+        assertThat(member.service.incarnation()).as("a later proposal changes nothing").isEqualTo(0xABCDEFL);
+        assertThat(session.replyIncarnation).as("and is told the one the shard has").isEqualTo(0xABCDEFL);
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+
+        command(member, 1, 1, order(MOVING, 0, 100));
+        assertThat(session.outcome).as("the request sent again").isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(session.command).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("every record carries its identity and its entry's position, and two members make the same records")
+    void everyRecordCarriesItsIdentityAndTwoMembersMakeTheSameRecords() {
+        Member first = new Member(new int[] {MOVING});
+        Member second = new Member(new int[] {MOVING});
+        for (final Member member : List.of(first, second)) {
+            nextOrderId = 500;
+            member.service.shard(3);
+            command(member, 1, 1, order(MOVING, 0, 100));
+            command(member, 1, 2, order(MOVING, 1, 100)); // crosses: fills on both orders
+            ingress.putLong(ClusterProtocol.HEADER_LENGTH, 77L);
+            member.send(ClusterProtocol.BOOK_REFRESH, 0, 0, 8);
+        }
+        long last = first.service.eventNumber();
+        assertThat(second.service.eventNumber()).isEqualTo(last);
+        UnsafeBuffer one = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        UnsafeBuffer two = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        long command = 0;
+        int count = 0;
+        int records = 0;
+        for (long number = 1; number <= last; number++) {
+            int length = first.service.outputRecord(number, one);
+            assertThat(second.service.outputRecord(number, two)).isEqualTo(length);
+            assertThat(two.byteArray()).as("record %d on the second member", number).startsWith(
+                    Arrays.copyOf(one.byteArray(), length));
+            if (one.getLong(ClusterProtocol.OUT_COMMAND_OFFSET) == 0L) {
+                continue; // the harness starts the venue outside any entry
+            }
+            records++;
+            assertThat(one.getLong(ClusterProtocol.OUT_EVENT_OFFSET)).isEqualTo(number);
+            assertThat(one.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).isEqualTo(INCARNATION);
+            assertThat(one.getInt(ClusterProtocol.OUT_SHARD_OFFSET)).isEqualTo(3);
+            assertThat(one.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
+            long recordCommand = one.getLong(ClusterProtocol.OUT_COMMAND_OFFSET);
+            count = recordCommand == command ? count + 1 : 1;
+            command = recordCommand;
+            assertThat(one.getInt(ClusterProtocol.OUT_COUNT_OFFSET)).as("record %d's count in command %d", number,
+                    command).isEqualTo(count);
+        }
+        assertThat(command).as("the refresh took the third command number").isEqualTo(3L);
+        assertThat(records).as("the two orders' and the refresh's records").isGreaterThan(4);
+    }
+
+    @Test
+    @DisplayName("a fork starts a new incarnation with its restore boundary; a repeat, 0 and a clash change nothing")
+    void aForkStartsANewIncarnation() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 1, 1, order(MOVING, 0, 100));
+        propose(member, 0x1L);
+        assertThat(session.replyBoundary).as("the last entry that wrote output").isEqualTo(header.position());
+        long events = member.service.eventNumber();
+
+        fork(member, 2, 0x7777L, 4_096L);
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(member.service.incarnation()).isEqualTo(0x7777L);
+        UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        member.service.outputRecord(events + 1, record);
+        assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                .isEqualTo(ClusterProtocol.OUT_INCARNATION);
+        assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).as("under the new one").isEqualTo(0x7777L);
+        int body = ClusterProtocol.OUT_BODY_OFFSET;
+        assertThat(record.getLong(body)).as("its parent").isEqualTo(INCARNATION);
+        assertThat(record.getLong(body + 8)).as("its first command").isEqualTo(2L);
+        assertThat(record.getLong(body + 16)).as("the fork entry's position").isEqualTo(header.position());
+        assertThat(record.getLong(body + 24)).as("the restore boundary it named").isEqualTo(4_096L);
+
+        fork(member, 2, 0x8888L, 0L);
+        assertThat(session.outcome).as("the same request again").isEqualTo(ClusterProtocol.DUPLICATE);
+        fork(member, 3, 0L, 0L);
+        assertThat(session.outcome).as("0 is never an incarnation").isEqualTo(ClusterProtocol.REFUSED);
+        fork(member, 4, -1L, 0L);
+        assertThat(session.outcome).as("nor -1, FIXP's null").isEqualTo(ClusterProtocol.REFUSED);
+        fork(member, 5, 0x7777L | (1L << 61), 0L);
+        assertThat(session.outcome).as("the low 60 bits of one the log has had").isEqualTo(ClusterProtocol.REFUSED);
+        fork(member, 6, INCARNATION, 0L);
+        assertThat(session.outcome).as("the parent's number").isEqualTo(ClusterProtocol.REFUSED);
+        assertThat(member.service.incarnation()).isEqualTo(0x7777L);
+
+        command(member, 1, 7, order(MOVING, 0, 101));
+        member.service.outputRecord(member.service.eventNumber(), record);
+        assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).as("a later record").isEqualTo(0x7777L);
+
+        Member restored = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
+        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        assertThat(restored.service.incarnation()).as("the incarnation is in the snapshot").isEqualTo(0x7777L);
+        fork(restored, 8, INCARNATION | (1L << 62), 0L);
+        assertThat(session.outcome).as("and so is the list of those before").isEqualTo(ClusterProtocol.REFUSED);
+        propose(restored, 0x1L);
+        assertThat(session.replyBoundary).as("and the last output's position").isEqualTo(header.position());
+    }
+
+    @Test
+    @DisplayName("a request of another format version is refused, counted, and changes nothing")
+    void aRequestOfAnotherFormatVersionIsRefused() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 1, 1, order(MOVING, 0, 100));
+        long canonical = canonicalDigest(member);
+        long events = member.service.eventNumber();
+
+        int length = codec.encode(order(MOVING, 1, 100), encodeBuffer, 0);
+        ingress.putBytes(ClusterProtocol.HEADER_LENGTH, encodeView, 0, length);
+        member.sendRaw(ClusterProtocol.COMMAND, 1, 2, length);
+        assertThat(session.outcome).as("version 0, as a release before T-0511 writes").isEqualTo(
+                ClusterProtocol.WRONG_VERSION);
+        assertThat(session.request).isEqualTo(2L);
+        assertThat(member.service.otherVersionRequests()).isEqualTo(1L);
+        assertThat(member.service.commandNumber()).isEqualTo(1L);
+        assertThat(member.service.eventNumber()).isEqualTo(events);
+        assertThat(canonicalDigest(member)).as("the venue is unchanged").isEqualTo(canonical);
+
+        command(member, 1, 2, order(MOVING, 0, 101));
+        assertThat(session.outcome).as("the producer's mark did not move").isEqualTo(ClusterProtocol.APPLIED);
+    }
+
+    @Test
+    @DisplayName("past the fill id's range nothing reaches the engine, and orders and cancels are answered")
+    void pastTheFillIdsRangeNothingReachesTheEngine() {
+        Member member = new Member(new int[] {MOVING});
+        MutableMatchingCommand resting = order(MOVING, 0, 100);
+        command(member, 1, 1, resting);
+        long restingOrder = resting.orderId();
+        member.service.commandNumberForTest(ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        assertThat(member.service.commandRangeUsed()).isEqualTo(1.0);
+        byte[] venueBefore = venueBytes(member);
+        int fillsBefore = member.fills().size();
+
+        MutableMatchingCommand crossing = order(MOVING, 1, 100).clOrdId("C-CROSS");
+        command(member, 1, 2, crossing);
+        assertThat(session.outcome).as("a done request").isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(session.command).isEqualTo(ClusterProtocol.FILL_ID_COMMAND_LIMIT + 1);
+        MatchingEvent reject = lastEvent(member);
+        assertThat(reject.orderId()).isEqualTo(crossing.orderId());
+        assertThat(reject.clOrdId()).as("the command's ClOrdID, copied from its bytes").isEqualTo("C-CROSS");
+        assertThat(reject.execType()).isEqualTo(ExecType.REJECTED.wireValue());
+        assertThat(reject.leavesQuantity()).isEqualTo(10L);
+        assertThat(reject.isRequestRefusal()).as("a new order's reject").isFalse();
+        assertThat(reject.refusalReason()).isEqualTo(RefusalReason.COMMAND_RANGE.wireValue());
+        assertThat(member.fills()).as("no fill: the engine never saw it").hasSize(fillsBefore);
+
+        MutableMatchingCommand cancel = new MutableMatchingCommand().commandType(CommandType.CANCEL.wireValue())
+                .sessionId(1).instrumentId(MOVING).orderId(restingOrder).clOrdId("");
+        command(member, 1, 3, cancel);
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        MatchingEvent refusal = lastEvent(member);
+        assertThat(refusal.orderId()).isEqualTo(restingOrder);
+        assertThat(refusal.isRequestRefusal()).as("the refusal of the cancel, not of the order").isTrue();
+        assertThat(refusal.refusedCommandType()).isEqualTo(CommandType.CANCEL.wireValue());
+        assertThat(refusal.refusalReason()).isEqualTo(RefusalReason.COMMAND_RANGE.wireValue());
+
+        MutableMatchingCommand replace = new MutableMatchingCommand()
+                .commandType(CommandType.CANCEL_REPLACE.wireValue()).sessionId(1).instrumentId(MOVING)
+                .orderId(restingOrder).orderType(OrderType.LIMIT.wireValue()).price(99).quantity(5).clOrdId("");
+        command(member, 1, 4, replace);
+        assertThat(lastEvent(member).refusedCommandType()).isEqualTo(CommandType.CANCEL_REPLACE.wireValue());
+
+        long events = member.service.eventNumber();
+        command(member, 1, 5, new MutableMatchingCommand().commandType(CommandType.CANCEL_ALL_DAY.wireValue())
+                .clOrdId(""));
+        assertThat(session.outcome).as("a command no client sent has no such answer").isEqualTo(
+                ClusterProtocol.EXHAUSTED);
+        assertThat(member.service.eventNumber()).isEqualTo(events);
+
+        assertThat(venueBytes(member)).as("the books and the bust index are unchanged").isEqualTo(venueBefore);
+        command(member, 1, 5, order(MOVING, 0, 100));
+        assertThat(session.outcome).as("each advanced the producer's mark: none is sent again for ever")
+                .isEqualTo(ClusterProtocol.DUPLICATE);
+
+        member.send(ClusterProtocol.FENCE, 2, 1, 0);
+        assertThat(session.outcome).as("a fence goes on").isEqualTo(ClusterProtocol.APPLIED);
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x4242L);
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH + 8, 0L);
+        member.send(ClusterProtocol.FORK, 2, 2, 16);
+        assertThat(member.service.incarnation()).as("and a fork").isEqualTo(0x4242L);
+    }
+
     // ---- helpers ----
+
+    private void propose(final Member member, final long incarnation) {
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH, incarnation);
+        member.send(ClusterProtocol.INCARNATION, 0, 0, 8);
+    }
+
+    private void fork(final Member member, final long requestNumber, final long incarnation, final long boundary) {
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH, incarnation);
+        ingress.putLong(ClusterProtocol.HEADER_LENGTH + 8, boundary);
+        member.send(ClusterProtocol.FORK, 1, requestNumber, 16);
+    }
+
+    private long canonicalDigest(final Member member) {
+        member.send(MatchingClusteredService.DIGEST, 0, 0, 0);
+        return member.service.canonicalDigest();
+    }
+
+    /// The venue's books and bust index, without the service's command number (the canonical digest
+    /// holds it, so it changes with every command).
+    private static byte[] venueBytes(final Member member) {
+        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(true);
+        VenueSnapshots.write(out, 0L, member.venue.instruments(), member.venue.admin());
+        return out.toByteArray();
+    }
+
+    /// The matching event of the member's last output record.
+    private MatchingEvent lastEvent(final Member member) {
+        UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        int length = member.service.outputRecord(member.service.eventNumber(), record);
+        assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                .isEqualTo(ClusterProtocol.OUT_EVENT);
+        ByteBuffer body = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_RECORD_LENGTH, 64);
+        new UnsafeBuffer(body).putBytes(0, record, ClusterProtocol.OUT_BODY_OFFSET,
+                length - ClusterProtocol.OUT_BODY_OFFSET);
+        return new SbeCodec().decode(body, 0);
+    }
 
     private void addDestination(final Member member, final String endpoint) {
         int length = ingress.putStringAscii(ClusterProtocol.HEADER_LENGTH, endpoint);
@@ -561,6 +822,11 @@ class MatchingClusteredServiceTest {
         }
 
         Member(final int[] instruments, final String channel, final List<String> destinations) {
+            this(instruments, channel, destinations, true);
+        }
+
+        Member(final int[] instruments, final String channel, final List<String> destinations,
+                final boolean withIncarnation) {
             SpikeVenue factory = new SpikeVenue(instruments, 1 << 8, 0);
             this.service = new MatchingClusteredService(new MatchingVenue.Factory() {
                 @Override
@@ -583,13 +849,26 @@ class MatchingClusteredServiceTest {
                 }
             }, channel, destinations, ClusterProtocol.OUTPUT_STREAM_ID, 1 << 10);
             this.venue = service.createVenue();
+            if (withIncarnation) {
+                service.incarnationForTest(INCARNATION);
+            }
             venue.instruments().start();
             events.clear();
             ackIndexes.clear();
         }
 
         void send(final int kind, final int epoch, final long requestNumber, final int bodyLength) {
-            ingress.putInt(ClusterProtocol.KIND_OFFSET, kind);
+            sendKindField(ClusterProtocol.versioned(kind), epoch, requestNumber, bodyLength);
+        }
+
+        /// A message as a release before T-0511 writes it: no format version in its kind.
+        void sendRaw(final int kind, final int epoch, final long requestNumber, final int bodyLength) {
+            sendKindField(kind, epoch, requestNumber, bodyLength);
+        }
+
+        private void sendKindField(final int kindField, final int epoch, final long requestNumber,
+                final int bodyLength) {
+            ingress.putInt(ClusterProtocol.KIND_OFFSET, kindField);
             ingress.putInt(ClusterProtocol.PRODUCER_OFFSET, PRODUCER);
             ingress.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
             ingress.putLong(ClusterProtocol.REQUEST_OFFSET, requestNumber);
@@ -649,9 +928,17 @@ class MatchingClusteredServiceTest {
         private int outcome = -1;
         private long command;
         private long event;
+        private long replyIncarnation;
+        private long replyBoundary;
 
         @Override
         public long offer(final DirectBuffer buffer, final int offset, final int length) {
+            if (ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.KIND_OFFSET))
+                    == ClusterProtocol.INCARNATION_REPLY) {
+                replyIncarnation = buffer.getLong(offset + ClusterProtocol.REPLY_INCARNATION_OFFSET);
+                replyBoundary = buffer.getLong(offset + ClusterProtocol.REPLY_BOUNDARY_OFFSET);
+                return result;
+            }
             offers++;
             request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
             outcome = buffer.getInt(offset + ClusterProtocol.ACK_OUTCOME_OFFSET);

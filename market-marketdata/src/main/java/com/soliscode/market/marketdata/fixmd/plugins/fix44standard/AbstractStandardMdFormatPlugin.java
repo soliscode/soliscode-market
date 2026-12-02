@@ -12,6 +12,7 @@ import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.Session;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.MdRejectReason;
 import com.soliscode.market.api.fixmd.spi.MdRequestView;
@@ -221,7 +222,15 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
         pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_UPDATE_ACTION, MD_UPDATE_ACTION_NEW);
         pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_TRADE);
         if (event.tradeId() > 0L) {
-            pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_ID, event.tradeId());
+            long incarnation = event.tradeIncarnation();
+            if (incarnation != 0L) {
+                // T-0511: the same text as on the trade's ExecutionReports and drop copy.
+                pos = FixTagWriter.writeTag(buf, pos, TAG_MD_ENTRY_ID);
+                pos += VenueIds.putTradeId(buf, pos, incarnation, event.tradeId());
+                buf[pos++] = FixTagWriter.SOH;
+            } else {
+                pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_ID, event.tradeId());
+            }
         }
         pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
         pos = writeReference(buf, pos, event.reference());

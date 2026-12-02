@@ -25,6 +25,7 @@ import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagDecimal;
 import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagLong;
 import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagText;
 import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagTimestamp;
+import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagTradeId;
 
 /// The FIX 4.4 outbound order-entry body encoders: `ExecutionReport (35=8)`,
 /// `OrderCancelReject (35=9)` and `BusinessMessageReject (35=j)` as raw ASCII bytes (F-040,
@@ -193,7 +194,7 @@ final class Fix44OeEncoders {
             p = tagTimestamp(out, p, T_TRANSACT_TIME, v.transactTimeMillis());
         }
         if (v.hasTradeReportId()) {
-            p = tagLong(out, p, T_TRADE_REPORT_ID, v.tradeReportId());
+            p = tagTradeId(out, p, T_TRADE_REPORT_ID, v.tradeIncarnation(), v.tradeReportId());
         }
         if (details && v.pegType() != PegType.NONE.wireValue()) {
             p = tagLong(out, p, T_PEG_PRICE_TYPE, pegPriceType(v.pegType(), v.side()));

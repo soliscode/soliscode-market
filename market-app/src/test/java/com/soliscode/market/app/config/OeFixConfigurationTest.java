@@ -384,7 +384,7 @@ class OeFixConfigurationTest {
             assertThatThrownBy(() -> configuration.oeFixPluginRegistry(bind(Map.of()), plugins))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("'test.next.major'")
-                    .hasMessageContaining("declares plugin API version 4.0.0")
+                    .hasMessageContaining("declares plugin API version 5.0.0")
                     .hasMessageContaining("start-up refused");
         }
     }

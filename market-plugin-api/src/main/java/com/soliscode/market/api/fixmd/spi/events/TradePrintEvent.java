@@ -48,6 +48,17 @@ public interface TradePrintEvent {
         return rptSeq();
     }
 
+    /// Returns the log incarnation of the trade of [#tradeId] (plugin API 4.0.0, T-0511): the
+    /// trade's id is the two together, and the number alone can repeat after the matching shard's
+    /// log is emptied or restored. A FIX dialect writes them as one text, the 22 characters of
+    /// `VenueIds.tradeId`, the same text as on the trade's `ExecutionReport`s. 0 where the venue has
+    /// no log incarnation (the number is then the id), and for an RFQ trade.
+    ///
+    /// @return the trade's log incarnation, or 0
+    default long tradeIncarnation() {
+        return 0L;
+    }
+
     /// Returns the fill event whose public-print attributes (price, quantity,
     /// execution date) are emitted on the wire.
     ///

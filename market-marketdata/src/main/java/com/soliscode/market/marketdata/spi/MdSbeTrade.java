@@ -34,6 +34,9 @@ import java.util.Objects;
 /// @param aggressorIsBuy `true` if the buy side was the aggressor, `false` if the sell side was
 /// @param executionTimeNanos venue-side execution timestamp (nanos since epoch)
 /// @param mechanism how the trade was made
+/// @param tradeIncarnation the log incarnation of the trade (T-0511; the wire
+///        `TradeReport.tradeIncarnation`, schema version 4): a trade's id is it and `tradeId`
+///        together. 0 where the venue has none, and for an RFQ trade
 public record MdSbeTrade(
         int instrumentId,
         long tradeId,
@@ -41,7 +44,8 @@ public record MdSbeTrade(
         long quantity,
         boolean aggressorIsBuy,
         long executionTimeNanos,
-        Mechanism mechanism) {
+        Mechanism mechanism,
+        long tradeIncarnation) {
 
     /// How a trade was made: the SBE `TradeMechanism` enum.
     public enum Mechanism {
@@ -67,6 +71,21 @@ public record MdSbeTrade(
     public MdSbeTrade(final int instrumentIdArg, final long tradeIdArg, final long priceArg, final long quantityArg,
             final boolean aggressorIsBuyArg, final long executionTimeNanosArg) {
         this(instrumentIdArg, tradeIdArg, priceArg, quantityArg, aggressorIsBuyArg, executionTimeNanosArg,
-                Mechanism.ORDER_BOOK);
+                Mechanism.ORDER_BOOK, 0L);
+    }
+
+    /// A trade with no log incarnation.
+    ///
+    /// @param instrumentIdArg the matching-layer instrument that traded
+    /// @param tradeIdArg venue-unique trade identifier, stable across feeds
+    /// @param priceArg execution price, fixed-point × 10⁹
+    /// @param quantityArg executed quantity
+    /// @param aggressorIsBuyArg `true` if the buy side was the aggressor, `false` if the sell side was
+    /// @param executionTimeNanosArg venue-side execution timestamp (nanos since epoch)
+    /// @param mechanismArg how the trade was made
+    public MdSbeTrade(final int instrumentIdArg, final long tradeIdArg, final long priceArg, final long quantityArg,
+            final boolean aggressorIsBuyArg, final long executionTimeNanosArg, final Mechanism mechanismArg) {
+        this(instrumentIdArg, tradeIdArg, priceArg, quantityArg, aggressorIsBuyArg, executionTimeNanosArg,
+                mechanismArg, 0L);
     }
 }

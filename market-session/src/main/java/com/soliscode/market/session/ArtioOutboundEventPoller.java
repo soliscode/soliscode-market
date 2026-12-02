@@ -878,6 +878,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         @Override public int refusedCommandType() { return e().refusedCommandType(); }
         @Override public int refusalReason() { return e().refusalReason(); }
         @Override public long streamEventId() { return e().streamEventId(); }
+        @Override public long logIncarnation() { return e().logIncarnation(); }
         @Override public int instrumentId() { return e().instrumentId(); }
         @Override public int side() { return e().side(); }
         @Override public int accountId() { return e().accountId(); }

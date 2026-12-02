@@ -38,6 +38,8 @@ import org.jspecify.annotations.Nullable;
 ///                        ExecutionReports carry it; 0 for none
 /// @param anonymous       T-0313 (RQ-13): an RFQ trade under the `ANONYMOUS` disclosure model; each firm's
 ///                        copy leaves out the other side's Account and ClOrdID
+/// @param matchIncarnation T-0511: the log incarnation of an order-book trade of the matching cluster: its
+///                        id is this and `matchId` together, written as one text in TrdMatchID. 0 for none
 public record DropCopyTradeRecord(
         int transType,
         long lastPrice,
@@ -51,7 +53,8 @@ public record DropCopyTradeRecord(
         int mechanism,
         long matchId,
         long secondaryExecId,
-        boolean anonymous) {
+        boolean anonymous,
+        long matchIncarnation) {
 
     /// T-0307: an order-book trade.
     public static final int ORDER_BOOK = 0;
@@ -97,7 +100,32 @@ public record DropCopyTradeRecord(
             final DropCopySideSnapshot passiveSideArg, final int mechanismArg, final long matchIdArg,
             final long secondaryExecIdArg) {
         this(transTypeArg, lastPriceArg, lastQuantityArg, transactTimeMsArg, aggressorFirmIdArg, passiveFirmIdArg,
-                symbolArg, aggressorSideArg, passiveSideArg, mechanismArg, matchIdArg, secondaryExecIdArg, false);
+                symbolArg, aggressorSideArg, passiveSideArg, mechanismArg, matchIdArg, secondaryExecIdArg, false, 0L);
+    }
+
+    /// A trade with no log incarnation: its `matchId` is its whole id.
+    ///
+    /// @param transTypeArg       TradeReportTransType
+    /// @param lastPriceArg       the trade's price
+    /// @param lastQuantityArg    the trade's quantity
+    /// @param transactTimeMsArg  the trade's time
+    /// @param aggressorFirmIdArg the aggressor's firm
+    /// @param passiveFirmIdArg   the passive side's firm
+    /// @param symbolArg          instrument symbol
+    /// @param aggressorSideArg   the aggressor's side
+    /// @param passiveSideArg     the passive side
+    /// @param mechanismArg       [#ORDER_BOOK] or [#RFQ]
+    /// @param matchIdArg         TrdMatchID, 0 for none
+    /// @param secondaryExecIdArg SecondaryExecID, 0 for none
+    /// @param anonymousArg       whether the copy leaves out the other side's Account and ClOrdID
+    public DropCopyTradeRecord(final int transTypeArg, final long lastPriceArg, final long lastQuantityArg,
+            final long transactTimeMsArg, final int aggressorFirmIdArg, final int passiveFirmIdArg,
+            final String symbolArg, final DropCopySideSnapshot aggressorSideArg,
+            final DropCopySideSnapshot passiveSideArg, final int mechanismArg, final long matchIdArg,
+            final long secondaryExecIdArg, final boolean anonymousArg) {
+        this(transTypeArg, lastPriceArg, lastQuantityArg, transactTimeMsArg, aggressorFirmIdArg, passiveFirmIdArg,
+                symbolArg, aggressorSideArg, passiveSideArg, mechanismArg, matchIdArg, secondaryExecIdArg,
+                anonymousArg, 0L);
     }
 
     /// Per-side snapshot of order context + fill, for the

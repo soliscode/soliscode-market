@@ -26,6 +26,7 @@ import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagDecimal;
 import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagLong;
 import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagText;
 import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagTimestamp;
+import static com.soliscode.market.session.fixoe.plugins.OeFixFields.tagTradeId;
 
 /// Writes the FIX 5.0 SP2 order-entry messages' bodies (Feature 040 §6.2): `8`, `9`, `j`, `r`, and
 /// the throttle extension's `CB` and `BF` (Rule CAP-3). The codes are [Fix50Sp2Codes]'. Each
@@ -202,7 +203,7 @@ final class Fix50Sp2OeEncoders {
             p = tagTimestamp(out, p, T_TRANSACT_TIME, v.transactTimeMillis());
         }
         if (v.hasTradeReportId()) {
-            p = tagLong(out, p, T_TRD_MATCH_ID, v.tradeReportId());
+            p = tagTradeId(out, p, T_TRD_MATCH_ID, v.tradeIncarnation(), v.tradeReportId());
         }
         if (v.hasThrottleStatus()) {
             p = tagLong(out, p, T_THROTTLE_STATUS, v.throttleStatus());

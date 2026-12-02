@@ -20,7 +20,8 @@ import com.soliscode.market.matching.VenueSnapshots;
 final class ReferenceVenue {
 
     private final MatchingVenue venue;
-    private long commandNumber;
+    /// T-0511: the cluster's first command number is the incarnation's; commands start at 2.
+    private long commandNumber = 1L;
 
     ReferenceVenue(final MatchingVenue.Factory factory) {
         this.venue = factory.create(new Discard());

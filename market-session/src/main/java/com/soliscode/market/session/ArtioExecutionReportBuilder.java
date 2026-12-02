@@ -22,6 +22,7 @@ import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
@@ -73,6 +74,8 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     // SBE ExecType wire values (mirror com.soliscode.market.api.ExecType)
     /// T-0269: the bit that sets a derived `ExecID` above every counter-issued one.
     private static final long DERIVED_EXEC_ID = 1L << 62;
+    private static final int STREAM_SHARD_SHIFT = 48;
+    private static final long STREAM_RECORD_MASK = (1L << STREAM_SHARD_SHIFT) - 1;
     private static final int EXEC_NEW           = 0;
     private static final int EXEC_PARTIAL_FILL  = 1;
     private static final int EXEC_FILL          = 2;
@@ -167,7 +170,28 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
     /// @return the `ExecID`
     static String derivedExecId(final MatchingEvent event, final ExecIdGenerator counter) {
         long stream = event.streamEventId();
-        return stream != 0L ? Long.toString(DERIVED_EXEC_ID | stream) : counter.next();
+        if (stream == 0L) {
+            return counter.next();
+        }
+        long incarnation = event.logIncarnation();
+        if (incarnation == 0L) {
+            // Topologies B and C, until ADR 054's step 9 retires them: no log incarnation.
+            return Long.toString(DERIVED_EXEC_ID | stream);
+        }
+        // T-0511: the record's identity, so a log that is emptied or restored never repeats one. The
+        // stream id holds 48 bits of the record number (ADR 043); the text has room for 56.
+        return VenueIds.execId(incarnation, (int) (stream >>> STREAM_SHARD_SHIFT) - 1, stream & STREAM_RECORD_MASK);
+    }
+
+    /// T-0511 (ADR 054): the text of a book trade's id on a FIX report: the log incarnation and the
+    /// fill id ([VenueIds#tradeId]) for an event of the matching cluster, the fill id's decimal
+    /// elsewhere.
+    ///
+    /// @param event a fill's event
+    /// @return the trade id's text
+    static String tradeIdText(final MatchingEvent event) {
+        long incarnation = event.logIncarnation();
+        return incarnation != 0L ? VenueIds.tradeId(incarnation, event.fillId()) : Long.toString(event.fillId());
     }
 
     private String execIdFor(final MatchingEvent event) {
@@ -242,7 +266,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         // correlate. The QFJ-side wrote this to tag 1003 (non-standard
         // alias); tests on the Artio path read tag 571 instead.
         if (event.fillId() != 0 && !isBustOrCorrect) {
-            encoder.tradeReportID(Long.toString(event.fillId()));
+            encoder.tradeReportID(tradeIdText(event));
         }
     }
 
@@ -468,6 +492,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
             view.avgPx(computeAvgPxFixed(ctx));
             if (event.fillId() != 0 && !isBustOrCorrect) {
                 view.tradeReportId(event.fillId());
+                view.tradeIncarnation(event.logIncarnation());
             }
         }
         fillText(view, event, ctx);
@@ -523,6 +548,7 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
                     ? "Order capacity reached for this instrument"
                     : "Remainder cancelled: order capacity reached for this instrument";
             case BOOK_INVARIANT -> "Order cancelled by the venue: order book check";
+            case COMMAND_RANGE -> "Order rejected: the matching shard takes no more orders (command range used up)";
             default -> null;
         };
     }

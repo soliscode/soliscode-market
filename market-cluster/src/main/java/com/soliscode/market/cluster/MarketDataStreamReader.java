@@ -94,13 +94,25 @@ public final class MarketDataStreamReader implements AutoCloseable {
         int work = client.poll();
         if (!refreshed) {
             long now = System.nanoTime();
-            if ((!refreshRequested || now - refreshRequestedAt > REFRESH_RETRY_NANOS)
+            // T-0511: nothing is asked before the shard's incarnation is known. A refresh would write
+            // nothing then, and the destination request before it would be one more entry in the log
+            // on every poll.
+            if (client.incarnation() != 0L
+                    && (!refreshRequested || now - refreshRequestedAt > REFRESH_RETRY_NANOS)
                     && client.requestOutputDestination(endpoint) && client.requestBookRefresh(token)) {
                 refreshRequested = true;
                 refreshRequestedAt = now;
             }
         }
         return work + reader.poll(limit);
+    }
+
+    /// T-0511: the log incarnation of the record being delivered to the handler; valid during its
+    /// call. A trade print's incarnation is its record's.
+    ///
+    /// @return the incarnation
+    public long recordIncarnation() {
+        return reader.recordIncarnation();
     }
 
     /// Whether this reader's book refresh has been delivered.

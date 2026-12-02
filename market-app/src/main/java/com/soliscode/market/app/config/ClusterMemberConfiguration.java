@@ -40,6 +40,9 @@ import com.soliscode.market.matching.FillEntryPool;
 import com.soliscode.market.matching.InstrumentRouter;
 import com.soliscode.market.matching.MatchingInstruments;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.MeterBinder;
+
 /// ADR 041 (T-0092) — a member of a shard's matching cluster (profile `matching-member`): the
 /// venue's matching engine, built by [MatchingConfiguration] as for any matching role, run as the
 /// cluster's service ([MatchingClusteredService]) by a [MatchingClusterMember].
@@ -117,6 +120,32 @@ public class ClusterMemberConfiguration {
     @Bean
     public LeaseManager matchingLeaseManager() {
         return new AlwaysHeld();
+    }
+
+    /// T-0511: each member's gauges, tagged with its shard:
+    ///
+    /// - `matching.cluster.command-range.used`: the share, 0 to 1, of the command numbers a fill id
+    ///   holds that the shard has used. At 1 it takes no more orders.
+    /// - `matching.cluster.log.incarnations`: how many incarnations the shard's log has had: 1, and
+    ///   one more for each fork of a restored log.
+    /// - `matching.cluster.requests.other-version`: requests refused as of another release's format.
+    ///
+    /// @param members the running members
+    /// @return the binder
+    @Bean
+    public MeterBinder matchingClusterMeters(final Members members) {
+        return registry -> {
+            for (int shard = 0; shard < members.all().size(); shard++) {
+                MatchingClusteredService service = members.all().get(shard).service();
+                String tag = Integer.toString(shard);
+                Gauge.builder("matching.cluster.command-range.used", service,
+                        MatchingClusteredService::commandRangeUsed).tag("shard", tag).register(registry);
+                Gauge.builder("matching.cluster.log.incarnations", service,
+                        MatchingClusteredService::incarnationCount).tag("shard", tag).register(registry);
+                Gauge.builder("matching.cluster.requests.other-version", service,
+                        MatchingClusteredService::otherVersionRequests).tag("shard", tag).register(registry);
+            }
+        };
     }
 
     /// The members of this process: one of each shard's cluster, each with its clustered media
@@ -212,6 +241,8 @@ public class ClusterMemberConfiguration {
                 environment.getProperty(PREFIX + "output-stream-id", Integer.class, ClusterProtocol.OUTPUT_STREAM_ID),
                 // T-0266: half T-0092's 65536, as each record slot doubled (market data's books).
                 environment.getProperty(PREFIX + "output-ring", Integer.class, 1 << 15));
+        // T-0511: the shard is part of each output record's identity.
+        service.shard(shard);
         LOG.info("Matching cluster member {} of shard {}, of {} (base port {}, dir {}); {}", memberId, shard, hosts,
                 spec.basePort(), spec.baseDir(), wiring);
         return MatchingClusterMember.launch(spec, service);

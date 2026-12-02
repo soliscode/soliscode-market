@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 
 import com.soliscode.market.api.InstrumentReference;
 import com.soliscode.market.api.PriceScale;
+import com.soliscode.market.api.VenueIds;
 
 /// How the order-entry dialects write a field's bytes (T-0182): text, numbers, prices, timestamps and
 /// the instrument's reference fields, which are the same in FIX 4.4 and FIX 5.0 SP2. Each dialect
@@ -113,6 +114,28 @@ public final class OeFixFields {
         System.arraycopy(tag, 0, out, p, tag.length);
         p += tag.length;
         p = writeLong(out, p, value);
+        out[p++] = SOH;
+        return p;
+    }
+
+    /// Writes a book trade's id (T-0511): the 22 characters of [VenueIds#tradeId] where the trade
+    /// has a log incarnation, the fill id's decimal where it has none.
+    ///
+    /// @param out the buffer
+    /// @param posIn where to write
+    /// @param tag the tag and `=`
+    /// @param tradeIncarnation the trade's log incarnation, or 0
+    /// @param tradeNumber the trade's number (its fill id)
+    /// @return the position after the field
+    public static int tagTradeId(final byte[] out, final int posIn, final byte[] tag, final long tradeIncarnation,
+            final long tradeNumber) {
+        if (tradeIncarnation == 0L) {
+            return tagLong(out, posIn, tag, tradeNumber);
+        }
+        int p = posIn;
+        System.arraycopy(tag, 0, out, p, tag.length);
+        p += tag.length;
+        p += VenueIds.putTradeId(out, p, tradeIncarnation, tradeNumber);
         out[p++] = SOH;
         return p;
     }

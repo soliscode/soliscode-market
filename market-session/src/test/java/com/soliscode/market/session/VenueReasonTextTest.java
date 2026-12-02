@@ -38,6 +38,18 @@ class VenueReasonTextTest {
     }
 
     @Test
+    @DisplayName("T-0511: an order refused past the fill id's range is rejected with a text that says so")
+    void anOrderRefusedPastTheFillIdsRangeIsRejectedWithItsText() {
+        // The event that the matching cluster's service builds: a new order's reject, with the reason.
+        assertThat(ArtioExecutionReportBuilder.venueReasonText(event(REJECTED, RefusalReason.COMMAND_RANGE, 0)))
+                .isEqualTo("Order rejected: the matching shard takes no more orders (command range used up)");
+        assertThat(CancelRejects.textFor(RefusalReason.COMMAND_RANGE)).as("the refusal of a cancel or a replace")
+                .isEqualTo("Request refused: the matching shard takes no more requests (command range used up)");
+        assertThat(CancelRejects.cxlRejReasonFor(RefusalReason.COMMAND_RANGE)).as("CxlRejReason: other")
+                .isEqualTo(99);
+    }
+
+    @Test
     @DisplayName("cancelled remainder says so")
     void cancelledRemainderSaysSo() {
         assertThat(ArtioExecutionReportBuilder.venueReasonText(event(CANCELLED, RefusalReason.PRICE_LEVEL_LIMIT, 0)))

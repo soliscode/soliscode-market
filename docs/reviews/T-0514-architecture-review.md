@@ -474,7 +474,9 @@ Measured on the development laptop, the matching hop only. The figures and their
 
 | Task | What | Blocked by |
 |---|---|---|
-| #511 | Step 1: the identity with a log incarnation, the output on disk | |
+| #511 | Step 1: the identity with a log incarnation | |
+| #537 | Busts and corrections through the log (split from #511 by the user, 2026-12-02, after its design review) | #511 |
+| #533 | Step 1, second half (split from #511 by the user, 2026-12-02): the output on disk, gaps, pruning, readers by identity. #520, #513, #310, #523, #524, #525 and #526 are blocked by it too | #511 |
 | #520 | Step 2: the client block, the aggregation cluster's order records | #511 |
 | #513 | Step 3: gateways read their state back | #511, #520 |
 | #522 | Step 4: several gateways, the totals, the breach levels | #520, #513 |
@@ -497,14 +499,14 @@ Measured on the development laptop, the matching hop only. The figures and their
 
 ### What has no task
 
-- **Busts, corrections and collar changes through the log** (item 1). It is a point to settle in #511's design.
+- **Busts, corrections and collar changes through the log** (item 1). It was a point to settle in #511's design. The user decided on 2026-12-02: busts and corrections in #537 (first in #511, then split from it after its design review), the collar change's sender in #534.
 - **The constitution's lines that change** (section 12, item 6). Each is decided by the user in the step that changes it.
 
 ### Two findings on retention, not folded into the design
 
 Codex's third run (2026-12-02, on the branch with ADR 054) found two faults in section 5's retention rules. The user stopped this document's review on 2026-12-01, so sections 5 and 7 are not changed. Both are points to settle in the design of the step that builds them.
 
-- **Pruning by the gap-free output alone is not enough** (item 2, R8). To fill a gap in the recorded output, a member replays the log from a snapshot taken before the gap. So a member must also keep a snapshot from before its earliest unfilled gap, and the log from that snapshot on. A later snapshot cannot make the missing output again. Owned by #511.
+- **Pruning by the gap-free output alone is not enough** (item 2, R8). To fill a gap in the recorded output, a member replays the log from a snapshot taken before the gap. So a member must also keep a snapshot from before its earliest unfilled gap, and the log from that snapshot on. A later snapshot cannot make the missing output again. Owned by #533 (#511 until the split of 2026-12-02).
 - **A reader that is inside the kept output can still miss a client block** (items 1, 2 and 4, R8). The output names only the log position of the client block, and R8 lets the log be pruned once its output is recorded, whatever an aggregation replica's position. The log must be kept as long as the output that points into it, or the block kept beside the output. Owned by #520.
 
 ### The decision record

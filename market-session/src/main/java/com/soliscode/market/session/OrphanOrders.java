@@ -188,14 +188,16 @@ public final class OrphanOrders {
         return new KeptEvent(e.eventType(), e.orderId(), e.execType(), e.fillPrice(), e.fillQuantity(),
                 e.leavesQuantity(), e.cumulativeQuantity(), e.eventSeqNo(), e.receiptTimestampNs(),
                 e.executionTimestampNs(), e.clOrdId(), e.fillId(), e.refusedCommandType(), e.refusalReason(),
-                e.streamEventId(), e.instrumentId(), e.side(), e.accountId(), e.isReplaceFill());
+                e.streamEventId(), e.logIncarnation(), e.instrumentId(), e.side(), e.accountId(),
+                e.isReplaceFill());
     }
 
     /// A copy of a kept event.
     private record KeptEvent(int eventType, long orderId, int execType, long fillPrice, long fillQuantity,
             long leavesQuantity, long cumulativeQuantity, long eventSeqNo, long receiptTimestampNs,
             long executionTimestampNs, String clOrdId, long fillId, int refusedCommandType, int refusalReason,
-            long streamEventId, int instrumentId, int side, int accountId, boolean replaceFill)
+            long streamEventId, long logIncarnation, int instrumentId, int side, int accountId,
+            boolean replaceFill)
             implements MatchingEvent {
         @Override
         public boolean isReplaceFill() {

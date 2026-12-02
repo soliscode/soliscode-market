@@ -79,7 +79,7 @@ class ClusterCommandClientSessionTest {
             assertThat(client.send(order(2))).isEqualTo(2L);
             SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the order after reconnecting");
             int leader = cluster.awaitLeader(TIMEOUT);
-            assertThat(cluster.service(leader).commandNumber()).isEqualTo(2L);
+            assertThat(cluster.service(leader).commandNumber()).as("the incarnation, then two orders").isEqualTo(3L);
             client.close();
         }
     }
@@ -102,7 +102,8 @@ class ClusterCommandClientSessionTest {
 
             assertThat(outcomes).containsOnly(ClusterProtocol.STALE_EPOCH);
             assertThat(older.unacknowledged()).as("a refusal acknowledges nothing").isEqualTo(2L);
-            assertThat(cluster.service(cluster.awaitLeader(TIMEOUT)).commandNumber()).isEqualTo(1L);
+            assertThat(cluster.service(cluster.awaitLeader(TIMEOUT)).commandNumber())
+                    .as("the incarnation, then the newer epoch's order").isEqualTo(2L);
             older.close();
             newer.close();
         }

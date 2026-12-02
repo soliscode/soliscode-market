@@ -68,6 +68,19 @@ public interface MatchingEventListener {
         // default no-op
     }
 
+    /// T-0511 (ADR 054): the log incarnation of a matching shard, told before the shard's first
+    /// trade and again when it changes (a fork of a restored log), in order with the shard's trades.
+    /// A trade's id is its log incarnation and its number, and the number names its shard
+    /// ([VenueIds#shardOfTrade]): a listener that publishes trade ids keeps the incarnation of each
+    /// shard and writes it with each trade ([VenueIds#tradeId]). Never told where trades do not come
+    /// from the matching cluster: their ids are their numbers.
+    ///
+    /// @param shard           the matching shard
+    /// @param logIncarnation  the incarnation of its log
+    default void onLogIncarnation(final int shard, final long logIncarnation) {
+        // default no-op
+    }
+
     /// T-0307 (Feature 011 Rule MD-1, ADR 049): an RFQ trade, for the trade print and last trade.
     /// Separate from [#onTrade] so that a listener tells the mechanism apart and an RFQ trade never
     /// reaches the order book's consumers (stop triggers, MD-3). Nothing of the quotes or the
