@@ -10,8 +10,10 @@ import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.cluster.ClientBlockException.Reason;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
+import com.soliscode.market.transport.codec.sbe.generated.MatchingCommandDecoder;
 
 import io.aeron.cluster.client.AeronCluster;
 import io.aeron.cluster.codecs.MessageHeaderDecoder;
@@ -36,6 +38,9 @@ import io.aeron.logbuffer.Header;
 /// Thread safety: one thread. It allocates: it is not on the order path.
 public final class ClientBlockReader {
 
+    /// Where a matching command's type is in its SBE body.
+    private static final int COMMAND_TYPE_OFFSET = MatchingCommandDecoder.commandTypeEncodingOffset();
+
     private final MemberArchive archive;
     private final long logRecordingId;
 
@@ -46,9 +51,11 @@ public final class ClientBlockReader {
     ///        gateway's own
     /// @param producerEpoch the producer's epoch
     /// @param timestamp the entry's time in the log, as the matching service saw it
+    /// @param commandType for a [ClusterProtocol#COMMAND], the matching command's type
+    ///        (`CommandType`'s wire value); 0 for any other kind
     /// @param block the entry's client block, or `null` for an entry that has none by design: a
     ///        cancel, a replace, an admin command, a move's entry
-    public record Entry(int kind, int producerId, int producerEpoch, long timestamp,
+    public record Entry(int kind, int producerId, int producerEpoch, long timestamp, int commandType,
             ClientBlock.@Nullable Order block) {
     }
 
@@ -59,6 +66,11 @@ public final class ClientBlockReader {
     ClientBlockReader(final MemberArchive archiveArg, final long logRecordingIdArg) {
         this.archive = archiveArg;
         this.logRecordingId = logRecordingIdArg;
+    }
+
+    /// Closes the subscription that the reader keeps for its replays.
+    void close() {
+        archive.close();
     }
 
     /// Reads the entries of some records.
@@ -156,8 +168,14 @@ public final class ClientBlockReader {
                     ? ClusterProtocol.COMMAND_LENGTH : 0);
             boolean hasBlock = kind == ClusterProtocol.SUSPENDED
                     || (kind == ClusterProtocol.COMMAND && length > blockOffset);
+            int commandType = kind == ClusterProtocol.COMMAND && length >= blockOffset
+                    ? buffer.getByte(offset + ClusterProtocol.HEADER_LENGTH + COMMAND_TYPE_OFFSET) & 0xFF : 0;
+            if (commandType == CommandType.NEW_ORDER.wireValue() && !hasBlock) {
+                // T-0539: never read as "no block by design", which is a cancel's answer.
+                throw refused(Reason.NO_BLOCK, place, "a new order's entry with no client block");
+            }
             return new Entry(kind, buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET),
-                    buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET), timestamp,
+                    buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET), timestamp, commandType,
                     hasBlock ? block(place, buffer, offset + blockOffset, length - blockOffset) : null);
         }
 

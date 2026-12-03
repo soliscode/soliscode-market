@@ -123,7 +123,7 @@ public final class OrderManager {
             case 1 -> processNewOrder(command, engine, localResults);          // NEW_ORDER
             case 2 -> processCancel(command, engine, localResults);            // CANCEL
             case 3 -> processCancelReplace(command, engine, localResults);     // CANCEL_REPLACE
-            case 4 -> processCancelAll(indexKey(command), engine, localResults); // CANCEL_ALL
+            case 4 -> processCancelAll(indexKey(command), engine); // CANCEL_ALL
             default -> {
                 // any other command type changes no order
             }
@@ -506,17 +506,24 @@ public final class OrderManager {
         mergeAndUpdateState(state, engine, engineEventCount, results);
     }
 
-    private void processCancelAll(final int sessionId, final ClobMatchingEngine engine,
-                                  final List<MatchingEvent> results) {
+    /// T-0539: each cancelled order's report is copied into a pooled event before it is kept.
+    /// `cancelOrder` fills one reused event for every order, so keeping that event itself made
+    /// the command's results the last order's report, once for each order.
+    private void processCancelAll(final int sessionId, final ClobMatchingEngine engine) {
         if (sessionId == ALL_SESSIONS_SENTINEL) {
             // Cancel everything — copy keys to avoid ConcurrentModificationException
             Long[] keys = orderStates.keySet().toArray(new Long[0]);
             for (final Long orderId : keys) {
-                cancelOrder(orderId, engine, results::add);
+                cancelOrder(orderId, engine, this::keepCopy);
             }
         } else {
-            cancelAllForSession(sessionId, results::add, engine);
+            cancelAllForSession(sessionId, this::keepCopy, engine);
         }
+    }
+
+    /// T-0539: keeps a copy of an event in this command's results.
+    private void keepCopy(final MatchingEvent event) {
+        localResults.add(copyToPool(event));
     }
 
     void cancelOrder(final long orderId, final ClobMatchingEngine engine, final Consumer<MatchingEvent> eventSink) {

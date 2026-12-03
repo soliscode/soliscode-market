@@ -171,10 +171,21 @@ public final class OutputRecordingScan {
                 && buffer.getLong(offset + ClusterProtocol.OUT_BODY_OFFSET) != 0L;
     }
 
+    /// The rule for where a recording may start for a reader's place: behind (R8) if its first
+    /// record is later than the record right after the place. One rule, for the reader and for a
+    /// process that chooses a member without a reader ([MemberRecordings]).
+    ///
+    /// @param sought the reader's place
+    /// @param firstRecordNumber the number of the recording's first record
+    /// @return whether the recording starts too late for the place
+    public static boolean startsBehind(final Place sought, final long firstRecordNumber) {
+        return sought.recordNumber() + 1 < firstRecordNumber;
+    }
+
     private void checkOrder(final Place place, final boolean fork, final long parent) {
         if (previousNumber == 0L) {
             Place sought = after;
-            if (sought != null && sought.recordNumber() + 1 < place.recordNumber()) {
+            if (sought != null && startsBehind(sought, place.recordNumber())) {
                 throw new OutputRecordingException(Reason.BEHIND, "the place is record " + sought.recordNumber()
                         + ", and the member's recording starts at record " + place.recordNumber());
             }

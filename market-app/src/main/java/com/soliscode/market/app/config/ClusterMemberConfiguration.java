@@ -180,6 +180,8 @@ public class ClusterMemberConfiguration {
     /// - `matching.cluster.output.recording.fills`: gaps filled since start.
     /// - `matching.cluster.output.recording.unfilled-seconds`: how long the current gap has lasted.
     /// - `matching.cluster.log.kept-before-snapshot-bytes`: the log kept before the newest snapshot.
+    /// - `matching.cluster.log.name-failures` (T-0539): how often naming the log's recording in the
+    ///   archive failed; a reader on another host passes the member by until it is named.
     private static void recordingMeters(final MeterRegistry registry, final OutputRecorder recorder,
             final String shard) {
         Gauge.builder("matching.cluster.output.recording.state", recorder, OutputRecorder::state)
@@ -196,6 +198,8 @@ public class ClusterMemberConfiguration {
                 OutputRecorder::unfilledSeconds).tag("shard", shard).register(registry);
         Gauge.builder("matching.cluster.log.kept-before-snapshot-bytes", recorder,
                 OutputRecorder::keptBeforeSnapshotBytes).tag("shard", shard).register(registry);
+        Gauge.builder("matching.cluster.log.name-failures", recorder, OutputRecorder::logNameFailures)
+                .tag("shard", shard).register(registry);
     }
 
     /// The members of this process: one of each shard's cluster, each with its clustered media

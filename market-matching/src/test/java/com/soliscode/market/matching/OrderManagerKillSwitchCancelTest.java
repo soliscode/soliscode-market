@@ -74,6 +74,35 @@ class OrderManagerKillSwitchCancelTest {
     }
 
     @Test
+    @DisplayName("a CANCEL_ALL command reports each cancelled order once, by its own order id (T-0539)")
+    void cancelAllCommandReportsEachOrderOnce() {
+        submitLimit(orderId(1, 1), 1, 100_0000L, 10, 1, 100);
+        submitLimit(orderId(1, 2), 1, 99_0000L,  20, 1, 100);
+        submitLimit(orderId(1, 3), 1, 98_0000L,  30, 1, 100);
+
+        List<MatchingEvent> events = orderManager.process(
+                new MutableMatchingCommand().commandType(4).sessionId(1).instrumentId(1), engine);
+
+        assertThat(events.stream().filter(e -> e.execType() == ExecType.CANCELLED.wireValue())
+                .map(MatchingEvent::orderId))
+                .containsExactlyInAnyOrder(orderId(1, 1), orderId(1, 2), orderId(1, 3));
+    }
+
+    @Test
+    @DisplayName("a CANCEL_ALL command for every session reports each cancelled order once (T-0539)")
+    void cancelAllCommandForEverySessionReportsEachOrderOnce() {
+        submitLimit(orderId(1, 1), 1, 100_0000L, 10, 1, 100);
+        submitLimit(orderId(2, 1), 2, 99_0000L,  20, 2, 200);
+
+        List<MatchingEvent> events = orderManager.process(new MutableMatchingCommand().commandType(4)
+                .sessionId(OrderManager.ALL_SESSIONS_SENTINEL).instrumentId(1), engine);
+
+        assertThat(events.stream().filter(e -> e.execType() == ExecType.CANCELLED.wireValue())
+                .map(MatchingEvent::orderId))
+                .containsExactlyInAnyOrder(orderId(1, 1), orderId(2, 1));
+    }
+
+    @Test
     @DisplayName("should cancel all for firm across sessions")
     void shouldCancelAllForFirmAcrossSessions() {
         // Firm 100: orders on session 1 AND session 2. Firm 200: orders on session 3.

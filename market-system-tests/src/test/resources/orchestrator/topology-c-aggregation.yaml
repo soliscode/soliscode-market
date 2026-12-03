@@ -1,0 +1,61 @@
+# Topology C deployment manifest with the aggregation cluster (ADR 055, T-0539) — three full hosts,
+# the matching layer an Aeron Cluster with one member on each (ADR 041), and an aggregation replica
+# on two of them.
+#
+# Per ADR-027 §Topology C (as amended by ADR 041) and ManifestValidator rules:
+#   - exactly 3 hosts
+#   - exactly 1 each of session-active, orchestrator-coordinator-active
+#   - exactly 3 matching-member, one per host; no matching-primary/standby, no sequencer (the
+#     cluster log is the sequencer)
+#   - at least 1 each of market-data-primary, market-data-standby; 3 etcd
+#   - 0 session-cold-spare, 0 orchestrator-coordinator-standby
+#
+# All three hosts are this machine in the tests: each has its own orchestrator agent, and each role
+# its own block of Aeron ports (ManifestHostResolver), so their channels do not meet.
+#
+# Template tokens substituted by the test harness at load time:
+#   ${marketAppJar}   — absolute path to market-app-*-boot.jar
+#   ${configOverlay}  — absolute path to the test-generated overlay YAML
+
+version: 1
+topology: C
+region: us-east-test
+
+artifact:
+  jar: "${marketAppJar}"
+  configOverlay: "${configOverlay}"
+
+hosts:
+  - id: host-1
+    address: 127.0.0.1
+    roles:
+      - SESSION_ACTIVE
+      - ADMIN_ACTIVE
+      - MATCHING_MEMBER
+      - MARKET_DATA_PRIMARY
+      - ORCHESTRATOR_AGENT
+      - ORCHESTRATOR_COORDINATOR_ACTIVE
+      - ETCD
+  - id: host-2
+    address: 127.0.0.1
+    roles:
+      - MATCHING_MEMBER
+      - MARKET_DATA_STANDBY
+      - AGGREGATION_REPLICA
+      - ORCHESTRATOR_AGENT
+      - ETCD
+  - id: host-3
+    address: 127.0.0.1
+    roles:
+      - MATCHING_MEMBER
+      - AGGREGATION_REPLICA
+      - ORCHESTRATOR_AGENT
+      - ETCD
+
+secrets:
+  source: FILE
+  path: /tmp/market-test-secrets
+
+observability:
+  prometheusScrapeIntervalSeconds: 15
+  lokiEndpoint: null

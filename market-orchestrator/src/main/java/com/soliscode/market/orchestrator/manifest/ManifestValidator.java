@@ -155,10 +155,7 @@ public final class ManifestValidator {
                     + matchingPrimary + ")");
             }
         }
-        if (m.matchingShards() > 1 && countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
-            errors.add(m.matchingShards() + " matching shards need a matching cluster (ADR 041): "
-                + "matching-member roles");
-        }
+        validateNeedsCluster(m, errors);
         if (marketDataPrimary < 1 && !layer) {
             errors.add(m.topology() + " requires at least 1 market-data-primary (got "
                 + marketDataPrimary + ")");
@@ -233,6 +230,22 @@ public final class ManifestValidator {
             // ADR 041: C's third host takes the etcd arbiter's place.
             errors.add(m.topology() + " requires 3-node etcd quorum (got "
                 + etcd + ")");
+        }
+    }
+
+    /// What only a matching cluster can serve: several shards (ADR 041), and an aggregation replica,
+    /// which reads the members' recordings (ADR 055, T-0539).
+    private static void validateNeedsCluster(final DeploymentManifest m, final List<String> errors) {
+        if (countRole(m, RoleSpec.MATCHING_MEMBER) != 0) {
+            return;
+        }
+        if (countRole(m, RoleSpec.AGGREGATION_REPLICA) > 0) {
+            errors.add("aggregation-replica reads a matching cluster's recordings (ADR 055): it requires "
+                + "matching-member roles");
+        }
+        if (m.matchingShards() > 1) {
+            errors.add(m.matchingShards() + " matching shards need a matching cluster (ADR 041): "
+                + "matching-member roles");
         }
     }
 

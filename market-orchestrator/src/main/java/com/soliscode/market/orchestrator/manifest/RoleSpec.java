@@ -71,7 +71,12 @@ public enum RoleSpec {
     // T-0266: last, for the same reason
     /// A host of the scaled-out market-data layer ([MarketDataSpec]): its processes, numbered
     /// across the deployment, are supervised as `market-data-<n>`.
-    MARKET_DATA("market-data");
+    MARKET_DATA("market-data"),
+
+    // T-0539: last, for the same reason
+    /// A replica of the aggregation cluster (ADR 054, ADR 055): it reads every matching shard's
+    /// output from a follower and keeps each client order's record. Only with a matching cluster.
+    AGGREGATION_REPLICA("aggregation-replica");
 
     private final String wire;
 

@@ -336,7 +336,7 @@ The incarnation itself is in the member's log lines: at start, when it is set, a
 
 ### Matching Cluster: The Output Recording (T-0533)
 
-A member of a matching cluster records its shard's output in its own archive (ADR 041, "The output on disk"), and reports seven gauges for each shard that it is a member of (label `shard`):
+A member of a matching cluster records its shard's output in its own archive (ADR 041, "The output on disk"), and reports seven gauges for each shard that it is a member of (label `shard`), and an eighth below:
 
 - `matching.cluster.output.recording.state`: 0 the service writes the recording; 1 the recorder has it, at the member's start or while it fills a gap from the log; 2 a fill, or opening or extending the recording, failed and is tried again every second; 3 the recording is refused and the member of that shard is stopped. **Alert on 2 and on 3.** At 2 the member goes on matching, and the recording falls behind until the cause is removed (the member's log says what failed). At 3 the member's log says what was found: the recording is of another log, or holds a record that the log did not make. Restore the member's whole directory from a copy taken while a member was stopped.
 - `matching.cluster.output.recording.checked`: 1 once the recording's last record has been compared with the log's, 0 before. After a restore and its fork, start the gateways and the readers only when the shard has a leader and every member that is up reports 1 here and the fork's incarnation.
@@ -345,6 +345,25 @@ A member of a matching cluster records its shard's output in its own archive (AD
 - `matching.cluster.output.recording.fills`: gaps filled since the member started. Each one means that the archive fell behind the service by more than `market.cluster.output-ring` records, or that the member started behind its recording. A fill builds a second matching venue in the member's heap for as long as it lasts.
 - `matching.cluster.output.recording.unfilled-seconds`: how long the recording has been out of the service's hands, 0 while the service writes it. **Alert when it stays above 0:** nothing is pruned meanwhile, and the member's disk grows.
 - `matching.cluster.log.kept-before-snapshot-bytes`: the log that the member keeps before its newest snapshot. With no pruning (`market.cluster.log-prune-interval` unset) it is the whole log up to that snapshot.
+
+A member also reports `matching.cluster.log.name-failures` (T-0539, label `shard`): how often it failed to name its log's recording in its archive. A reader on another host (an aggregation replica) passes a member by until its log is named; the member tries again every 5 seconds, and its recording of the output is not affected. **Alert when it keeps rising.**
+
+### Aggregation Replica (T-0539)
+
+A replica of the aggregation cluster (ADR 055) reports nine gauges of its own, and seven for each shard that it reads (label `shard`: the shard's number in the replica's settings):
+
+- `aggregation.replica.ready`: 1 once every shard has been caught up with, and only while no shard's reader waits. It is what the readiness file says.
+- `aggregation.replica.stopped`: 1 after a reader's error stopped the reading of every shard and the checkpoints (a refused entry, another log, a place ahead of a fork, an order id that two open records have). The process stays up, and its log says why. **Alert on 1:** an operator decides.
+- `aggregation.replica.waiting`: 1 while a shard's reader has no member that can serve it (no leader is known, no follower answers or names its log's recording, or the place is behind every follower), or while a replica with no checkpoint waits for a peer. **Alert when it stays at 1.** The log names what is waited for.
+- `aggregation.replica.incomplete`: 1 for a replica that started with no checkpoint at a recording that does not start at its log's first record: orders older than that have no record. It stays.
+- `aggregation.replica.records`: the open records.
+- `aggregation.replica.moved-instruments`: the instruments whose records ended at a move between shards (ADR 055, section 6).
+- `aggregation.replica.checkpoints`: checkpoints written since the replica started. `aggregation.replica.checkpoint.bytes` and `aggregation.replica.checkpoint.write-millis`: the last one's size, and how long reading stopped while it was written.
+- `aggregation.replica.shard.member`: the member that the shard is read from, -1 while it is not read. It is never the leader of a shard with several members, and it is the same on every replica.
+- `aggregation.replica.shard.record`: the number of the last output record applied. `aggregation.replica.shard.entry-time`: the time, in the shard's log, of that record's entry; the venue's time less this is how far the replica is behind.
+- `aggregation.replica.shard.held`: output records that wait for their entries (at most one read of the log each `market.aggregation.log-read-interval`).
+- `aggregation.replica.shard.moves`: how often the reader moved to another member.
+- `aggregation.replica.shard.reports-passed-by`: reports that named an order without a record: the resting side of an order older than the replica's start, the reports of an order that has ended, and those of a moved instrument. `aggregation.replica.shard.clashes`: orders that had the key or the order id of an open record when they were met; both records are kept.
 
 ### Stop-List Depth
 

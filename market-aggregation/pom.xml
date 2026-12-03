@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>market-aggregation</artifactId>
+    <packaging>jar</packaging>
+    <description>The aggregation cluster (ADR 054, ADR 055; T-0539): a replica reads every matching
+        shard's output and log recordings from the members' archives and keeps each client order's
+        record, with checkpoints that are a store. It reads through market-cluster's readers and
+        holds no io.aeron.cluster import. No Spring: market-app wires the replica as a role.</description>
+
+    <properties>
+        <!-- T-0539: line coverage (the parent's counter), measured 0.9189, rounded down -->
+        <jacoco.minimum.coverage>0.91</jacoco.minimum.coverage>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-cluster</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-transport</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-archive</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.agrona</groupId>
+            <artifactId>agrona</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
+        <!-- Test dependencies -->
+        <!-- The in-process cluster fixture (SpikeCluster), and the engine it runs. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-cluster</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-matching</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-cluster</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-driver</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

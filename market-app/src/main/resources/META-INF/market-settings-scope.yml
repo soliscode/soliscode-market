@@ -95,6 +95,8 @@ scopes:
   # --- market.clock, codec, config ----------------------------------------------------------------------------
   - prefix: market.clock
     applies: "Every topology and process role of the main venue process (not the market-data relay process)."
+  - prefix: market.aggregation
+    applies: "Only processes running the aggregation-replica role (a replica of the aggregation cluster under market.topology=ROLE_DRIVEN)."
   - prefix: market.cluster
     applies: "Only processes running the matching-member role (an Aeron Cluster member under market.topology=ROLE_DRIVEN)."
   - prefix: market.codec

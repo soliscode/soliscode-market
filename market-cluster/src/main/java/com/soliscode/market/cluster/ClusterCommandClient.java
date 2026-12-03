@@ -158,6 +158,28 @@ public final class ClusterCommandClient implements AutoCloseable {
     public static ClusterCommandClient connect(final String aeronDirectoryName, final String ingressEndpoints,
             final String egressChannel, final int producerIdArg, final int epochArg, final int capacityArg,
             final long resendAfterNanosArg, final AckListener listenerArg) {
+        return connect(aeronDirectoryName, ingressEndpoints, egressChannel,
+                AeronCluster.Configuration.egressStreamId(), producerIdArg, epochArg, capacityArg,
+                resendAfterNanosArg, listenerArg);
+    }
+
+    /// T-0539: as [#connect(String, String, String, int, int, int, long, AckListener)], with the
+    /// stream on which the leader replies: a process that is a client of several clusters gives each
+    /// its own, so that no client takes another cluster's replies.
+    ///
+    /// @param aeronDirectoryName the media driver's directory
+    /// @param ingressEndpoints the members' ingress endpoints (`id=host:port,...`)
+    /// @param egressChannel where the leader replies (`aeron:udp?endpoint=host:0`)
+    /// @param egressStreamId the stream of the replies
+    /// @param producerIdArg this producer's id
+    /// @param epochArg this producer's epoch; a replacement starts a higher one
+    /// @param capacityArg how many unacknowledged requests the outbox holds; a power of two
+    /// @param resendAfterNanosArg how long a request waits for its ack before it is resent
+    /// @param listenerArg receives the outcomes
+    /// @return the client
+    public static ClusterCommandClient connect(final String aeronDirectoryName, final String ingressEndpoints,
+            final String egressChannel, final int egressStreamId, final int producerIdArg, final int epochArg,
+            final int capacityArg, final long resendAfterNanosArg, final AckListener listenerArg) {
         Holder holder = new Holder();
         Connector connector = () -> {
             long deadline = System.nanoTime() + CONNECT_TIMEOUT_NANOS;
@@ -168,6 +190,7 @@ public final class ClusterCommandClient implements AutoCloseable {
                             .ingressChannel("aeron:udp?term-length=64k")
                             .ingressEndpoints(ingressEndpoints)
                             .egressChannel(egressChannel)
+                            .egressStreamId(egressStreamId)
                             .credentialsSupplier(new ClusterFormatCredentials())
                             .egressListener(holder));
                 } catch (final TimeoutException e) {

@@ -550,6 +550,80 @@ production target.
 -Dspike.idle=busy`, with `-Dspike.fillEveryMs=2000` or `-Dspike.scan=true` for the two loads. The
 figures are in the test's Surefire report.
 
+### A replica's reads — T-0539 measurements
+
+T-0539 (#539) is the second half of step 2 of architecture 1: an aggregation replica follows the
+output recording of one follower of each shard, and reads the log there in bounded replays, at most
+one each 20 ms ([ADR 055](decisions/055-aggregation-order-records.md)). Measured on the development
+laptop on 2026-12-03, as T-0520's and T-0533's (below): `MatchingClusterLatencyBenchmark` with
+`-Dspike.idle=busy` and a 256-byte block on every new order (`-Dspike.clientBlock=256`), three
+members as three processes, from a new order's scheduled send to its `New` event, the matching hop
+only. The branch with no reader, against the branch with a reader that follows a follower's
+recording with its blocks as a replica does (`-Dspike.follow=true`), and the same with the other
+follower stopped first, so that the follower that is read is the only one
+(`-Dspike.followAlone=true`). The runs were made in turn.
+
+**What these figures are not:** the production target, as for every figure of this laptop. And the
+reader here is the benchmark's, with a media driver of its own, **in the measuring JVM**: it and its
+driver take cores of a laptop on which three members already busy-spin, and a stall of the measuring
+client counts as latency. A replica in production is a process on another host.
+
+| | 1,000 orders/s: p50 | p90 | p99 | p99.9 | 5,000 orders/s: p50 | p90 | p99 | p99.9 |
+|---|---|---|---|---|---|---|---|---|
+| No reader (4 runs) | 301–304 µs | 469–474 µs | 527–532 µs | 0.7–9.2 ms | 113–115 µs | 140–143 µs | 222–277 µs | 0.9–3.0 ms |
+| A reader on the spare follower (4 runs) | 284–290 µs | 479–502 µs | 0.8–7.9 ms | 5.5–19 ms | 123–124 µs | 155–157 µs | 217–246 µs | 1.3–13 ms |
+| A reader on the only follower (4 runs) | 290–298 µs | 468–478 µs | 1.1–8.1 ms | 6–65 ms | 101–102 µs | 131–134 µs | 255–277 µs | 4.1–4.5 ms |
+| *Not built:* a reader that subscribes anew for each log read, on the spare follower (2 runs) | 403–841 µs | 7.4–13 ms | 16–23 ms | 19–53 ms | 118–119 µs | 224–325 µs | 8.7–10.4 ms | 16–18 ms |
+
+- **The reader keeps up.** In each run with a reader it read all 265,944 records of the 50 seconds
+  (260,001 commands), and none waited for its entry at the end. **Before two faults were found by
+  these runs it did not:** it read about 600 records a second, and then about 3,000, where 5,000
+  orders a second make about 10,000. It read the log once for each 64 records, and each read
+  subscribed only after it had asked for the replay, so it missed the replay's first set-up frame and
+  waited a tenth of a second for the next. A following reader now takes all that has arrived before
+  it reads the log, and a reader on another host subscribes once, beforehand, and keeps the
+  subscription (ADR 055, "As built"). No test had shown it: the tests wait for a replica after the
+  orders have stopped.
+- **At 5,000 orders a second, a reader on the spare follower costs about 9 µs at p50 and about 14 µs
+  at p90.** The runs do not overlap there. At p99 they are inside the spread of the runs with no
+  reader. At p99.9 they are 1.3 to 13 ms against 0.9 to 3.0 ms: likely worse, and the runs do not
+  establish by how much.
+- **At 1,000 orders a second the tail is worse with a reader, on the spare follower as on the only
+  one:** p99 of 0.8 to 8.1 ms against 0.53 ms. p50 and p90 do not show it. **The cause is not
+  established.** It does not fit the design's reasoning, by which a reader on a spare follower
+  leaves the leader's quorum alone: it is as large with three members as with two. The reader's
+  share of the laptop's cores (above) would explain both, and was not separated from a cost in the
+  members. So ADR 055's claim that a reader on the spare follower adds nothing to the order path
+  **is not shown by these runs, and is not refuted by them.** It needs a run with the reader on
+  another machine, or with pinned cores, which this laptop cannot give.
+- **With the other follower stopped,** the read follower is in the quorum. At 5,000 orders a second
+  p50 and p90 are lower than with three members (two members to wait for, and one process fewer on
+  the laptop), p99 is at the top of the spread, and p99.9 is 4.1 to 4.5 ms against 0.9 to 3.0 ms.
+- **A subscription for each log read was measured and not built** (the last row). The branch
+  review asked for it, so that an ended replay's image is freed at once. It cost milliseconds at
+  p99 at 5,000 orders a second, where the kept subscription shows none. Whether that is the
+  members' cost or the measuring JVM's (the reader maps and unmaps each image's terms there, fifty
+  times a second) was not separated.
+- **What the kept subscription costs the reader's media driver:** every log read is a replay with
+  an image of its own, and an ended one lingers for the driver's image liveness timeout (10 s by
+  default). At the end of each run the reader's driver directory held files of about 113 GiB
+  together in length: several hundred images, each three terms of the log (64 MiB here). They are
+  sparse, and only the bytes that a replay carried are ever written; **how much they really take
+  was not measured** (the file system of the laptop did not give block counts to the benchmark).
+  A replica's media driver should have a short image liveness timeout
+  (`aeron.image.liveness.timeout`), and its directory on a file system with sparse files.
+- **Nothing is allocated for a command on the matching thread** in any run (0 to 2 bytes a command,
+  as before).
+- **Runs that are not counted:** six made with the reader that read 600 records a second (their
+  figures were lost but one: each run overwrote the Surefire report), four with the reader that read
+  3,000, one short run made to find the fault, one made while a review ran on the machine, and two
+  that were to stop a follower and ran with no reader (their switches reached the build as one
+  argument). The runs with no reader are from four rounds: the reader's code does not run in them.
+
+**To run them again:** as for T-0533 below, with `-Dspike.clientBlock=256` and `-Dspike.follow=true`,
+and `-Dspike.followAlone=true` for the last row. The test's report says how many records the reader
+read and how many waited at the end.
+
 ### The client block in the log entry — T-0520 measurements
 
 T-0520 (#520) is the first half of step 2 of architecture 1: a new order's log entry carries the

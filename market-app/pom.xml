@@ -53,6 +53,11 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-cluster</artifactId>
         </dependency>
+        <!-- T-0539 (ADR 055): the aggregation replica, run by the aggregation-replica role. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-aggregation</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-rfq</artifactId>

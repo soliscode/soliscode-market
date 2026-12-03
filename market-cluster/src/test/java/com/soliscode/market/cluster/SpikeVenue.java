@@ -57,7 +57,7 @@ import com.soliscode.market.matching.StopList;
 /// icebergs, stops, auctions and a circuit breaker, sized for `capacity` orders per instrument, and
 /// an admin processor holding the bustable-fill index. Built the same way on every member, and for
 /// the baseline (today's matching channel), so both measure the same engine.
-final class SpikeVenue implements MatchingVenue.Factory {
+public final class SpikeVenue implements MatchingVenue.Factory {
 
     private final int[] instrumentIds;
     private final int capacity;
@@ -69,7 +69,7 @@ final class SpikeVenue implements MatchingVenue.Factory {
     ///
     /// @param instrumentCountArg how many instruments (ids 1..n)
     /// @param capacityArg orders per instrument
-    SpikeVenue(final int instrumentCountArg, final int capacityArg) {
+    public SpikeVenue(final int instrumentCountArg, final int capacityArg) {
         this(IntStream.rangeClosed(1, instrumentCountArg).toArray(), capacityArg, 0);
     }
 
@@ -79,7 +79,7 @@ final class SpikeVenue implements MatchingVenue.Factory {
     /// @param instrumentIdsArg the shard's instruments
     /// @param capacityArg orders per instrument
     /// @param shardArg the shard's id
-    SpikeVenue(final int[] instrumentIdsArg, final int capacityArg, final int shardArg) {
+    public SpikeVenue(final int[] instrumentIdsArg, final int capacityArg, final int shardArg) {
         this.instrumentIds = instrumentIdsArg.clone();
         this.capacity = capacityArg;
         this.shard = shardArg;

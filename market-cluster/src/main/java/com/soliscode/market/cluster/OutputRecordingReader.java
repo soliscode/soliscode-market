@@ -52,6 +52,10 @@ public final class OutputRecordingReader implements AutoCloseable {
     private @Nullable RuntimeException stop;
     /// T-0520: set for a reader opened with blocks; the records of a poll wait here for their entries.
     private @Nullable Blocks blocks;
+    /// T-0539: the least time between two reads of the log; 0 reads it at every poll that finds records.
+    private long logReadIntervalNanos;
+    private int maxHeld;
+    private long lastLogReadNanos;
 
     private OutputRecordingReader(final AeronArchive archiveArg, final OutputRecordingScan scanArg,
             final Subscription subscriptionArg, final long replaySessionArg, final long recordingIdArg,
@@ -127,6 +131,51 @@ public final class OutputRecordingReader implements AutoCloseable {
         return reader;
     }
 
+    /// T-0539: as [#openWithBlocks(AeronArchive, String, int, int, long, OutputRecordingScan.Place,
+    /// BlockHandler)], for a reader that follows the recording as it grows: the records that it
+    /// finds are held, and their entries are read in one bounded replay of the log at most once in
+    /// each interval, or sooner when many wait (ADR 055, section 3). A replay for each poll would
+    /// be thousands a second. The log's recording is the one that the member's archive names
+    /// ([LogRecordingMarker]).
+    ///
+    /// @param archive a client of the member's archive
+    /// @param replayChannel the channel of the output's replay and of the log's
+    /// @param replayStreamId the stream of the output's replay
+    /// @param logReplayStreamId the stream of the log's replays: another one than the output's
+    /// @param after the place to start after, or `null` to start at the recording's first record
+    /// @param handler receives the records and their blocks
+    /// @param logReadIntervalNanos the least time between two reads of the log
+    /// @param maxHeld how many records may wait before the log is read whatever the interval
+    /// @return the reader
+    /// @throws OutputRecordingException if the member has no output recording, or more than one,
+    ///         names no log recording or several, or the place is of another log
+    public static OutputRecordingReader openFollowing(final AeronArchive archive, final String replayChannel,
+            final int replayStreamId, final int logReplayStreamId, final OutputRecordingScan.@Nullable Place after,
+            final BlockHandler handler, final long logReadIntervalNanos, final int maxHeld) {
+        OutputRecordingReader reader = openWithBlocks(archive, replayChannel, replayStreamId, logReplayStreamId,
+                LogRecordingMarker.find(archive), after, handler);
+        reader.logReadIntervalNanos = logReadIntervalNanos;
+        reader.maxHeld = maxHeld;
+        reader.lastLogReadNanos = System.nanoTime() - logReadIntervalNanos;
+        return reader;
+    }
+
+    /// How far the replay has been read: a position of the output recording.
+    ///
+    /// @return the position, or -1 before the replay has arrived
+    public long replayPosition() {
+        Image replay = image;
+        return replay == null ? -1L : replay.position();
+    }
+
+    /// How many records wait for their entries (a reader opened with [#openFollowing]).
+    ///
+    /// @return the count
+    public int held() {
+        Blocks waiting = blocks;
+        return waiting == null ? 0 : waiting.places.size();
+    }
+
     /// Opens a reader that waits a given time for the replay to arrive (a test makes it short).
     static OutputRecordingReader open(final AeronArchive archive, final String replayChannel,
             final int replayStreamId, final OutputRecordingScan.@Nullable Place after,
@@ -176,6 +225,9 @@ public final class OutputRecordingReader implements AutoCloseable {
             }
         }
         int fragments = replay.poll(onFragment, FRAGMENT_LIMIT);
+        if (logReadIntervalNanos > 0L && fragments == FRAGMENT_LIMIT) {
+            fragments += takeArrived(replay);
+        }
         deliverWithBlocks();
         rethrowStop();
         if (fragments == 0 && (replay.isClosed() || replay.isEndOfStream())) {
@@ -183,6 +235,19 @@ public final class OutputRecordingReader implements AutoCloseable {
                     + "output recording " + recordingId);
         }
         return fragments;
+    }
+
+    /// T-0539: a following reader takes all that has arrived, up to what it may hold, before it
+    /// reads the log. A read of the log costs a replay's set-up, so one for each 64 records would
+    /// not keep up with a shard.
+    private int takeArrived(final Image replay) {
+        int taken = 0;
+        int more = FRAGMENT_LIMIT;
+        while (more == FRAGMENT_LIMIT && held() < maxHeld && stop == null) {
+            more = replay.poll(onFragment, FRAGMENT_LIMIT);
+            taken += more;
+        }
+        return taken;
     }
 
     /// Aeron's `Image.poll` catches what a fragment handler throws, gives it to the client's error
@@ -206,6 +271,12 @@ public final class OutputRecordingReader implements AutoCloseable {
         if (waiting == null || waiting.places.isEmpty()) {
             return;
         }
+        long now = System.nanoTime();
+        if (logReadIntervalNanos > 0L && waiting.places.size() < maxHeld
+                && now - lastLogReadNanos < logReadIntervalNanos) {
+            return; // T-0539: held until the interval has passed
+        }
+        lastLogReadNanos = now;
         try {
             waiting.deliver();
         } catch (final RuntimeException e) {
@@ -352,5 +423,9 @@ public final class OutputRecordingReader implements AutoCloseable {
             image = null;
         }
         CloseHelper.quietClose(subscription);
+        Blocks waiting = blocks;
+        if (waiting != null) {
+            waiting.reader.close();
+        }
     }
 }

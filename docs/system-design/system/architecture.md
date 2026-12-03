@@ -43,6 +43,8 @@ Session, Sequencer, Matching, and market-data processes may run on different hos
 
 **RFQ engine process placement:** in Topology B, the RFQ engine (`market-rfq`) runs as a separate process co-located with the matching engine on the same machine. In Topology C, the RFQ engine runs as a separate process on a dedicated host or co-located with the matching engine, depending on load. The RFQ engine communicates with the session layer via the FIX acceptor port and with the matching engine via the sequencer.
 
+**The aggregation cluster (ADR 054, ADR 055; T-0539).** Where matching runs as a cluster, replicas of the aggregation cluster run beside it, each a process of its own (the role `aggregation-replica`). A replica reads every matching shard's output and log recordings from the members' archives, always from a follower, and keeps each open order's record: the order as its client sent it, its current `ClOrdID` and its quantities. It writes checkpoints, which are a store, and a replica that has none copies another's. Replicas agree by reading the same records, not by talking: equal places give equal records. A replica decides nothing and sends nothing to a shard. Nothing reads the records yet: gateways read their state back in T-0513, and the totals for risk limits are T-0522. Topology A and the topologies without a matching cluster have no replica.
+
 ### Topology Deployment Matrix
 
 | Topology | Sequencer | Session | Matching | Market Data | RFQ | HA | Notes |

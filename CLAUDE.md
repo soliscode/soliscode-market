@@ -146,6 +146,7 @@ How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 | `market-sequencer` | Sequence numbers and the durable command log, one per matching shard |
 | `market-matching` | Order lifecycle, CLOB engine, matching threads, stop list, persistence |
 | `market-cluster` | Matching as an Aeron Cluster service (ADR 041). It holds every `io.aeron.cluster` import. |
+| `market-aggregation` | A replica of the aggregation cluster (ADR 054, ADR 055): reads every shard's recordings, keeps each client order's record, and its checkpoints are a store. No Spring. |
 | `market-rfq` | RFQ lifecycle: quote collection, selection, anonymization, execution |
 | `market-marketdata` | Depth-of-book broadcast (FIX and SBE), the MD event pump, the HA relay |
 | `market-audit` | Off-critical-path logging and trade records |

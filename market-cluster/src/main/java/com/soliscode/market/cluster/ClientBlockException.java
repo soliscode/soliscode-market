@@ -28,7 +28,10 @@ public final class ClientBlockException extends IllegalStateException {
         /// No entry of the log ends at the record's position.
         NOT_AN_ENTRY,
         /// The record's position is before the start of the log that the member has kept.
-        BEFORE_KEPT_LOG
+        BEFORE_KEPT_LOG,
+        /// T-0539: a new order's entry has no client block. No process of this release sends one,
+        /// and a reader cannot tell it from an order whose block was lost.
+        NO_BLOCK
     }
 
     /// Creates the exception.

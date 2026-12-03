@@ -86,6 +86,75 @@
       "description": "Whether the market-data FIX engine hands each accepted session to the market-data library at logon. false restores the older hand-off, in which a market-data request sent right after logon can be dropped; it exists for the in-JVM test harness only."
     },
     {
+      "name": "market.aggregation.dir",
+      "type": "java.lang.String",
+      "description": "The aggregation replica's directory: its checkpoints (ADR 055). Required with the aggregation-replica profile; start-up fails if it is unset. A newest checkpoint there that is refused (another format, a wrong checksum or length) fails the start: remove the file to start from the one before it, or from a peer's. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.hosts",
+      "type": "java.lang.String",
+      "description": "The host of each matching cluster member, by member id, separated by commas: the same list as market.cluster.hosts. The replica finds each member's archive and ingress from it and the shard's base port. Required with the aggregation-replica profile. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.shards",
+      "type": "java.lang.Integer",
+      "defaultValue": 1,
+      "description": "How many matching shards the replica reads. Shard n's cluster is at market.aggregation.shard-<n>.base-port (shard 0's at market.aggregation.base-port). A replica set to fewer shards than its newest checkpoint holds refuses to start. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.base-port",
+      "type": "java.lang.Integer",
+      "description": "The base port of shard 0's cluster, as market.cluster.base-port; shard n's is market.aggregation.shard-<n>.base-port. Required with the aggregation-replica profile. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.replay-endpoint",
+      "type": "java.lang.String",
+      "description": "Where the members' archives send their replays to this replica: this host and a UDP port (host:port). Required with the aggregation-replica profile. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.checkpoint-interval",
+      "type": "java.time.Duration",
+      "defaultValue": "1m",
+      "description": "How often the replica writes a checkpoint (a duration). A checkpoint is the whole state; reading stops while it is written. None is written while nothing was applied since the last one. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.log-read-interval",
+      "type": "java.time.Duration",
+      "defaultValue": "20ms",
+      "description": "The least time between two reads of a shard's log (a duration). The replica holds the output records that it has found and reads their entries in one bounded replay at most once in each interval, or sooner when 4,096 records wait, so its records are behind the member that it reads by up to this long. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.checkpoint-history",
+      "type": "java.time.Duration",
+      "defaultValue": "24h",
+      "description": "How long one checkpoint for each hour is kept, beside the two newest. The older ones are for a restore of a shard's log: the replica is then started from the newest checkpoint whose place is at or before the fork's boundary. Set it longer than the time between the saves that a restore can use, plus the time to decide on a restore; with a save a day, raise it above 24h. A checkpoint is as large as the open orders (about half a gigabyte for 1,000,000). Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.aeron-dir",
+      "type": "java.lang.String",
+      "description": "The directory of the replica's media driver. Default: Aeron's default directory on this host. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.archive-response-endpoint",
+      "type": "java.lang.String",
+      "description": "Where the members' archives answer this replica's requests (host:port). Default: the host of market.aggregation.replay-endpoint and any free port. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.egress-endpoint",
+      "type": "java.lang.String",
+      "description": "Where the shards' clusters answer the client by which the replica follows each shard's leader (host:port). Default: the host of market.aggregation.replay-endpoint and any free port. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.checkpoint-endpoint",
+      "type": "java.lang.String",
+      "description": "Where this replica answers another replica's request for its newest checkpoint (host:port). Unset: it answers none. Set it on every replica that another replica names in market.aggregation.peers. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.peers",
+      "type": "java.lang.String",
+      "description": "The checkpoint endpoints (host:port) of the other aggregation replicas, separated by commas. A replica that starts with no checkpoint of its own copies the best one of its peers, and starts from the recordings' first records only when every peer has answered that it has none that can be used. While a peer does not answer, the replica waits: take a peer that is gone for good out of this list. Read only with the aggregation-replica profile."
+    },
+    {
       "name": "market.cluster.member-id",
       "type": "java.lang.Integer",
       "description": "This process's member id in the matching cluster, 0 to n-1. Required with the matching-member profile; start-up fails if it is unset."

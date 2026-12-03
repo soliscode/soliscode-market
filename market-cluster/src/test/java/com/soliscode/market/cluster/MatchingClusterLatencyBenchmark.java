@@ -55,6 +55,12 @@ class MatchingClusterLatencyBenchmark {
     /// T-0533: a reader scans the leader's output recording from its start, again and again, while
     /// the cluster is measured (`-Dspike.scan=true`).
     private static final boolean SCAN = Boolean.getBoolean("spike.scan");
+    /// T-0539: a reader follows the output recording of the follower with the highest id, with its
+    /// blocks, as an aggregation replica does: one bounded replay of the log at most each 20 ms
+    /// (`-Dspike.follow=true`). With `-Dspike.followAlone=true` the other follower is stopped first,
+    /// so that the follower that is read is the only one, and the leader's quorum needs it.
+    private static final boolean FOLLOW = Boolean.getBoolean("spike.follow");
+    private static final boolean FOLLOW_ALONE = Boolean.getBoolean("spike.followAlone");
     /// T-0520: the length of the client block that each new order carries on the cluster's path
     /// (`-Dspike.clientBlock`; 0 for none, the command alone as before T-0520).
     private static final byte[] CLIENT_BLOCK = clientBlock(Integer.getInteger("spike.clientBlock", 0));
@@ -288,12 +294,16 @@ class MatchingClusterLatencyBenchmark {
         RecordingLoad(final SpikeProcesses processes, final int leader) {
             this.thread = new Thread(() -> run(processes, leader), "recording-load");
             thread.setDaemon(true);
-            if (FILL_EVERY_MS > 0 || SCAN) {
+            if (FILL_EVERY_MS > 0 || SCAN || FOLLOW) {
                 thread.start();
             }
         }
 
         private void run(final SpikeProcesses processes, final int leader) {
+            if (FOLLOW) {
+                follow(processes, leader);
+                return;
+            }
             if (!SCAN) {
                 while (!stopped) {
                     askFill(processes, leader);
@@ -319,6 +329,60 @@ class MatchingClusterLatencyBenchmark {
                     }
                 }
             }
+        }
+
+        /// T-0539: follows a follower's recording as a replica does, on a media driver of its own.
+        private void follow(final SpikeProcesses processes, final int leader) {
+            int follower = leader == 2 ? 1 : 2;
+            if (FOLLOW_ALONE) {
+                processes.kill(3 - leader - follower);
+            }
+            String dir = SpikeCluster.workDir("latency-follow-driver").toString();
+            long[] read = {0L};
+            try (MediaDriver driver = MediaDriver.launch(new MediaDriver.Context().aeronDirectoryName(dir)
+                    .threadingMode(ThreadingMode.SHARED).dirDeleteOnStart(true).dirDeleteOnShutdown(true));
+                    Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+                    AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeron(aeron)
+                            .ownsAeronClient(false)
+                            .controlRequestChannel(processes.archiveControlChannel(follower))
+                            .controlResponseChannel("aeron:udp?endpoint=localhost:0"));
+                    OutputRecordingReader reader = OutputRecordingReader.openFollowing(archive,
+                            processes.replayChannel(), 4400, 4401, null,
+                            (place, buffer, offset, length, entry) -> read[0]++, 20_000_000L, 4096)) {
+                LOG.info("cluster: a reader follows member {}'s recording with blocks{}", follower,
+                        FOLLOW_ALONE ? "; the other follower is stopped" : "");
+                long started = System.nanoTime();
+                while (!stopped) {
+                    if (reader.poll() == 0) {
+                        java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+                    }
+                    recordsRead = read[0];
+                }
+                LOG.info("cluster: the following reader read {} records in {} s, and {} waited for their entries "
+                        + "at the end", read[0], (System.nanoTime() - started) / 1_000_000_000L, reader.held());
+                LOG.info("cluster: the reader's media driver holds {} at the end", directoryUse(dir));
+            }
+        }
+
+        /// The files of a media driver's directory: how many, and their lengths together (the
+        /// images' terms are sparse files, so the lengths are not what they take).
+        private static String directoryUse(final String dir) {
+            long[] use = new long[2];
+            try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.walk(
+                    java.nio.file.Path.of(dir))) {
+                files.filter(java.nio.file.Files::isRegularFile).forEach(file -> {
+                    try {
+                        long size = java.nio.file.Files.size(file);
+                        use[0]++;
+                        use[1] += size;
+                    } catch (final java.io.IOException e) {
+                        return; // a file that went away meanwhile
+                    }
+                });
+            } catch (final java.io.IOException e) {
+                return "nothing that can be read: " + e;
+            }
+            return use[0] + " files of " + (use[1] >> 20) + " MiB together in length (sparse: not what they take)";
         }
 
         private void askFill(final SpikeProcesses processes, final int leader) {

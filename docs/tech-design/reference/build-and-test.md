@@ -401,6 +401,10 @@ graph TD
     market_event_feed_core["market-event-feed-core"] --> market_api
     market_event_feed_core --> market_transport
     market_event_feed["market-event-feed"] --> market_event_feed_core
+    market_aggregation["market-aggregation"] --> market_api
+    market_aggregation --> market_cluster["market-cluster"]
+    market_aggregation --> market_transport
+    market_app --> market_aggregation
     market_app["market-app"] --> market_refdata
     market_app --> market_session
     market_app --> market_sequencer
@@ -448,6 +452,7 @@ graph TD
 | `market-sequencer` | market-api, market-transport | Sequencer layer (sole business-logic exception to layer isolation — wraps Chronicle Queue directly) |
 | `market-matching` | market-api | Matching layer |
 | `market-rfq` | market-api | RFQ engine |
+| `market-aggregation` | market-api, market-cluster, market-transport | A replica of the aggregation cluster (ADR 054, ADR 055; T-0539): reads every matching shard's output and log recordings through `market-cluster`'s readers, keeps each client order's record, and writes checkpoints. No Spring and no `io.aeron.cluster` import; `market-app` runs it as the role `aggregation-replica`. Its cluster tests use `market-cluster`'s test-jar (`SpikeCluster`) |
 | `market-marketdata` | market-api | Market data broadcast |
 | `market-audit` | market-api (and `jackson-databind`, T-0309) | Off-critical-path audit services |
 | `market-admin` | market-api, market-transport | Admin interface: FIX admin sessions, REST controllers, JMX MBeans (Spring web/JMX annotations sanctioned here — see "Spring annotation confinement" below). DI wiring still lives in `market-app` |

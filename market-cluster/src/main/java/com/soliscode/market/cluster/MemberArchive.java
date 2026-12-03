@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
+import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -58,6 +59,8 @@ final class MemberArchive {
     private static final Logger LOG = LoggerFactory.getLogger(MemberArchive.class);
     private static final int FRAGMENT_LIMIT = 64;
     private static final long REPLAY_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
+    /// T-0539: how long a reader that is not the member waits after a replay that ended early.
+    private static final long CLIENT_EARLY_END_PAUSE_NANOS = 100_000_000L;
     private static final int SNAPSHOT_HEAD_LENGTH = 32;
     private static final int SNAPSHOT_RECORD_NUMBER_OFFSET = 16;
 
@@ -108,6 +111,12 @@ final class MemberArchive {
         boolean onMessage(DirectBuffer buffer, int offset, int length, Header header);
     }
 
+    /// How long to wait after a replay that the archive ended early; 0 for the member's own reader.
+    private long earlyEndPauseNanos;
+    /// Whether a subscription is added before a replay is asked for, and kept: a reader over UDP.
+    private boolean subscribesFirst;
+    private @Nullable Subscription clientSubscription;
+
     /// Creates the reader.
     ///
     /// @param aeronArg the recorder's Aeron client, on the member's media driver
@@ -145,7 +154,11 @@ final class MemberArchive {
     static MemberArchive ofClient(final Aeron aeron, final AeronArchive archive, final String replayChannel,
             final int replayStreamId) {
         File none = new File("");
-        return new MemberArchive(aeron, archive, none, none, () -> false, replayChannel, replayStreamId);
+        MemberArchive reader = new MemberArchive(aeron, archive, none, none, () -> false, replayChannel,
+                replayStreamId);
+        reader.earlyEndPauseNanos = CLIENT_EARLY_END_PAUSE_NANOS;
+        reader.subscribesFirst = true;
+        return reader;
     }
 
     /// The archive client.
@@ -265,6 +278,7 @@ final class MemberArchive {
         while (position < to && !assembler.halted) {
             long before = position;
             position = replayOnce(recordingId, position, to, assembler);
+            pauseAfterEarlyEnd(position < to && !assembler.halted);
             if (position > before) {
                 deadline = System.nanoTime() + REPLAY_TIMEOUT_NANOS;
             } else if (System.nanoTime() - deadline > 0) {
@@ -277,11 +291,30 @@ final class MemberArchive {
         return position;
     }
 
+    /// T-0539: the archive ended a replay early. A follower in an election stops the replays of its
+    /// log and then truncates it, which the archive refuses while a replay is active: a reader that
+    /// is not the member waits before it asks again.
+    private void pauseAfterEarlyEnd(final boolean endedEarly) {
+        if (endedEarly && earlyEndPauseNanos > 0L) {
+            LockSupport.parkNanos(earlyEndPauseNanos);
+        }
+    }
+
     private long replayOnce(final long recordingId, final long from, final long to, final Assembler assembler) {
+        // T-0539: a reader on another host subscribes before it asks for the replay, once, and keeps
+        // the subscription. A subscription added after the replay had started missed the replay's
+        // first set-up frame over UDP and waited for the next, a tenth of a second later: a reader
+        // that follows a shard could then read its log only a few times a second. A subscription
+        // added and closed for each replay was measured too, and cost milliseconds at p99 on the
+        // order path of the benchmark (`performance-targets.md`, "A replica's reads"). With one kept
+        // open, an ended replay's image lingers on the reader's media driver for the driver's image
+        // liveness timeout.
+        Subscription kept = keptSubscription();
         long replaySession = archive.startReplay(recordingId, from, to - from, replayChannel, replayStreamId);
-        String channel = ChannelUri.addSessionId(replayChannel, (int) replaySession);
         assembler.position = from;
-        try (Subscription subscription = aeron.addSubscription(channel, replayStreamId)) {
+        Subscription subscription = kept != null ? kept
+                : aeron.addSubscription(ChannelUri.addSessionId(replayChannel, (int) replaySession), replayStreamId);
+        try {
             Image image = awaitImage(subscription, (int) replaySession);
             if (image != null) {
                 drain(image, to, assembler);
@@ -290,8 +323,31 @@ final class MemberArchive {
             if (assembler.position < to) {
                 stopReplayQuietly(replaySession);
             }
+            if (kept == null) {
+                CloseHelper.quietClose(subscription);
+            }
         }
         return assembler.position;
+    }
+
+    /// The subscription that a reader on another host keeps for all its replays: the stream is
+    /// this reader's own, its replays come one after another, and each is found by its session.
+    private @Nullable Subscription keptSubscription() {
+        if (!subscribesFirst) {
+            return null;
+        }
+        Subscription kept = clientSubscription;
+        if (kept == null) {
+            kept = aeron.addSubscription(replayChannel, replayStreamId);
+            clientSubscription = kept;
+        }
+        return kept;
+    }
+
+    /// Closes what a reader on another host keeps open. The member's own reader keeps nothing.
+    void close() {
+        CloseHelper.quietClose(clientSubscription);
+        clientSubscription = null;
     }
 
     /// Reads a replay's image up to `to`, or until the handler stops it or the archive ends it.

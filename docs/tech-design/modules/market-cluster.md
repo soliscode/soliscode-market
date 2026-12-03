@@ -125,3 +125,20 @@ The design and its reasons are in ADR 041, "The client block in the log entry"; 
 | `FailoverRtoSystemTest` (`market-system-tests`) | An order sent over FIX with an `ExecInst` and an account is read back, with both, from a member's log |
 | `NewOrderBlocksTest`, `ArtioFixTranslatorSuspendTest` (`market-session`) | The block that a FIX order makes, the refusal of an order too long, a suspended order's entry and its failure |
 
+## 7. For readers on other hosts (T-0539)
+
+The design and its reasons are in ADR 055, sections 2, 3 and 11. `market-aggregation` is the first user.
+
+| Class | Responsibility |
+|---|---|
+| `OutputRecorder` | `nameLog`: a failure to name the log is counted (`logNameFailures`) and tried again at the housekeeping; the recording of the output goes on |
+| `LogRecordingMarker` | Names the log's recording in a member's archive: a recording on stream 4202 whose channel's alias is `market-log-<recording id>`, holding one message. `ensure` (the recorder's thread, after the output recording is open and again at the housekeeping until the log is there) removes the markers of other recordings and writes this one; `find` gives a reader the id, and refuses a member with none or several |
+| `MemberRecordings` | `survey` reads, without reading a recording through, the first record of the output recording, the log's recording that the archive names, and how far both are recorded. `Survey.holds` answers whether the recording can serve a place, by the reader's own rule (`OutputRecordingScan.startsBehind`); `reached` whether the member's log is recorded past the place's entry |
+| `OutputRecordingReader` | `openFollowing`: as `openWithBlocks`, with the log's recording from the marker, and the records held until the log is read, at most once in an interval or when many wait. `held`, `replayPosition` |
+| `ClientBlockReader` | An entry has its command's type. A new order's command with no block is refused (`ClientBlockException.Reason.NO_BLOCK`) |
+| `MemberArchive` | A reader that is not the member (`ofClient`) waits 100 ms after a replay that the archive ended early, and adds its subscription before it asks for its first replay, and keeps it (`close`) |
+| `ClusterCommandClient` | `connect` with an egress stream, for a process that is a client of several clusters |
+| `ClusterDirectoryFormat` | `DIRECTORY_FORMAT` = 4: the order manager reports each order of a cancel of all once, so a log of format 3 replays to other output than it recorded |
+
+**Tests:** `MatchingClusterLogMarkerTest` (three members: each names its log, a survey, a following reader gets every record with its block), `ClusterDirectoryFormatTest` (a directory of format 3 is refused), and `market-aggregation`'s cluster tests. `SpikeCluster` and `SpikeVenue` are public, and the module publishes a test-jar, for those tests.
+

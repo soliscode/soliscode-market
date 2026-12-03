@@ -67,7 +67,7 @@ thread and its process.
 |---|---|---|
 | 0 | T-0519 (done) | The cost of the changes on the order path, and the snapshot pause, on the development laptop |
 | 1 | T-0511 (done), T-0533 (done) | The identity with a log incarnation (T-0511), and the output on disk (T-0533). Split in two by the user, 2026-12-02. Built: ADR 041, "The output's identity and the log incarnation" and "The output on disk" |
-| 2 | T-0520 (done), T-0539 | The client block in the entry (T-0520), and the aggregation cluster's order records (T-0539). Split in two by the user, 2026-12-02. Built: ADR 041, "The client block in the log entry" |
+| 2 | T-0520 (done), T-0539 (done) | The client block in the entry (T-0520), and the aggregation cluster's order records (T-0539). Split in two by the user, 2026-12-02. Built: ADR 041, "The client block in the log entry", and [ADR 055](055-aggregation-order-records.md) |
 | 3 | T-0513 | Gateways read their state back |
 | 4 | T-0522 | Several gateways, the totals, and the breach levels |
 | 5 | T-0523 | `CLOSE_DAY` as one command, and settlement from the output |
@@ -79,6 +79,7 @@ thread and its process.
 | | T-0530, T-0531 | Upgrades while trading: a shard, and a gateway |
 | | T-0490, T-0527 | A marker and an incarnation on each store; the side as sent |
 | | T-0534, T-0537 | Through the log: the admin collar change; busts and corrections (split from T-0511 by the user, 2026-12-02) |
+| | T-0541 | A replace that self-match prevention cancels (an engine fault that T-0539's design review found) |
 | | T-0535, T-0536 | A wider trade number; a number of its own for each correction (both with step 6) |
 
 ## Consequences
@@ -86,7 +87,7 @@ thread and its process.
 - **Removed, as the steps merge:** the command and event logs and venue snapshots of Topologies B
   and C, the channel queues, the order-context log, the session journal, RFQ's Chronicle logs, the
   saved end-of-day date and settlement cuts, the matching lease and standby, and the live move.
-- **New stores:** the aggregation cluster's checkpoints, and RFQ's cluster log.
+- **New stores:** the aggregation cluster's checkpoints (built: ADR 055), and RFQ's cluster log.
 - **Eleven special rules remain** (R1 to R11 in the review's section 7). Each counts against the
   design. Among them: a report that may have been sent before a gateway was lost is sent again,
   marked `PossResend=Y`; a firm with sessions on several gateways can pass a firm-wide limit by

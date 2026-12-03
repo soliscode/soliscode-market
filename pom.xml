@@ -33,6 +33,7 @@
         <module>market-sequencer</module>
         <module>market-matching</module>
         <module>market-cluster</module>
+        <module>market-aggregation</module>
         <module>market-rfq</module>
         <module>market-marketdata</module>
         <module>market-audit</module>
@@ -370,6 +371,11 @@
             <dependency>
                 <groupId>com.soliscode</groupId>
                 <artifactId>market-cluster</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-aggregation</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

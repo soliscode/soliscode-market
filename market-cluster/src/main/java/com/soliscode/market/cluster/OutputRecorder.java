@@ -81,6 +81,9 @@ public final class OutputRecorder implements AutoCloseable {
     private long recordingId = Aeron.NULL_VALUE;
     private int counterId = CountersReader.NULL_COUNTER_ID;
     private boolean lent;
+    /// T-0539: whether the log's recording is named in the archive.
+    private boolean logNamed;
+    private volatile long logNameFailures;
     private @Nullable OutputGapFiller filler;
     private long offered;
     private OutputRecording.@Nullable End pendingEnd;
@@ -173,6 +176,14 @@ public final class OutputRecorder implements AutoCloseable {
         return keptBeforeSnapshotBytes;
     }
 
+    /// T-0539: how many times naming the log's recording in the archive failed. A reader on another
+    /// host passes this member by until it is named.
+    ///
+    /// @return the count
+    public long logNameFailures() {
+        return logNameFailures;
+    }
+
     /// How many times pruning has removed log.
     ///
     /// @return the count
@@ -261,9 +272,34 @@ public final class OutputRecorder implements AutoCloseable {
                 () -> stopped);
         this.member = opened;
         open(client, opened);
+        nameLog(client, opened);
         while (true) {
             checkStopped();
             step(client, opened);
+        }
+    }
+
+    /// T-0539: names the log's recording in the archive ([LogRecordingMarker]), once: a reader on
+    /// another host finds it there. Tried again at the housekeeping if the log is not there yet.
+    private void nameLog(final Aeron client, final MemberArchive opened) {
+        if (logNamed) {
+            return;
+        }
+        try {
+            MemberArchive.Recording log = opened.log();
+            if (log != null) {
+                LogRecordingMarker.ensure(client, opened, log.recordingId());
+                logNamed = true;
+            }
+        } catch (final MemberArchive.RecorderStoppedException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            // The name is for readers on other hosts: failing to write it must not take the member's
+            // recording of its output down. It is tried again at the next housekeeping.
+            long failures = logNameFailures + 1; // one writer, this thread
+            logNameFailures = failures;
+            LOG.warn("Member {}: the log's recording could not be named in the archive; tried again in {} s",
+                    settings.memberId(), TimeUnit.NANOSECONDS.toSeconds(HOUSEKEEPING_NANOS), e);
         }
     }
 
@@ -437,6 +473,7 @@ public final class OutputRecorder implements AutoCloseable {
         if (now - nextHousekeepingNanos > 0) {
             nextHousekeepingNanos = now + HOUSEKEEPING_NANOS;
             measureKept(opened);
+            nameLog(client, opened);
         }
         if (pruneAsked || (settings.pruneIntervalNanos() > 0L && now - nextPruneNanos > 0)) {
             pruneAsked = false;

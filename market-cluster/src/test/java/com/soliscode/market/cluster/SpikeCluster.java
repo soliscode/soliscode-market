@@ -31,7 +31,7 @@ import io.aeron.driver.ThreadingMode;
 ///
 /// In-process members share the JVM's heap and GC, which a production deployment does not; they
 /// share nothing else (each has its own driver, directories and ports).
-final class SpikeCluster implements AutoCloseable {
+public final class SpikeCluster implements AutoCloseable {
 
     static final int OUTPUT_STREAM_ID = ClusterProtocol.OUTPUT_STREAM_ID;
     private static final String HOST = "localhost";
@@ -64,7 +64,7 @@ final class SpikeCluster implements AutoCloseable {
     /// @param idleArg the idle strategy (`busy`, `yield`, `backoff`)
     /// @param heartbeatTimeoutMsArg the leader heartbeat timeout
     /// @param ringCapacityArg each member's output replay ring
-    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+    public SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
             final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg) {
         this(dirArg, memberCountArg, venueArg, idleArg, heartbeatTimeoutMsArg, ringCapacityArg,
                 OutputRecording.TERM_LENGTH);
@@ -79,7 +79,7 @@ final class SpikeCluster implements AutoCloseable {
     /// @param heartbeatTimeoutMsArg the leader heartbeat timeout
     /// @param ringCapacityArg each member's output replay ring
     /// @param recordingTermLengthArg the term length of each member's output recording
-    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+    public SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
             final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg,
             final int recordingTermLengthArg) {
         this(dirArg, memberCountArg, venueArg, idleArg, heartbeatTimeoutMsArg, ringCapacityArg,
@@ -97,7 +97,7 @@ final class SpikeCluster implements AutoCloseable {
     /// @param ringCapacityArg each member's output replay ring
     /// @param recordingTermLengthArg the term length of each member's output recording
     /// @param logTermLengthArg the term length of the cluster's log
-    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+    public SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
             final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg,
             final int recordingTermLengthArg, final int logTermLengthArg) {
         this(dirArg, memberCountArg, venueArg, idleArg, heartbeatTimeoutMsArg, ringCapacityArg,
@@ -115,7 +115,7 @@ final class SpikeCluster implements AutoCloseable {
     /// @param recordingTermLengthArg the term length of each member's output recording
     /// @param logTermLengthArg the term length of the cluster's log
     /// @param secondVenueArg whether the members can build a second venue
-    SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
+    public SpikeCluster(final Path dirArg, final int memberCountArg, final MatchingVenue.Factory venueArg,
             final String idleArg, final long heartbeatTimeoutMsArg, final int ringCapacityArg,
             final int recordingTermLengthArg, final int logTermLengthArg, final boolean secondVenueArg) {
         this.recordingTermLength = recordingTermLengthArg;
@@ -159,14 +159,14 @@ final class SpikeCluster implements AutoCloseable {
     /// The members' ingress endpoints.
     ///
     /// @return the endpoints
-    String ingressEndpoints() {
+    public String ingressEndpoints() {
         return specs[0].ingressEndpoints();
     }
 
     /// The client media driver's directory.
     ///
     /// @return the directory
-    String clientAeronDirectory() {
+    public String clientAeronDirectory() {
         return clientDriver.aeronDirectoryName();
     }
 
@@ -189,7 +189,7 @@ final class SpikeCluster implements AutoCloseable {
     ///
     /// @param index the member
     /// @return its service
-    MatchingClusteredService service(final int index) {
+    public MatchingClusteredService service(final int index) {
         MatchingClusterMember member = members[index];
         if (member == null) {
             throw new IllegalStateException("member " + index + " is stopped");
@@ -214,7 +214,7 @@ final class SpikeCluster implements AutoCloseable {
     ///
     /// @param timeout how long to wait
     /// @return the leader's index
-    int awaitLeader(final Duration timeout) {
+    public int awaitLeader(final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
             for (final int i : running()) {
@@ -230,7 +230,7 @@ final class SpikeCluster implements AutoCloseable {
     /// Stops a member at once (its service, consensus module, archive and driver).
     ///
     /// @param index the member
-    void stop(final int index) {
+    public void stop(final int index) {
         MatchingClusterMember member = members[index];
         members[index] = null;
         CloseHelper.quietClose(member);
@@ -239,7 +239,7 @@ final class SpikeCluster implements AutoCloseable {
     /// Starts a stopped member again with its log and snapshots.
     ///
     /// @param index the member
-    void restart(final int index) {
+    public void restart(final int index) {
         launch(index, specs[index].restart());
     }
 
@@ -249,7 +249,7 @@ final class SpikeCluster implements AutoCloseable {
     /// @param epoch its epoch
     /// @param listener receives acks
     /// @return the client
-    ClusterCommandClient client(final int producerId, final int epoch,
+    public ClusterCommandClient client(final int producerId, final int epoch,
             final ClusterCommandClient.AckListener listener) {
         return ClusterCommandClient.connect(clientAeronDirectory(), ingressEndpoints(),
                 "aeron:udp?endpoint=" + HOST + ":0", producerId, epoch, 1 << 16,
@@ -261,7 +261,7 @@ final class SpikeCluster implements AutoCloseable {
     ///
     /// @param index the member
     /// @return the client; the caller closes it
-    AeronArchive archive(final int index) {
+    public AeronArchive archive(final int index) {
         return AeronArchive.connect(new AeronArchive.Context()
                 .aeron(clientAeron)
                 .ownsAeronClient(false)
@@ -273,7 +273,7 @@ final class SpikeCluster implements AutoCloseable {
     ///
     /// @param index the member
     /// @return the channel
-    String replayChannel(final int index) {
+    public String replayChannel(final int index) {
         return "aeron:udp?endpoint=" + HOST + ":" + (outputPort + 1 + index);
     }
 
@@ -291,7 +291,7 @@ final class SpikeCluster implements AutoCloseable {
     /// @param timeout how long to wait
     /// @param work polled while waiting (clients, readers)
     /// @param what what is awaited, for the failure message
-    static void await(final BooleanSupplier condition, final Duration timeout, final Runnable work,
+    public static void await(final BooleanSupplier condition, final Duration timeout, final Runnable work,
             final String what) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (!condition.getAsBoolean()) {
@@ -301,6 +301,28 @@ final class SpikeCluster implements AutoCloseable {
             work.run();
             Thread.onSpinWait();
         }
+    }
+
+    /// T-0539: where the shard's members are, for a reader that finds them by the port layout.
+    ///
+    /// @return the cluster's base port; every member's host is the loopback host
+    public int basePort() {
+        return basePort;
+    }
+
+    /// T-0539: a port of the cluster's block that no member and no test reader uses.
+    ///
+    /// @param n which one, 0 to 3
+    /// @return the port
+    public int sparePort(final int n) {
+        return outputPort + 5 + n;
+    }
+
+    /// The loopback host that every member uses.
+    ///
+    /// @return the host
+    public static String host() {
+        return HOST;
     }
 
     @Override
@@ -350,7 +372,7 @@ final class SpikeCluster implements AutoCloseable {
     ///
     /// @param name the test's name
     /// @return the directory
-    static Path workDir(final String name) {
+    public static Path workDir(final String name) {
         return Path.of("target", "cluster-spike", name).toAbsolutePath();
     }
 

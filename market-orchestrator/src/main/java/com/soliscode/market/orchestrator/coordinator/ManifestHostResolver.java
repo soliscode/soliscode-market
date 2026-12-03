@@ -148,6 +148,10 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final String MATCHING_AERON = "--market.transport.matching-channel.aeron.";
     private static final String MATCHING_CLUSTER = "--market.transport.matching-channel.cluster.";
     private static final String CLUSTER = "--market.cluster.";
+    private static final String AGGREGATION = "--market.aggregation.";
+    private static final String UDP_ENDPOINT = "aeron:udp?endpoint=";
+    /// T-0539: the aggregation replicas' ports, from `aeronBasePort + 3500`: two for each replica.
+    private static final int AGGREGATION_OFFSET = 3_500;
     private static final String BROADCAST_AERON = "--market.admin.broadcast-channel.aeron.";
     private static final String MANUAL_MDC = "aeron:udp?control-mode=manual";
 
@@ -346,6 +350,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         if (isCluster(m)) {
             addClusterArgs(cmd, m, host, role);
             addSessionReplicationArgs(cmd, m, host, role);
+            addAggregationArgs(cmd, m, host, role);
         }
         addAuditArgs(cmd, m, role);
         if (MATCHING_ROLES.contains(role) && !etcdEndpoints.isBlank()) {
@@ -527,6 +532,51 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
     }
 
+    /// T-0539 (ADR 055): an aggregation replica's settings. It finds each shard's members by the
+    /// cluster's hosts and base ports, as a member does. Each replica has two ports of its own, by
+    /// its place among the replicas (from `aeronBasePort + 3500`): its replays arrive at the first
+    /// and a peer's requests for a checkpoint at the second. Its peers are the other replicas, and
+    /// its directory is its own, beside the cluster's.
+    ///
+    /// **It declares no readiness file.** A replica with no checkpoint waits for every peer to
+    /// answer before it reads, and a deploy starts processes one at a time and waits for each one's
+    /// readiness: the first replica of a new deployment would wait for a peer that the deploy had
+    /// not started, and the deploy for the first replica. So the deploy waits only until a replica
+    /// runs; `aggregation.replica.ready` says when it reads.
+    private void addAggregationArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
+            final RoleSpec role) {
+        if (role != RoleSpec.AGGREGATION_REPLICA) {
+            return;
+        }
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
+        List<HostRole> replicas = processes(m, EnumSet.of(RoleSpec.AGGREGATION_REPLICA));
+        int shards = m.matchingShards();
+        cmd.add(AGGREGATION + "dir=" + transportRoot + "/aggregation/" + host.id());
+        cmd.add(AGGREGATION + "hosts=" + String.join(",", members.stream().map(p -> p.host().address()).toList()));
+        cmd.add(AGGREGATION + "shards=" + shards);
+        for (int shard = 0; shard < shards; shard++) {
+            cmd.add(AGGREGATION + (shard == 0 ? "" : "shard-" + shard + ".") + "base-port=" + clusterBasePort(shard));
+        }
+        List<String> peers = new ArrayList<>();
+        for (int index = 0; index < replicas.size(); index++) {
+            HostSpec replica = replicas.get(index).host();
+            if (replica.id().equals(host.id())) {
+                cmd.add(AGGREGATION + "replay-endpoint=" + aggregationEndpoint(replica, index, 0));
+                cmd.add(AGGREGATION + "checkpoint-endpoint=" + aggregationEndpoint(replica, index, 1));
+            } else {
+                peers.add(aggregationEndpoint(replica, index, 1));
+            }
+        }
+        if (!peers.isEmpty()) {
+            cmd.add(AGGREGATION + "peers=" + String.join(",", peers));
+        }
+    }
+
+    /// One of the two ports of the replica at `index` among the deployment's replicas, as `host:port`.
+    private String aggregationEndpoint(final HostSpec host, final int index, final int offset) {
+        return host.address() + ":" + (aeronBasePort + AGGREGATION_OFFSET + 2 * index + offset);
+    }
+
     /// T-0269 (ADR 043): the session process and its cold spare replicate the order-entry sessions,
     /// each through an archive of its own: the active writes the session journal, the spare replays
     /// it from the active's archive. Each gets its own archive's endpoints and the other's.
@@ -623,7 +673,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// `aeron:udp?endpoint=<host address>:<port>` of one of a process's four ports.
     @SuppressWarnings("EnumOrdinal")
     private String endpoint(final HostSpec host, final RoleSpec role, final int offset) {
-        return "aeron:udp?endpoint=" + host.address() + ":" + (aeronBasePort + 4 * role.ordinal() + offset);
+        return UDP_ENDPOINT + host.address() + ":" + (aeronBasePort + 4 * role.ordinal() + offset);
     }
 
     /// The endpoints, at `offset`, of every process of the deployment that runs one of `roles`,

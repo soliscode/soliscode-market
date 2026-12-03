@@ -110,6 +110,26 @@ class ManifestValidatorTest {
     }
 
     @Test
+    @DisplayName("an aggregation replica needs a matching cluster, and is allowed beside one (T-0539)")
+    void anAggregationReplicaNeedsAMatchingCluster() {
+        DeploymentManifest m = canonicalTopologyD();
+        DeploymentManifest beside = new DeploymentManifest(m.version(), m.topology(), m.region(), m.artifact(),
+            List.of(m.hosts().get(0), toggled(m.hosts().get(1), RoleSpec.AGGREGATION_REPLICA), m.hosts().get(2)),
+            m.secrets(), m.observability());
+        assertThat(validator.validate(beside).errors()).noneMatch(e -> e.contains("aggregation-replica"));
+
+        DeploymentManifest without = new DeploymentManifest(m.version(), m.topology(), m.region(), m.artifact(),
+            List.of(toggled(m.hosts().get(0), RoleSpec.MATCHING_MEMBER),
+                toggled(m.hosts().get(1), RoleSpec.MATCHING_MEMBER, RoleSpec.AGGREGATION_REPLICA),
+                toggled(m.hosts().get(2), RoleSpec.MATCHING_MEMBER)),
+            m.secrets(), m.observability());
+        ManifestValidator.ValidationResult result = validator.validate(without);
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).anyMatch(e -> e.contains("aggregation-replica reads a matching cluster's "
+            + "recordings"));
+    }
+
+    @Test
     @DisplayName("a cluster topology needs three members and no matching pair or sequencer")
     void aClusterTopologyNeedsThreeMembersAndNoMatchingPairOrSequencer() {
         DeploymentManifest m = canonicalTopologyD();

@@ -71,8 +71,10 @@ public class VenueReadinessConfiguration {
         // ADR 041 (T-0092): a matching cluster member is ready once it has joined the cluster and
         // caught up, which may be long after its start (it needs a majority of the members); it
         // writes the readiness file itself (ClusterMemberConfiguration).
-        boolean clusterMember = environment.acceptsProfiles(Profiles.of("matching-member"));
-        return new VenueReadiness(file.isBlank() || clusterMember ? null : Path.of(file), conditions,
+        // T-0539 (ADR 055): so does an aggregation replica, which is ready once every shard is caught
+        // up with and only while none waits; it writes and removes the file itself (Replica).
+        boolean writesItsOwn = environment.acceptsProfiles(Profiles.of("matching-member", "aggregation-replica"));
+        return new VenueReadiness(file.isBlank() || writesItsOwn ? null : Path.of(file), conditions,
                 Duration.ofSeconds(timeoutSeconds), () -> ports(boundPorts, environment));
     }
 

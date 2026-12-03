@@ -50,6 +50,7 @@ import org.junit.platform.suite.api.Suite;
         TopologyDSystemTest.class,
         SessionFailoverSystemTest.class,
         FailoverRtoSystemTest.class,
+        AggregationReplicaSystemTest.class,
         RollingDeploySystemTest.class,
         MigrationDuringTradingSystemTest.class,
         MarketDataLayerSystemTest.class,
