@@ -43,7 +43,9 @@ public enum RejectCause {
     // T-0182: FIX 5.0 SP2 order entry
     REQUIRED_FIELD_MISSING,
     UNSUPPORTED_REQUEST_FIELD,
-    INVALID_REQUEST_FIELD
+    INVALID_REQUEST_FIELD,
+    // T-0520: an order whose client block does not fit a log entry
+    ORDER_TOO_LONG
 }
 ```
 
@@ -114,7 +116,7 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
                  INVALID_HANDL_INST,
                  UNSUPPORTED_REQUEST_FIELD -> 11;
             case REQUIRED_FIELD_MISSING,
-                 INVALID_REQUEST_FIELD -> 99;
+                 INVALID_REQUEST_FIELD, ORDER_TOO_LONG -> 99;
             case WRONG_TRADING_PHASE,
                  AUCTION_FREEZE -> 4;
             case KILL_SWITCH_ACTIVE -> 2;

@@ -754,7 +754,7 @@ class ArtioMarketAcceptorTest {
     /// T-0363: a translator mock with an RFQ id store, which the acceptor asks for a participant id at
     /// each disconnect.
     private static ArtioFixTranslator translatorMock() {
-        ArtioFixTranslator translator = org.mockito.Mockito.mock(ArtioFixTranslator.class);
+        ArtioFixTranslator translator = MockTranslators.translator();
         org.mockito.Mockito.when(translator.rfqIds()).thenReturn(new RfqIds(16));
         return translator;
     }

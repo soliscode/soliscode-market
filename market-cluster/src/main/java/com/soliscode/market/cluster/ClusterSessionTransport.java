@@ -11,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
@@ -107,6 +108,61 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
             }
             while (client.send(command) < 0) {
                 // The outbox is full: wait for acknowledgements.
+                client.poll();
+                Thread.onSpinWait();
+            }
+            client.poll();
+            return true;
+        }
+    }
+
+    /// T-0520: the command goes with the order's client block, which is copied into the outbox
+    /// before this returns.
+    @Override
+    public boolean send(final MatchingCommand command, final ClientBlock block) {
+        return send(command, block.bytes(), block.length());
+    }
+
+    /// Sends a command with a client block's bytes behind it; with no bytes, the command alone.
+    ///
+    /// @param command the command
+    /// @param block the block's bytes, from offset 0
+    /// @param blockLength the block's length, 0 for none
+    /// @return whether it was sent: `false` if the transport is closed
+    boolean send(final MatchingCommand command, final byte[] block, final int blockLength) {
+        if (blockLength == 0) {
+            return send(command);
+        }
+        synchronized (lock) {
+            if (closed) {
+                return false;
+            }
+            while (client.send(command, block, blockLength) < 0) {
+                client.poll();
+                Thread.onSpinWait();
+            }
+            client.poll();
+            return true;
+        }
+    }
+
+    /// T-0520: an order that entered suspended is a log entry of its own, with its block alone.
+    @Override
+    public boolean sendSuspended(final int instrumentId, final ClientBlock block) {
+        return sendSuspended(block.bytes(), block.length());
+    }
+
+    /// Sends a suspended order's block.
+    ///
+    /// @param block the block's bytes, from offset 0
+    /// @param blockLength the block's length
+    /// @return whether it was sent: `false` if the transport is closed
+    boolean sendSuspended(final byte[] block, final int blockLength) {
+        synchronized (lock) {
+            if (closed) {
+                return false;
+            }
+            while (client.sendSuspended(block, blockLength) < 0) {
                 client.poll();
                 Thread.onSpinWait();
             }

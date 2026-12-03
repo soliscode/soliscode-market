@@ -63,7 +63,7 @@ class ArtioMarketAcceptorDialectTest {
             TestDialects.fixt());
 
     private final SessionRegistry registry = new SessionRegistry();
-    private final ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+    private final ArtioFixTranslator translator = MockTranslators.translator();
     private final OeSessionDialects dialects = dialects();
     private final OeOutboundSender oe = new OeOutboundSender(dialects);
     private ArtioMarketAcceptor acceptor;

@@ -15,10 +15,12 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.transport.aeron.AeronTransport;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
@@ -53,6 +55,9 @@ class MatchingClusterLatencyBenchmark {
     /// T-0533: a reader scans the leader's output recording from its start, again and again, while
     /// the cluster is measured (`-Dspike.scan=true`).
     private static final boolean SCAN = Boolean.getBoolean("spike.scan");
+    /// T-0520: the length of the client block that each new order carries on the cluster's path
+    /// (`-Dspike.clientBlock`; 0 for none, the command alone as before T-0520).
+    private static final byte[] CLIENT_BLOCK = clientBlock(Integer.getInteger("spike.clientBlock", 0));
 
     /// A path from the session side to the matching engine and back.
     private interface OrderPath extends AutoCloseable {
@@ -64,6 +69,25 @@ class MatchingClusterLatencyBenchmark {
 
         @Override
         void close();
+    }
+
+    /// A client block of a length: an order whose `ClOrdID` fills what its numbers and other texts
+    /// leave. The service reads none of it, so one block serves every order.
+    private static byte[] clientBlock(final int length) {
+        if (length == 0) {
+            return new byte[0];
+        }
+        String account = "ACC-0001";
+        String sender = "SENDER01";
+        int clOrdId = length - ClientBlock.MIN_LENGTH - account.length() - sender.length();
+        ClientBlock block = new ClientBlock();
+        OrderContext order = new OrderContext(1L, "C".repeat(Math.max(0, clOrdId)), 1, 1, 0, 2, 0, 1_000L, 10L, 0L, 0L,
+                1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        if (clOrdId < 0 || !block.encode(ClientBlock.TYPE_ORDER, order, account, sender, null)) {
+            throw new IllegalArgumentException("-Dspike.clientBlock=" + length + ": a block is "
+                    + (ClientBlock.MIN_LENGTH + account.length() + sender.length()) + " to " + ClientBlock.MAX_LENGTH);
+        }
+        return Arrays.copyOf(block.bytes(), block.length());
     }
 
     @Test
@@ -110,7 +134,10 @@ class MatchingClusterLatencyBenchmark {
             client.onNewLeader(reader::onNewLeader);
             OrderPath path = new OrderPath() {
                 @Override public void send(final MatchingCommand command) {
-                    while (client.send(command) < 0) {
+                    boolean blocked = CLIENT_BLOCK.length > 0
+                            && command.commandType() == CommandType.NEW_ORDER.wireValue();
+                    while ((blocked ? client.send(command, CLIENT_BLOCK, CLIENT_BLOCK.length)
+                            : client.send(command)) < 0) {
                         poll();
                     }
                 }

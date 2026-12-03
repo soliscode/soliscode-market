@@ -156,6 +156,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private volatile ZoneId venueZone = ZoneOffset.UTC;
     /// T-0291: the instruments' trading dates, for a GTD order given only its ExpireDate.
     private volatile @Nullable TradingDates tradingDates;
+    private final NewOrderBlocks blocks = new NewOrderBlocks(); // T-0520: the new order's client block
 
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
@@ -377,15 +378,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String account = a.hasAccount() ? a.account().toString() : null;
             OrderContext immutable = newOrderContext(a, orderId, instrumentId, sessionId, firmId, account,
                     (byte) pegType, execInstMask, rateLimitCtx);
-            String clOrdId = immutable.clOrdId();
             MutableOrderContext ctx = new MutableOrderContext(
                     immutable, symbol, account, senderCompId);
-
-            // T-0301: one id space per session with its RFQ QuoteIDs and QuoteRespIDs.
-            if (orderContextStore.isClOrdIdTaken(clOrdId, sessionId, senderCompId)
-                    || usedInRfq(sessionId, clOrdId)) {
-                rejectWithCause(rejectCallback, orderId,
-                        RejectCause.DUPLICATE_CLORDID, "Duplicate ClOrdID: " + clOrdId);
+            if (!newOrderIdAndBlock(a, immutable, account, senderCompId, rejectCallback)) {
                 return null;
             }
 
@@ -407,6 +402,29 @@ public final class ArtioFixTranslator implements VenueClockAware {
                     RejectCause.INTERNAL_ERROR, "Internal error");
             return null;
         }
+    }
+
+    /// A new order's `ClOrdID` is free (T-0301: one id space per session with its RFQ QuoteIDs and
+    /// QuoteRespIDs), and its client block fits a log entry (T-0520: a block is never cut).
+    private boolean newOrderIdAndBlock(final OeNewOrderView a, final OrderContext order,
+            final @Nullable String account, final String senderCompId, final RejectSink rejectCallback) {
+        String clOrdId = order.clOrdId();
+        if (orderContextStore.isClOrdIdTaken(clOrdId, order.sessionId(), senderCompId)
+                || usedInRfq(order.sessionId(), clOrdId)) {
+            rejectWithCause(rejectCallback, order.orderId(), RejectCause.DUPLICATE_CLORDID,
+                    "Duplicate ClOrdID: " + clOrdId);
+            return false;
+        }
+        if (!blocks.make(order, account, senderCompId, a.hasExecInst() ? a.rawExecInst() : null)) {
+            rejectWithCause(rejectCallback, order.orderId(), RejectCause.ORDER_TOO_LONG, NewOrderBlocks.TOO_LONG_TEXT);
+            return false;
+        }
+        return true;
+    }
+
+    /// T-0520: the client blocks of new orders.
+    NewOrderBlocks blocks() {
+        return blocks;
     }
 
     /// A `NewOrderSingle`'s values held exactly (T-0288) and its instrument (Feature 041 RD-4).
@@ -641,9 +659,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
         if ((immutable.execInst() & ExecInstFlags.SUSPEND) != 0) {
             ctx.markSuspended();
-            rejectCallback.onOrderSuspended(ctx);
+            if (blocks.sendSuspended(immutable, rejectCallback)) { // T-0520: its log entry, the block alone
+                rejectCallback.onOrderSuspended(ctx);
+            }
             return null;
         }
+        blocks.accepted(immutable.orderId());
 
         return commandFactory.newOrder(
                 immutable.sessionId(), immutable.instrumentId(), immutable.orderId(),

@@ -15,10 +15,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.matching.FillIdAllocator;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
@@ -54,6 +56,7 @@ class MatchingClusterMigrationTest {
     /// Fill events by fill id: both sides of a trade carry its id.
     private final Map<Long, Integer> fills = new HashMap<>();
     private long nextOrderId = 1;
+    private final ClientBlock block = new ClientBlock();
 
     @Test
     @DisplayName("an instrument moves to another shard while it trades")
@@ -192,9 +195,18 @@ class MatchingClusterMigrationTest {
         return agent.progress(MOVING).orElseThrow();
     }
 
+    /// T-0520: every order goes with a client block of the longest length. The source's tap and the
+    /// target's apply carry the command alone, so the move, its books and its allocation are as
+    /// without blocks; a tap that copied the block would not fit its record, and stop the member.
     private void send(final ShardedClusterTransport venue, final MutableMatchingCommand command) {
         sent.add(command);
-        assertThat(venue.send(command)).isTrue();
+        OrderContext order = new OrderContext(command.orderId(), "L".repeat(ClientBlock.MAX_LENGTH
+                - ClientBlock.MIN_LENGTH), command.instrumentId(), 1, command.side(), command.orderType(), 0,
+                command.price(), command.quantity(), 0L, 0L, command.accountId(), command.firmId(), 0L, 0L, null, 0L,
+                (byte) 0, 0, 0L, 0);
+        assertThat(block.encode(ClientBlock.TYPE_ORDER, order, null, null, null)).isTrue();
+        assertThat(block.length()).isEqualTo(ClientBlock.MAX_LENGTH);
+        assertThat(venue.send(command, block)).isTrue();
     }
 
     private void drainEvents(final ShardedClusterTransport venue) {

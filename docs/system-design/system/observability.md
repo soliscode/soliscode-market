@@ -325,11 +325,12 @@ Pre-trade rejection breakdown: `market.pretrade.rejections.total` (counter) with
 
 ### Matching Cluster: Command Range, Log Incarnations, Requests Of Another Format (T-0511)
 
-A member of a matching cluster reports three gauges for each shard that it is a member of (label `shard`):
+A member of a matching cluster reports four gauges for each shard that it is a member of (label `shard`):
 
 - `matching.cluster.command-range.used`: the share, 0 to 1, of the command numbers that a fill id holds (2^39 − 1) that the shard has used. **Alert well before 1:** at 1 the shard takes no more orders (every order is rejected, every cancel and replace refused), and only new directories take it on. The member also logs a warning once after each start, at the first command number at or past 0.9. T-0535 widens the range.
 - `matching.cluster.log.incarnations`: how many incarnations the shard's log has had: 1 for a log that was never restored, and one more for each fork (ADR 041, "The output's identity and the log incarnation"). 0 means that no client has connected to a new log yet. A change is an operator's fork: alert on one that nobody ran.
 - `matching.cluster.requests.other-version`: requests refused because they were of another release's format. Above 0, a client of another release reached the log: stop it. (A client of an earlier release is refused when it connects, and writes nothing.)
+- `matching.cluster.requests.malformed` (T-0520): requests that the shard did not read because their length is not one that their kind can have: shorter than a header or than the kind's fixed part, or longer than a log entry holds (2,048 bytes). A numbered one is acknowledged as refused, and any other is dropped; the member logs the first. No process of this release sends one. Above 0, something else writes to the shard's log: find it and stop it.
 
 The incarnation itself is in the member's log lines: at start, when it is set, and at a fork.
 

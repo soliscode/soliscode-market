@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +21,11 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.features.ExecInstFlags;
+import com.soliscode.market.cluster.ClusterProtocol;
+import com.soliscode.market.cluster.OutputRecordingException;
+import com.soliscode.market.cluster.OutputRecordingReader;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -27,6 +33,10 @@ import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.orchestrator.OrchestratorProcessFixture;
 
+import io.aeron.archive.Archive;
+import io.aeron.archive.ArchiveThreadingMode;
+import io.aeron.archive.client.AeronArchive;
+import io.aeron.cluster.RecordingLog;
 import io.aeron.driver.MediaDriver;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,8 +102,12 @@ class FailoverRtoSystemTest {
         MediaDriver driver = driver();
         int orderEntryPort = SharedPortAllocator.allocate();
         Path overlay = workDir.resolve("overlay.yml");
-        Files.writeString(overlay, OrchestratedVenue.overlay(orderEntryPort, SharedPortAllocator.allocate(),
-            driver.aeronDirectoryName()));
+        // T-0520: the venue takes ExecInst 6 (participate, don't initiate), for the order whose log
+        // entry is read at the end.
+        String settings = OrchestratedVenue.overlay(orderEntryPort, SharedPortAllocator.allocate(),
+            driver.aeronDirectoryName());
+        assertThat(settings).contains("    exec-inst: []");
+        Files.writeString(overlay, settings.replace("    exec-inst: []", "    exec-inst: [PDI]"));
         OrchestratorProcessFixture fixture = OrchestratorProcessFixture.builder()
             .manifestTemplate(Path.of("src", "test", "resources", "orchestrator", "topology-c.yaml"))
             .marketAppJar(OrchestratedVenue.bootJar("market-app"))
@@ -152,6 +166,99 @@ class FailoverRtoSystemTest {
         LOG.info("Matching failover RTO: {} ({} probes); dev SLO {}", rto, probes, RTO_SLO);
         assertThat(rto).as("an order was acknowledged after the primary was lost").isNotNull();
         assertThat(rto).as("matching failover RTO").isLessThan(RTO_SLO);
+
+        theOrderAsSentIsInTheLog(client, fixture, leader);
+    }
+
+    /// T-0520 (ADR 054, ADR 041 "The client block in the log entry"): an order sent over FIX with an
+    /// `ExecInst` and an account is in the shard's log as it was sent. The order is acknowledged by
+    /// the new leader; then the venue is stopped, and a surviving member's output recording is read
+    /// with the client block of each record's entry, from that member's log.
+    private void theOrderAsSentIsInTheLog(final ArtioFixTestClient client, final OrchestratorProcessFixture fixture,
+            final int lostLeader) throws IOException {
+        String clOrdId = "block-" + System.nanoTime();
+        client.send(ArtioNewOrderSingleBuilder.create().clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
+            .quantity("1").price("90").execInst("6").account("ACCT-T0520").build());
+        FixView ack = client.awaitExecReport(clOrdId, Duration.ofSeconds(10));
+        assertThat(ack.getChar(FixTags.EXEC_TYPE))
+            .as("the order with an ExecInst and an account is acknowledged: %s", ack).isEqualTo('0');
+
+        // The acknowledgement says that the leader applied the order and offered its record to its
+        // recording; a follower can be behind it. A second order acknowledged puts the first behind
+        // the recording's end, and the order is then looked for in both surviving members' archives.
+        assertThat(TopologyCSystemTest.roundTrip(client).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+
+        client.stop();
+        fixClient = null;
+        OrchestratedVenue.stopAll(fixture, VENUE_PROCESSES);
+        pids.values().forEach(OrchestratedVenue::kill);
+        pids = Map.of();
+        List<ClientBlock.Order> found = new ArrayList<>();
+        for (int member = 0; member < 3 && found.isEmpty(); member++) {
+            if (member != lostLeader) {
+                found.addAll(blocksOf(clOrdId, member));
+            }
+        }
+        assertThat(found).as("the order's records in a surviving member's recording, with its block").isNotEmpty();
+        ClientBlock.Order block = found.get(0);
+        LOG.info("The order as sent, read from a member's log: {}", block);
+        assertThat(block.type()).isEqualTo(ClientBlock.TYPE_ORDER);
+        assertThat(block.order().execInst() & ExecInstFlags.PDI).as("the ExecInst flag (T-0347's fault)")
+            .isEqualTo(ExecInstFlags.PDI);
+        assertThat(block.execInstText()).as("ExecInst as sent").isEqualTo("6");
+        assertThat(block.account()).as("the account as sent").isEqualTo("ACCT-T0520");
+        assertThat(block.senderCompId()).isEqualTo("TESTOE1");
+        assertThat(block.order().quantity()).isEqualTo(1L);
+    }
+
+    /// The client blocks of the records of an order, read from a stopped member's archive: its output
+    /// recording, with each record's entry from its log.
+    private List<ClientBlock.Order> blocksOf(final String clOrdId, final int member) throws IOException {
+        Path memberDir = workDir.resolve("transport").resolve("cluster").resolve("member-" + member);
+        // The member was stopped, not closed: its archive's mark file still says that it runs.
+        Files.deleteIfExists(memberDir.resolve("archive").resolve("archive-mark.dat"));
+
+        String control = "aeron:ipc?term-length=64k";
+        Archive.Context archiveContext = new Archive.Context()
+            .aeronDirectoryName(driver().aeronDirectoryName())
+            .archiveDir(memberDir.resolve("archive").toFile())
+            .controlChannel("aeron:udp?endpoint=localhost:" + SharedPortAllocator.allocate())
+            .localControlChannel(control)
+            .replicationChannel("aeron:udp?endpoint=localhost:0")
+            .recordingEventsEnabled(false)
+            .threadingMode(ArchiveThreadingMode.SHARED)
+            .deleteArchiveOnStart(false);
+        List<ClientBlock.Order> found = new ArrayList<>();
+        long logRecording;
+        try (RecordingLog log = new RecordingLog(memberDir.resolve("cluster").toFile(), false)) {
+            logRecording = log.findLastTermRecordingId();
+        }
+        try (Archive archive = Archive.launch(archiveContext);
+                AeronArchive archiveClient = AeronArchive.connect(new AeronArchive.Context()
+                    .aeronDirectoryName(driver().aeronDirectoryName())
+                    .controlRequestChannel(control)
+                    .controlRequestStreamId(archiveContext.localControlStreamId())
+                    .controlResponseChannel(control));
+                OutputRecordingReader reader = OutputRecordingReader.openWithBlocks(archiveClient, "aeron:ipc", 4360,
+                    4361, logRecording, null, (place, buffer, offset, length, entry) -> {
+                        ClientBlock.Order block = entry.block();
+                        if (block != null && clOrdId.equals(block.order().clOrdId())) {
+                            assertThat(entry.kind()).isEqualTo(ClusterProtocol.COMMAND);
+                            found.add(block);
+                        }
+                    })) {
+            // The member is stopped, so its recording ends: the reader then says that the archive
+            // ended the replay. What was found by then is the answer, and the caller tries the next member.
+            try {
+                while (found.isEmpty()) {
+                    reader.poll();
+                }
+            } catch (final OutputRecordingException e) {
+                assertThat(e.reason()).as("the end of member %d's recording: %s", member, e.getMessage())
+                    .isEqualTo(OutputRecordingException.Reason.UNAVAILABLE);
+            }
+        }
+        return found;
     }
 
     private MediaDriver driver() {

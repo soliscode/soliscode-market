@@ -18,10 +18,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.Transport;
@@ -695,7 +697,248 @@ class MatchingClusteredServiceTest {
         assertThat(member.service.incarnation()).as("and a fork").isEqualTo(0x4242L);
     }
 
+    @Test
+    @DisplayName("T-0520: a new order with a client block is applied exactly as one without")
+    void aCommandWithAClientBlockIsAppliedAsOneWithout() {
+        Member plain = new Member(new int[] {MOVING});
+        Member blocked = new Member(new int[] {MOVING});
+        byte[] block = block(ClientBlock.TYPE_ORDER, ClientBlock.MAX_LENGTH);
+        for (final Member member : List.of(plain, blocked)) {
+            nextOrderId = 700;
+            int blockLength = member == blocked ? block.length : 0;
+            commandWithBlock(member, 1, 1, order(MOVING, 0, 100).clOrdId("REST"), block, blockLength);
+            commandWithBlock(member, 1, 2, order(MOVING, 1, 100).clOrdId("CROSS"), block, blockLength);
+            assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        }
+        long last = plain.service.eventNumber();
+        assertThat(blocked.service.eventNumber()).isEqualTo(last);
+        UnsafeBuffer one = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        UnsafeBuffer two = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        for (long number = 1; number <= last; number++) {
+            int length = plain.service.outputRecord(number, one);
+            assertThat(blocked.service.outputRecord(number, two)).as("record %d's length", number).isEqualTo(length);
+            assertThat(Arrays.copyOf(two.byteArray(), length)).as("record %d", number)
+                    .isEqualTo(Arrays.copyOf(one.byteArray(), length));
+        }
+        assertThat(blocked.fills()).as("the orders crossed").isNotEmpty().isEqualTo(plain.fills());
+        assertThat(digest(blocked)).as("the same state, block or no block").isEqualTo(digest(plain));
+        assertThat(blocked.service.malformedRequests()).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0520: the tap of a move holds the command alone, whatever the order's block")
+    void theTapHoldsTheCommandAlone() {
+        Member source = new Member(new int[] {MOVING});
+        source.migrate(ClusterProtocol.MIGRATE_BEGIN, 1, 1, MOVING, 0);
+        MutableMatchingCommand order = order(MOVING, 0, 100).clOrdId("TAPPED");
+        commandWithBlock(source, 1, 2, order, block(ClientBlock.TYPE_ORDER, ClientBlock.MAX_LENGTH),
+                ClientBlock.MAX_LENGTH);
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+
+        UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        int length = source.service.outputRecord(source.service.eventNumber(), record);
+        int body = ClusterProtocol.OUT_BODY_OFFSET;
+        assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                .isEqualTo(ClusterProtocol.OUT_MIGRATION);
+        assertThat(record.getInt(body)).isEqualTo(ClusterProtocol.MIG_TAP);
+        assertThat(length).as("subtype, instrument, command number, time, and the command: no block")
+                .isEqualTo(body + 8 + 16 + ClusterProtocol.COMMAND_LENGTH);
+        int commandLength = codec.encode(order, encodeBuffer, 0);
+        byte[] tapped = new byte[commandLength];
+        record.getBytes(body + 8 + 16, tapped);
+        byte[] sent = new byte[commandLength];
+        encodeView.getBytes(0, sent);
+        assertThat(tapped).as("the command's own bytes").isEqualTo(sent);
+
+        Member target = new Member(new int[] {TARGET_OWN});
+        byte[] copy = new InstrumentBookSnapshots(new Member(new int[] {MOVING}).venue.instruments())
+                .snapshot(MOVING).body();
+        loadCopy(target, 0, MOVING, 1L, copy);
+        applyTap(target, chunks(copy) + 1, MOVING, 2L, order);
+        assertThat(session.outcome).as("the target applies a tapped command of 184 bytes").isEqualTo(
+                ClusterProtocol.APPLIED);
+    }
+
+    @Test
+    @DisplayName("T-0520: a suspended order's entry reaches no book, takes a number and writes one header-only record")
+    void aSuspendedOrderIsPassedByAndWritesOneRecord() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 1, 1, order(MOVING, 0, 100));
+        byte[] venueBefore = venueBytes(member);
+        int venueEvents = member.events.size();
+        long events = member.service.eventNumber();
+        byte[] block = block(ClientBlock.TYPE_SUSPENDED, ClientBlock.MIN_LENGTH + 40);
+
+        suspended(member, 1, 2, block, block.length);
+
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(session.command).as("it takes a command number").isEqualTo(2L);
+        assertThat(member.service.eventNumber()).as("one record").isEqualTo(events + 1);
+        assertThat(session.event).as("the ack names it").isEqualTo(events + 1);
+        UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+        int length = member.service.outputRecord(events + 1, record);
+        assertThat(length).as("the header alone").isEqualTo(ClusterProtocol.OUT_BODY_OFFSET);
+        assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                .as("the record's kind says that the order is suspended").isEqualTo(ClusterProtocol.OUT_SUSPENDED);
+        assertThat(record.getLong(ClusterProtocol.OUT_COMMAND_OFFSET)).isEqualTo(2L);
+        assertThat(record.getInt(ClusterProtocol.OUT_COUNT_OFFSET)).isEqualTo(1);
+        assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
+        assertThat(OutputRecording.isRecord(record, 0, length)).isTrue();
+        assertThat(member.events).as("no processor saw it").hasSize(venueEvents);
+        assertThat(venueBytes(member)).as("no book changed").isEqualTo(venueBefore);
+
+        suspended(member, 1, 2, block, block.length);
+        assertThat(session.outcome).as("a resend").isEqualTo(ClusterProtocol.DUPLICATE);
+        assertThat(member.service.eventNumber()).isEqualTo(events + 1);
+
+        member.service.commandNumberForTest(ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        suspended(member, 1, 3, block, block.length);
+        assertThat(session.outcome).as("past the fill id's range it is written all the same").isEqualTo(
+                ClusterProtocol.APPLIED);
+        assertThat(member.service.eventNumber()).isEqualTo(events + 2);
+        member.service.outputRecord(events + 2, record);
+        assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                .isEqualTo(ClusterProtocol.OUT_SUSPENDED);
+    }
+
+    @Test
+    @DisplayName("T-0520: a numbered request of a length its kind cannot have is refused unread, on every member")
+    void aNumberedRequestOfAWrongLengthIsRefusedUnread() {
+        int[][] shortBodies = {
+            {ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH - 1},
+            {ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH + 1},
+            {ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH + ClientBlock.MIN_LENGTH - 1},
+            {ClusterProtocol.SUSPENDED, 0},
+            {ClusterProtocol.SUSPENDED, ClientBlock.MIN_LENGTH - 1},
+            {ClusterProtocol.SUSPENDED, ClientBlock.MAX_LENGTH + 1},
+            {ClusterProtocol.COLLAR, 11},
+            {ClusterProtocol.FORK, 15},
+            {ClusterProtocol.MIGRATE_BEGIN, 3},
+            {ClusterProtocol.MIGRATE_FENCE, 3},
+            {ClusterProtocol.MIGRATE_CANCEL, 3},
+            {ClusterProtocol.MIGRATE_ACTIVATE, 11},
+            {ClusterProtocol.MIGRATE_LOAD, 19},
+            {ClusterProtocol.MIGRATE_APPLY, 20 + ClusterProtocol.COMMAND_LENGTH - 1},
+        };
+        Member first = new Member(new int[] {MOVING});
+        Member second = new Member(new int[] {MOVING});
+        ingress.setMemory(0, ingress.capacity(), (byte) 0x7F); // what a read past the body would find
+        for (final Member member : List.of(first, second)) {
+            long request = 0;
+            for (final int[] entry : shortBodies) {
+                long events = member.service.eventNumber();
+                member.send(entry[0], 1, ++request, entry[1]);
+                assertThat(session.outcome).as("kind %d with a body of %d bytes", entry[0], entry[1])
+                        .isEqualTo(ClusterProtocol.REFUSED);
+                assertThat(session.command).as("it takes its number: every member does the same")
+                        .isEqualTo(request);
+                assertThat(member.service.eventNumber()).as("and writes no record").isEqualTo(events);
+            }
+            assertThat(member.service.malformedRequests()).isEqualTo(shortBodies.length);
+            assertThat(member.events).as("nothing reached a processor").isEmpty();
+            assertThat(member.service.incarnation()).as("the short fork changed nothing").isEqualTo(INCARNATION);
+            member.send(ClusterProtocol.FENCE, 1, ++request, 0);
+            assertThat(session.outcome).as("the producer's mark moved past each").isEqualTo(ClusterProtocol.APPLIED);
+        }
+        assertThat(digest(second)).isEqualTo(digest(first));
+        Member restored = new Member(new int[] {MOVING});
+        restored.service.restoreState(first.service.snapshotState(), restored.venue);
+        assertThat(digest(restored)).as("a snapshot after them restores").isEqualTo(digest(first));
+    }
+
+    @Test
+    @DisplayName("T-0520: a message shorter than its header, one too long, and a short unnumbered request are dropped")
+    void aMessageThatCannotBeReadIsDropped() {
+        Member member = new Member(new int[] {MOVING});
+        command(member, 1, 1, order(MOVING, 0, 100));
+        long canonical = canonicalDigest(member);
+        long events = member.service.eventNumber();
+        int offers = session.offers;
+
+        for (int length = 0; length < ClusterProtocol.HEADER_LENGTH; length++) {
+            member.service.onSessionMessage(session, 5L, ingress, 0, length, header);
+        }
+        int[][] unnumbered = {
+            {ClusterProtocol.REPLAY, 15}, {ClusterProtocol.BOOK_REFRESH, 7}, {ClusterProtocol.INCARNATION, 7},
+            {ClusterProtocol.ADD_OUTPUT_DESTINATION, 3},
+        };
+        for (final int[] entry : unnumbered) {
+            member.send(entry[0], 0, 0, entry[1]);
+        }
+        ingress.putInt(ClusterProtocol.HEADER_LENGTH, 40); // an endpoint of 40 bytes, in a body of 4 + 10
+        member.send(ClusterProtocol.ADD_OUTPUT_DESTINATION, 0, 0, 14);
+        ingress.putInt(ClusterProtocol.HEADER_LENGTH, -1);
+        member.send(ClusterProtocol.ADD_OUTPUT_DESTINATION, 0, 0, 14);
+
+        assertThat(member.service.malformedRequests())
+                .isEqualTo(ClusterProtocol.HEADER_LENGTH + unnumbered.length + 2);
+        assertThat(session.offers).as("none is acknowledged").isEqualTo(offers);
+        assertThat(member.service.commandNumber()).as("none takes a number").isEqualTo(1L);
+        assertThat(member.service.eventNumber()).isEqualTo(events);
+        assertThat(canonicalDigest(member)).isEqualTo(canonical);
+
+        UnsafeBuffer longer = new UnsafeBuffer(new byte[ClusterProtocol.MAX_MESSAGE_LENGTH + 1]);
+        int commandLength = codec.encode(order(MOVING, 1, 100), encodeBuffer, 0);
+        longer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.COMMAND));
+        longer.putInt(ClusterProtocol.PRODUCER_OFFSET, PRODUCER);
+        longer.putInt(ClusterProtocol.EPOCH_OFFSET, 1);
+        longer.putLong(ClusterProtocol.REQUEST_OFFSET, 2L);
+        longer.putBytes(ClusterProtocol.HEADER_LENGTH, encodeView, 0, commandLength);
+        member.service.onSessionMessage(session, 6L, longer, 0, longer.capacity(), header);
+        assertThat(session.outcome).as("an entry longer than the limit is refused, not copied").isEqualTo(
+                ClusterProtocol.REFUSED);
+        assertThat(member.fills()).as("its order never crossed").isEmpty();
+
+        commandWithBlock(member, 1, 3, order(MOVING, 1, 100), block(ClientBlock.TYPE_ORDER,
+                ClientBlock.MAX_LENGTH), ClientBlock.MAX_LENGTH);
+        assertThat(session.outcome).as("an entry of exactly the limit is applied").isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(member.fills()).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0520: the limits of the protocol and of the client block are one")
+    void theProtocolsLimitsAreTheBlocks() {
+        assertThat(ClusterProtocol.MAX_BLOCK_LENGTH).isEqualTo(ClientBlock.MAX_LENGTH);
+        assertThat(codec.encode(order(MOVING, 0, 100), encodeBuffer, 0)).as("the SBE command, with no header")
+                .isEqualTo(ClusterProtocol.COMMAND_LENGTH);
+        assertThat(ClusterProtocol.HEADER_LENGTH + ClusterProtocol.COMMAND_LENGTH + ClientBlock.MAX_LENGTH)
+                .isEqualTo(ClusterProtocol.MAX_MESSAGE_LENGTH);
+        assertThat(ClusterProtocol.FORMAT_VERSION).as("T-0520's formats").isEqualTo(2);
+        assertThat(ClusterProtocol.wholeEntry(ClusterProtocol.FENCE, ingress, 0, ClusterProtocol.HEADER_LENGTH))
+                .isTrue();
+        assertThat(ClusterProtocol.wholeEntry(MatchingClusteredService.DIGEST, ingress, 0,
+                ClusterProtocol.HEADER_LENGTH)).isTrue();
+        assertThat(ClusterProtocol.wholeEntry(99, ingress, 0, ClusterProtocol.HEADER_LENGTH))
+                .as("an unknown kind is left to the service, which ignores it").isTrue();
+    }
+
     // ---- helpers ----
+
+    /// A client block of a given length: an order whose ClOrdID fills what the fixed part leaves.
+    private static byte[] block(final int type, final int length) {
+        ClientBlock block = new ClientBlock();
+        OrderContext order = new OrderContext(4_242L, "C".repeat(length - ClientBlock.MIN_LENGTH), MOVING, 1, 0, 2, 0,
+                100L, 10L, 0L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        assertThat(block.encode(type, order, null, null, null)).isTrue();
+        assertThat(block.length()).isEqualTo(length);
+        return Arrays.copyOf(block.bytes(), block.length());
+    }
+
+    /// A command with a client block behind it; with a length of 0, the command alone.
+    private void commandWithBlock(final Member member, final int epoch, final long requestNumber,
+            final MutableMatchingCommand command, final byte[] block, final int blockLength) {
+        int length = codec.encode(command, encodeBuffer, 0);
+        ingress.putBytes(ClusterProtocol.HEADER_LENGTH, encodeView, 0, length);
+        ingress.putBytes(ClusterProtocol.HEADER_LENGTH + length, block, 0, blockLength);
+        member.send(ClusterProtocol.COMMAND, epoch, requestNumber, length + blockLength);
+    }
+
+    private void suspended(final Member member, final int epoch, final long requestNumber, final byte[] block,
+            final int blockLength) {
+        ingress.putBytes(ClusterProtocol.HEADER_LENGTH, block, 0, blockLength);
+        member.send(ClusterProtocol.SUSPENDED, epoch, requestNumber, blockLength);
+    }
+
 
     private void propose(final Member member, final long incarnation) {
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, incarnation);

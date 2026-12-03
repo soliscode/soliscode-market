@@ -1035,6 +1035,361 @@ publication to the service.
   settle whether readers read from followers only, and whether the archive gets threads of its own
   or a limit on replays.
 
+## The client block in the log entry (T-0520, ADR 054 step 2, first half)
+
+**Status of this section:** built by T-0520 (#520). It was written as the design before the code,
+reviewed (four rounds of the stand-in, two passes of Codex; the user closed the design review there
+on 2026-12-02: "Start the code"), and is kept as written. Where the code differs, "As built" at the
+end of the section says how. The user's decisions are marked *(user)*. The aggregation cluster, which is the first
+reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-02).
+
+### What is wrong today (read in the code on 2026-12-02)
+
+- **A new order's entry holds only the matching command** (`ClusterProtocol#COMMAND`: a 20-byte
+  header and the 164-byte SBE command, 184 bytes). The rest of the order as the client sent it
+  (the account's text, the expiry date, the `ExecInst` flags, the sender) is only in the session
+  process: in its order-context store, its Chronicle log and its journal to the spare.
+- **Those stores lose or cut it.** The context log reads every order back with `ExecInst` 0
+  (`OrderContextLogWriter.readPutFields`, T-0347). The journal's codec cuts each text to 255
+  characters without saying so (`OrderContextCodec.putString`). The command's `ClOrdID` is 64
+  bytes, cut by the encoder.
+- **The FIX decoders cut before any of this:** `AsciiField` keeps 64 characters of `ClOrdID`,
+  `Account`, `ExecInst`, `ExpireDate` and `ExpireTime` and drops the rest without saying so
+  (T-0508, not built). The block cannot hold what the decoder has already dropped.
+- **A suspended order (`ExecInst` S) is in no log at all.** The translator stores its context and
+  returns no command (`ArtioFixTranslator.acceptNewOrder`).
+- **Nothing checks an entry's length.** The service copies the whole body into a 512-byte buffer,
+  so a longer entry would throw on the service thread at every replay, and a body shorter than
+  the command would be decoded from stale bytes.
+- **A member may prune a log entry that its recorded output still points into** (Codex's finding
+  on T-0514): the pin is a snapshot, whatever the oldest kept record.
+
+### The client block
+
+- **The client block is the order as the gateway accepted it,** in one self-describing piece of
+  bytes. It is made by the gateway, carried in the entry, and read only by readers of the log's
+  recording. The matching service never decodes or copies it.
+- **Its codec is in `market-api`** (`ClientBlock`, plain little-endian bytes with no new
+  dependency), because the session layer writes it and may use only `market-api`, and every
+  reader must read the same layout.
+- **Layout, version 1:**
+
+  | Offset | Field | |
+  |---:|---|---|
+  | 0 | version | short: 1 |
+  | 2 | type | short: 1 an order that has a matching command, 2 a suspended order. 3 is kept for the cancel of a suspended order (T-0496) and has no layout yet |
+  | 4 | length | int: the whole block, this header included |
+  | 8 | the fixed fields | the order's numbers, in the order of `OrderContext`: order id, instrument, session, side, order type, time in force, price, quantity, display quantity, minimum quantity, account id, firm id, the expiry time, the receipt time, stop price, peg type, peg offset, peg limit price, and the `ExecInst` flags |
+  | then | the text fields | each a 16-bit length and that many bytes: `ClOrdID`, the expiry date, the account, `SenderCompID`, and `ExecInst` as sent |
+
+  **Type 3 gets its layout from T-0496,** which builds the cancel's report and the close, and
+  decides what mass cancels, cancel on disconnect and expiry do with a suspended order. A reader
+  of this task refuses a type 3 block as it refuses an unknown version.
+- **A text field has no limit of its own** *(user, 2026-12-02: "Variable length, 2,048-byte
+  entry")*. The block holds what the decoders pass, so T-0508 can change a field's limit without
+  a new block version. The bytes are the client's, not characters cast to bytes.
+  - **Until T-0508, "what the decoders pass" can be a value cut at 64 characters** on FIX 4.4
+    and SP2 (above). The block does not cut, and cannot mark what was cut before it. So the
+    acceptance list's "text longer than 255 bytes" is proven for the block, the entry and the
+    reader, from a client of the cluster, and not from the FIX wire.
+- **`ExecInst` is in the block twice:** as the flags the venue acts on, and as the text the client
+  sent, when the decoder still has it. T-0347's fault (the flags lost at a restart) cannot happen
+  to a reader of the block.
+- **The side as sent** (SP2's short sales) is T-0527, which adds a field and a block version.
+- **A block is never cut, and is at most 1,864 bytes** (`ClientBlock#MAX_LENGTH`: the entry limit
+  less the header and the command). The constant is in `market-api`, where the session layer can
+  read it, and a test in `market-cluster` keeps it equal to what `ClusterProtocol` allows.
+- **A gateway refuses an order whose block is longer,** in the translator, before the order's
+  context is stored and before anything is sent: an `ExecutionReport` with `ExecType` 8 and a
+  text that names the limit, and the same reject on FIXP. Its code is a new `RejectCause`,
+  resolved by the venue's reject-code mapping like every other (ADR 021), with `OrdRejReason` 99
+  where a preset says nothing else. It is the same on every topology. With today's decoders no order can reach the limit (five texts of at most
+  64 characters); the check is for the decoders that T-0508 changes.
+- **Only a new order has a block.** A cancel's or a replace's entry is the command alone, as
+  today, with the command's 64-byte `ClOrdID`. What a reader needs of a replace beyond its
+  command is decided with the first reader that needs it (T-0513).
+
+### The entry
+
+- **A new order's entry** is the header, the command, and the block: `COMMAND` with a body longer
+  than the command. The block begins where the command ends. An entry of any other command type
+  has no block.
+- **A suspended order's entry** is a new ingress kind, `SUSPENDED` (12): the header and a block of
+  type 2. It is a numbered request, like `FENCE`: it moves its producer's mark, takes a command
+  number and is acknowledged. Kind 13 is kept for the cancel of a suspended order (T-0496).
+- **The service passes it by, and writes one record for it** *(user, 2026-12-02: "A header-only
+  output record")*: a record of a new kind, `OUT_SUSPENDED` (6), with the usual header (the
+  identity and the entry's log position) and no body. The record's kind comes from the entry's
+  kind, so **the record itself says that the order is suspended,** and the service still does
+  not read the block, not even its type. A reader gets the order from the block at that
+  position. The record gives the suspended order's report its `ExecID`. A gateway after a
+  takeover, and the aggregation cluster, learn from the output that a suspended order exists and
+  where its block is. Record kind 7 is kept for the cancel.
+  - **Past the fill id's range it is written all the same.** No fill id is involved: an `ExecID`
+    comes from the incarnation, the shard and the record number. So a suspended order that a
+    gateway accepted is never missing from the log.
+  - Because it writes a record, it moves the restore boundary, as a command does.
+- **Everything that reads records learns the new kind,** with a body of 0 bytes:
+  `OutputRecording` (`isRecord`, `bodyLength`, the scan for the recording's end, and the new read
+  of its first record) and `OutputRecordingScan`. Today they take an unknown kind for a torn or
+  broken record, which would cut a durable record off the recording's end or stop the member.
+  `OutputStreamReader` skips it, as it skips market data.
+- **The entry limit is 2,048 bytes** (`MAX_MESSAGE_LENGTH`, from 512), header included. Aeron's
+  limit on the ingress is about 8 KiB, so nothing of Aeron's changes.
+- **The service checks every entry's length before it reads it.** Today it checks nothing, and
+  reads each kind's body at fixed offsets.
+  - **A message shorter than the header** has no producer or request number that can be trusted.
+    It is counted, logged once and dropped: no mark moves, no command number is taken, and no
+    acknowledgement is sent, since there is nobody to address it to. Being in the log, it is
+    dropped by every member alike. This check comes first, before the kind and its format
+    version are read.
+  - **Each kind has a shortest body,** checked before the dispatch. An entry longer than the
+    entry limit fails the same check.
+    - `COMMAND`: the command's 164 bytes, and then either nothing or at least the shortest block
+      of version 1 (`ClientBlock#MIN_LENGTH`: its header, its fixed fields and five empty texts).
+      It is a length, not a look at any field.
+    - `SUSPENDED`: at least the shortest block.
+    - `COLLAR` its three integers, `FORK` and `REPLAY` their two numbers, `BOOK_REFRESH` its
+      token, `INCARNATION` its number, `ADD_OUTPUT_DESTINATION` its length and the endpoint that
+      the length names.
+    - A move's entries: `MIGRATE_BEGIN`, `MIGRATE_FENCE` and `MIGRATE_CANCEL` 4 bytes,
+      `MIGRATE_ACTIVATE` 12, `MIGRATE_LOAD` 20, and `MIGRATE_APPLY` 184 (its 20 and the command).
+    - `FENCE` and the digest request have none.
+  - **A numbered entry that fails** is acknowledged `REFUSED`, writes no record, and changes
+    nothing but its producer's mark and command number (it is in the log, so every member does
+    the same). **One that is not numbered** (a replay request, a refresh, a proposal, a
+    destination) is dropped. Each is logged once for its kind. A client of this release never
+    sends one.
+  - **Only lengths are checked, not values** *(user, 2026-12-02: "Leave it")*. A collar change
+    with an ordinal out of range, or a move's load entry with a negative total, still throws on
+    the service thread, as today. Only the venue's own processes write to a shard's log, and none
+    sends such an entry.
+- **The engine's work is unchanged.** For a `COMMAND` the service copies the command's 164 bytes
+  as today, never the block, and decodes only the command. The tap of a live move copies the
+  command alone, so a `MIGRATE_APPLY` entry on the target has no block: the order's block stays
+  in the source's log, where its output record points. (The live move goes in step 8.) Today's
+  tap copies the whole body into a record of at most 1,048 bytes, so with a large block it would
+  throw on the service thread at every replay.
+- **An entry can now be longer than Aeron's MTU** (1,408 bytes), and is then in several fragments
+  in the log. The cluster and `MemberArchive`'s assembler put it together again, and both give
+  the end of the last fragment as its position.
+
+### The gateway's side
+
+- **`Transport` gets two methods with defaults:** send a command with its block, and send a block
+  alone for an instrument. The defaults send the command and drop the block, so the transports
+  of Topologies A, B and C are unchanged, and go on as today until step 9 retires them.
+- **The cluster's transports carry the block.** `ClusterCommandClient` copies it into the outbox
+  behind the command before the call returns, so the gateway reuses one block for every order
+  and allocates nothing for it. A command held while its instrument moves is held with its
+  block, and a suspended order's entry for that instrument is held in the same queue, in order.
+- **The outbox holds entries of different lengths.** Today it is 65,536 slots of the entry limit
+  each, which would be 128 MB for each shard at 2,048 bytes. It becomes a ring of bytes of
+  today's size (32 MB) with each request's offset and length; a send that finds no room waits
+  for acknowledgements, as a full outbox does today.
+- **The session process still keeps its own stores.** The order-context store, its log and its
+  journal stay until T-0513 makes the gateway read its state back. Until then the block is
+  written and nothing in the venue depends on reading it.
+- **A suspended order is accepted when its record is in the output,** not when the gateway has
+  sent its entry. A send returns once the entry is in the gateway's outbox, which is memory: a
+  gateway that dies then has stored a context for an order that the log does not have. This is
+  so for every order today, and it ends with T-0513, after which a gateway's state is what it
+  reads back from the log and its output. T-0496 sends the suspended order's report from the
+  `OUT_SUSPENDED` record, so that report is never sent for an order that the log lacks. Order
+  status and mass status answer from the session's store, and can show such an order, as they
+  can an ordinary order today, until T-0513. T-0496 also has to handle the cancel of a suspended
+  order that has no record. Nothing is reconciled in the session's own stores here: they go in
+  T-0513.
+- **A suspended order:** the gateway stores its context as today and then sends the `SUSPENDED`
+  entry. If the send is refused (the transport is closed), the order is rejected and its context
+  removed, as for a command that cannot be dispatched. The reports to the client are T-0496.
+
+### Reading the block
+
+- **`ClientBlockReader` (in `market-cluster`) reads the entry at a position that an output record
+  names,** from the log's recording in a member's archive. An output record's position is where
+  its entry ends, and there is no index from a position to an entry. So the reader replays the
+  log forward from a known message boundary to the position asked for, and gives the entry that
+  ends there.
+- **It takes only the place of a record that the reader by identity has delivered,** on the same
+  member. `OutputRecordingReader` has by then found that record in the recording as it is now,
+  and refused a lost end, another log or another shard, so the position is never one whose entry
+  a restore has replaced. The place that a caller saved and resumes from is *not* such a place
+  until the reader has found it: after a restore its position can hold another order's entry.
+  So the block reader is not called with a place by a consumer. The reader by identity is opened
+  "with blocks", and calls it for each record that it delivers, with that record's place.
+- **Each replay is bounded,** as the gap filler's are: from the last place that it was asked for
+  (or the start of the kept log, which is a term's start and so a message's start) to the place
+  asked for now. It never resumes from a position that it only walked past. A consumer of the
+  output asks in the output's order, which is the log's, so the output and the log are walked
+  side by side, and nothing is replayed twice.
+  - **Several records of one entry** (a new order and its fills) have the same position. For a
+    place whose position has not changed, the reader gives the entry that it gave last.
+  - **A consumer that resumes in the middle of an entry's records** (after the new order's
+    record, before its fill) has no entry given last, and a replay from the resumed place's
+    position would start after the entry that it needs. So the replay never starts at the
+    position of the record that is asked for. The reader by identity reads the recording from
+    its start to find the consumer's place, and while it does it keeps the last position that is
+    lower than the current record's: that is the end of an earlier entry, and the replay's
+    start. The start is never before the start of the kept log: the later of the two is taken,
+    and with no lower position it is the start of the kept log.
+  - **A reader with no earlier place** replays from the start of the kept log, which until T-0524
+    is the whole log. This is the cost that the reader by identity already has. A caller that
+    has the place of the record before can give it as the start, since it is an entry's end.
+- **What it gives for an entry:** the block (its type, the fields above and the texts), and the
+  entry's producer id and epoch and its log timestamp, since a session id in the block is one
+  gateway's own. It allocates: it is not on the order path.
+- **An entry that has no block by design is not a refusal:** a cancel, a replace or an admin
+  command, a fence, a collar change or a move's entry. The reader says "no block", and a
+  consumer meets this all the time.
+- **It refuses, and names the entry** (the shard, the log position, and the record's identity):
+  - a block of a version that it does not know, or of a type that it does not know (type 3,
+    until T-0496);
+  - an entry of another format version;
+  - a block whose length disagrees with the entry's;
+  - a place whose position is not the end of an entry (the walk passes it);
+  - a place before the start of the kept log.
+
+### What a member keeps, changed *(user, 2026-12-02: "Keep the log as long as the output")*
+
+- **A member never prunes a log entry that a record of its kept output points into.** The prune
+  stops at the older of two positions: today's pin (the newest snapshot taken before the last
+  record of the recording), and the last byte of the entry of the first record that the
+  recording holds (that record's position, less one). Whole segment files, as today. The segment
+  file that holds an entry's last byte holds the whole entry: an Aeron message never crosses a
+  term, and a segment file is a whole number of terms. (With the position itself, an entry that
+  ends exactly at a segment's end would lose its segment.)
+- **The first record is read from disk,** as the last one is today, and nothing is pruned if it
+  cannot be read.
+- **Until the output has a retention time (T-0524), this frees nothing on a member whose
+  recording starts at the log's start.** A member whose recording starts later (it was started
+  from a snapshot) prunes up to its first record's entry. Pruning stays off by default.
+- **The rule is each member's own.** A reader of a member's output reads the block from the same
+  member's log.
+
+### Old data
+
+- **The protocol's format version becomes 2** (`ClusterProtocol#FORMAT_VERSION`): the `COMMAND`
+  layout and the entry limit change, and there are a new ingress kind and a new record kind. A
+  client of `master` is refused when it connects, and an entry of version 1 is refused and
+  changes nothing.
+- **The directory format becomes 3** (`ClusterDirectoryFormat`), so a member refuses directories
+  written by `master` at start-up, before Aeron starts. The upgrade needs new cluster
+  directories, as for T-0511 and T-0533.
+- **The snapshot's layout does not change,** and its version stays 5: the directory marker is
+  what refuses old data.
+- **A reader of the output** already stops at a record of another format version.
+
+### What is measured
+
+- **Latency,** with `MatchingClusterLatencyBenchmark`, as T-0519 and T-0533 measured it (busy
+  threads, 1,000 and 5,000 orders a second, three members in their own processes): `master`
+  against this branch with a block of a typical order's size on every new order.
+- **Allocation:** the service thread allocates nothing for a command with a block, or for a
+  `SUSPENDED` entry (`assertAllocationFree`, and the benchmark's bytes for each command).
+
+### Tests that the acceptance list asks for
+
+| Box | Test |
+|---|---|
+| 1 | The service applies a `COMMAND` with a block exactly as one without (the same events, the same state digest), and allocates nothing. The benchmark above |
+| 1 | A live move during which new orders carry blocks of the largest size: each `MIG_TAP` record holds the command alone, and the target's state digest equals the source's |
+| 1 | An entry longer than the MTU: the service, the gap filler (which compares the records that it makes, position included) and the reader agree on its position |
+| 1 | The length checks, for each kind (a `SUSPENDED` entry and a `COMMAND`'s block one byte under the shortest block among them): a short numbered entry is acknowledged `REFUSED` on every member, a short one that is not numbered and a message shorter than the header are dropped, the members' digests are equal, and a restart replays them without throwing |
+| 1 | The outbox: entries of different lengths wrap the ring, are sent again in order after a gap and after a new leader, and a full ring makes the sender wait |
+| 2 | A `SUSPENDED` entry reaches no instrument's processor, takes a command number and writes one `OUT_SUSPENDED` record, past the fill id's range too. The reader gives its block, of type 2 |
+| 2 | A recording that ends with an `OUT_SUSPENDED` record, and one that has one in the middle, are extended at a restart and read by identity with nothing lost |
+| 2 | The translator sends a `SUSPENDED` entry for an order with `ExecInst` S, holds it during a move with the instrument's commands, and rejects the order and removes its context when the send is refused |
+| 3 | From the FIX wire through the gateway: an order with `ExecInst` flags and an account is read back from the log with both (T-0347's fault) |
+| 3 | From a client of the cluster: a block with a `ClOrdID` and an account of 300 bytes each goes through a three-member cluster and is read back equal, byte for byte |
+| 3 | The gateway refuses an order whose block is longer than the limit, and stores and sends nothing |
+| 4 | The reader refuses a block of version 2, and one of type 3, and the message names the shard, the position and the identity. Also each other refusal of "Reading the block" |
+| 4 | A consumer that resumes after the first of an entry's records (a new order's record, before its fill) is given the entry's block with the next record |
+| 4 | After a restore and a fork that replaced the log's end, a consumer that resumes from a place saved in the old end is stopped by the reader by identity, and is never given the block of the entry that now ends at that position |
+| 5 | A directory of format 2 is refused at start-up. An entry of format version 1 is refused. A client of version 1 is refused at connect |
+| retention | A member whose recording starts after the log's start (it was started from a snapshot) prunes: the log's start moves, it stops before the first record's entry where the snapshot pin alone would have removed it, and the reader then reads the block of every record in the recording, the first included. (The same with a replica is T-0539's) |
+
+### The documents (box 6), as proposed
+
+- **ADR 001 and the constitution's "minimal matching payload":** the matching command stays
+  minimal, and the engine decodes nothing else. The order as the client sent it rides beside the
+  command in the log entry. The session layer still keeps its own context until T-0513. The
+  constitution's wording is the user's decision, asked before the documents are written, and so
+  is the matching line of `CLAUDE.md` ("Session context stays in `OrderContextStore`").
+- **`api-contracts.md`** gets the entry's layout and the client block's, which today are only in
+  `ClusterProtocol`'s Javadoc, and the new reject.
+
+### As built
+
+- **The texts' order in the block** is `ClOrdID`, the expiry date, the account, `SenderCompID`,
+  `ExecInst` as sent (the design had the account second; the table above is corrected). A text
+  that the order does not have has the length 65,535 and no bytes, so it is not taken for an empty
+  one.
+- **A suspended order's entry is refused when its body is longer than the longest block** (1,864
+  bytes), though the entry limit alone would allow 2,028 (Codex's finding on the branch).
+- **A text's bytes are one for each character that the decoder gave,** and a text is never
+  refused for its characters. The decoders hand the translator characters. A byte of 0x80 or more
+  arrives as U+FFFD where a field is decoded as ASCII (the account, the `ClOrdID`), and the block
+  holds `?` for it: the client's byte is lost before the block, as a text's 65th character is
+  (T-0508). Where it arrives with its sign extended, the block holds the byte itself. A reader
+  gets the text back as ISO-8859-1. (The first version refused such an order as too long, which
+  `master` accepted; the branch review found it.) **So a `?` in a block's text can stand for a lost
+  byte,** and two `ClOrdID`s that the session layer holds apart (one with a real `?`, one with a
+  lost byte) are equal in their blocks. A reader that keys orders by `ClOrdID` has to know it
+  (T-0539, T-0513); the cure is decoders that hand over bytes (T-0508).
+- **The gateway's refusal** is `RejectCause.ORDER_TOO_LONG`, with the text "Order's text fields are
+  too long together: with its other fields an order holds at most 1864 bytes". The block is made
+  after the `ClOrdID` is found free and before the pre-trade checks, so nothing counts an order
+  that is refused for its length. `NewOrderBlocks` (`market-session`) holds the block and sends it.
+  FIXP goes through the same translator, and has no test of its own for the refusal.
+- **The reader reads the log once for each poll that delivers records,** not once for each entry:
+  the records of a poll are kept, one bounded replay goes from the last lower position to the last
+  record's position, and the records are then given with their entries. The entry given last is
+  kept from one poll to the next: the records of the same entry in the next poll get it again,
+  and the log is read on from its end (Codex's finding on the branch; the first version read it
+  again from the last lower position). When an entry is refused, the records before it in the poll are still given,
+  and `lastDelivered()` is the place to start after: the scan's own place is by then ahead.
+- **`OutputRecordingReader.openWithBlocks` takes the id of the log's recording,** and a stream of
+  its own for the log's replays on the reader's replay channel: a reader can be on another media
+  driver than the member, which the member's IPC does not reach. A caller with the member's
+  cluster directory gets the id from the cluster's recording log. How a reader without that
+  directory finds it is T-0539's.
+- **The outbox** is 512 bytes for each request that it may hold (32 MiB for 65,536, as before), and
+  at least two entries of the longest length.
+- **The lengths** are in `ClusterProtocol.wholeEntry`. The requests that are not read are counted
+  in a gauge, `matching.cluster.requests.malformed`.
+- **The first record's position is read from disk at each prune,** one message of the recording.
+  If it cannot be read, nothing is pruned.
+- **The prune test's member is seeded by the test:** it stops a member, removes its output
+  recording and its log before a point two segments ahead of a snapshot, and starts it again. No
+  procedure of the venue seeds a member yet.
+- **Box 3 from the FIX wire** is `FailoverRtoSystemTest`, the one system test that runs order entry
+  over a cluster: after the failover it sends an order with `ExecInst` 6 and an account, stops the
+  venue, and reads the order's block from a surviving member's log.
+- **What was measured** (`performance-targets.md`, "The client block in the log entry"): on the
+  laptop, with busy threads, a 256-byte block on every new order shows no cost at p50 or p90 at
+  1,000 or 5,000 orders a second. At p99 and 5,000 orders a second its two runs (245 and 266 µs)
+  start where `master`'s three end (203 to 245 µs): a cost is likely and not shown. At p99.9 the
+  runs scatter. Nothing is allocated for a command on the matching thread. A new order's entry
+  takes 512 bytes of log where it took 256.
+- **Where the tests are:** `docs/tech-design/modules/market-cluster.md`, section 6.3.
+- **A harness fault, filed as T-0540:** three times, a test JVM exited with status 255 during
+  the cluster test that ran after another cluster test had failed in the same JVM. Each test
+  passed when it was run again, and no run without a failing test showed it.
+
+### Not here
+
+- **T-0347's fault in the session's own stores.** After this task the gateway still restores
+  from its context log, which reads `ExecInst` back as 0, and its journal still cuts at 255
+  characters, until T-0513 removes both. Only a reader of the block is free of it.
+
+- The aggregation cluster and its order records, and the scope of `ClOrdID` uniqueness (T-0539).
+- The reports of a suspended order and of its cancel, and the close (T-0496). The limits of the
+  decoders' text fields (T-0508). The side as sent (T-0527).
+- Gateways reading their state back, and the end of the order-context stores (T-0513).
+- Reading from followers only, and the archive's threads: with the first readers (T-0539, T-0513,
+  T-0524).
+
 ## Alternatives considered
 
 - **A sequencer process (ADR-010 as designed).** One process orders and journals the shard's

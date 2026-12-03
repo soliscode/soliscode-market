@@ -111,6 +111,10 @@ public final class MatchingClusteredService implements ClusteredService {
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
     private static final long OFFER_TIMEOUT_NANOS = 1_000_000_000L;
     private static final int CLORDID_OFFSET = MatchingCommandEncoder.clOrdIdEncodingOffset();
+    /// The longest payload of a migration record after its two numbers: a copy's chunk and its two
+    /// ints, or a tapped command.
+    private static final int MIGRATION_SCRATCH = Math.max(ClusterProtocol.MIG_CHUNK + 8,
+            ClusterProtocol.COMMAND_LENGTH);
 
     private final MatchingVenue.Factory venueFactory;
     private final String outputChannel;
@@ -122,7 +126,8 @@ public final class MatchingClusteredService implements ClusteredService {
     private final int ringCapacity;
     private final ProducerMarks marks = new ProducerMarks();
     private final SbeCodec codec = new SbeCodec();
-    private final ByteBuffer commandBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_MESSAGE_LENGTH, 64);
+    /// The command of the entry being applied. T-0520: the command alone, never a client block.
+    private final ByteBuffer commandBuffer = BufferUtil.allocateDirectAligned(256, 64);
     private final UnsafeBuffer commandView = new UnsafeBuffer(commandBuffer);
     private final UnsafeBuffer ackBuffer = new UnsafeBuffer(new byte[ClusterProtocol.ACK_LENGTH]);
     private final MatchingClock clock = () -> this.clockNanos;
@@ -149,6 +154,10 @@ public final class MatchingClusteredService implements ClusteredService {
     private int shard;
     private volatile long incarnation;
     private volatile long otherVersionRequests;
+    /// T-0520: the requests whose length their kind cannot have, which were not read.
+    private volatile long malformedRequests;
+    /// The kinds whose first malformed request has been logged, one bit each; not in the snapshot.
+    private long malformedKindsLogged;
     private volatile int incarnationCount;
     /// T-0533: the log's first incarnation, which names the log and its output recording.
     private volatile long rootIncarnation;
@@ -158,7 +167,7 @@ public final class MatchingClusteredService implements ClusteredService {
     private final Int2ObjectHashMap<long[]> tapped = new Int2ObjectHashMap<>();
     /// Target: the instruments arriving.
     private final Int2ObjectHashMap<Arrival> arrivals = new Int2ObjectHashMap<>();
-    private final UnsafeBuffer migrationScratch = new UnsafeBuffer(new byte[ClusterProtocol.MAX_MESSAGE_LENGTH]);
+    private final UnsafeBuffer migrationScratch = new UnsafeBuffer(new byte[16 + MIGRATION_SCRATCH]);
     private @Nullable InstrumentBookSnapshots bookSnapshots;
     private volatile Cluster.Role role = Cluster.Role.FOLLOWER;
 
@@ -333,18 +342,28 @@ public final class MatchingClusteredService implements ClusteredService {
         clockNanos = timestamp;
         long position = header.position();
         logPosition = position;
+        if (length < ClusterProtocol.HEADER_LENGTH) {
+            dropMalformed(-1, length); // T-0520: before the kind and its version are read
+            return;
+        }
         int kindField = buffer.getInt(offset + ClusterProtocol.KIND_OFFSET);
         if (ClusterProtocol.versionOf(kindField) != ClusterProtocol.FORMAT_VERSION) {
-            refuseVersion(session, buffer, offset, length, kindField);
+            refuseVersion(session, buffer, offset, kindField);
             return;
         }
         int kind = ClusterProtocol.kindOf(kindField);
         int body = offset + ClusterProtocol.HEADER_LENGTH;
+        boolean whole = ClusterProtocol.wholeEntry(kind, buffer, offset, length);
+        if (!whole && !isNumbered(kind)) {
+            dropMalformed(kind, length);
+            return;
+        }
         switch (kind) {
             case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.FORK,
-                    ClusterProtocol.MIGRATE_BEGIN, ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY,
+                    ClusterProtocol.SUSPENDED, ClusterProtocol.MIGRATE_BEGIN, ClusterProtocol.MIGRATE_LOAD,
+                    ClusterProtocol.MIGRATE_APPLY,
                     ClusterProtocol.MIGRATE_FENCE, ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL ->
-                    onLoggedRequest(session, kind, buffer, offset, length, position);
+                    onLoggedRequest(session, kind, buffer, offset, whole ? length : -length, position);
             case ClusterProtocol.INCARNATION -> propose(session, buffer, offset, position);
             case ClusterProtocol.REPLAY -> output.replay(buffer.getLong(body), buffer.getLong(body + 8));
             case ClusterProtocol.BOOK_REFRESH -> refreshMarketData(buffer.getLong(body), position);
@@ -352,6 +371,32 @@ public final class MatchingClusteredService implements ClusteredService {
             case DIGEST -> digest();
             default -> LOG.warn("Unknown ingress kind {} from producer {}; ignored", kind,
                     buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET));
+        }
+    }
+
+    /// Whether a kind is a numbered request: kept in its producer's outbox, and acknowledged.
+    private static boolean isNumbered(final int kind) {
+        return switch (kind) {
+            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.FORK,
+                    ClusterProtocol.SUSPENDED, ClusterProtocol.MIGRATE_BEGIN, ClusterProtocol.MIGRATE_LOAD,
+                    ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE, ClusterProtocol.MIGRATE_ACTIVATE,
+                    ClusterProtocol.MIGRATE_CANCEL -> true;
+            default -> false;
+        };
+    }
+
+    /// T-0520: a message whose length is not one its kind can have is not read. It is in the log, so
+    /// every member drops it alike; it is counted, and the first is logged.
+    private void dropMalformed(final int kind, final int length) {
+        long dropped = malformedRequests + 1; // one writer, the service thread
+        malformedRequests = dropped;
+        // The first of each kind is logged: kinds are small numbers, and -1 (no kind read) is bit 63.
+        long bit = 1L << (kind & 63);
+        if ((malformedKindsLogged & bit) == 0L) {
+            malformedKindsLogged |= bit;
+            LOG.error("Shard {}: a request of kind {} and {} bytes is not of a length its kind can have, and was "
+                    + "not applied (-1: shorter than a header). No client of this release sends one.", shard, kind,
+                    length);
         }
     }
 
@@ -374,12 +419,9 @@ public final class MatchingClusteredService implements ClusteredService {
     /// T-0511: a request of another format version (a client of another release) changes nothing,
     /// on every member, and is told so. The header's first fields are where they always were.
     private void refuseVersion(final ClientSession session, final DirectBuffer buffer, final int offset,
-            final int length, final int kindField) {
+            final int kindField) {
         long refused = otherVersionRequests + 1; // one writer, the service thread
         otherVersionRequests = refused;
-        if (length < ClusterProtocol.HEADER_LENGTH) {
-            return; // too short to name its producer: nothing to answer
-        }
         int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
         if (refused == 1L) {
             LOG.error("Request of format version {} from producer {} refused: this release reads version {} only. "
@@ -422,7 +464,8 @@ public final class MatchingClusteredService implements ClusteredService {
     }
 
     /// A request kept in its producer's outbox: applied, and acknowledged, if it is the producer's
-    /// next; acknowledged with the reason it was refused if not.
+    /// next; acknowledged with the reason it was refused if not. T-0520: a negative `length` is that
+    /// of a request whose length its kind cannot have: it takes its number and is refused unread.
     private void onLoggedRequest(final ClientSession session, final int kind, final DirectBuffer buffer,
             final int offset, final int length, final long position) {
         int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
@@ -442,8 +485,14 @@ public final class MatchingClusteredService implements ClusteredService {
         }
         long number = nextCommandNumber();
         output.beginEntry(number, position);
-        int outcome = applyRequest(kind, buffer, offset + ClusterProtocol.HEADER_LENGTH,
-                length - ClusterProtocol.HEADER_LENGTH, position);
+        int outcome;
+        if (length < 0) {
+            dropMalformed(kind, -length);
+            outcome = ClusterProtocol.REFUSED;
+        } else {
+            outcome = applyRequest(kind, buffer, offset + ClusterProtocol.HEADER_LENGTH,
+                    length - ClusterProtocol.HEADER_LENGTH, position);
+        }
         ack(session, producer, epoch, request, outcome, commandNumber);
     }
 
@@ -460,9 +509,14 @@ public final class MatchingClusteredService implements ClusteredService {
         switch (kind) {
             case ClusterProtocol.COMMAND -> {
                 if (commandNumber > ClusterProtocol.FILL_ID_COMMAND_LIMIT) {
-                    return refuseExhausted(buffer, body, bodyLength);
+                    return refuseExhausted(buffer, body);
                 }
-                applyCommand(buffer, body, bodyLength);
+                applyCommand(buffer, body);
+            }
+            case ClusterProtocol.SUSPENDED -> {
+                // T-0520: an order that entered suspended. The engine never sees it, and the block is
+                // not read: the record's kind says what the entry is, past the fill id's range too.
+                output.suspended();
             }
             case ClusterProtocol.FORK -> {
                 return fork(buffer.getLong(body), buffer.getLong(body + 8), position);
@@ -507,14 +561,14 @@ public final class MatchingClusteredService implements ClusteredService {
     /// reject, or the refusal of the request, with [RefusalReason#COMMAND_RANGE]. Any other command
     /// (a phase change, a kill switch, the end-of-day cut) has no such answer, and is acknowledged
     /// [ClusterProtocol#EXHAUSTED].
-    private int refuseExhausted(final DirectBuffer buffer, final int body, final int bodyLength) {
+    private int refuseExhausted(final DirectBuffer buffer, final int body) {
         if (!exhaustedLogged) {
             exhaustedLogged = true;
             LOG.error("Shard {} is past command {}, the last a fill id holds: nothing reaches the matching engine "
                     + "any more, and every order, cancel and replace is refused. The shard needs new directories.",
                     shard, ClusterProtocol.FILL_ID_COMMAND_LIMIT);
         }
-        commandView.putBytes(0, buffer, body, bodyLength);
+        commandView.putBytes(0, buffer, body, ClusterProtocol.COMMAND_LENGTH);
         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
         int type = command.commandType();
         boolean order = type == CommandType.NEW_ORDER.wireValue();
@@ -559,8 +613,10 @@ public final class MatchingClusteredService implements ClusteredService {
         }
     }
 
-    private void applyCommand(final DirectBuffer buffer, final int body, final int bodyLength) {
-        commandView.putBytes(0, buffer, body, bodyLength);
+    /// Applies a command. T-0520: a new order's entry holds its client block behind the command;
+    /// only the command's bytes are copied and decoded here.
+    private void applyCommand(final DirectBuffer buffer, final int body) {
+        commandView.putBytes(0, buffer, body, ClusterProtocol.COMMAND_LENGTH);
         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
         // T-0269: the order's events carry the command's ClOrdID (the matching engine leaves it out).
         output.echoClOrdId(command.orderId(), commandView, CLORDID_OFFSET);
@@ -570,20 +626,22 @@ public final class MatchingClusteredService implements ClusteredService {
             output.echoClOrdId(0L, commandView, CLORDID_OFFSET);
         }
         if (!tapped.isEmpty()) {
-            tap(command, buffer, body, bodyLength);
+            tap(command, buffer, body);
         }
     }
 
-    /// Source: a tap record for each instrument being copied out that the command changes.
-    private void tap(final MatchingCommand command, final DirectBuffer buffer, final int body, final int bodyLength) {
+    /// Source: a tap record for each instrument being copied out that the command changes. T-0520:
+    /// the record holds the command alone; a new order's client block stays in this shard's log.
+    private void tap(final MatchingCommand command, final DirectBuffer buffer, final int body) {
         for (Int2ObjectHashMap<long[]>.EntryIterator it = tapped.entrySet().iterator(); it.hasNext();) {
             it.next();
             int instrumentId = it.getIntKey();
             if (MatchingInstruments.affects(command, instrumentId)) {
                 migrationScratch.putLong(0, commandNumber);
                 migrationScratch.putLong(8, clockNanos);
-                migrationScratch.putBytes(16, buffer, body, bodyLength);
-                output.migration(ClusterProtocol.MIG_TAP, instrumentId, migrationScratch, 0, 16 + bodyLength);
+                migrationScratch.putBytes(16, buffer, body, ClusterProtocol.COMMAND_LENGTH);
+                output.migration(ClusterProtocol.MIG_TAP, instrumentId, migrationScratch, 0,
+                        16 + ClusterProtocol.COMMAND_LENGTH);
                 it.getValue()[0] = commandNumber;
             }
         }
@@ -596,8 +654,7 @@ public final class MatchingClusteredService implements ClusteredService {
             case ClusterProtocol.MIGRATE_BEGIN -> beginCopy(instrumentId, instruments);
             case ClusterProtocol.MIGRATE_FENCE -> fence(instrumentId, instruments);
             case ClusterProtocol.MIGRATE_LOAD -> load(instrumentId, buffer, body + 4, bodyLength - 4, instruments);
-            case ClusterProtocol.MIGRATE_APPLY -> applyArriving(instrumentId, buffer, body + 4, bodyLength - 4,
-                    instruments);
+            case ClusterProtocol.MIGRATE_APPLY -> applyArriving(instrumentId, buffer, body + 4, instruments);
             case ClusterProtocol.MIGRATE_ACTIVATE -> activate(instrumentId, buffer.getLong(body + 4), instruments);
             default -> cancel(instrumentId, instruments);
         }
@@ -682,7 +739,7 @@ public final class MatchingClusteredService implements ClusteredService {
     }
 
     /// Target: one of the source's commands for the shadow, applied once, muted, at the source's time.
-    private void applyArriving(final int instrumentId, final DirectBuffer buffer, final int at, final int length,
+    private void applyArriving(final int instrumentId, final DirectBuffer buffer, final int at,
             final MatchingInstruments instruments) {
         Arrival arrival = arrivals.get(instrumentId);
         long sourceCommand = buffer.getLong(at);
@@ -694,7 +751,7 @@ public final class MatchingClusteredService implements ClusteredService {
             return; // a resend from a new epoch of the agent
         }
         long sourceTime = buffer.getLong(at + 8);
-        commandView.putBytes(0, buffer, at + 16, length - 16);
+        commandView.putBytes(0, buffer, at + 16, ClusterProtocol.COMMAND_LENGTH);
         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
         AdminCommandProcessor admin = venue().admin();
         long ownTime = clockNanos;
@@ -1211,6 +1268,13 @@ public final class MatchingClusteredService implements ClusteredService {
     /// @return the count
     public long otherVersionRequests() {
         return otherVersionRequests;
+    }
+
+    /// T-0520: the requests that were not read because their length is not one their kind can have.
+    ///
+    /// @return the count since the member started
+    public long malformedRequests() {
+        return malformedRequests;
     }
 
     /// T-0511: the share of the fill id's command numbers that the shard has used, 0 to 1, and 1

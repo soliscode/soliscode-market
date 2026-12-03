@@ -392,6 +392,13 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         publish(ClusterProtocol.OUT_MD_BODY_OFFSET + length);
     }
 
+    /// T-0520: writes the record of an order that entered suspended ([ClusterProtocol#OUT_SUSPENDED]).
+    /// It has no body: the order is the client block of the entry that the record's position names.
+    void suspended() {
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_SUSPENDED));
+        publish(ClusterProtocol.OUT_BODY_OFFSET);
+    }
+
     /// T-0266: writes the end of a book refresh ([ClusterProtocol#OUT_REFRESHED]), with the token of
     /// the consumer that asked for it.
     ///

@@ -39,7 +39,7 @@ The system supports multiple configurable instruments from the start, each with 
 - Asynchronous logging (allocation-free on the calling thread) via a dedicated logging thread
 - Non-execution work (market data broadcast, audit/trade reporting) handled off the matching thread
 - **Pluggable inter-layer transport**: every layer boundary is crossed via a `Transport` interface; concrete implementations include in-process ring buffer, TCP socket, and high-performance shared memory
-- **Minimal matching payload**: commands to the matching layer contain only matching-critical fields (~144 bytes SBE (~72 bytes matching-critical fields + ~72 bytes audit enrichment)); all session context is retained locally by the session layer
+- **Minimal matching payload**: the command that the matching engine decodes contains only matching-critical fields (164 bytes SBE, with its audit enrichment). On a matching cluster, a new order's log entry also carries the order as the client sent it (the client block), which the engine never decodes. The session layer also retains its session context until gateways read their state back (ADR 054; T-0520, the user's decision of 2026-12-02)
 - **Pluggable codec**: the encoding of commands and events is a separate concern from the transport; two implementations — binary (production) and human-readable (debugging)
 - The codec is irrelevant in single-process deployments (objects are passed by reference with no encoding)
 - **Three deployment topologies** selectable by configuration: single process, multi-process single machine, multi-machine

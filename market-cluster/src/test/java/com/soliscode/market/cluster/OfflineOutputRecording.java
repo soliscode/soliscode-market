@@ -105,6 +105,23 @@ final class OfflineOutputRecording implements AutoCloseable {
         return end.number() + count;
     }
 
+    /// T-0520: leaves the member as one seeded with a copy of another's snapshots and of the end of
+    /// its log: no output recording, and a log that starts at the segment that holds a position.
+    ///
+    /// @param logFrom a log position; the log's whole segment files before it are removed
+    /// @return where the member's log starts now
+    long seed(final long logFrom) {
+        archive.purgeRecording(recording().recordingId());
+        MemberArchive.Recording log = member.log();
+        if (log == null) {
+            throw new IllegalStateException("the member has no log");
+        }
+        long start = AeronArchive.segmentFileBasePosition(log.startPosition(), logFrom, log.termLength(),
+                log.segmentLength());
+        archive.purgeSegments(log.recordingId(), start);
+        return archive.getStartPosition(log.recordingId());
+    }
+
     /// Appends a frame that is not an output record, as a torn write leaves one.
     void appendNotARecord() {
         append(recording(), List.of(new byte[40]));

@@ -598,8 +598,10 @@ public final class OutputRecorder implements AutoCloseable {
             opened.forceSegments(recording, forcedThrough, end.position());
             forcedThrough = end.position();
             MemberArchive.Snapshot pin = pin(opened.snapshots(), end.number(), log.startPosition());
+            // T-0520: read from disk at each prune, as the end is: one message of the recording.
+            long firstEntry = OutputRecording.firstEntryPosition(opened, recording, end.position());
             if (pin != null) {
-                purgeBefore(opened, log, pin, end.number());
+                purgeBefore(opened, log, pin, end.number(), firstEntry);
             }
             measureKept(opened);
         } catch (final MemberArchive.RecorderStoppedException | RecordingRefusedException e) {
@@ -632,22 +634,38 @@ public final class OutputRecorder implements AutoCloseable {
         return pin;
     }
 
+    /// How far a prune may go (T-0520, "Keep the log as long as the output"): the older of the
+    /// pinned snapshot's position and the last byte of the entry of the recording's first record. A
+    /// reader of a record reads its client block from the log, so the log is kept as long as the
+    /// output that points into it. The segment file that holds an entry's last byte holds the whole
+    /// entry: an Aeron message never crosses a term, and a segment file is a whole number of terms.
+    ///
+    /// @param pinPosition the pinned snapshot's log position
+    /// @param firstEntry where the entry of the recording's first record ends, or -1 if the
+    ///        recording's first record could not be read: nothing is pruned
+    /// @param logStart where the member's log recording starts
+    /// @return the position whose segment file is the first one kept
+    static long keepFrom(final long pinPosition, final long firstEntry, final long logStart) {
+        return Math.max(logStart, Math.min(pinPosition, firstEntry - 1));
+    }
+
     /// Forces the pinned snapshot and what names it to disk, then removes the log's whole segment
-    /// files before the snapshot's position.
+    /// files before the snapshot's position, and before the entry of the recording's first record.
     private void purgeBefore(final MemberArchive opened, final MemberArchive.Recording log,
-            final MemberArchive.Snapshot pin, final long lastRecord) {
+            final MemberArchive.Snapshot pin, final long lastRecord, final long firstEntry) {
         MemberArchive.Recording pinned = opened.describe(pin.recordingId());
         opened.forceSegments(pinned, pinned.startPosition(), pinned.stopPosition());
         opened.forceNames();
-        long newStart = AeronArchive.segmentFileBasePosition(log.startPosition(), pin.logPosition(),
-                log.termLength(), log.segmentLength());
+        long newStart = AeronArchive.segmentFileBasePosition(log.startPosition(),
+                keepFrom(pin.logPosition(), firstEntry, log.startPosition()), log.termLength(),
+                log.segmentLength());
         if (newStart > log.startPosition()) {
             opened.archive().purgeSegments(log.recordingId(), newStart);
             long pruned = prunes + 1; // one writer, this thread
             prunes = pruned;
             LOG.info("Member {}: log pruned to position {} (the snapshot at record {}, log position {}; the "
-                    + "output recording ends at record {})", settings.memberId(), newStart, pin.recordNumber(),
-                    pin.logPosition(), lastRecord);
+                    + "output recording ends at record {}, and its first record's entry ends at log position {})",
+                    settings.memberId(), newStart, pin.recordNumber(), pin.logPosition(), lastRecord, firstEntry);
         }
     }
 

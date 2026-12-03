@@ -35,6 +35,36 @@ public interface Transport<C, E> extends AutoCloseable {
     /// @return `true` if the command was enqueued; `false` if the buffer is full
     boolean send(C command);
 
+    /// Sends a new order's command with its client block (T-0520, ADR 054): the order as the
+    /// gateway accepted it, which a matching shard's log entry carries beside the command.
+    ///
+    /// The default sends the command and drops the block: a transport that is not a matching
+    /// cluster's has no log entry to put it in. A transport that keeps the block copies its bytes
+    /// before this method returns, so the caller reuses one block for every order.
+    ///
+    /// @param command the command to send; must not be null
+    /// @param block the order's block
+    ///
+    /// @return `true` if the command was enqueued; `false` if the buffer is full
+    default boolean send(final C command, final ClientBlock block) {
+        return send(command);
+    }
+
+    /// Sends an order that entered suspended (T-0520): it has no command, and its log entry is its
+    /// client block alone. The matching engine never sees it.
+    ///
+    /// The default does nothing and returns `true`: without a matching cluster a suspended order
+    /// is only in the session layer, as before T-0520.
+    ///
+    /// @param instrumentId the order's instrument, which chooses the shard
+    /// @param block the order's block
+    ///
+    /// @return `true` if the entry was enqueued, or the transport keeps none; `false` if the
+    ///         transport is closed
+    default boolean sendSuspended(final int instrumentId, final ClientBlock block) {
+        return true;
+    }
+
     /// Polls for the next available event from the consumer side.
     ///
     /// Non-blocking. Returns `null` if no event is available.

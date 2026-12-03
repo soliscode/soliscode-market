@@ -131,7 +131,7 @@ How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 - **Spring stays in the composition modules:** `market-app` (all DI wiring), `market-admin` (its REST/JMX surface only), and the standalone apps `market-orchestrator` and `market-event-feed`. Every other module has zero Spring imports.
 - **The hot path doesn't allocate.** The path from inbound queue through matching to outbound must not allocate per order. Use pools and pre-allocated buffers.
 - **Single-threaded per instrument.** Each instrument's `OrderBook` and `StopList` belong to one `InstrumentProcessor`, so no locking is needed.
-- **`MatchingCommand` stays small.** It carries only matching-critical fields plus audit enrichment (SBE schema in `market-transport`). Session context stays in `OrderContextStore`.
+- **`MatchingCommand` stays small.** It carries only matching-critical fields plus audit enrichment (SBE schema in `market-transport`), and it is all that the matching engine decodes. On a matching cluster, a new order's log entry also carries the order as the client sent it (the client block, `ClientBlock` in `market-api`; T-0520), which the engine never decodes or copies. Session context also stays in `OrderContextStore` until gateways read their state back (ADR 054, T-0513).
 - **Kafka stays in `market-event-feed`.** The `ban-kafka-clients` enforcer rule keeps it out of every venue module.
 
 ## Modules

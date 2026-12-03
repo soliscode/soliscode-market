@@ -64,6 +64,20 @@ public final class MatchingDispatchFailureHandler {
         this.exposureReleaseHandler = exposureReleaseHandlerArg;
     }
 
+    /// T-0520: the log entry of an order that entered suspended could not be sent. The order is
+    /// dropped and refused, as a new order whose command could not be sent is.
+    ///
+    /// @param orderId the order
+    /// @param rejectCallback reject sink for the originating session
+    public void onSuspendedDispatchFailure(final long orderId, final RejectSink rejectCallback) {
+        LOG.error("Dispatch of a suspended order's entry FAILED: orderId={}", orderId);
+        orderContextStore.remove(orderId);
+        if (exposureReleaseHandler != null) {
+            exposureReleaseHandler.releaseOrder(orderId);
+        }
+        rejectCallback.rejectOrderWithReason(orderId, 0, VENUE_BUSY_TEXT);
+    }
+
     /// Rolls back session-side state for the failed command and sends the
     /// appropriate client-visible reject through `rejectCallback`.
     ///

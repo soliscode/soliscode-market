@@ -550,6 +550,50 @@ production target.
 -Dspike.idle=busy`, with `-Dspike.fillEveryMs=2000` or `-Dspike.scan=true` for the two loads. The
 figures are in the test's Surefire report.
 
+### The client block in the log entry — T-0520 measurements
+
+T-0520 (#520) is the first half of step 2 of architecture 1: a new order's log entry carries the
+order as the client sent it (the client block) behind the matching command, and the service checks
+each entry's length. Measured on the development laptop on 2026-12-02, the same way as T-0519's
+baseline and T-0533's (below and above): `MatchingClusterLatencyBenchmark` with `-Dspike.idle=busy`,
+three members as three processes, from a new order's scheduled send to its `New` event, the matching
+hop only. `master` (`7ae37247`, in a worktree) against the branch with no block
+(`-Dspike.clientBlock=0`, the default) and with a block of 256 bytes on every new order
+(`-Dspike.clientBlock=256`, about a typical order's: T-0519 measured the same size as filler).
+
+| The cluster's path | `master` (3 runs) | The branch, no block (2 runs) | The branch, 256-byte block (2 runs) |
+|---|---|---|---|
+| 1,000 orders/s, p50 | 297–303 µs | 299–305 µs | 302–303 µs |
+| 1,000 orders/s, p99 | 521–527 µs | 520–525 µs | 524–532 µs |
+| 1,000 orders/s, p99.9 | 0.9–7.3 ms | 0.6–3.6 ms | 0.9–6.4 ms |
+| 5,000 orders/s, p50 | 112–114 µs | 111–112 µs | 112–115 µs |
+| 5,000 orders/s, p90 | 136–140 µs | 136–138 µs | 140–142 µs |
+| 5,000 orders/s, p99 | 203–245 µs | 214–216 µs | 245–266 µs |
+| 5,000 orders/s, p99.9 | 0.8–1.9 ms | 1.2–1.4 ms | 1.4–13.9 ms |
+| Bytes allocated for a command on the matching thread, at 5,000 orders/s | 0 | 0 | 0 |
+| Bytes of log for a command (the run sends a cancel for each order) | 256 | 256 | 384 |
+
+- **No cost is shown at p50 or p90,** with the block or without: the ranges overlap, within 2 µs.
+- **At p99 and 5,000 orders a second, a cost of the block is likely and not shown.** Its two runs
+  (245 and 266 µs) start where `master`'s three end (203, 230 and 245 µs). The branch with no block
+  is inside `master`'s range, so the length checks cost nothing that can be seen.
+- **At p99.9 the runs scatter** more than the block could cost: one of the block's two runs has a
+  tail of 13.9 ms and the other 1.4 ms, and `master`'s own runs go from 0.8 to 1.9 ms at 5,000
+  orders a second and from 0.9 to 7.3 ms at 1,000. Nothing is read from it.
+- **No allocation is added** for a command on the matching thread. The cluster tests measure the
+  same with blocks of every size and with suspended orders
+  (`MatchingClusterClientBlockTest.theServiceThreadAllocatesNothingForABlock`), and the live move's
+  tap with the longest block on every order (`MatchingClusterMigrationTest`).
+- **The log grows by the block:** a new order's entry goes from 256 bytes of log to 512 with a
+  256-byte block (the frame is aligned to 32 bytes). Its cancel stays at 256.
+- **What was not measured:** blocks longer than 256 bytes, the longest of which make entries
+  larger than the MTU, in two fragments of the log; the gateway's cost of making the block; the production target (ADR 041's gate
+  on the target hardware stays open). What else ran on the laptop was not recorded: the spread
+  between runs is the only measure of it. Six earlier runs lost their figures (each run overwrites
+  the Surefire report), and are not counted.
+
+**To run them again:** as for T-0533 above, with `-Dspike.clientBlock=256` for the block.
+
 ### The output's identity and the log incarnation — T-0511 measurements
 
 T-0511 (#511) is step 1 of architecture 1: every output record carries its identity (24 more bytes

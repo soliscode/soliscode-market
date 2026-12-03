@@ -142,6 +142,8 @@ public class ClusterMemberConfiguration {
     /// - `matching.cluster.log.incarnations`: how many incarnations the shard's log has had: 1, and
     ///   one more for each fork of a restored log.
     /// - `matching.cluster.requests.other-version`: requests refused as of another release's format.
+    /// - `matching.cluster.requests.malformed`: requests not read because their length is not one
+    ///   their kind can have (T-0520).
     ///
     /// @param members the running members
     /// @return the binder
@@ -157,6 +159,8 @@ public class ClusterMemberConfiguration {
                         MatchingClusteredService::incarnationCount).tag("shard", tag).register(registry);
                 Gauge.builder("matching.cluster.requests.other-version", service,
                         MatchingClusteredService::otherVersionRequests).tag("shard", tag).register(registry);
+                Gauge.builder("matching.cluster.requests.malformed", service,
+                        MatchingClusteredService::malformedRequests).tag("shard", tag).register(registry);
                 recordingMeters(registry, members.all().get(shard).recorder(), tag);
             }
         };

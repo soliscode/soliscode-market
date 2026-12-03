@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.VenueIds;
 
+import io.aeron.archive.client.AeronArchive;
 import io.aeron.cluster.ClusterControl;
 import io.aeron.cluster.ConsensusModule;
 import io.aeron.cluster.client.AeronCluster;
@@ -148,6 +150,13 @@ class MatchingClusterIncarnationTest {
             Ids lost = tail(cluster, 2, eventsSaved);
             assertThat(lost.incarnation).as("the same log goes on").isEqualTo(incarnation);
             assertThat(lost.execIds).isNotEmpty().doesNotContainAnyElementsOf(kept.execIds);
+            // T-0520: a consumer's place in the lost end, as it saved it: the end's last record.
+            long lostThrough = cluster.service(cluster.awaitLeader(TIMEOUT)).eventNumber();
+            MatchingClusterOutputRecordingTest.awaitRecorded(cluster, 0, lostThrough, () -> { });
+            List<byte[]> lostEnd = MatchingClusterOutputRecordingTest.read(cluster, 0, null, lostThrough, () -> { });
+            OutputRecordingScan.Place lostPlace = OutputRecordingScan.Place.of(incarnation,
+                    new UnsafeBuffer(lostEnd.get(lostEnd.size() - 1)), 0);
+            assertThat(lostPlace.recordNumber()).isGreaterThan(eventsSaved);
 
             // Restore: the saved directories on every member, the fork, and only then the gateways.
             List.of(0, 1, 2).forEach(cluster::stop);
@@ -194,6 +203,27 @@ class MatchingClusterIncarnationTest {
                     .doesNotContainAnyElementsOf(lost.tradeIds).doesNotContainAnyElementsOf(kept.tradeIds);
             assertThat(again.recordNumbers).as("though the lost end's record numbers are given again")
                     .containsAnyElementsOf(lost.recordNumbers);
+
+            // T-0520: the consumer resumes from its place in the lost end. The log now holds other
+            // entries at and around that position. The reader by identity stops it at the fork, and
+            // the reader of blocks is never asked for a place: no block of a replaced entry is given.
+            long through = cluster.service(cluster.awaitLeader(TIMEOUT)).eventNumber();
+            MatchingClusterOutputRecordingTest.awaitRecorded(cluster, 0, through, () -> { });
+            assertThat(through).as("the new end reaches past the place's record").isGreaterThan(
+                    lostPlace.recordNumber());
+            List<OutputRecordingScan.Place> given = new ArrayList<>();
+            try (AeronArchive archive = cluster.archive(0);
+                    OutputRecordingReader blocks = OutputRecordingReader.openWithBlocks(archive,
+                            cluster.replayChannel(0), 4350, 4351, MatchingClusterClientBlockTest.logRecording(cluster,
+                                    0), lostPlace, (place, buffer, offset, length, entry) -> given.add(place))) {
+                assertThatThrownBy(() -> SpikeCluster.await(() -> {
+                    blocks.poll();
+                    return false;
+                }, TIMEOUT, () -> { }, "the reader to stop"))
+                        .isInstanceOfSatisfying(OutputRecordingException.class, e -> assertThat(e.reason())
+                                .isEqualTo(OutputRecordingException.Reason.AHEAD_OF_FORK));
+            }
+            assertThat(given).as("nothing was delivered, and no entry read").isEmpty();
         } finally {
             IoUtil.delete(saved.toFile(), true);
         }

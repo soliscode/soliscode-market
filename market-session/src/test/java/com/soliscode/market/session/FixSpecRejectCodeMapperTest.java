@@ -119,6 +119,17 @@ class FixSpecRejectCodeMapperTest {
     }
 
     @Test
+    @DisplayName("T-0520: an order too long for a log entry is 99 in every preset, unless overridden")
+    void anOrderTooLongForAnEntryIs99InEveryPreset() {
+        for (final RejectCodePreset preset : RejectCodePreset.values()) {
+            assertThat(new PresetRejectCodeMapper(preset).ordRejReason(RejectCause.ORDER_TOO_LONG)).as("%s", preset)
+                    .isEqualTo(99);
+            assertThat(new PresetRejectCodeMapper(preset, java.util.Map.of(RejectCause.ORDER_TOO_LONG, 3))
+                    .ordRejReason(RejectCause.ORDER_TOO_LONG)).as("%s", preset).isEqualTo(3);
+        }
+    }
+
+    @Test
     @DisplayName("every cause is covered by this test")
     void everyCauseIsCoveredByThisTest() {
         EnumSet<RejectCause> covered = EnumSet.of(
@@ -143,7 +154,8 @@ class FixSpecRejectCodeMapperTest {
                 RejectCause.OTHER,
                 RejectCause.REQUIRED_FIELD_MISSING,
                 RejectCause.UNSUPPORTED_REQUEST_FIELD,
-                RejectCause.INVALID_REQUEST_FIELD);
+                RejectCause.INVALID_REQUEST_FIELD,
+                RejectCause.ORDER_TOO_LONG);
         assertThat(covered).containsExactlyInAnyOrder(RejectCause.values());
     }
 }

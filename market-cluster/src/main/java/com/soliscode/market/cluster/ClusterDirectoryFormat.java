@@ -37,7 +37,7 @@ final class ClusterDirectoryFormat {
     /// The format of a member's directories. It has a version of its own, apart from the protocol's
     /// ([ClusterProtocol#FORMAT_VERSION]): 1 was T-0511's, whose members recorded no output; 2 is
     /// T-0533's, with the output recording in the archive and version 5 of the service's snapshot.
-    static final int DIRECTORY_FORMAT = 2;
+    static final int DIRECTORY_FORMAT = 3;
 
     private static final String CONTENT = "market-cluster-format=" + DIRECTORY_FORMAT + "\n";
 

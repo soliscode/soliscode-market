@@ -254,7 +254,7 @@ class ArtioOrderEntrySessionsTest {
         PendingCancelAllRegistry pending = new PendingCancelAllRegistry();
         ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(),
                 mock(OrderContextStore.class), mock(SessionDispatcher.class), mock(Transport.class), null,
-                mock(CancelOnDisconnectHandler.class), mock(ArtioFixTranslator.class),
+                mock(CancelOnDisconnectHandler.class), MockTranslators.translator(),
                 mock(ArtioExecutionReportBuilder.class), pending, null,
                 new FeatureSetHolder(MarketFeatureSet.empty()), Map.of(), mock(Transport.class), null, true,
                 new ConcurrentHashMap<>(), MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null,

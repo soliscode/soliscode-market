@@ -9,6 +9,7 @@ import java.util.List;
 
 import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.cluster.OutputRecordingException.Reason;
@@ -49,6 +50,8 @@ public final class OutputRecordingReader implements AutoCloseable {
     private final long imageDeadline;
     private @Nullable Image image;
     private @Nullable RuntimeException stop;
+    /// T-0520: set for a reader opened with blocks; the records of a poll wait here for their entries.
+    private @Nullable Blocks blocks;
 
     private OutputRecordingReader(final AeronArchive archiveArg, final OutputRecordingScan scanArg,
             final Subscription subscriptionArg, final long replaySessionArg, final long recordingIdArg,
@@ -77,6 +80,51 @@ public final class OutputRecordingReader implements AutoCloseable {
             final int replayStreamId, final OutputRecordingScan.@Nullable Place after,
             final OutputRecordingScan.Handler handler) {
         return open(archive, replayChannel, replayStreamId, after, handler, IMAGE_TIMEOUT_NANOS);
+    }
+
+    /// Receives the records of a reader opened with blocks, each once, in order.
+    @FunctionalInterface
+    public interface BlockHandler {
+
+        /// One record of the recording, with what the log holds at its position.
+        ///
+        /// @param place the record's identity
+        /// @param buffer the record ([ClusterProtocol]'s output record), valid only during the call
+        /// @param offset where it starts
+        /// @param length its length
+        /// @param entry the record's entry in the log: who sent it and when, and its client block
+        void onRecord(OutputRecordingScan.Place place, DirectBuffer buffer, int offset, int length,
+                ClientBlockReader.Entry entry);
+    }
+
+    /// T-0520: opens a reader that gives, with each record, the client block of the record's entry,
+    /// read from the log's recording in the same member's archive (ADR 041, "Reading the block").
+    /// The log is read only at the places of records that this reader has found in the recording,
+    /// so a place saved before a restore never reads the entry that replaced its own.
+    ///
+    /// @param archive a client of the member's archive; the reader uses its Aeron client, and does
+    ///        not close either
+    /// @param replayChannel the channel on which the archive replays the output to this reader, and
+    ///        the log
+    /// @param replayStreamId the stream of the output's replay
+    /// @param logReplayStreamId the stream of the log's replays: another one than the output's
+    /// @param logRecordingId the recording of the shard's log in the member's archive
+    /// @param after the place to start after, or `null` to start at the recording's first record
+    /// @param handler receives the records and their blocks
+    /// @return the reader; [#poll] also throws [ClientBlockException] when an entry is refused
+    /// @throws OutputRecordingException if the member has no output recording, or more than one, or
+    ///         the place is of another log
+    public static OutputRecordingReader openWithBlocks(final AeronArchive archive, final String replayChannel,
+            final int replayStreamId, final int logReplayStreamId, final long logRecordingId,
+            final OutputRecordingScan.@Nullable Place after, final BlockHandler handler) {
+        Blocks blocks = new Blocks(new ClientBlockReader(MemberArchive.ofClient(archive.context().aeron(), archive,
+                replayChannel, logReplayStreamId), logRecordingId), handler);
+        OutputRecordingReader reader = open(archive, replayChannel, replayStreamId, after, blocks,
+                IMAGE_TIMEOUT_NANOS);
+        blocks.scan = reader.scan;
+        blocks.last = after;
+        reader.blocks = blocks;
+        return reader;
     }
 
     /// Opens a reader that waits a given time for the replay to arrive (a test makes it short).
@@ -128,6 +176,7 @@ public final class OutputRecordingReader implements AutoCloseable {
             }
         }
         int fragments = replay.poll(onFragment, FRAGMENT_LIMIT);
+        deliverWithBlocks();
         rethrowStop();
         if (fragments == 0 && (replay.isClosed() || replay.isEndOfStream())) {
             throw new OutputRecordingException(Reason.UNAVAILABLE, "the member's archive ended the replay of "
@@ -150,6 +199,109 @@ public final class OutputRecordingReader implements AutoCloseable {
         }
     }
 
+    /// T-0520: reads the entries of the records that this poll found, in one replay of the log, and
+    /// delivers them. The records before a stop were found in the recording, and are delivered.
+    private void deliverWithBlocks() {
+        Blocks waiting = blocks;
+        if (waiting == null || waiting.places.isEmpty()) {
+            return;
+        }
+        try {
+            waiting.deliver();
+        } catch (final RuntimeException e) {
+            if (stop == null) {
+                stop = e;
+            }
+        }
+    }
+
+    /// The records of one poll, kept until their entries are read from the log.
+    private static final class Blocks implements OutputRecordingScan.Handler {
+        private final ClientBlockReader reader;
+        private final BlockHandler handler;
+        private final List<OutputRecordingScan.Place> places = new ArrayList<>();
+        private final List<byte[]> records = new ArrayList<>();
+        private final List<ClientBlockReader.Entry> entries = new ArrayList<>();
+        private @Nullable OutputRecordingScan scan;
+        private long from;
+        /// The last record given to the handler, or the place that the reader was started after.
+        private OutputRecordingScan.@Nullable Place last;
+        /// The entry given last, and where it ends in the log: the next poll's records of the same
+        /// entry get it again, and the log is read on from its end.
+        private ClientBlockReader.@Nullable Entry givenLast;
+        private long givenLastPosition;
+
+        Blocks(final ClientBlockReader readerArg, final BlockHandler handlerArg) {
+            this.reader = readerArg;
+            this.handler = handlerArg;
+        }
+
+        @Override
+        public void onRecord(final OutputRecordingScan.Place place, final DirectBuffer buffer, final int offset,
+                final int length) {
+            OutputRecordingScan found = scan;
+            if (places.isEmpty() && found != null) {
+                // The end of an earlier entry: never the first record's own position, which may be
+                // that of a record before the place the consumer resumed from.
+                from = found.positionBelow();
+            }
+            byte[] copy = new byte[length];
+            buffer.getBytes(offset, copy);
+            places.add(place);
+            records.add(copy);
+        }
+
+        /// Reads the entries of the records kept, and gives each record with its entry. If an entry
+        /// is refused, the records before it are still given, and the refusal is thrown after them.
+        void deliver() {
+            RuntimeException refused = null;
+            try {
+                try {
+                    readEntries();
+                } catch (final ClientBlockException e) {
+                    refused = e; // the entries matched before it are in `entries`
+                }
+                UnsafeBuffer view = new UnsafeBuffer(0, 0);
+                for (int i = 0; i < entries.size(); i++) {
+                    ClientBlockReader.Entry entry = entries.get(i);
+                    byte[] bytes = records.get(i);
+                    view.wrap(bytes);
+                    handler.onRecord(places.get(i), view, 0, bytes.length, entry);
+                    last = places.get(i);
+                }
+                if (!entries.isEmpty()) {
+                    givenLast = entries.get(entries.size() - 1);
+                    givenLastPosition = places.get(entries.size() - 1).logPosition();
+                }
+                if (refused != null) {
+                    throw refused;
+                }
+            } finally {
+                places.clear();
+                records.clear();
+                entries.clear();
+            }
+        }
+
+        /// Fills `entries` for the records kept. The records of one entry can come in several polls:
+        /// those at the position of the entry given last get that entry again, and the log is read
+        /// from there on. With no entry given yet (a new reader, a resume), the log is read from the
+        /// end of an earlier entry.
+        private void readEntries() {
+            ClientBlockReader.Entry again = givenLast;
+            int known = 0;
+            if (again != null) {
+                while (known < places.size() && places.get(known).logPosition() == givenLastPosition) {
+                    entries.add(again);
+                    known++;
+                }
+            }
+            if (known < places.size()) {
+                reader.read(again != null ? givenLastPosition : from, places.subList(known, places.size()), entries);
+            }
+        }
+    }
+
     private void rethrowStop() {
         RuntimeException stopped = stop;
         if (stopped != null) {
@@ -157,11 +309,23 @@ public final class OutputRecordingReader implements AutoCloseable {
         }
     }
 
-    /// The reader's rules and its place.
+    /// The reader's rules and its place. For a reader opened with blocks, the scan's place can be
+    /// ahead of what the handler was given, when an entry was refused: use [#lastDelivered].
     ///
     /// @return the scan
     public OutputRecordingScan scan() {
         return scan;
+    }
+
+    /// The place to start after next time: the last record that the handler was given, or the place
+    /// that the reader was started after if it was given none. For a reader opened with blocks that
+    /// is not the scan's place when an entry was refused.
+    ///
+    /// @return the place, or `null` for a reader started at the front whose handler was given
+    ///         nothing
+    public OutputRecordingScan.@Nullable Place lastDelivered() {
+        Blocks waiting = blocks;
+        return waiting == null ? scan.last() : waiting.last;
     }
 
     /// The first incarnation of the log whose output a member's archive records.

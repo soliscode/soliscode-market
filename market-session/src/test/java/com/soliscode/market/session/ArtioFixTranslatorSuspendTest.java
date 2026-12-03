@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.session;
 
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -11,21 +12,26 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.Account;
+import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.AuxChannelFeature;
 import com.soliscode.market.api.features.CrossMultilegFeature;
 import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.features.MassOpFeature;
@@ -37,6 +43,10 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OeSide;
+import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
@@ -201,6 +211,156 @@ class ArtioFixTranslatorSuspendTest {
         MutableOrderContext ctx = Objects.requireNonNull(orderContextStore.get(4L));
         assertThat(ctx.isSuspended()).isFalse();
         assertThat(cmd).isNull();
+    }
+
+    @Test
+    @DisplayName("T-0520: a suspended order's log entry is sent: its block alone, which says that it is suspended")
+    void aSuspendedOrdersEntryIsSent() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        NewOrderSingleEncoder nos = buildLimitNos("S-520", '1', 100L, "100");
+        nos.execInst("S");
+        nos.account("ACCT1");
+
+        assertThat(callNewOrder(nos, 20L)).as("no command: the engine never sees it").isNull();
+
+        assertThat(orderSuspendedCallbacks).containsExactly(20L);
+        assertThat(shard.sent).isEmpty();
+        assertThat(shard.plain).isEmpty();
+        assertThat(shard.suspended).hasSize(1);
+        ClientBlock.Order block = ClientBlock.decode(shard.suspended.get(0), 0, shard.suspended.get(0).length);
+        assertThat(block.type()).isEqualTo(ClientBlock.TYPE_SUSPENDED);
+        assertThat(block.order().orderId()).isEqualTo(20L);
+        assertThat(block.order().clOrdId()).isEqualTo("S-520");
+        assertThat(block.order().quantity()).isEqualTo(100L);
+        assertThat(block.order().execInst() & ExecInstFlags.SUSPEND).isEqualTo(ExecInstFlags.SUSPEND);
+        assertThat(block.execInstText()).isEqualTo("S");
+        assertThat(block.account()).isEqualTo("ACCT1");
+        assertThat(block.senderCompId()).isEqualTo("CLIENT1");
+    }
+
+    @Test
+    @DisplayName("T-0520: a suspended order whose entry cannot be sent is refused, and its context removed")
+    void aSuspendedOrderWhoseEntryCannotBeSentIsRefused() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        shard.closed = true;
+        NewOrderSingleEncoder nos = buildLimitNos("S-521", '1', 100L, "100");
+        nos.execInst("S");
+
+        assertThat(callNewOrder(nos, 21L)).isNull();
+
+        assertThat(orderSuspendedCallbacks).as("not told that it is suspended").isEmpty();
+        assertThat(rejections).hasSize(1).first().asString().contains("Venue busy");
+        assertThat(orderContextStore.get(21L)).isNull();
+        assertThat(orderContextStore.lookupByClOrdId("S-521")).isNull();
+    }
+
+    @Test
+    @DisplayName("T-0520: a new order's block holds its ExecInst and its account as sent (T-0347's fault)")
+    void aNewOrdersBlockHoldsExecInstAndAccount() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        NewOrderSingleEncoder nos = buildLimitNos("B-520", '1', 100L, "100");
+        nos.execInst("6");
+        nos.account("ACCT1");
+        callNewOrder(nos, 22L); // the stub's factory makes no command; the dispatch below is the acceptor's
+
+        assertThat(rejections).isEmpty();
+        assertThat(translator.blocks().dispatch(dispatcher(shard),
+                new SessionDispatcherTest.StubMatchingCommand(CommandType.NEW_ORDER.wireValue(), 1, 1, 22L))).isTrue();
+
+        assertThat(shard.sent).hasSize(1);
+        ClientBlock.Order block = ClientBlock.decode(shard.sent.get(0), 0, shard.sent.get(0).length);
+        assertThat(block.type()).isEqualTo(ClientBlock.TYPE_ORDER);
+        assertThat(block.order()).isEqualTo(Objects.requireNonNull(orderContextStore.get(22L)).terms());
+        assertThat(block.order().execInst()).isEqualTo(ExecInstFlags.PDI);
+        assertThat(block.execInstText()).isEqualTo("6");
+        assertThat(block.account()).isEqualTo("ACCT1");
+        assertThat(block.senderCompId()).isEqualTo("CLIENT1");
+    }
+
+    @Test
+    @DisplayName("T-0520: an order whose text has a byte over ASCII is accepted as before")
+    void aTextWithAByteOverAsciiIsAccepted() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        NewOrderSingleEncoder nos = buildLimitNos("B-521", '1', 100L, "100");
+        nos.account(new byte[] {'C', 'A', 'F', (byte) 0xE9});
+        callNewOrder(nos, 25L);
+
+        assertThat(rejections).as("not refused: master took such an order").isEmpty();
+        assertThat(orderContextStore.get(25L)).isNotNull();
+        assertThat(translator.blocks().dispatch(dispatcher(shard),
+                new SessionDispatcherTest.StubMatchingCommand(CommandType.NEW_ORDER.wireValue(), 1, 1, 25L))).isTrue();
+        ClientBlock.Order block = ClientBlock.decode(shard.sent.get(0), 0, shard.sent.get(0).length);
+        assertThat(block.account()).as("the decoder reads the field as ASCII: the byte is lost before the block")
+                .isEqualTo("CAF?");
+    }
+
+    @Test
+    @DisplayName("T-0520: an order whose block does not fit an entry is refused before anything is stored or sent")
+    void anOrderTooLongForAnEntryIsRefused() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        // No decoder of this release passes a text this long (T-0508); a view that does, as one will.
+        String clOrdId = "C".repeat(ClientBlock.MAX_LENGTH);
+        OeNewOrderView view = (OeNewOrderView) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {OeNewOrderView.class}, (proxy, method, args) -> {
+                    Object value = limitOrderField(method.getName(), clOrdId);
+                    return value != null ? value : zeroOf(method.getReturnType());
+                });
+
+        assertThat(translator.newOrder(view, 1, 23L, 1, "CLIENT1", 0, null, rejectCallback())).isNull();
+
+        assertThat(rejections).containsExactly("ORDER:" + NewOrderBlocks.TOO_LONG_TEXT);
+        assertThat(orderContextStore.get(23L)).as("nothing is stored").isNull();
+        assertThat(shard.sent).isEmpty();
+        assertThat(shard.suspended).isEmpty();
+        assertThat(shard.plain).isEmpty();
+
+        NewOrderSingleEncoder next = buildLimitNos("N-524", '1', 100L, "100");
+        callNewOrder(next, 24L);
+        assertThat(orderContextStore.get(24L)).as("the next order is taken").isNotNull();
+    }
+
+    /// A field of a day limit order to buy 100 AAPL at 100, or `null` for a field that it lacks.
+    private static @Nullable Object limitOrderField(final String name, final String clOrdId) {
+        return switch (name) {
+            case "clOrdId" -> clOrdId;
+            case "symbol" -> "AAPL";
+            case "hasSymbol", "hasOrderType", "hasPrice", "hasHandlInst", "hasTimeInForce" -> true;
+            case "side" -> OeSide.BUY;
+            case "rawSide" -> (int) '1';
+            case "orderType" -> OeOrdType.LIMIT;
+            case "rawOrderType" -> (int) '2';
+            case "handlInst" -> 1;
+            case "timeInForce" -> OeTimeInForce.DAY;
+            case "rawTimeInForce" -> (int) '0';
+            case "price" -> 100L * 10_000L;
+            case "orderQty" -> 100L;
+            default -> null;
+        };
+    }
+
+    private static @Nullable Object zeroOf(final Class<?> type) {
+        if (type == boolean.class) {
+            return Boolean.FALSE;
+        }
+        if (type == int.class) {
+            return 0;
+        }
+        if (type == long.class) {
+            return 0L;
+        }
+        return type == CharSequence.class ? "" : null; // a view with no problem has none
+    }
+
+    /// Gives the translator a shard that keeps the blocks, as a matching cluster's transport does.
+    private NewOrderBlocksTest.BlockTransport shards() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        translator.blocks().via(dispatcher(shard), () -> new MatchingDispatchFailureHandler(orderContextStore));
+        return shard;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static SessionDispatcher dispatcher(final NewOrderBlocksTest.BlockTransport shard) {
+        return new SessionDispatcher(new Transport[] {shard}, new int[] {0, 0});
     }
 
     private ArtioFixTranslator.RejectionCallback rejectCallback() {

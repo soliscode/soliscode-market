@@ -35,7 +35,7 @@
 
 ## 3. Threading and allocation
 
-- Everything in the service runs on the service thread. `incarnation()`, `incarnationCount()`, `otherVersionRequests()` and `commandRangeUsed()` may be read from any thread: `ClusterMemberConfiguration.matchingClusterMeters` publishes the gauges `matching.cluster.command-range.used`, `matching.cluster.log.incarnations` and `matching.cluster.requests.other-version`, each with a `shard` label (`observability.md` §7).
+- Everything in the service runs on the service thread. `incarnation()`, `incarnationCount()`, `otherVersionRequests()`, `malformedRequests()` (T-0520, the gauge `matching.cluster.requests.malformed`) and `commandRangeUsed()` may be read from any thread: `ClusterMemberConfiguration.matchingClusterMeters` publishes the gauges `matching.cluster.command-range.used`, `matching.cluster.log.incarnations` and `matching.cluster.requests.other-version`, each with a `shard` label (`observability.md` §7).
 - The record header's new fields are written into the encode buffer that was there. `refuseExhausted` reuses one `MutableMatchingEvent`. `LogIncarnations` grows only at a fork.
 - `ClusterFormatAuthenticator` runs on the consensus module's thread, once for each session.
 
@@ -63,7 +63,7 @@
 | `OutputRecordingReader`, `OutputRecordingScan` | The reader over a member's archive, and its rules without Aeron (`Place`, the search for the place, the checks, the reasons to stop: `OutputRecordingException.Reason`) |
 | `MatchingClusterMember.Recording` | How a member records: the replica factory, the prune interval, and the term lengths that tests make small |
 | `LogIncarnations` | Also keeps the number of each fork's record (`forkRecordAfter`), in the snapshot (version 5) |
-| `ClusterDirectoryFormat` | The marker's own version, `DIRECTORY_FORMAT` = 2 |
+| `ClusterDirectoryFormat` | The marker's own version, `DIRECTORY_FORMAT` = 2 (3 since T-0520) |
 
 In `market-app`, `ClusterMemberConfiguration.replicaFactory` builds the second venue from `MatchingInstrumentsRecipe.replica()`: the same recipe without meters, and none at all where the processors write to an event log or journal. `market.cluster.log-prune-interval` and the seven gauges are wired there.
 
@@ -80,9 +80,48 @@ In `market-app`, `ClusterMemberConfiguration.replicaFactory` builds the second v
 |---|---|
 | `OutputStreamRecordingTest` | The stream's rules against a real publication: order, an offer made again, the publication given back on an overrun and when asked, the comparison of the last record, the lost-end rule (at the offer, at the fork, not for a record of the window), the snapshot shortcut and a recording that ends inside an entry, the filler's stream |
 | `MatchingClusterOutputRecordingTest` | Three members: equal recordings byte for byte; a stalled recorder and a held recorder thread with acknowledgements going on, and the gap filled; a reader after an identity from every member; a leader change during a fill; a recording that the archive stops is extended; a last frame that is not a record is cut off; a member with no second venue goes on matching and reports that it cannot fill |
-| `MatchingClusterOutputPruneTest` | A snapshot, a lost record, a snapshot and a prune: the prune stops at the first snapshot and the gap is filled from it; with no gap the prune reaches the second; the member restarts after the prune and records |
+| `MatchingClusterOutputPruneTest` | (Rewritten by T-0520 for a seeded member, section 6.3.) A snapshot, a lost record, a snapshot and a prune: the prune stops at the first snapshot and the gap is filled from it; with no gap the prune reaches the second; the member restarts after the prune and records |
 | `MatchingClusterOutputRefusalTest` | A recording with records that the log did not make stops its member, nothing is appended, the others go on; a lost end is refused at the fork |
 | `OutputRecorderTest` | A recording of another log, and two recordings, are refused |
 | `OutputRecordingScanTest`, `OutputGapFillerTest` | The reader's rules; where a fill starts, a seeded member included; which snapshot a prune keeps; what counts as a record |
 | `MatchingInstrumentsRecipeTest` (`market-app`) | The replica recipe and the second venue |
+
+## 6. The client block in the log entry (T-0520)
+
+The design and its reasons are in ADR 041, "The client block in the log entry"; the layouts are in `api-contracts.md`, "A matching shard's log entry and the client block".
+
+### 6.1 Classes
+
+| Class | Responsibility |
+|---|---|
+| `ClusterProtocol` | `FORMAT_VERSION` 2. `MAX_MESSAGE_LENGTH` 2,048 (it was 512), `COMMAND_LENGTH` 164, `MAX_BLOCK_LENGTH` 1,864 (`ClientBlock.MAX_LENGTH`). The ingress kind `SUSPENDED` (12) and the record kind `OUT_SUSPENDED` (6); 13 and 7 are kept for the cancel (T-0496). `wholeEntry` and `shortestBody`: the lengths that each kind can have |
+| `MatchingClusteredService` | `onSessionMessage` drops a message shorter than a header before it reads the kind, and checks each entry's length (`wholeEntry`): a numbered request of a wrong length takes its number and is acknowledged `REFUSED` unread, any other is dropped (`dropMalformed`, `malformedRequests()`). `applyCommand`, `refuseExhausted`, `applyArriving` and `tap` copy the command's 164 bytes and never a block. A `SUSPENDED` entry calls `OutputStream.suspended()` and nothing else, past the fill id's range too |
+| `OutputStream` | `suspended()` writes a record that is its header alone |
+| `OutputRecording` | `bodyLength` knows `OUT_SUSPENDED` (0 bytes), so the end scan and the reader by identity take it for a record. `firstEntryPosition` reads the log position of the recording's first record |
+| `OutputRecorder` | `keepFrom`: a prune goes no further than the older of the pinned snapshot's position and the last byte of the first record's entry. The first record is read from disk at each prune |
+| `ClusterCommandClient` | `send(command, block, length)` and `sendSuspended(block, length)`. The outbox is a ring of bytes (512 for each request that it may hold, at least two entries of the longest length) with each request's start and length; a request is never split over the ring's end, and `enqueue` returns -1 when the oldest unacknowledged request's bytes would be overwritten |
+| `ClusterSessionTransport`, `ShardedClusterTransport` | `Transport.send(command, block)` and `sendSuspended`. A command held while its instrument cuts over is held with a copy of its block, and a suspended order's block in the same queue (`Held`) |
+| `ClientBlockReader` | Reads the entries that output records point at: one bounded replay of the log's recording for the records of one poll, from a position that is the end of an earlier entry (`OutputRecordingScan.positionBelow`) to the last record's position. `Walk` matches entries with places by where they end, and refuses with a `ClientBlockException` that names the entry. Only `OutputRecordingReader` calls it |
+| `OutputRecordingReader` | `openWithBlocks`: keeps the records that a poll delivers, reads their entries, and gives each record with its `ClientBlockReader.Entry`. The log's replays have a channel and a stream of their own (`MemberArchive.ofClient`), since a reader can be on another media driver than the member |
+| `ClusterDirectoryFormat` | `DIRECTORY_FORMAT` = 3. The service's snapshot stays version 5 |
+
+### 6.2 Threads and allocation
+
+- **The service thread** does nothing new for an order with a block: the block is in the message that the cluster hands it, and is not touched. For a suspended order it writes one 44-byte record. `MatchingClusterClientBlockTest.theServiceThreadAllocatesNothingForABlock` and `MatchingClusterMigrationTest` (the tap, with the longest block on every order) measure no allocation.
+- **The gateway's thread** copies the block into the client's outbox inside `ClusterSessionTransport.send`, under the transport's lock, so one `ClientBlock` serves every order.
+- **A reader** allocates for each record and each entry, and asks the member's archive for one replay of the log for each poll that delivers records. Which member a reader reads, and the archive's threads, are with the first readers (T-0539, T-0513, T-0524).
+
+### 6.3 Tests
+
+| Test | Shows |
+|---|---|
+| `ClientBlockTest` (`market-api`) | The layout: every number and text read back, texts longer than 255 bytes whole, a text that the order lacks, the limit to the byte, and each refusal of a reader |
+| `MatchingClusteredServiceTest` (the T-0520 tests) | A command with the longest block makes the same records and state as one without; the tap holds the command alone; a suspended order's entry reaches no book and writes one header-only record; every kind's short entry is refused or dropped, the same on two members and across a snapshot; a message shorter than a header or longer than the limit; the protocol's limits are the block's |
+| `ClientBlockReaderTest` | The walk: an entry's block to each of its records, entries between passed, an entry with no block by design, and every refusal with the entry named |
+| `MatchingClusterClientBlockTest` | Three members: blocks of every size (2,048-byte entries, over the MTU) and suspended orders read back whole on every member, past a gap that the filler fills; a resume inside one entry's records; a block of version 2 stops the reader, which names the entry; the outbox across a full ring and a leader change, and a recording that ends with a suspended order's record; held commands keep their blocks, in order; no allocation on the leader's service thread |
+| `MatchingClusterOutputPruneTest` | On a member seeded from a snapshot: a prune moves the log's start and stops before the entry of the recording's first record, where the snapshot pin alone would have removed it; the gap is still filled; a reader reads every record's entry; a place before the kept log is refused |
+| `MatchingClusterIncarnationTest` | After a restore and a fork, a consumer that resumes from a place in the lost end is stopped at the fork, and no entry is read for it |
+| `MatchingClusterMigrationTest` | The live move with the longest block on every order |
+| `FailoverRtoSystemTest` (`market-system-tests`) | An order sent over FIX with an `ExecInst` and an account is read back, with both, from a member's log |
+| `NewOrderBlocksTest`, `ArtioFixTranslatorSuspendTest` (`market-session`) | The block that a FIX order makes, the refusal of an order too long, a suspended order's entry and its failure |
 

@@ -74,6 +74,9 @@ public final class OutputRecordingScan {
     private long previousNumber;
     private long previousIncarnation;
     private long delivered;
+    /// T-0520: the log position of the record read last, and the last position below it.
+    private long position;
+    private long positionBelow;
 
     /// Creates the scan.
     ///
@@ -111,6 +114,16 @@ public final class OutputRecordingScan {
         return last;
     }
 
+    /// T-0520: the last log position, among the records read so far, that is below the position of
+    /// the record read last: the end of an earlier entry, at or before the start of that record's
+    /// entry. A reader of the log that needs that entry starts there. Records that the scan passed
+    /// while it looked for its place count.
+    ///
+    /// @return the position, 0 if every record read so far has one position
+    public long positionBelow() {
+        return positionBelow;
+    }
+
     /// How many records the reader has delivered.
     ///
     /// @return the count
@@ -131,6 +144,10 @@ public final class OutputRecordingScan {
                     + previousNumber);
         }
         Place place = Place.of(firstIncarnation, buffer, offset);
+        if (place.logPosition() > position) {
+            positionBelow = position;
+            position = place.logPosition();
+        }
         boolean fork = isFork(buffer, offset);
         long parent = fork ? buffer.getLong(offset + ClusterProtocol.OUT_BODY_OFFSET) : 0L;
         checkOrder(place, fork, parent);

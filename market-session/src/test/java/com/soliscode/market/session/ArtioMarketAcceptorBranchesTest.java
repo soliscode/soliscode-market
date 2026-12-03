@@ -111,7 +111,7 @@ class ArtioMarketAcceptorBranchesTest {
     private final Transport<RfqCommand, RfqEvent> rfq = mock(Transport.class);
     private final DropCopyDispatcher dropCopy = new DropCopyDispatcher(16);
     private final CancelOnDisconnectHandler cod = mock(CancelOnDisconnectHandler.class);
-    private final ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+    private final ArtioFixTranslator translator = MockTranslators.translator();
     private final ArtioExecutionReportBuilder reports = mock(ArtioExecutionReportBuilder.class);
     private final OeOutboundSender oe = mock(OeOutboundSender.class);
     private final Map<String, Integer> dealers = new ConcurrentHashMap<>();

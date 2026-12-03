@@ -64,6 +64,25 @@ class OutputGapFillerTest {
     }
 
     @Test
+    @DisplayName("T-0520: a prune keeps the segment that holds the last byte of the first record's entry")
+    void aPruneKeepsTheFirstRecordsEntry() {
+        long segment = 1L << 20;
+        assertThat(OutputRecorder.keepFrom(10 * segment, 3 * segment + 512, 0L)).as("the entry, not the snapshot")
+                .isEqualTo(3 * segment + 511);
+        assertThat(OutputRecorder.keepFrom(10 * segment, 3 * segment, 0L))
+                .as("an entry that ends where a segment ends is in the segment before").isEqualTo(3 * segment - 1);
+        assertThat(io.aeron.archive.client.AeronArchive.segmentFileBasePosition(0L,
+                OutputRecorder.keepFrom(10 * segment, 3 * segment, 0L), (int) segment, (int) segment))
+                .isEqualTo(2 * segment);
+        assertThat(OutputRecorder.keepFrom(2 * segment, 9 * segment, 0L)).as("the snapshot, when it is older")
+                .isEqualTo(2 * segment);
+        assertThat(OutputRecorder.keepFrom(10 * segment, 64L, 4 * segment))
+                .as("never before the log's start").isEqualTo(4 * segment);
+        assertThat(OutputRecorder.keepFrom(10 * segment, -1L, 4 * segment))
+                .as("a first record that could not be read: nothing is pruned").isEqualTo(4 * segment);
+    }
+
+    @Test
     @DisplayName("what is a record: this format's version, a known kind, a number, and a length that fits")
     void whatIsARecord() {
         OutputStream stream = new OutputStream(16);
@@ -79,8 +98,11 @@ class OutputGapFillerTest {
         assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(0));
         assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
-        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_INCARNATION + 1));
-        assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
+        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_SUSPENDED + 1));
+        assertThat(OutputRecording.isRecord(record, 0, length)).as("kind 7 is kept, and not written").isFalse();
+        // T-0520: a suspended order's record is its header alone.
+        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_SUSPENDED));
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).isTrue();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_REFRESHED));
         record.putLong(ClusterProtocol.OUT_EVENT_OFFSET, 0L);
         assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();

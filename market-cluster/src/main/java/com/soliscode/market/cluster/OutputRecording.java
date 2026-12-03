@@ -97,6 +97,7 @@ public final class OutputRecording {
             case ClusterProtocol.OUT_MIGRATION, ClusterProtocol.OUT_REFRESHED -> 8;
             case ClusterProtocol.OUT_MD -> ClusterProtocol.OUT_MD_BODY_OFFSET - ClusterProtocol.OUT_BODY_OFFSET;
             case ClusterProtocol.OUT_INCARNATION -> ClusterProtocol.OUT_INCARNATION_BODY_LENGTH;
+            case ClusterProtocol.OUT_SUSPENDED -> 0; // T-0520: the header alone
             default -> -1;
         };
     }
@@ -125,6 +126,29 @@ public final class OutputRecording {
             }
             from = Math.max(recording.startPosition(), from - recording.termLength());
         }
+    }
+
+    /// T-0520: the log position of the entry of a recording's first record, read from disk. A
+    /// member keeps its log from that entry on, since a reader of the record reads its client block
+    /// there.
+    ///
+    /// @param archive the member's archive
+    /// @param recording the recording
+    /// @param end where the recording stops
+    /// @return the position at which the first record's entry ends, or -1 if the recording's first
+    ///         bytes are not a record (it holds none, or a torn one)
+    static long firstEntryPosition(final MemberArchive archive, final MemberArchive.Recording recording,
+            final long end) {
+        long[] position = {-1L};
+        long stop = Math.min(end, recording.startPosition() + recording.termLength());
+        archive.replay(recording.recordingId(), recording.startPosition(), stop,
+                (buffer, offset, length, header) -> {
+                    if (isRecord(buffer, offset, length)) {
+                        position[0] = buffer.getLong(offset + ClusterProtocol.OUT_POSITION_OFFSET);
+                    }
+                    return false; // the first message only
+                });
+        return position[0];
     }
 
     /// The start of the term that holds the position before `end`: a place where a frame starts.

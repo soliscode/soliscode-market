@@ -4,6 +4,10 @@
  */
 package com.soliscode.market.cluster;
 
+import org.agrona.DirectBuffer;
+
+import com.soliscode.market.api.ClientBlock;
+
 /// ADR 041 — the layout of the messages between the matching cluster and its clients.
 ///
 /// All integers are little-endian, as Agrona writes them.
@@ -18,7 +22,9 @@ package com.soliscode.market.cluster;
 /// | 12 | requestNumber | long: per producer and epoch, from 1, no gaps |
 /// | 20 | body | per kind |
 ///
-/// Bodies: [#COMMAND] — an SBE `MatchingCommand`; [#COLLAR] — price protection ordinal (int), width
+/// Bodies: [#COMMAND] — an SBE `MatchingCommand` ([#COMMAND_LENGTH] bytes) and, for a new order, its
+/// client block behind it (T-0520, below); [#SUSPENDED] — a client block alone;
+/// [#COLLAR] — price protection ordinal (int), width
 /// in basis points (int), collar reference ordinal (int); [#REPLAY] — the first and last event
 /// numbers wanted (long, long). A replay request is not deduplicated and changes no state.
 /// [#BOOK_REFRESH] (T-0266) — a token (long): every member writes a market-data record of every book
@@ -33,6 +39,20 @@ package com.soliscode.market.cluster;
 /// in the high byte of its kind ([#versioned], [#versionOf], [#kindOf]). A request of another
 /// version is acknowledged [#WRONG_VERSION] and changes nothing: a log written by a release before
 /// T-0511 has version 0.
+///
+/// **The client block** (T-0520, ADR 054; ADR 041, "The client block in the log entry"): the order
+/// as the gateway accepted it, in `market-api`'s `ClientBlock` layout, at most
+/// [#MAX_BLOCK_LENGTH] bytes. A new order's [#COMMAND] carries it behind the command; the service
+/// copies and decodes the command alone. An order that entered suspended has no command: its entry
+/// is a [#SUSPENDED], a numbered request that the service passes by, writing one
+/// [#OUT_SUSPENDED] record with no body. Readers of the log's recording decode the block
+/// ([ClientBlockReader]). Kind 13 and record kind 7 are kept for the cancel of a suspended order
+/// (T-0496).
+///
+/// **Lengths** (T-0520): a message shorter than its header is dropped. Each kind has a shortest
+/// body ([#wholeEntry]); a numbered request that is shorter, or longer than
+/// [#MAX_MESSAGE_LENGTH], is acknowledged [#REFUSED] and changes nothing but its producer's mark
+/// and the command number, and one that is not numbered is dropped. Values are not checked.
 ///
 /// **The log incarnation** (T-0511, ADR 054): a random 64-bit number, never 0, that a client
 /// proposes ([#INCARNATION]: the proposed number, a long). The first proposal applied sets the
@@ -117,6 +137,11 @@ public final class ClusterProtocol {
     /// Ingress kind: a numbered request that starts a new incarnation in a restored log (T-0511).
     public static final int FORK = 9;
 
+    /// Ingress kind: an order that entered suspended (T-0520): a numbered request whose body is its
+    /// client block. The service applies nothing and writes one [#OUT_SUSPENDED] record. Kind 13
+    /// is kept for the cancel of a suspended order (T-0496).
+    public static final int SUSPENDED = 12;
+
     /// Ingress kind: the source starts copying and tapping an instrument.
     public static final int MIGRATE_BEGIN = 20;
     /// Ingress kind: a chunk of an instrument's copy, for the target.
@@ -135,8 +160,9 @@ public final class ClusterProtocol {
     /// Egress kind: the answer to an [#INCARNATION] proposal (T-0511).
     public static final int INCARNATION_REPLY = 11;
 
-    /// The version of the formats of this class (T-0511). 0 is every release before.
-    public static final int FORMAT_VERSION = 1;
+    /// The version of the formats of this class. 0 is every release before T-0511, 1 is T-0511's
+    /// and T-0533's, and 2 is T-0520's (the client block, the entry limit, the suspended order).
+    public static final int FORMAT_VERSION = 2;
 
     /// Outcome: applied, with a new command number.
     public static final int APPLIED = 0;
@@ -159,7 +185,7 @@ public final class ClusterProtocol {
     public static final int EXHAUSTED = 6;
 
     /// Outcome: done, and nothing changed: a [#FORK] whose incarnation is 0 or could be taken for one
-    /// the log has had (T-0511).
+    /// the log has had (T-0511), or a request whose length is not one its kind can have (T-0520).
     public static final int REFUSED = 7;
 
     /// The highest command number a fill id holds (T-0511; `FillIdAllocator`, 39 bits). Past it
@@ -212,6 +238,9 @@ public final class ClusterProtocol {
     public static final int OUT_REFRESHED = 4;
     /// Output record kind: a change of incarnation (T-0511).
     public static final int OUT_INCARNATION = 5;
+    /// Output record kind: an order that entered suspended (T-0520). It has no body: the order is
+    /// the client block of the entry at the record's log position. Kind 7 is kept for the cancel.
+    public static final int OUT_SUSPENDED = 6;
     /// Length of an [#OUT_INCARNATION] record's body.
     public static final int OUT_INCARNATION_BODY_LENGTH = 32;
     /// Offset, in an [#INCARNATION_REPLY], of the shard's incarnation.
@@ -243,8 +272,16 @@ public final class ClusterProtocol {
     /// The output stream's default stream id.
     public static final int OUTPUT_STREAM_ID = 4100;
 
-    /// The longest ingress or egress message, header included.
-    public static final int MAX_MESSAGE_LENGTH = 512;
+    /// The longest ingress or egress message, header included (T-0520 made it 2,048 from 512, for
+    /// the client block).
+    public static final int MAX_MESSAGE_LENGTH = 2048;
+
+    /// The length of the SBE `MatchingCommand` in a [#COMMAND] (it has no SBE header).
+    public static final int COMMAND_LENGTH = 164;
+
+    /// The longest client block (T-0520): what is left of an entry after its header and the
+    /// command. It is `ClientBlock.MAX_LENGTH`.
+    public static final int MAX_BLOCK_LENGTH = MAX_MESSAGE_LENGTH - HEADER_LENGTH - COMMAND_LENGTH;
 
     /// The longest output-stream record, header included (T-0266; T-0511 made it 1,048 from 1,024,
     /// for the longer header): a market-data record holds a book
@@ -256,6 +293,51 @@ public final class ClusterProtocol {
     private static final int KIND_MASK = (1 << VERSION_SHIFT) - 1;
 
     private ClusterProtocol() {
+    }
+
+    /// T-0520: whether an ingress message of at least a header has a length that its kind can have.
+    /// Only lengths are looked at, never a field's value, except the length that an
+    /// [#ADD_OUTPUT_DESTINATION] states for its endpoint.
+    ///
+    /// @param kind the message's kind, without its format version
+    /// @param buffer the message
+    /// @param offset where the message starts
+    /// @param length the message's length, header included
+    /// @return whether the service may read the message's body
+    public static boolean wholeEntry(final int kind, final DirectBuffer buffer, final int offset, final int length) {
+        int body = length - HEADER_LENGTH;
+        if (length > MAX_MESSAGE_LENGTH || body < shortestBody(kind)) {
+            return false;
+        }
+        if (kind == COMMAND) {
+            return body == COMMAND_LENGTH || body >= COMMAND_LENGTH + ClientBlock.MIN_LENGTH;
+        }
+        if (kind == SUSPENDED) {
+            return body <= MAX_BLOCK_LENGTH; // a block alone is no longer than one behind a command
+        }
+        if (kind == ADD_OUTPUT_DESTINATION) {
+            int stated = buffer.getInt(offset + HEADER_LENGTH);
+            return stated >= 0 && body - Integer.BYTES >= stated;
+        }
+        return true;
+    }
+
+    /// The shortest body of an ingress kind: what the service reads of it at fixed offsets.
+    ///
+    /// @param kind the kind
+    /// @return the length; 0 for a kind with no body, and for one this release does not know
+    static int shortestBody(final int kind) {
+        return switch (kind) {
+            case COMMAND -> COMMAND_LENGTH;
+            case SUSPENDED -> ClientBlock.MIN_LENGTH;
+            case COLLAR, MIGRATE_ACTIVATE -> 12;
+            case FORK, REPLAY -> 16;
+            case BOOK_REFRESH, INCARNATION -> 8;
+            case ADD_OUTPUT_DESTINATION, MIGRATE_BEGIN, MIGRATE_FENCE, MIGRATE_CANCEL -> 4;
+            case MIGRATE_LOAD -> 20;
+            case MIGRATE_APPLY -> 20 + COMMAND_LENGTH;
+            default -> 0;
+        };
     }
 
     /// A kind with this release's format version, as it is written.

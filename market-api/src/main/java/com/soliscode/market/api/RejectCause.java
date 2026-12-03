@@ -103,5 +103,10 @@ public enum RejectCause {
     UNSUPPORTED_REQUEST_FIELD,
 
     /// A number in the request that its dialect cannot read, and does not guess (T-0182).
-    INVALID_REQUEST_FIELD
+    INVALID_REQUEST_FIELD,
+
+    /// An order whose client block would be longer than a log entry holds
+    /// ([ClientBlock#MAX_LENGTH], T-0520): its texts are too long together. Nothing of it is
+    /// stored or sent.
+    ORDER_TOO_LONG
 }

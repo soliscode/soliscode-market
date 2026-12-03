@@ -51,6 +51,18 @@ class MatchingDispatchFailureHandlerTest {
     }
 
     @Test
+    @DisplayName("T-0520: a suspended order whose entry was not sent is removed and refused, like a new order")
+    void suspendedOrderFailureRemovesTheContextAndRejectsTheOrder() {
+        store.put(context(111L, "SUSP-1"));
+        handler.onSuspendedDispatchFailure(111L, rejects);
+        assertThat(store.get(111L)).isNull();
+        assertThat(store.lookupByClOrdId("SUSP-1")).isNull();
+        assertThat(rejects.orderRejects).containsExactly(111L);
+        assertThat(rejects.lastReason).contains("Venue busy");
+        assertThat(rejects.cancelRejects).isZero();
+    }
+
+    @Test
     @DisplayName("cancel failure restores cl ord id chain and rejects cancel")
     void cancelFailureRestoresClOrdIdChainAndRejectsCancel() {
         MutableOrderContext order = context(202L, "ORIG-2");

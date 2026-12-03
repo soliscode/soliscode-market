@@ -15,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 
@@ -55,6 +56,10 @@ public final class ClusterCommandClient implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClusterCommandClient.class);
     private static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
+    /// T-0520: the outbox's bytes for each request that it may hold. Requests are of different
+    /// lengths (a new order's has its client block), so the outbox is a ring of bytes, not of slots
+    /// of the longest request.
+    private static final int OUTBOX_BYTES_PER_REQUEST = 512;
     /// The least time between two rewinds asked for by gap refusals: the refusals of the requests
     /// sent behind a lost one arrive together, and one rewind answers them all.
     private static final long REWIND_INTERVAL_NANOS = 1_000_000L;
@@ -78,7 +83,13 @@ public final class ClusterCommandClient implements AutoCloseable {
     private final int capacity;
     private final int mask;
     private final UnsafeBuffer outbox;
+    private final int outboxBytes;
+    /// Where each request starts, as a count of bytes written since the start; its place in the
+    /// ring is that count modulo [#outboxBytes]. A request is never split over the ring's end.
+    private final long[] starts;
     private final int[] lengths;
+    /// Where the next request is written, as a count of bytes since the start.
+    private long outboxTail;
     private final long resendAfterNanos;
     private AckListener listener;
     private final SbeCodec codec = new SbeCodec();
@@ -125,7 +136,9 @@ public final class ClusterCommandClient implements AutoCloseable {
         this.epoch = epochArg;
         this.capacity = capacityArg;
         this.mask = capacityArg - 1;
-        this.outbox = new UnsafeBuffer(BufferUtil.allocateDirectAligned(capacityArg * SLOT, 64));
+        this.outboxBytes = Math.max(capacityArg * OUTBOX_BYTES_PER_REQUEST, 2 * SLOT);
+        this.outbox = new UnsafeBuffer(BufferUtil.allocateDirectAligned(outboxBytes, 64));
+        this.starts = new long[capacityArg];
         this.lengths = new int[capacityArg];
         this.resendAfterNanos = resendAfterNanosArg;
         this.listener = listenerArg;
@@ -177,12 +190,44 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param command the command
     /// @return the request number, or -1 if the outbox is full
     public long send(final MatchingCommand command) {
-        if (requestNumber - ackedThrough >= capacity) {
-            return -1L;
-        }
         header(encodeView, ClusterProtocol.COMMAND, requestNumber + 1);
         int length = ClusterProtocol.HEADER_LENGTH + codec.encode(command, encodeBuffer, ClusterProtocol.HEADER_LENGTH);
         return enqueue(encodeView, length);
+    }
+
+    /// T-0520: sends a new order's command with its client block behind it, keeping both until the
+    /// request is acknowledged. The block's bytes are copied before this returns.
+    ///
+    /// @param command the command
+    /// @param block the client block's bytes, from offset 0
+    /// @param blockLength the block's length, at most [ClusterProtocol#MAX_BLOCK_LENGTH]
+    /// @return the request number, or -1 if the outbox is full
+    public long send(final MatchingCommand command, final byte[] block, final int blockLength) {
+        checkBlock(blockLength);
+        header(encodeView, ClusterProtocol.COMMAND, requestNumber + 1);
+        int length = ClusterProtocol.HEADER_LENGTH + codec.encode(command, encodeBuffer, ClusterProtocol.HEADER_LENGTH);
+        encodeView.putBytes(length, block, 0, blockLength);
+        return enqueue(encodeView, length + blockLength);
+    }
+
+    /// T-0520: sends an order that entered suspended ([ClusterProtocol#SUSPENDED]): its client block
+    /// alone, kept in the outbox and acknowledged like a command.
+    ///
+    /// @param block the client block's bytes, from offset 0
+    /// @param blockLength the block's length, at most [ClusterProtocol#MAX_BLOCK_LENGTH]
+    /// @return the request number, or -1 if the outbox is full
+    public long sendSuspended(final byte[] block, final int blockLength) {
+        checkBlock(blockLength);
+        header(encodeView, ClusterProtocol.SUSPENDED, requestNumber + 1);
+        encodeView.putBytes(ClusterProtocol.HEADER_LENGTH, block, 0, blockLength);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + blockLength);
+    }
+
+    private static void checkBlock(final int blockLength) {
+        if (blockLength < ClientBlock.MIN_LENGTH || blockLength > ClusterProtocol.MAX_BLOCK_LENGTH) {
+            throw new IllegalArgumentException("client block of " + blockLength + " bytes; a block is "
+                    + ClientBlock.MIN_LENGTH + " to " + ClusterProtocol.MAX_BLOCK_LENGTH);
+        }
     }
 
     /// Sends a market-order collar change (ADR 041 item 2: configuration goes through the log).
@@ -192,9 +237,6 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param reference the ordinal of the collar reference
     /// @return the request number, or -1 if the outbox is full
     public long sendCollar(final int priceProtection, final int widthBps, final int reference) {
-        if (requestNumber - ackedThrough >= capacity) {
-            return -1L;
-        }
         header(encodeView, ClusterProtocol.COLLAR, requestNumber + 1);
         encodeView.putInt(ClusterProtocol.HEADER_LENGTH, priceProtection);
         encodeView.putInt(ClusterProtocol.HEADER_LENGTH + 4, widthBps);
@@ -208,9 +250,6 @@ public final class ClusterCommandClient implements AutoCloseable {
     ///
     /// @return the request number, or -1 if the outbox is full
     public long sendFence() {
-        if (requestNumber - ackedThrough >= capacity) {
-            return -1L;
-        }
         header(encodeView, ClusterProtocol.FENCE, requestNumber + 1);
         return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH);
     }
@@ -223,9 +262,6 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param boundary the restore boundary ([#restoreBoundary], read before anything else was sent)
     /// @return the request number, or -1 if the outbox is full
     public long sendFork(final long newIncarnation, final long boundary) {
-        if (requestNumber - ackedThrough >= capacity) {
-            return -1L;
-        }
         header(encodeView, ClusterProtocol.FORK, requestNumber + 1);
         encodeView.putLong(ClusterProtocol.HEADER_LENGTH, newIncarnation);
         encodeView.putLong(ClusterProtocol.HEADER_LENGTH + 8, boundary);
@@ -274,9 +310,6 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param length its length
     /// @return the request number, or -1 if the outbox is full
     public long sendMigration(final int kind, final DirectBuffer body, final int offset, final int length) {
-        if (requestNumber - ackedThrough >= capacity) {
-            return -1L;
-        }
         if (ClusterProtocol.HEADER_LENGTH + length > SLOT) {
             throw new IllegalArgumentException("migration request of " + length + " bytes");
         }
@@ -512,11 +545,28 @@ public final class ClusterCommandClient implements AutoCloseable {
         buffer.putLong(ClusterProtocol.REQUEST_OFFSET, request);
     }
 
+    /// Puts a request in the outbox and offers what the window allows.
+    ///
+    /// @return the request's number, or -1 if the outbox has no room for it: it holds as many
+    ///         requests as it may, or its bytes are taken by requests not yet acknowledged
     private long enqueue(final DirectBuffer message, final int length) {
+        if (requestNumber - ackedThrough >= capacity) {
+            return -1L;
+        }
+        long start = outboxTail;
+        if ((int) (start % outboxBytes) + length > outboxBytes) {
+            start += outboxBytes - start % outboxBytes; // never split over the ring's end
+        }
+        long oldest = requestNumber == ackedThrough ? start : starts[(int) ((ackedThrough + 1) & mask)];
+        if (start + length - oldest > outboxBytes) {
+            return -1L;
+        }
         long request = ++requestNumber;
         int slot = (int) (request & mask);
-        outbox.putBytes(slot * SLOT, message, 0, length);
+        outbox.putBytes((int) (start % outboxBytes), message, 0, length);
+        starts[slot] = start;
         lengths[slot] = length;
+        outboxTail = start + length;
         if (ackedThrough == sentThrough) {
             lastProgressNanos = System.nanoTime(); // the wait for an ack starts now
         }
@@ -534,7 +584,7 @@ public final class ClusterCommandClient implements AutoCloseable {
         while (sentThrough < requestNumber && sentThrough - ackedThrough < WINDOW) {
             long request = sentThrough + 1;
             int slot = (int) (request & mask);
-            long result = cluster.offer(outbox, slot * SLOT, lengths[slot]);
+            long result = cluster.offer(outbox, (int) (starts[slot] % outboxBytes), lengths[slot]);
             if (result < 0) {
                 if (result != Publication.BACK_PRESSURED && result != Publication.ADMIN_ACTION) {
                     // NOT_CONNECTED during an election: the outbox waits for the new leader.

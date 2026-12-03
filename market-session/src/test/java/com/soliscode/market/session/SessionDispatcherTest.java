@@ -14,9 +14,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Transport;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -105,6 +107,39 @@ class SessionDispatcherTest {
     void shouldReturnTrueWhenCommandSentSuccessfully() {
         boolean result = dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
         assertThat(result).isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0520: a command with its block, and a suspended order's block, go to the instrument's shard")
+    void aBlockGoesToItsInstrumentsShard() {
+        NewOrderBlocksTest.BlockTransport first = new NewOrderBlocksTest.BlockTransport();
+        NewOrderBlocksTest.BlockTransport second = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        SessionDispatcher blocks = new SessionDispatcher(new Transport[] {first, second}, new int[] {0, 0, 1});
+        ClientBlock block = new ClientBlock();
+        assertThat(block.encode(ClientBlock.TYPE_ORDER, new OrderContext(5L, "C", 2, 1, 0, 2, 0, 1L, 1L, 0L, 0L, 1, 1,
+                0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), null, null, null)).isTrue();
+
+        assertThat(blocks.dispatch(command(CommandType.NEW_ORDER.wireValue(), 2), block)).isTrue();
+        assertThat(blocks.dispatchSuspended(1, block)).isTrue();
+        assertThat(blocks.dispatchSuspended(99, block)).as("an instrument off the map is on shard 0").isTrue();
+
+        assertThat(second.sent).hasSize(1);
+        assertThat(first.sent).isEmpty();
+        assertThat(first.suspended).hasSize(2);
+        assertThat(second.suspended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0520: a transport that keeps no block sends the command, and takes no suspended order's entry")
+    void aTransportWithoutALogEntryDropsTheBlock() {
+        ClientBlock block = new ClientBlock();
+        assertThat(dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 2), block)).isTrue();
+        assertThat(shard1.sent).as("the command, as before T-0520").hasSize(1);
+        assertThat(dispatcher.dispatchSuspended(2, block)).as("nothing to send: the order is the session's").isTrue();
+        assertThat(shard1.sent).hasSize(1);
+        shard1.setShouldReturnFull(true);
+        assertThat(dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 2), block)).isFalse();
     }
 
     // --- Stub implementations ---

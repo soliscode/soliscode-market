@@ -52,7 +52,7 @@ Sent from the session layer to the matching layer via the inbound MPSC transport
 - In Topology A (in-process transport), passed as an object reference — no encoding applied
 - When `market.audit.enabled=false` (default in Topology A), `receiptTimestampNs` is 0 and `clOrdId` is 0-filled; the matching layer copies them into `MatchingEvent` unchanged
 
-> **Canonical byte count:** The 144-byte total in this table is the authoritative source. All other design documents that mention `MatchingCommand` size should reference this document rather than repeating the count. Do not update the byte count anywhere else without first updating this table.
+> **Canonical byte count:** The total in this table is the authoritative source (the SBE block is 164 bytes since the audit enrichment grew; a matching cluster's log entry holds exactly that, `ClusterProtocol.COMMAND_LENGTH`). All other design documents that mention `MatchingCommand` size should reference this document rather than repeating the count. Do not update the byte count anywhere else without first updating this table.
 
 ### MatchingEvent (Matching Layer → Session Layer)
 
@@ -1407,7 +1407,7 @@ On a venue whose matching runs as a cluster, each member records its shard's out
 | Alias | `market-output-` and the log's first incarnation in 16 hex digits. A fork does not change it. A recording with another first incarnation is of another log. |
 | Contents | The shard's output records, in order, each once, with none missing between two: one record to a frame, the bytes that the live output stream carries (the record header with the identity of T-0511, then the body). Every member's recording is the same sequence of bytes from its first record on. |
 | First record | Record 1, or the record after the oldest snapshot from which the member could apply its log (a member that was seeded). A reader that asks for an earlier record is refused. |
-| Retention | The recording is not pruned (a set time is with T-0524). |
+| Retention | The recording is not pruned (a set time is with T-0524). A member keeps its log from the entry of the recording's first record on (T-0520, below), so every record's entry can be read. |
 
 **A reader's place** is a record's identity with what a reader needs to find it again: the log's first incarnation, the record's incarnation, shard, command number, count, record number, and the log position of its entry. A reader starts after a place, or at the recording's first record. To find its place it reads the recording from its start; there is no index.
 
@@ -1423,6 +1423,65 @@ On a venue whose matching runs as a cluster, each member records its shard's out
 | Unavailable | The member has no output recording, or its archive ended the replay (the member stopped, or its recorder is opening the recording again). The reader can go to another member with its place. |
 
 A reader whose place is past the end of a member's recording waits: that member's recording may be behind the one that the reader read before.
+
+#### A matching shard's log entry and the client block (T-0520, ADR 054 step 2)
+
+On a venue whose matching runs as a cluster, each request of a gateway is one entry in the shard's log. This is an interface between the venue's processes, not one for participants. The layouts are `ClusterProtocol`'s (market-cluster) and `ClientBlock`'s (market-api); ADR 041, "The client block in the log entry", has the reasons. All integers are little-endian.
+
+**An entry** is a 20-byte header and a body, at most 2,048 bytes together:
+
+| Offset | Field | |
+|---:|---|---|
+| 0 | kind | int: the format version (2) in its high byte, then the kind |
+| 4 | producer id | int: the gateway or admin process that sent it |
+| 8 | producer epoch | int |
+| 12 | request number | long: for each producer and epoch, from 1, with no gaps |
+| 20 | body | by kind |
+
+| Kind | Body |
+|---|---|
+| `COMMAND` (1) | The SBE `MatchingCommand`, 164 bytes with no SBE header. **For a new order, its client block follows.** Any other command has no block |
+| `SUSPENDED` (12) | A client block alone: an order that entered suspended (`ExecInst` S). The matching engine never sees it. The service writes one output record for it, of kind `OUT_SUSPENDED` (6), which is a record header with no body. 13 and record kind 7 are kept for the cancel of a suspended order (T-0496) |
+| others | As before: a collar change, a fence, a fork, a move's entries (ADR 041) |
+
+**The client block** is the order as the gateway accepted it, at most 1,864 bytes. The service never reads it:
+
+| Offset | Field | |
+|---:|---|---|
+| 0 | version | short: 1 |
+| 2 | type | short: 1 an order that has a command, 2 a suspended order. 3 is kept for the cancel of a suspended order |
+| 4 | length | int: the whole block |
+| 8 | order id | long |
+| 16 | instrument, session, side, order type, time in force | five ints, as the venue holds them (`OrderContext`) |
+| 36 | price, quantity, display quantity, minimum quantity | four longs |
+| 68 | account id, firm id | two ints |
+| 76 | expiry time, receipt time, stop price | three longs |
+| 100 | peg type | byte, then three bytes of zero |
+| 104 | peg offset | int |
+| 108 | peg limit price | long |
+| 116 | `ExecInst` | int: the flags (`ExecInstFlags`) |
+| 120 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, and `ExecInst` as sent |
+
+A text is a 16-bit length and that many bytes, one byte for each character as the order-entry decoder gave it, read back as ISO-8859-1. A byte of 0x80 or more that the decoder could not read as ASCII is `?` in the block. A text that the order does not have has the length 65,535 and no bytes. A text has no limit of its own, and a block is never cut.
+
+- **What a text can hold today:** the FIX 4.4 and SP2 decoders keep 64 characters of each of these fields and drop the rest without saying so, before the block is made (T-0508), and FIXP's fields are fixed (`ClOrdID` 20). The block holds what they pass.
+- **An order whose block would be longer than 1,864 bytes is rejected,** and nothing of it is stored or sent: `ExecutionReport` with `ExecType (150)` = `8`, `Text (58)` = `Order's text fields are too long together: with its other fields an order holds at most 1864 bytes`, and `OrdRejReason (103)` from the cause `ORDER_TOO_LONG` (99 unless `market.session.reject-codes` says otherwise; ADR 021). No order can reach the limit with today's decoders.
+- **Only a new order has a block.** A cancel's or a replace's entry is its command, with the command's 64-byte `ClOrdID`.
+- **Lengths:** the service reads no message that is shorter than a header, or whose body is shorter than its kind's fixed part (a new order's block, when there is one, is at least 130 bytes), or that is longer than 2,048 bytes, or whose block alone, in a `SUSPENDED` entry, is longer than 1,864 bytes. A numbered request of such a length is acknowledged `REFUSED` and changes nothing but its producer's mark and the command number; any other is dropped. The values inside an entry are not checked.
+
+**Reading a record's entry.** `OutputRecordingReader.openWithBlocks` reads a member's output recording as above and gives, with each record, what the member's log holds at the record's position: the entry's kind, its producer id and epoch, its time in the log, and its client block (none for an entry that has no block). It needs the id of the log's recording in the member's archive, which the cluster's recording log names.
+
+**The reader stops** (`ClientBlockException`, whose message names the shard, the log position and the record's identity) at:
+
+| Reason | When |
+|---|---|
+| Unknown version, unknown type | The block's version is not 1, or its type is not 1 or 2 |
+| Other format | The entry is of another format version of the cluster's protocol |
+| Bad length | The block's length disagrees with its entry's, or its texts with its length |
+| Not an entry | No request of a client ends at the record's position |
+| Before the kept log | The record's position is before the start of the log that the member has kept |
+
+**What a member keeps.** A member that prunes its log (`market.cluster.log-prune-interval`) removes nothing from the entry of its recording's first record on, and nothing after the snapshot that T-0533's rule pins. Until the recording itself has a retention time (T-0524), a member whose recording starts with its log frees nothing by pruning.
 
 #### ExecutionReportBuilder: SBE-to-FIX Translation
 

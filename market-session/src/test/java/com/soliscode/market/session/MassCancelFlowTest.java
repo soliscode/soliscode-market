@@ -50,7 +50,7 @@ class MassCancelFlowTest {
     private static final OeMassCancelRequestType ALL = OeMassCancelRequestType.of("7");
     private static final OeMassCancelRequestType ONE = OeMassCancelRequestType.of("1");
 
-    private final ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+    private final ArtioFixTranslator translator = MockTranslators.translator();
     private final OrderContextStore store = new OrderContextStore();
     private final ScheduledExecutorService timers = mock(ScheduledExecutorService.class);
     private final List<Runnable> timerTasks = new ArrayList<>();

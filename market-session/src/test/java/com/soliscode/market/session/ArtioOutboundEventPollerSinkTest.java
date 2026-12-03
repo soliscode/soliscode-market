@@ -120,7 +120,7 @@ class ArtioOutboundEventPollerSinkTest {
     @DisplayName("T-0487: a mass cancel's deferred report that throws is let go, and the poller finishes the event: "
             + "its position is reported and the session's journal has it")
     void aDeferredMassCancelReportThatThrows(@TempDir final Path dir) {
-        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        ArtioFixTranslator translator = MockTranslators.translator();
         when(translator.buildCancel(anyInt(), anyInt(), anyLong())).thenReturn(mock(MatchingCommand.class));
         OrderEntrySink failing = mock(OrderEntrySink.class);
         when(failing.massCancelReport(any(), anyInt(), anyLong())).thenThrow(new IllegalStateException("no report"));

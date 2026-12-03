@@ -66,6 +66,9 @@ final class MemberArchive {
     private final File clusterDir;
     private final File archiveDir;
     private final BooleanSupplier stopped;
+    /// Where the archive replays to this reader: the member's own IPC, or a reader's channel.
+    private final String replayChannel;
+    private final int replayStreamId;
     private final Map<Long, Long> snapshotRecordNumbers = new HashMap<>();
 
     /// A snapshot of the service.
@@ -114,11 +117,35 @@ final class MemberArchive {
     /// @param stoppedArg whether the recorder is stopping: a replay in progress is given up
     MemberArchive(final Aeron aeronArg, final AeronArchive archiveArg, final File clusterDirArg,
             final File archiveDirArg, final BooleanSupplier stoppedArg) {
+        this(aeronArg, archiveArg, clusterDirArg, archiveDirArg, stoppedArg, REPLAY_CHANNEL, REPLAY_STREAM_ID);
+    }
+
+    private MemberArchive(final Aeron aeronArg, final AeronArchive archiveArg, final File clusterDirArg,
+            final File archiveDirArg, final BooleanSupplier stoppedArg, final String replayChannelArg,
+            final int replayStreamIdArg) {
+        this.replayChannel = replayChannelArg;
+        this.replayStreamId = replayStreamIdArg;
         this.aeron = aeronArg;
         this.archive = archiveArg;
         this.clusterDir = clusterDirArg;
         this.archiveDir = archiveDirArg;
         this.stopped = stoppedArg;
+    }
+
+    /// T-0520: a reader of a member's archive that is not the member's recorder (a reader of client
+    /// blocks). It replays and describes recordings; it has no cluster or archive directory, so the
+    /// log's recording, the snapshots and the forcing of files are not for it.
+    ///
+    /// @param aeron the reader's Aeron client
+    /// @param archive the reader's client of the member's archive
+    /// @param replayChannel the channel on which the archive replays to the reader: the reader may
+    ///        be on another media driver than the member, which the member's IPC does not reach
+    /// @param replayStreamId its stream
+    /// @return the reader
+    static MemberArchive ofClient(final Aeron aeron, final AeronArchive archive, final String replayChannel,
+            final int replayStreamId) {
+        File none = new File("");
+        return new MemberArchive(aeron, archive, none, none, () -> false, replayChannel, replayStreamId);
     }
 
     /// The archive client.
@@ -251,10 +278,10 @@ final class MemberArchive {
     }
 
     private long replayOnce(final long recordingId, final long from, final long to, final Assembler assembler) {
-        long replaySession = archive.startReplay(recordingId, from, to - from, REPLAY_CHANNEL, REPLAY_STREAM_ID);
-        String channel = ChannelUri.addSessionId(REPLAY_CHANNEL, (int) replaySession);
+        long replaySession = archive.startReplay(recordingId, from, to - from, replayChannel, replayStreamId);
+        String channel = ChannelUri.addSessionId(replayChannel, (int) replaySession);
         assembler.position = from;
-        try (Subscription subscription = aeron.addSubscription(channel, REPLAY_STREAM_ID)) {
+        try (Subscription subscription = aeron.addSubscription(channel, replayStreamId)) {
             Image image = awaitImage(subscription, (int) replaySession);
             if (image != null) {
                 drain(image, to, assembler);

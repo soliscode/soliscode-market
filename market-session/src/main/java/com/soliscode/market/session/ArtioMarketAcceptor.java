@@ -407,6 +407,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.orderEntrySessions = new ArtioOrderEntrySessions(this::allocateSessionId, otherProtocolSessionIds,
                 sessionRegistryArg, participantIdAllocatorArg, participantIdByIntSessionId, rateLimitContextFactoryArg,
                 rateLimitCtxByIntSessionId, throttle, cancelOnDisconnectHandlerArg, featureSetArg);
+        artioFixTranslatorArg.blocks().via(sessionDispatcherArg, () -> dispatchFailureHandler);
         this.orderEntryCore = new ArtioOrderEntryCore(artioFixTranslatorArg, orderContextStoreArg, orderIdSource,
                 rateLimitCtxByIntSessionId, throttle, this::dispatchMatching, () -> venueClock.millis(),
                 this::requesterSink, massCancelSemanticsArg, massCancelConfirmationTimeoutSecondsArg,
@@ -1742,12 +1743,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 w.setParticipantId(participantId);
             }
         }
-        // T-0129 slice 4b — drop the broken per-session transport lookup that
-        // was placeholdered in slice 3 (it dereferenced a random entry from
-        // compositeKeyByArtioId and the result was never consulted anyway).
-        // Per-session transports are a Topology B/C optimisation deferred to
-        // T-0131 — sessionDispatcher's shard mapping is the live routing path.
-        if (!sessionDispatcher.dispatch(cmd)) {
+        // T-0129 slice 4b — no per-session transport lookup (slice 3's was broken, and never
+        // consulted). Per-session transports are a Topology B/C optimisation deferred to T-0131 —
+        // sessionDispatcher's shard mapping is the live routing path.
+        // T-0520: a new order's command goes with its client block.
+        if (!artioFixTranslator.blocks().dispatch(sessionDispatcher, cmd)) {
             dispatchFailureHandler.onDispatchFailure(cmd, rejectCallback);
             return false;
         }
