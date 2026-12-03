@@ -202,13 +202,15 @@
                          so Spring's test-context cache stays warm within the fork —
                          critical for TopologyA classes that share `topology-a` and
                          would otherwise pay full Spring boot per class.
-                         `SharedPortAllocator` uses `ServerSocket(0)` per JVM, so
-                         port collisions across forks are not possible.
+                         `SharedPortAllocator` gives each fork 1000 ports of its own
+                         (fork N: from 10000 + 1000 * (N - 1)), so port collisions
+                         across forks are not possible.
 
                          T-0154: default raised 2 → 4 (verified 2026-06-06 on the
                          12-core reference machine: 11:48 wall vs ~18-20 min at 2
                          forks, identical results and flake profile). Override per
-                         machine/CI with `-Dsystem.tests.fork.count=N`. -->
+                         machine/CI with `-Dsystem.tests.fork.count=N`, at most 10: the
+                         allocator has no ports for an eleventh fork (T-0384). -->
                     <!-- T-0158: run ONLY the four fork-group suites — each
                          lands in its own fork, giving config-affine context
                          reuse (every Spring config boots once per run).

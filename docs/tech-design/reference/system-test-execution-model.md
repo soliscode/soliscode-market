@@ -161,5 +161,11 @@ periodic 35=W refresh is *not* a valid quick fix — it breaks the sequence-exac
   same-bucket Topology C classes; `clientLivenessTimeoutNs` and
   `publicationUnblockTimeoutNs` configured coherently.
 - **T-0063** — per-fork port sub-ranges keyed off `surefire.forkNumber`.
+- **T-0384** — the sub-ranges start at 10000 (1000 ports a fork, at most 10 forks: 10000–19999), below every
+  operating system's ephemeral range and below the 21000–29999 that `OrderEntrySessionKeysIT` picks from. At 50000 and up they were inside macOS's, where a listener
+  bound to port 0 between a port's reservation and its bind could be given that port: macOS hands
+  ephemeral ports out in sequence. A topology C primary binds port 0 twice during its own boot (its
+  market-data FIX engine, its event log relay), and so took its own admin HTTP port
+  (`PortInUseException`). The allocator's probe also refuses a port that a loopback-only listener holds.
 - **T-0129** — `ArtioMarketDataTestClient` clean-logout-await + transient-logon
   retry (backstop beneath the pool's fresh-CompID retry).

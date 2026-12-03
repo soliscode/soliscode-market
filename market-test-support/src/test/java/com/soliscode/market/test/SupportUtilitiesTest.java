@@ -5,12 +5,16 @@
 package com.soliscode.market.test;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,10 @@ import static org.mockito.Mockito.when;
 @Tag("unit")
 class SupportUtilitiesTest {
 
+    /// The lowest port any supported system gives a port-0 bind by default: Linux's 32768 (macOS: 49152).
+    /// Written out here, not read from the allocator, so that raising the allocator's limit past it fails.
+    private static final int LOWEST_EPHEMERAL_PORT = 32_768;
+
     @Test
     void theForkNumberIsTheFirstPositiveIntegerPropertyOrOne() {
         assertThat(SharedPortAllocator.forkNumber(Map.of("surefire.forkNumber", " 3 ")::get)).isEqualTo(3);
@@ -50,9 +58,54 @@ class SupportUtilitiesTest {
         int second = SharedPortAllocator.allocate();
 
         assertThat(second).isNotEqualTo(first);
-        assertThat(first).isBetween(50_000, 65_535);
+        assertThat(first).isBetween(SharedPortAllocator.RANGE_BASE, SharedPortAllocator.RANGE_LIMIT - 1);
         try (ServerSocket bound = new ServerSocket(second)) {
             assertThat(bound.getLocalPort()).isEqualTo(second);
+        }
+    }
+
+    /// T-0384: a listener bound to port 0 is given an ephemeral port, so no sub-range may reach one.
+    @Test
+    void everyForksRangeLiesBelowTheEphemeralPorts() throws IOException {
+        int last = SharedPortAllocator.MAX_FORK_NUMBER;
+
+        assertThat(SharedPortAllocator.rangeStart(1)).isEqualTo(SharedPortAllocator.RANGE_BASE);
+        assertThat(SharedPortAllocator.rangeStart(last) + SharedPortAllocator.RANGE_SIZE)
+                .isLessThanOrEqualTo(SharedPortAllocator.RANGE_LIMIT)
+                .as("below Linux's lowest ephemeral port by default, the lowest of the supported systems")
+                .isLessThanOrEqualTo(LOWEST_EPHEMERAL_PORT);
+        assertThatThrownBy(() -> SharedPortAllocator.rangeStart(last + 1))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Fork " + (last + 1));
+        // This host's own range, by one sample: it catches a host set to a lower range now and then.
+        try (ServerSocket ephemeral = new ServerSocket(0)) {
+            assertThat(ephemeral.getLocalPort()).isGreaterThanOrEqualTo(SharedPortAllocator.RANGE_LIMIT);
+        }
+    }
+
+    @Test
+    void aPortTakenOrNotFreeIsPassedOverAndAnExhaustedRangeIsRefused() {
+        AtomicInteger next = new AtomicInteger(100);
+        Set<Integer> allocated = new HashSet<>(Set.of(100));
+
+        assertThat(SharedPortAllocator.allocate(next, 104, allocated, port -> port != 101)).isEqualTo(102);
+        assertThat(SharedPortAllocator.allocate(next, 104, allocated, port -> true)).isEqualTo(103);
+        assertThat(allocated).containsExactlyInAnyOrder(100, 101, 102, 103);
+        assertThatThrownBy(() -> SharedPortAllocator.allocate(next, 104, allocated, port -> true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("exhausted");
+    }
+
+    @Test
+    void aPortIsNotFreeWhileAListenerHoldsItOnEveryAddressOrOnLoopbackAlone() throws IOException {
+        int port;
+        try (ServerSocket everyAddress = new ServerSocket(0)) {
+            port = everyAddress.getLocalPort();
+            assertThat(SharedPortAllocator.isFree(port)).isFalse();
+        }
+        assertThat(SharedPortAllocator.isFree(port)).isTrue();
+        try (ServerSocket loopbackOnly = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            assertThat(SharedPortAllocator.isFree(loopbackOnly.getLocalPort())).isFalse();
         }
     }
 

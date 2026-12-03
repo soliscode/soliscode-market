@@ -7,11 +7,13 @@ package com.soliscode.market.test;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.BindException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.IntPredicate;
 
 import org.jspecify.annotations.Nullable;
 
@@ -19,7 +21,7 @@ import org.jspecify.annotations.Nullable;
 /// across the test topology base classes.
 ///
 /// **Per-fork port range (T-0063)**: surefire runs tests in parallel JVM
-/// forks (`forkCount=2 reuseForks=true`). Each fork's `SharedPortAllocator`
+/// forks (`reuseForks=true`). Each fork's `SharedPortAllocator`
 /// is independent, but the OS-wide ephemeral port pool is shared. When two
 /// forks each call `new ServerSocket(0)` in close succession, the kernel
 /// can hand the same port to both: each fork's allocator records the port
@@ -29,7 +31,7 @@ import org.jspecify.annotations.Nullable;
 /// as intermittent `DropCopyFIXAcceptor startup failed` errors in 1 of
 /// every 5 batched runs.
 ///
-/// The fix partitions the ephemeral port space into per-fork sub-ranges
+/// The fix partitions a block of ports into per-fork sub-ranges
 /// (driven by surefire's `surefire.forkNumber` system property). Within
 /// its sub-range the allocator iterates sequentially, opening
 /// `ServerSocket` bound to each candidate port; the OS rejects any port
@@ -37,23 +39,42 @@ import org.jspecify.annotations.Nullable;
 /// advances. Two parallel forks operate in disjoint sub-ranges and
 /// therefore can never pick the same port.
 ///
+/// **Outside the ephemeral range (T-0384)**: the sub-ranges lie below every
+/// operating system's ephemeral port range (Linux 32768–60999, macOS and the
+/// IANA range 49152–65535). A port handed out here is bound later, by the
+/// venue under test, and until then nothing holds it. While the sub-ranges
+/// were at 50000 and up, inside macOS's ephemeral range, a listener that
+/// asked the kernel for any free port (port 0) in that gap could be given
+/// the reserved port: macOS hands ephemeral ports out in sequence, from one
+/// counter for the whole machine. A topology C primary does exactly that
+/// between its own reserved binds (its market-data FIX engine and its event
+/// log relay bind port 0), and so took its own admin HTTP port:
+/// `PortInUseException` at boot. The kernel never picks a port below its
+/// ephemeral range, so a port-0 bind, in this JVM or any other process, can
+/// no longer land on a reserved port.
+///
 /// **Within-fork hygiene**: the existing `ALLOCATED` set still prevents
 /// the same port from being handed out twice within one JVM (two
 /// `SharedPorts` static-init blocks calling `allocate()` in succession).
 public final class SharedPortAllocator {
 
-    /// Per-fork sub-range size — 1000 ports per fork. Surefire forkCount
-    /// values up to 16 fit comfortably within macOS's default ephemeral
-    /// port range (49152–65535 → 16 384 ports).
-    private static final int RANGE_SIZE = 1000;
+    /// Per-fork sub-range size: 1000 ports per fork.
+    static final int RANGE_SIZE = 1000;
 
-    /// Per-fork sub-range base — start at 50000 (above well-known and
-    /// most registered service ports; below the macOS ephemeral-pool
-    /// upper bound).
-    private static final int RANGE_BASE = 50_000;
+    /// The first port of fork 1's sub-range: above the well-known ports.
+    static final int RANGE_BASE = 10_000;
+
+    /// One past the last port a sub-range may hold. The ports from 21000 to
+    /// 29999 are `OrderEntrySessionKeysIT`'s (market-app), which picks its
+    /// own and may run in another build at the same time, and the ephemeral
+    /// ports start at 32768 (Linux), so the block ends below both.
+    static final int RANGE_LIMIT = 20_000;
+
+    /// The highest fork number whose sub-range fits below [#RANGE_LIMIT].
+    static final int MAX_FORK_NUMBER = (RANGE_LIMIT - RANGE_BASE) / RANGE_SIZE;
 
     private static final int FORK_NUMBER = readForkNumber();
-    private static final int FORK_RANGE_START = RANGE_BASE + (FORK_NUMBER - 1) * RANGE_SIZE;
+    private static final int FORK_RANGE_START = rangeStart(FORK_NUMBER);
     private static final int FORK_RANGE_END = FORK_RANGE_START + RANGE_SIZE;
     private static final AtomicInteger NEXT_PORT = new AtomicInteger(FORK_RANGE_START);
 
@@ -68,33 +89,67 @@ public final class SharedPortAllocator {
     ///
     /// @return a unique free port number
     public static int allocate() {
-        for (int attempt = 0; attempt < RANGE_SIZE; attempt++) {
-            int candidate = NEXT_PORT.getAndIncrement();
-            if (candidate >= FORK_RANGE_END) {
+        return allocate(NEXT_PORT, FORK_RANGE_END, ALLOCATED, SharedPortAllocator::isFree);
+    }
+
+    /// The next port of a sub-range that was not handed out before and is free now. A port that
+    /// is not free is passed over for good.
+    ///
+    /// @param next      the next candidate port, advanced past each port tried
+    /// @param end       one past the sub-range's last port
+    /// @param allocated the ports handed out or passed over so far
+    /// @param free      whether a port is free now
+    /// @return the port
+    /// @throws IllegalStateException if the sub-range has no port left
+    static int allocate(final AtomicInteger next, final int end, final Set<Integer> allocated,
+                        final IntPredicate free) {
+        while (true) {
+            int candidate = next.getAndIncrement();
+            if (candidate >= end) {
                 throw new IllegalStateException(
                         "Per-fork port sub-range exhausted (fork=" + FORK_NUMBER
                                 + ", range=" + FORK_RANGE_START + "–" + (FORK_RANGE_END - 1) + ")");
             }
-            if (!ALLOCATED.add(candidate)) {
-                continue;
-            }
-            // Probe the OS to confirm the port is currently free.
-            // Non-test processes (or `TIME_WAIT` sockets from earlier
-            // tests) may have grabbed something in our range; advance
-            // past those.
-            try (ServerSocket probe = new ServerSocket(candidate)) {
-                probe.setReuseAddress(true);
+            if (allocated.add(candidate) && free.test(candidate)) {
                 return candidate;
-            } catch (final BindException e) {
-                // In use; advance.
-            } catch (final IOException e) {
-                throw new UncheckedIOException("Failed to probe port " + candidate, e);
             }
         }
-        throw new IllegalStateException(
-                "Could not allocate a free port from this fork's sub-range "
-                        + "(fork=" + FORK_NUMBER + ", range="
-                        + FORK_RANGE_START + "–" + (FORK_RANGE_END - 1) + ")");
+    }
+
+    /// The first port of a fork's sub-range.
+    ///
+    /// @param forkNumber the fork's number, from 1
+    /// @return the first port of its sub-range
+    /// @throws IllegalStateException if the sub-range would pass [#RANGE_LIMIT]
+    static int rangeStart(final int forkNumber) {
+        if (forkNumber > MAX_FORK_NUMBER) {
+            throw new IllegalStateException(
+                    "Fork " + forkNumber + " has no port sub-range: " + MAX_FORK_NUMBER
+                            + " forks of " + RANGE_SIZE + " ports fit between " + RANGE_BASE
+                            + " and " + RANGE_LIMIT);
+        }
+        return RANGE_BASE + (forkNumber - 1) * RANGE_SIZE;
+    }
+
+    /// Whether no listener holds a port now, on every address or on the loopback address alone.
+    /// The two are probed apart: a bind to every address succeeds over a listener bound to the
+    /// loopback address only, and a test client that connects to `localhost` would then reach
+    /// that listener, not the venue under test.
+    ///
+    /// @param port the port
+    /// @return true if a listener can bind it on every address and on the loopback address
+    static boolean isFree(final int port) {
+        return canBind(port, null) && canBind(port, InetAddress.getLoopbackAddress());
+    }
+
+    private static boolean canBind(final int port, final @Nullable InetAddress address) {
+        try (ServerSocket probe = new ServerSocket(port, 1, address)) {
+            return probe.isBound();
+        } catch (final BindException e) {
+            return false;
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Failed to probe port " + port, e);
+        }
     }
 
     private static int readForkNumber() {
