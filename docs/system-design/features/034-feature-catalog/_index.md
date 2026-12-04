@@ -20,6 +20,6 @@ The catalog supersedes the scattered `market.rfq.enabled` / `market.drop-copy.en
 - T-0030 — Advanced order types (`order-types.{TRAILING_STOP,DISCRETIONARY,OCO,BRACKET}`, `peg-types.LAST`)
 - T-0031 — Cross orders and multi-leg orders (`cross-and-multileg.*`)
 - T-0032 — MassQuote / quote-status (`quote-management.{MASS_QUOTE,QUOTE_STATUS_REQUEST}`)
-- T-0033 — Post-trade allocation / confirmation (`post-trade.*`)
+- T-0033 — Post-trade allocation / confirmation (`post-trade.*`): not now, closed unbuilt (#576)
 - T-0034 — Session-layer hardening (`session-layer.{PASSWORD_EXPIRY,TLS,FIXT_1_1}`)
 - T-0035 — Per-instrument SecurityStatus (`market-data.{SECURITY_STATUS,TRADING_SESSION_STATUS,LULD_STATUS}`)

@@ -18,6 +18,7 @@ listed.
 | **Partial** | Built with a gap that is named, and the task for the gap |
 | **Missing** | Not built. The task column names the task that builds it |
 | **Decided** | Not built by a recorded decision, which is cited |
+| **Not now** | Not supported at this time, by the user's decision of 2026-12-04 (#576): only the rows marked so, which are allocations, confirmations, settlement instructions, and participants' trade-report requests and acknowledgements. Their tasks are closed unbuilt. Drop copy, its `TradeCaptureReport`s included, is not affected |
 | **Not the venue's** | A message for a role the venue does not play (a clearing house, a broker to its client, a custodian). Not filed; see "Not the venue's role" |
 | n/a | The message does not exist in that version |
 
@@ -197,11 +198,11 @@ and the outbound messages are the FIX 4.4 bodies framed for FIXT.1.1 (Feature 04
 | Message | FIX 4.4 | SP2 | Task | Source |
 |---------|---------|-----|------|--------|
 | Drop-copy session | Built | Missing: drop copy is FIX 4.4 whatever the default dialect | #554 | `api-contracts.md`, drop copy |
-| `AE` TradeCaptureReport | Partial: new trades only (487=0); no bust or correction report; #382 | Missing (no SP2 drop copy) | #555, #554, #382, #33 (legs), #474, #524 | Feature 017; Feature 022 requirements (487=1, 2 designed) |
+| `AE` TradeCaptureReport | Partial: new trades only (487=0); no bust or correction report; #382 | Missing (no SP2 drop copy) | #555, #554, #382, #474, #524; the legs of a multileg trade were #33's (not now) | Feature 017; Feature 022 requirements (487=1, 2 designed) |
 | `8` copied on drop copy | Missing | Missing | #412, #416 | Feature 017 design sends trade reports only; the constitution puts every execution report of a firm in v1 (see below) |
-| `AD` TradeCaptureReportRequest, `AQ` …RequestAck | Missing | Missing | #556; #537 (the admin carrier for busts) | Feature 022 requirements |
-| `AR` TradeCaptureReportAck | Missing | Missing | #556 | |
-| Allocations `J`, `P`, `AS`, `AT`; confirmations `AK`, `AU`, `BH`; `T` SettlementInstructions (a subset, open in #33) | Missing | Missing | #33 (comment: both versions) | Catalog `ALLOCATION`, `CONFIRMATION` unimplemented (`SessionMsgTypeFeatureMap`) |
+| `AD` TradeCaptureReportRequest, `AQ` …RequestAck | Not now (participants); #537 decides the admin port's use for busts | Not now | #556 (closed), #537 | Feature 022 requirements |
+| `AR` TradeCaptureReportAck | Not now | Not now | #556 (closed) | |
+| Allocations `J`, `P`, `AS`, `AT`; confirmations `AK`, `AU`, `BH`; `T` SettlementInstructions | Not now | Not now | #33 (closed) | Catalog `ALLOCATION`, `CONFIRMATION` unimplemented (`SessionMsgTypeFeatureMap`) |
 | `DC`, `DD` TradeMatchReport (to a central counterparty) | n/a | Decided: clearing submission waits for v2 | | Feature 029 requirements, Rule EOD-6a |
 | `DW`, `DX` TradeAggregation | n/a | Not the venue's | | |
 | `BE`, `BF` on the admin port | Partial: types 4 to 13; no target; type 30 not mapped | Decided: the admin port is FIX 4.4 | #201, #249 | Feature 021 requirements |
@@ -224,7 +225,7 @@ clearing house, a custodian or a participant's broker; settlement output is a fi
 Rule EOD-6a) and clearing submission waits for v2 (Feature 029 requirements). These messages are
 not filed:
 
-- `BM`, `DU`, `DV` (allocation alerts). The allocations and confirmations themselves are #33 (above).
+- `BM`, `DU`, `DV` (allocation alerts). The allocations and confirmations themselves are "not now" (above).
 - Settlement `AV`, `BQ`; positions `AL`, `AM`, `AN`, `AO`, `AP`, `BL`; `AW` AssignmentReport;
   `BO` ContraryIntentionReport; collateral `AX`, `AY`, `AZ`, `BA`, `BB`, `BG`, `DQ`; margin `CH`, `CI`,
   `CJ`; `CQ` AccountSummaryReport; position transfer `DL`, `DM`, `DN`; pay management `DY`, `DZ`,
@@ -257,7 +258,7 @@ Each covers FIX 4.4 and SP2, as far as the message exists in each.
 | #553 | Order status: `OrderStatusRequest` (`35=H`), and the scopes of `OrderMassStatusRequest` (`35=AF`) |
 | #554 | Drop copy on FIX 5.0 SP2 sessions |
 | #555 | Drop copy reports busts and corrections (`487` 1 and 2) |
-| #556 | Participants ask for their trade reports (`AD`, `AQ`) and acknowledge them (`AR`) |
+| #556 | Participants ask for their trade reports (`AD`, `AQ`) and acknowledge them (`AR`). Closed unbuilt: not now (#576) |
 | #557 | The market-data port: `35=j` for what it does not handle, an answer to a snapshot-only request, SP2 bodies for `d` and `y`, and the required `LastUpdateTime` on SP2 |
 | #558 | Trading session status for participants (`g`), and the right `TradSesStatus` for a market-state change on `h` |
 | #559 | Execution reports: restatements, `MatchType`, `AggressorIndicator`, `ExpireTime` |

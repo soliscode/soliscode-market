@@ -138,9 +138,9 @@ Post-execution workflow.
 
 | Value | FIX `MsgType` | Status | Notes |
 |-------|----------------|--------|-------|
-| `ALLOCATION`               | J (`AllocationInstruction`) + P (`AllocationInstructionAck`) + AS (`AllocationReport`) + AT (`AllocationReportAck`) | T-0033 | |
-| `CONFIRMATION`             | AK (`Confirmation`) + AU (`ConfirmationAck`) + BH (`ConfirmationRequest`) | T-0033 | |
-| `MULTI_LEG_TRADE_CAPTURE`  | AE (`TradeCaptureReport`) with multi-leg leg group | T-0033 | Requires `MULTILEG` |
+| `ALLOCATION`               | J (`AllocationInstruction`) + P (`AllocationInstructionAck`) + AS (`AllocationReport`) + AT (`AllocationReportAck`) | Not now: T-0033 closed unbuilt (#576) | |
+| `CONFIRMATION`             | AK (`Confirmation`) + AU (`ConfirmationAck`) + BH (`ConfirmationRequest`) | Not now: T-0033 closed unbuilt (#576) | |
+| `MULTI_LEG_TRADE_CAPTURE`  | AE (`TradeCaptureReport`) with multi-leg leg group | Not now: T-0033 closed unbuilt (#576) | Requires `MULTILEG` |
 
 ### 2.10 `market-data`
 
@@ -428,4 +428,4 @@ Feature-catalog values are not runtime-mutable in v1. They live in `MarketProper
 | [Feature 017 — Drop Copy](../017-drop-copy/README.md) | Today's `market.drop-copy.enabled` flows through R-07 alias. |
 | [Feature 026 — Incremental Market Data](../026-incremental-market-data/README.md) | Today's `market.market-data.incremental.enabled` flows through R-07 alias. |
 | [Feature 021 — Operator Admin API](../021-operator-admin-api/README.md) | Today's `market.admin.*.enabled` flows through R-07 alias. |
-| Tasks T-0025 / T-0026 / T-0027 / T-0028 / T-0029 / T-0030 / T-0031 / T-0032 / T-0033 / T-0034 / T-0035 | Catalog entries declared up front (R-10); each task's landing flips the relevant `FeatureStatus` from `UNIMPLEMENTED` to `IMPLEMENTED`. |
+| Tasks T-0025 / T-0026 / T-0027 / T-0028 / T-0029 / T-0030 / T-0031 / T-0032 / T-0033 / T-0034 / T-0035 | Catalog entries declared up front (R-10); each task's landing flips the relevant `FeatureStatus` from `UNIMPLEMENTED` to `IMPLEMENTED`. T-0033 was closed unbuilt: allocations, confirmations and multi-leg trade capture are not supported for now (#576); drop copy's single-leg `TradeCaptureReport` is not affected. |
