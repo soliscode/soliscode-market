@@ -63,7 +63,7 @@ templates). It is not counted below; binary plugins are #414.
 | `BN` ExecutionAck | n/a | Missing | #560 | |
 | `Q` DontKnowTrade | Missing | Missing | #560 | |
 | `DJ` MassOrder, `DK` MassOrderAck | n/a | Missing | #564 | |
-| `BE` UserRequest, `BF` UserResponse, `CB` UserNotification | `BE`, `BF`: not on port A (`35=j`); `CB`: n/a | Partial: `BE` decoded and `BF`, `CB` encoded, nothing dispatches or sends them | #376 | Feature 027 Rules TX-1 to TX-8 |
+| `BE` UserRequest, `BF` UserResponse, `CB` UserNotification | `BE`, `BF`: not on port A (`35=j`); `CB`: n/a | Built on a session with the throttle extension (T-0376); `35=j` on any other | | Feature 027 Rules TX-1 to TX-8 |
 
 ### The fields of `D`, `F`, `G` and `q`
 
@@ -119,7 +119,7 @@ dictionaries by `Sp2CompletenessTest`); every field it refuses on `D` or `G` is 
 | Matching and disclosure: MatchInst (1624 to 1627, 1673), DisclosureInstructions (1812 to 1814), OrderAttributes (2593 to 2595), TrdRegPublications (2668 to 2670) | n/a | Refused | #572 |
 | References and ownership: `RefOrderID` (1080), `RefOrderIDSource` (1081), `RefClOrdID` (1806), `ReleaseInstruction` (1810), `ReleaseQty` (1811), `DuplicateClOrdIDIndicator` (2829), `OrderOwnershipIndicator` (2679), `CurrentDisplayPrice` (2828), `CopyMsgIndicator` (797), `ExDestinationType` (2704) | n/a | Refused | #573 |
 | Fixed income and FX: Stipulations (232 to 234), RateSources (1445 to 1448, 2412), `TradePriceNegotiationMethod` (1740), `UpfrontPriceType` (1741), `UpfrontPrice` (1742), `FXBenchmarkRateFix` (2796) | Stipulations on `D`: ignored; the rest n/a | Refused | #574 |
-| `ThrottleInst` (1685) | n/a | Decoded, no effect | #376 |
+| `ThrottleInst` (1685) | n/a | Built: chooses the action of a message over the limit (T-0376) | |
 | A repeated field | The last value is used | Refused | #499 |
 | An unreadable number | Misread (`44=1.2.3` as 12.3) | Refused | #495 |
 | Text over 64 bytes (`ClOrdID`, `OrigClOrdID` and the rest) | Cut to 64, so a longer `OrigClOrdID` can name another of the participant's orders | Same | #508 |
@@ -138,7 +138,7 @@ dictionaries by `Sp2CompletenessTest`); every field it refuses on `D` or `G` is 
 | `AggressorIndicator` (1057) | n/a | Not sent | #559 |
 | `LastLiquidityInd` (851) | Not sent | Not sent | #422 (comment: both versions) |
 | `OrdRejReason` (103), `CxlRejReason` (102), `CxlRejResponseTo` (434) | Sent | Sent | `reject-code-mapping.md` |
-| `ThrottleStatus` (1609) | n/a | Encoded, never set | #376 |
+| `ThrottleStatus` (1609) | n/a | Built: on the report that answers a request released from the throttle's queue (T-0376) | |
 | `MassActionReportID` (1369) on `r` | n/a | Sent | |
 
 ## Market data, trading status and reference data

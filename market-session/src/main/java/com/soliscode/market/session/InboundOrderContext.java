@@ -35,6 +35,7 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     static final int TAG_QUOTE_ID = 117;
     static final int TAG_APPL_VER_ID = 1128;
     static final int TAG_MSG_SEQ_NUM = 34;
+    static final int TAG_THROTTLE_INST = 1685;
     private static final int APPL_VER_ID_CAPACITY = 16;
     private static final int MAX_DIGITS = 9;
     private static final int MAX_SEQ_NUM_DIGITS = 10;
@@ -68,6 +69,10 @@ final class InboundOrderContext implements OtfMessageAcceptor {
     boolean applVerIdTooLong;
     /// T-0181: the message's `MsgSeqNum (34)`, 0 if not read: what a session reject of it refers to.
     int msgSeqNum;
+    /// T-0376 (Feature 027 Rule TX-5): the message's `ThrottleInst (1685)` when it is `0` or `1`, the
+    /// values FIX defines; otherwise [SessionRateLimitContext#NO_THROTTLE_INST]. The dialect refuses an
+    /// unreadable one once the message is decoded.
+    int throttleInst = SessionRateLimitContext.NO_THROTTLE_INST;
     /// T-0182: what [#scan] reads a FIXT.1.1 order message through.
     private final MutableAsciiBuffer message = new MutableAsciiBuffer(new byte[0]);
 
@@ -155,6 +160,7 @@ final class InboundOrderContext implements OtfMessageAcceptor {
         applVerIdLength = 0;
         applVerIdTooLong = false;
         msgSeqNum = 0;
+        throttleInst = SessionRateLimitContext.NO_THROTTLE_INST;
     }
 
     /// T-0181: whether the message carried an `ApplVerID (1128)` other than `expected`.
@@ -219,6 +225,7 @@ final class InboundOrderContext implements OtfMessageAcceptor {
                 }
             }
             case TAG_MSG_SEQ_NUM -> msgSeqNum = buffer.getNatural(offset, offset + length);
+            case TAG_THROTTLE_INST -> throttleInst = throttleInstOf(buffer, offset, length);
             case TAG_APPL_VER_ID -> {
                 applVerIdLength = Math.min(length, APPL_VER_ID_CAPACITY);
                 applVerIdTooLong = length > APPL_VER_ID_CAPACITY;
@@ -226,6 +233,15 @@ final class InboundOrderContext implements OtfMessageAcceptor {
             }
             default -> { /* ignored */ }
         }
+    }
+
+    /// T-0376: a `ThrottleInst (1685)` of `0` or `1`, the values FIX defines, or
+    /// [SessionRateLimitContext#NO_THROTTLE_INST].
+    private static int throttleInstOf(final AsciiBuffer buffer, final int offset, final int length) {
+        int value = length == 1 ? buffer.getByte(offset) - '0' : -1;
+        boolean defined = value == SessionRateLimitContext.THROTTLE_INST_REJECT
+                || value == SessionRateLimitContext.THROTTLE_INST_QUEUE;
+        return defined ? value : SessionRateLimitContext.NO_THROTTLE_INST;
     }
 
     /// A tag or a length, or -1 when it is not a number.

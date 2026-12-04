@@ -360,7 +360,20 @@ The RFQ messages are not behind the order-entry SPI (Feature 040 design §3.1). 
 
 `UserRequest` handling sits in the session layer next to the other administrative paths and does not pass through the arrival gate or `PreTradeValidator`, so it is never rate-limited. "The session's own user" is the client's CompID (its `SenderCompID`); a `UserRequest` naming another `Username` is answered with `UserStatus=3`, and one of a type other than 4 or 5 with `UserStatus=6` (Rule TX-3).
 
-The behaviour is #376's. T-0182 built the FIX 5.0 SP2 dialect and the types above. Until #376, a `UserRequest` is answered with a `35=j`, `380=3`, and the extension settings bind and resolve per session, and have no effect.
+T-0182 built the FIX 5.0 SP2 dialect and the types above; T-0376 built the behaviour.
+
+#### As built (T-0376)
+
+`FixThrottleExtension` (market-session) sends what the extension adds; `ArtioThrottle`, `RateLimitChecker` and the acceptor's `FixThrottleHost` use it. What T-0376 decided where the rules leave it open:
+
+- **Whether a session uses it** is recorded on its `SessionRateLimitContext` at logon, from its effective `extension.enabled` and its dialect's `OeCapabilities.throttleExtension()`. A session taken over offline (T-0269) is decided again, and announced, at its participant's Logon, in that Logon's dialect. FIXP sessions never use it.
+- **`ThrottleInst` is read in the acceptor's pre-scan of the raw message** (`InboundOrderContext`), on every arrival, and handed to the gate and to step 11. Only `0` and `1` are instructions; any other value is none, and the dialect refuses an unreadable one when it decodes the message. A queued message is re-scanned at release.
+- **The rejects.** On an extension session every throttle reject, of every order-entry type, is a `BusinessMessageReject` with `RefSeqNum` (the message's `MsgSeqNum`), `RefMsgType`, `BusinessRejectRefID` and the Rule RL-6 `Text`: reason `9` for the message that triggers a disconnection, else `10` for a `NewOrderSingle` or `OrderCancelReplaceRequest` that carried `ThrottleInst=0` (whatever rejected it: its instruction, a full queue that a weight-0 replace had to join, or its expiry or the venue's logout while it was queued), and `8` for everything else. The reason says what the message carried, not why it was rejected: the `Text` gives the cause. The reason is taken from the message's own bytes, read again when it is rejected. A throttled `NewOrderSingle` no longer takes an order id on such a session, and a throttled `OrderMassCancelRequest` gets no `35=r`.
+- **`ThrottleResponse`.** As a `NewOrderSingle`, `OrderCancelRequest` or `OrderCancelReplaceRequest` is released from the queue, its session and `ClOrdID` are marked (`ReleasedRequests`, held by `OeOutboundSender`). The first `ExecutionReport` with that `ClOrdID` on the session carries `ThrottleStatus=1`, and the request's `ThrottleInst` when it had one; an `OrderCancelReject` with it takes the mark and carries nothing. A report sent again with `PossResend=Y` carries none. The marks are in memory only, and a session's go at its disconnection: after a gateway's loss (ADR 056) a report sent again carries no `ThrottleResponse`. While nothing is marked, a report's check is one emptiness test.
+- **A runtime change** is looked for every 100 ms on the order-entry library's poller, for each session with the extension: a change of the generation of its switch, bucket, action and queue, or disconnection settings (not the warning threshold) sends a `UserNotification` with `UserStatus=9`.
+- **The group and its text.** `ThrottleNoMsgs` is `refill-per-second` rounded to a whole number, over one second; a refill that is not whole is stated in the text. `ThrottleMsgTypeGrp` lists the types with a weight above 0, in order. The text is `Burst capacity <n>.`, then `Refill <x> per second.` when it is not whole, `35=<type> counts <w>.` for each weight other than 0 and 1, `Over-limit messages are queued: at most <n>, for at most <ms> ms.` under `QUEUE` or `Over-limit messages are discarded without reply.` under `DROP`, and `Disconnect after <n> throttled messages in <s> s.` when that is on. With the throttle off: no group, and `No throttle applies.`
+- **A `UserRequest`** on a session without the extension, FIX 4.4 sessions included, is still answered with `35=j`, `380=3`.
+- `ArtioQueryRequests` took the acceptor's answers to `OrderMassStatusRequest`, `SecurityListRequest` and `SecurityDefinitionRequest`, unchanged, to keep `ArtioMarketAcceptor` under Checkstyle's file length.
 
 ### Order-to-Trade Ratio Monitor
 
@@ -599,7 +612,7 @@ None. The name grammar of the per-session runtime keys, left open by the design,
 | `OrderToTradeMonitor` | `market-session` | Rolling-window order-to-trade ratio tracker (built; no longer reset by settings changes) |
 | `RateLimitChecker` | `market-session` | The arrival gate's decision, the step-11 check (bucket, action, queue, disconnection, warning threshold, OTR), and queue expiry (built; extended) |
 | `RateLimitKeys` | `market-session` | Runtime keys for the venue defaults and the per-session overrides (built; extended) |
-| `ThrottleDescription` | `market-plugin-api` (`fixoe.spi`) | Dialect-independent description of a session's limits for the extension (the type: T-0182; its use: #376) |
+| `ThrottleDescription` | `market-plugin-api` (`fixoe.spi`) | Dialect-independent description of a session's limits for the extension (the type: T-0182; its use: T-0376) |
 | `MarketConfigValidator`, `RateLimitSettingsValidator` | `market-app` | Refuse the retired `market.rate-limit.firm.*` keys and out-of-range settings at boot (built; extended, and new) |
 | `RateLimitConfiguration` | `market-app` | Wires the throttle unconditionally (built; no longer conditional on the switch) |
 | `FirmTokenBucket`, `FirmTokenBucketRegistry` | `market-session` | Removed |

@@ -163,7 +163,7 @@ A dialect MAY declare the FIX throttle extension (`OeCapabilities`), and
 `BusinessMessageReject` with `BusinessRejectReason` 8, 9 and 10 for every
 order-entry message type. The types crossing the SPI for it live in `market-api`
 `fixoe.spi`. Required by Feature 027 Rules TX-1 to TX-8
-([027 requirements](../027-rate-limiting/requirements.md)); T-0182 built the types, with their decoding and encoding. Their behaviour is #376's.
+([027 requirements](../027-rate-limiting/requirements.md)); T-0182 built the types, with their decoding and encoding, and T-0376 their behaviour.
 
 ### Mass Cancels (MC)
 

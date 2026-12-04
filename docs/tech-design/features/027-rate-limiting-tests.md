@@ -2,7 +2,7 @@
 
 > Source: docs/system-design/features/027-rate-limiting/requirements.md, docs/system-design/features/027-rate-limiting/design.md, docs/tech-design/features/027-rate-limiting.md, docs/tech-design/reference/build-and-test.md
 > Test framework: JUnit 5 + AssertJ (+ Mockito where a collaborator is mocked)
-> State: as built in T-0375. The throttle extension's criteria (AC-RL-68 to AC-RL-76) wait for #376; the OTR keying and market-maker criteria (AC-RL-22, AC-RL-33, AC-RL-34) for #377.
+> State: as built in T-0375, and the throttle extension's criteria (AC-RL-68 to AC-RL-76) in T-0376; the OTR keying and market-maker criteria (AC-RL-22, AC-RL-33, AC-RL-34) for #377.
 
 ---
 
@@ -74,7 +74,13 @@ Each system test is registered in a `ForkGroup*` suite.
 | AC-RL-64, 65 | `SessionRateLimitContextTest`, `RateLimitSystemTest` |
 | AC-RL-66 | `RateLimitKeysTest` |
 | AC-RL-67 | `RateLimitSystemTest` |
-| AC-RL-68 to 76 | Not built (#376, after T-0182) |
+| AC-RL-68 | `FixThrottleExtensionTest`, `ArtioMarketAcceptorBranchesTest`, `Fix50Sp2ThrottleExtensionSystemTest` |
+| AC-RL-69 | `FixThrottleExtensionTest`, `ArtioThrottleTest`, `ArtioMarketAcceptorBranchesTest`, `Fix50Sp2ThrottleExtensionSystemTest` |
+| AC-RL-70, 71, 76 | `FixThrottleExtensionTest` (76 also `ArtioMarketAcceptorBranchesTest`) |
+| AC-RL-72 | `ArtioThrottleTest`, `InboundOrderContextTest`, `ArtioMarketAcceptorBranchesTest` |
+| AC-RL-73 | `FixThrottleExtensionTest`, `ReleasedRequestsTest`, `ArtioMarketAcceptorBranchesTest` |
+| AC-RL-74 | `ArtioThrottleTest`, `FixThrottleExtensionTest`, `Fix50Sp2ThrottleExtensionSystemTest` |
+| AC-RL-75 | `ArtioThrottleTest`, `Fix50Sp2ThrottleExtensionSystemTest` |
 | AC-RL-10 to 14, 26, 30 | Removed with the firm bucket |
 
 ---
@@ -83,13 +89,13 @@ Each system test is registered in a `ForkGroup*` suite.
 
 ```bash
 # The rate-limit unit tests of market-session (tier 1 runs all of the module's tests)
-mvn -pl market-session test -Djacoco.check.skip=true -Dtest="WeightedTokenBucketTest,MessageWeightTableTest,ThrottleQueueTest,BreachCounterTest,RateLimitSettingsTest,SessionRateLimitContextFactoryTest,SessionRateLimitContextTest,RateLimitCheckerTest,ArtioThrottleTest,RateLimitKeysTest,RateLimitConfigReloaderTest,OrderToTradeMonitorTest,PreTradeValidatorRateLimitTest"
+mvn -pl market-session test -Djacoco.check.skip=true -Dtest="WeightedTokenBucketTest,MessageWeightTableTest,ThrottleQueueTest,BreachCounterTest,RateLimitSettingsTest,SessionRateLimitContextFactoryTest,SessionRateLimitContextTest,RateLimitCheckerTest,ArtioThrottleTest,FixThrottleExtensionTest,ReleasedRequestsTest,RateLimitKeysTest,RateLimitConfigReloaderTest,OrderToTradeMonitorTest,PreTradeValidatorRateLimitTest"
 
 # The boot checks
 mvn -pl market-app test -Djacoco.check.skip=true -Dtest=RateLimitSettingsValidatorTest
 
 # The system tests, against the installed jars
-mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true -Dtest="RateLimitSystemTest,TopologyCRateLimitSystemTest"
+mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true -Dtest="RateLimitSystemTest,TopologyCRateLimitSystemTest,Fix50Sp2ThrottleExtensionSystemTest"
 ```
 
 The `market-session` tests are plain JUnit, with no Spring context: the classes are annotation-free and built directly. Time-dependent tests (refill, expiry, the breach window) wait on the real clock for short intervals; `double` token counts are compared with a tolerance.
@@ -98,6 +104,5 @@ The `market-session` tests are plain JUnit, with no Spring context: the classes 
 
 ## Gaps
 
-- The extension (TX-1 to TX-8) has no tests until it is built (#376).
 - OTR keying per `participantId`, the cancel types in the OTR count, and the market-maker exemption have no tests until #377.
 - No test runs a session-layer failure with messages queued; Rule RL-17 says they are lost, and nothing in the venue keeps them.

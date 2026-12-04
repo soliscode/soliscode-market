@@ -4,8 +4,10 @@
  */
 package com.soliscode.market.session;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /// Immutable lookup table mapping FIX `MsgType` string to a consumption weight used by the
@@ -96,6 +98,21 @@ public final class MessageWeightTable {
     /// @return a weight table with all weights set to `1.0`
     public static MessageWeightTable allOnes() {
         return of(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+    }
+
+    /// T-0376 (Feature 027 Rule TX-4): the `MsgType`s the throttle counts, those with a weight above 0,
+    /// in order.
+    ///
+    /// @return the types
+    public List<String> countedTypes() {
+        List<String> types = new ArrayList<>();
+        for (final Map.Entry<String, Double> e : weights.entrySet()) {
+            if (e.getValue() > 0.0) {
+                types.add(e.getKey());
+            }
+        }
+        Collections.sort(types);
+        return types;
     }
 
     /// Returns the largest weight in the table.

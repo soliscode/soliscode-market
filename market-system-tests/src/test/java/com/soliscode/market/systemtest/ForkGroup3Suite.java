@@ -140,6 +140,7 @@ import org.junit.platform.suite.api.Suite;
         Fix50Sp2OrderEntrySystemTest.class,
         MassCancelScopeSystemTest.class,
         Fix50Sp2RfqSystemTest.class,
+        Fix50Sp2ThrottleExtensionSystemTest.class,
         MovedParticipantSystemTest.class,
         OrderOwnershipSystemTest.class
 })

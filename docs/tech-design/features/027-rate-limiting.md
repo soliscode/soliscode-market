@@ -1,7 +1,7 @@
 # Feature Implementation Design: 027 — Capacity Management / Rate Limiting
 
 > Source: docs/system-design/features/027-rate-limiting/
-> Status: Built (T-0375), except the FIX 5.0 SP2 throttle extension (TX-1 to TX-8, #376, after T-0182) and the OTR gaps of OTR-1 and OTR-3 (#377). See the requirements' "What is built".
+> Status: Built (T-0375; the FIX 5.0 SP2 throttle extension, TX-1 to TX-8, T-0376), except the OTR gaps of OTR-1 and OTR-3 (#377). See the requirements' "What is built".
 
 ---
 
@@ -148,7 +148,7 @@ A logout the venue starts through the acceptor's `disconnectSession` (membership
 
 `requirements.md` "Configuration" is the reference, and `docs/tech-design/reference/settings.md` the generated catalog. New in T-0375: `market.rate-limit.session.action` (`REJECT`), `.queue.max-messages` (100), `.queue.max-wait-millis` (1000), `.disconnect.enabled` (false), `.disconnect.max-throttled` (100), `.disconnect.window-seconds` (10), `.extension.enabled` (false), `.extension.notify-on-logon` (true), `market.rate-limit.weights.mass-cancel` (0), and the per-session `market.sessions.list[].rate-limit.*` and `market.firms[].sessions[].rate-limit.*`. Changed: `weights.cancel` and `weights.quote-cancel` default to 0; `warning-threshold-pct` is `0` or in (0, 100). Removed and refused: `market.rate-limit.firm.*`.
 
-The extension settings bind and resolve per session but have no effect: its behaviour is not built (#376, AC-RL-67).
+The extension settings resolve per session; a session uses the extension only on a dialect that has it (Rule TX-1, AC-RL-67). `FixThrottleExtension` sends its messages (T-0376; the system design's "Throttle Extension", "As built").
 
 ---
 
@@ -172,4 +172,4 @@ The session layer is not on the allocation-free hot path. Queueing copies bytes 
 | 020 — Kill Switch | Checked at step 0, so it applies to released messages |
 | 028 — Order Audit Trail | A released message's receipt time is its arrival |
 | 039 — Runtime Configuration | Venue and per-session runtime keys |
-| 040 — Order-Entry FIX Dialects | The throttle extension needs the FIX 5.0 SP2 dialect (T-0182, #376) |
+| 040 — Order-Entry FIX Dialects | The throttle extension needs the FIX 5.0 SP2 dialect (T-0182, T-0376) |

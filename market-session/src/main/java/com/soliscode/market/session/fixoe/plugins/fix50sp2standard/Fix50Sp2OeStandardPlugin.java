@@ -29,7 +29,7 @@ import com.soliscode.market.session.fixoe.plugins.FieldWalk;
 
 /// The standard FIX 5.0 SP2 order-entry dialect, `fix.5.0sp2.oe.standard` (Feature 040 §6.2, T-0182):
 /// FIXT.1.1 sessions with ApplVerID 9. It also has the FIX throttle extension (Rule CAP-3): it
-/// decodes and encodes the messages, which nothing uses until #376.
+/// decodes and encodes the messages, which the session layer uses (T-0376).
 ///
 /// Threading: as [OeFixFormatPlugin] says. The decoders are reused on the library's poll thread, and
 /// the encoders keep no state.

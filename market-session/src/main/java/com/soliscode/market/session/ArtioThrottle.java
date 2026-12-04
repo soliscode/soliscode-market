@@ -28,6 +28,8 @@ import com.soliscode.market.session.SessionRateLimitContext.Outcome;
 final class ArtioThrottle {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioThrottle.class);
+    /// T-0376 (Rule TX-4): how often a runtime change of the announced limits is looked for.
+    private static final long LIMITS_CHECK_INTERVAL_NANOS = 100_000_000L;
 
     private final RateLimitChecker checker;
     private final RateLimitMetrics metrics;
@@ -39,6 +41,9 @@ final class ArtioThrottle {
     private final List<VenueLogout> deferredLogouts = new ArrayList<>();
     /// The head of a queue, handed to a session's host; poller thread only.
     private final QueuedRequest head = new QueuedRequest();
+    /// T-0376 (Rule TX-4): when the announced limits of the sessions with the extension were last
+    /// compared with what they were told, on `System.nanoTime()`; poller thread only.
+    private long limitsCheckedNanos = System.nanoTime();
 
     /// Creates the throttle runner.
     ///
@@ -121,6 +126,20 @@ final class ArtioThrottle {
     /// @param msgType its `MsgType`, or its FIX counterpart's
     /// @return whether the gate decided the message, which then goes no further
     boolean gate(final Entry e, final QueuedRequest request, final String msgType) {
+        return gate(e, request, msgType, SessionRateLimitContext.NO_THROTTLE_INST);
+    }
+
+    /// The arrival-order gate (Rule RL-15), for an order-entry message the throttle counts, with the
+    /// message's `ThrottleInst (1685)`, which on a session with the extension chooses the action of a
+    /// message over the limit, here and at step 11 (T-0376, Rule TX-5).
+    ///
+    /// @param e the session
+    /// @param request the message
+    /// @param msgType its `MsgType`, or its FIX counterpart's
+    /// @param throttleInst its `ThrottleInst`, or [SessionRateLimitContext#NO_THROTTLE_INST]
+    /// @return whether the gate decided the message, which then goes no further
+    boolean gate(final Entry e, final QueuedRequest request, final String msgType, final int throttleInst) {
+        e.ctx.requestThrottleInst(throttleInst);
         if (e.ctx.disconnecting()) {
             LOG.warn("Rate limit: 35={} on {} not taken: the venue is logging the session out", msgType,
                     e.ctx.sessionKey());
@@ -168,7 +187,7 @@ final class ArtioThrottle {
     ///
     /// @return the work done (messages released, expired or rejected)
     int dutyCycle() {
-        int work = deferredLogouts() + runRequests();
+        int work = deferredLogouts() + runRequests() + announceLimitChanges(System.nanoTime());
         if (active.isEmpty()) {
             return work;
         }
@@ -280,6 +299,30 @@ final class ArtioThrottle {
         return n;
     }
 
+    /// T-0376 (Rule TX-4): at most every [#LIMITS_CHECK_INTERVAL_NANOS], tells each session with the
+    /// throttle extension whose announced limits have changed at runtime what they are now.
+    ///
+    /// @param nowNanos the monotonic time
+    /// @return how many sessions were told
+    int announceLimitChanges(final long nowNanos) {
+        if (nowNanos - limitsCheckedNanos < LIMITS_CHECK_INTERVAL_NANOS) {
+            return 0;
+        }
+        limitsCheckedNanos = nowNanos;
+        int told = 0;
+        for (final Entry e : bySessionId.values()) {
+            if (e.ctx.extension() != null && !e.ctx.disconnecting() && e.ctx.takeAnnouncedLimitsChange()) {
+                try {
+                    e.host.limitsChanged();
+                    told++;
+                } catch (final RuntimeException ex) {
+                    LOG.error("Rate limit: telling {} its new limits failed", e.ctx.sessionKey(), ex);
+                }
+            }
+        }
+        return told;
+    }
+
     private void sync(final Entry e) {
         int discarded = e.ctx.sync();
         if (discarded > 0) {
@@ -304,9 +347,10 @@ final class ArtioThrottle {
                 }
             }
             case DROPPED -> e.host.dropped(request);
-            case REJECTED -> e.host.reject(request, text);
+            case REJECTED -> e.host.reject(request, text, ctx.wasRejectedOnRequest()
+                    ? ThrottleHost.REJECT_THROTTLED_ON_REQUEST : ThrottleHost.REJECT_THROTTLE_LIMIT_EXCEEDED);
             case DISCONNECT -> {
-                e.host.reject(request, text);
+                e.host.reject(request, text, ThrottleHost.REJECT_THROTTLE_DISCONNECT);
                 disconnect(e);
             }
             default -> { }
@@ -335,7 +379,8 @@ final class ArtioThrottle {
             Outcome outcome = checker.expired(ctx);
             String text = RateLimitChecker.text(ctx);
             ctx.takeOutcome();
-            e.host.reject(queue.head(head), text);
+            e.host.reject(queue.head(head), text, outcome == Outcome.DISCONNECT
+                    ? ThrottleHost.REJECT_THROTTLE_DISCONNECT : ThrottleHost.REJECT_THROTTLE_LIMIT_EXCEEDED);
             queue.removeHead();
             work++;
             if (outcome == Outcome.DISCONNECT) {
@@ -390,7 +435,8 @@ final class ArtioThrottle {
         ThrottleQueue queue = e.ctx.queue();
         int n = queue.size();
         while (!queue.isEmpty()) {
-            e.host.reject(queue.head(head), ThrottleCause.DISCARDED_AT_LOGOUT.text());
+            e.host.reject(queue.head(head), ThrottleCause.DISCARDED_AT_LOGOUT.text(),
+                    ThrottleHost.REJECT_THROTTLE_LIMIT_EXCEEDED);
             queue.removeHead();
         }
         active.remove(e);

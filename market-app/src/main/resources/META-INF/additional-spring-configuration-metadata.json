@@ -1069,7 +1069,7 @@
     {
       "name": "market.rate-limit.session.extension.enabled",
       "defaultValue": false,
-      "description": "the FIX 5.0 SP2 throttle extension, on FIX 5.0 SP2 sessions only; the FIX 5.0 SP2 dialect has its types (T-0182), but its behaviour is not built (#376), so it has no effect. Read at boot only."
+      "description": "the FIX 5.0 SP2 throttle extension (Feature 027 Rules TX-1 to TX-7, T-0376), on FIX 5.0 SP2 sessions only: the limits announced in UserNotification and UserResponse, ThrottleInst on orders, and throttle rejects as BusinessMessageReject 380=8, 9 or 10. Read at boot only."
     },
     {
       "name": "market.rate-limit.session.extension.notify-on-logon",

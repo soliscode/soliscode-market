@@ -123,8 +123,18 @@ public final class RateLimitChecker {
     }
 
     private String overLimit(final SessionRateLimitContext ctx) {
-        // Rule TX-5's ThrottleInst, which would choose the action here, is built with the
-        // throttle extension (T-0376).
+        // T-0376 (Rule TX-5): on a session with the extension, the message's ThrottleInst chooses the
+        // action for itself, whatever the session's, DROP included.
+        int inst = ctx.requestThrottleInst();
+        if (inst == SessionRateLimitContext.THROTTLE_INST_REJECT) {
+            ctx.rejectedOnRequest();
+            throttled(ctx, ThrottleCause.OVER_LIMIT, false);
+            return text(ctx);
+        }
+        if (inst == SessionRateLimitContext.THROTTLE_INST_QUEUE) {
+            enqueue(ctx);
+            return text(ctx);
+        }
         switch (ctx.settings().action()) {
             case DROP -> throttled(ctx, ThrottleCause.OVER_LIMIT, true);
             case QUEUE -> enqueue(ctx);

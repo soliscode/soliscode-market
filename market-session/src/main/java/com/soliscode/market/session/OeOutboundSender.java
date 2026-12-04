@@ -12,9 +12,14 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
+import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+import com.soliscode.market.api.fixoe.spi.OeUserNotificationView;
+import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.OeArtioFixFramer;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixoe.OeSessionDialects.Dialect;
@@ -53,11 +58,17 @@ public final class OeOutboundSender {
     private static final long MSG_TYPE_ORDER_CANCEL_REJECT = '9';
     private static final long MSG_TYPE_BUSINESS_MESSAGE_REJECT = 'j';
     private static final long MSG_TYPE_ORDER_MASS_CANCEL_REPORT = 'r';
+    private static final long MSG_TYPE_USER_NOTIFICATION = 'C' | ((long) 'B' << 8);
+    private static final long MSG_TYPE_USER_RESPONSE = 'B' | ((long) 'F' << 8);
+    /// T-0376 (Rule TX-6): `ThrottleStatus (1609)` 1, queued due to throttle limit exceeded.
+    private static final int THROTTLE_STATUS_QUEUED = 1;
     private static final int FRAME_OVERHEAD_BYTES = 512;
 
     private final OeSessionDialects dialects;
     private final ThreadLocal<SendState> state;
     private final ThreadLocal<FixtEncodedMessage> encoded;
+    /// T-0376: the requests released from the throttle's queue whose answer is still to be sent.
+    private final ReleasedRequests released = new ReleasedRequests();
 
     /// Creates a sender for every session's dialect.
     ///
@@ -115,15 +126,82 @@ public final class OeOutboundSender {
         if (bound == null) {
             return refused(session, MSG_TYPE_EXECUTION_REPORT);
         }
+        // T-0376: only a dialect with the throttle extension can have a released request to mark
+        OeExecReportView report = possResend || bound.plugin().throttleExtension() == null ? view
+                : throttleResponse(session, view);
         SendState s = state.get();
         Dialect d = s.use(bound);
         s.framer.possResend(possResend);
         try {
-            return send(session, s, d.plugin().encodeExecutionReportBody(view, s.body, 0),
+            return send(session, s, d.plugin().encodeExecutionReportBody(report, s.body, 0),
                     MSG_TYPE_EXECUTION_REPORT);
         } finally {
             s.framer.possResend(false);
         }
+    }
+
+    /// T-0376: the requests released from the throttle's queue whose answer is still to be sent.
+    ///
+    /// @return the marks
+    public ReleasedRequests releasedRequests() {
+        return released;
+    }
+
+    /// T-0376 (Rule TX-6): the report as it goes: with `ThrottleStatus=1`, and the request's
+    /// `ThrottleInst`, when it answers a request released from the throttle's queue.
+    private OeExecReportView throttleResponse(final Session session, final OeExecReportView view) {
+        if (view.execType() == OeExecType.ORDER_STATUS) {
+            return view; // a status report answers a status request, not the released one
+        }
+        int inst = released.take(session.id(), view.clOrdId());
+        if (inst == ReleasedRequests.NOT_RELEASED) {
+            return view;
+        }
+        if (!(view instanceof MutableOeExecReportView mutable)) {
+            LOG.warn("The report of a released request to {} goes without ThrottleResponse: {}",
+                    session.compositeKey(), view.getClass().getName());
+            return view;
+        }
+        MutableOeExecReportView marked = mutable.copy();
+        marked.throttleStatus(THROTTLE_STATUS_QUEUED);
+        if (inst != SessionRateLimitContext.NO_THROTTLE_INST) {
+            marked.throttleInst(inst);
+        }
+        return marked;
+    }
+
+    /// T-0376 (Rules TX-2, TX-4, TX-7): encodes and sends a `UserNotification (35=CB)` in the session's
+    /// dialect, which must have the throttle extension.
+    ///
+    /// @param session the Artio session
+    /// @param view the notification
+    /// @return Artio's position, a negative back-pressure code, [#ENCODE_FAILED] or [#SESSION_REFUSED]
+    public long sendUserNotification(final Session session, final OeUserNotificationView view) {
+        Dialect bound = dialects.forSession(session.id());
+        OeThrottleExtension extension = bound != null ? bound.plugin().throttleExtension() : null;
+        if (bound == null || extension == null) {
+            return refused(session, MSG_TYPE_USER_NOTIFICATION);
+        }
+        SendState s = state.get();
+        s.use(bound);
+        return send(session, s, extension.encodeUserNotificationBody(view, s.body, 0), MSG_TYPE_USER_NOTIFICATION);
+    }
+
+    /// T-0376 (Rule TX-3): encodes and sends a `UserResponse (35=BF)` in the session's dialect, which
+    /// must have the throttle extension.
+    ///
+    /// @param session the Artio session
+    /// @param view the response
+    /// @return Artio's position, a negative back-pressure code, [#ENCODE_FAILED] or [#SESSION_REFUSED]
+    public long sendUserResponse(final Session session, final OeUserResponseView view) {
+        Dialect bound = dialects.forSession(session.id());
+        OeThrottleExtension extension = bound != null ? bound.plugin().throttleExtension() : null;
+        if (bound == null || extension == null) {
+            return refused(session, MSG_TYPE_USER_RESPONSE);
+        }
+        SendState s = state.get();
+        s.use(bound);
+        return send(session, s, extension.encodeUserResponseBody(view, s.body, 0), MSG_TYPE_USER_RESPONSE);
     }
 
     /// Encodes and sends an `OrderCancelReject`.
@@ -149,6 +227,9 @@ public final class OeOutboundSender {
         Dialect bound = dialects.forSession(session.id());
         if (bound == null) {
             return refused(session, MSG_TYPE_ORDER_CANCEL_REJECT);
+        }
+        if (!possResend) {
+            released.take(session.id(), view.clOrdId()); // T-0376: its answer, which has no ThrottleResponse
         }
         SendState s = state.get();
         Dialect d = s.use(bound);

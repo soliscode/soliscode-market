@@ -35,7 +35,7 @@ As of T-0375 (2026-11-09):
 | RL-9 | Built. The metrics are registered when the venue has a metrics registry, tagged with the session |
 | RL-11 | Built. The throttle is wired whatever `market.rate-limit.enabled` says at boot, and the switch is read on each message |
 | RL-12 to RL-19 | Built |
-| TX-1 to TX-8 | Designed, not built (#376). The FIX 5.0 SP2 order-entry dialect they need is built, with the extension's types, decoding and encoding (Feature 040, T-0182). The `extension.*` settings bind and resolve per session but have no effect (AC-RL-67) |
+| TX-1 to TX-8 | Built (T-0376), on FIX 5.0 SP2 sessions of `fix.5.0sp2.oe.standard`. What T-0376 decided where the rules leave it open is in design.md, "Throttle Extension", "As built". FIXP sessions and FIX 4.2 and 4.4 sessions never use the extension (Rule TX-1) |
 | OTR-1 | Partly built (#377). One monitor per session context, not per `participantId`; only `NewOrderSingle` is counted, not `OrderCancelReplaceRequest` or `OrderCancelRequest`. The window's default is 60 seconds |
 | OTR-2 | Built, with `Text="Rate limit exceeded: order-to-trade ratio <ratio>"`. It runs whenever `otr.max-ratio` is set, whatever the master switch says |
 | OTR-3 | Partly built (#377). Cancels are never rejected by the OTR check; there is no market-maker exemption |
@@ -360,7 +360,7 @@ On a session with the extension on, the warning of Rule RL-8 is sent as a `UserN
 
 ### Rule TX-8 — Dependency on the FIX 5.0 SP2 Dialect
 
-T-0182 built the FIX 5.0 SP2 order-entry dialect (Feature 040). Rules TX-1 to TX-7 are #376's. Until then no session can use the extension, and a configuration that turns it on starts and behaves as Rule TX-1 describes for FIX 4.2 and 4.4 sessions. The dialect must decode `ThrottleInst` and `UserRequest`, and encode `UserNotification`, `UserResponse`, `ThrottleResponse`, and `BusinessMessageReject` with `BusinessRejectReason` values `8` to `10`, as capabilities of the dialect. Feature 040 records these as Rule CAP-3.
+T-0182 built the FIX 5.0 SP2 order-entry dialect (Feature 040), and T-0376 Rules TX-1 to TX-7. The dialect must decode `ThrottleInst` and `UserRequest`, and encode `UserNotification`, `UserResponse`, `ThrottleResponse`, and `BusinessMessageReject` with `BusinessRejectReason` values `8` to `10`, as capabilities of the dialect. Feature 040 records these as Rule CAP-3.
 
 ### Rule OTR-1 — Order-to-Trade Ratio Monitoring
 

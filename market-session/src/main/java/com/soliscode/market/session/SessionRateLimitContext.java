@@ -6,6 +6,8 @@ package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+
 /// One session's rate-limit state (Feature 027): its effective settings, bucket, queue, breach
 /// counter, warning state and order-to-trade monitor, and the outcome of the throttle for the
 /// message being processed.
@@ -16,6 +18,13 @@ import org.jspecify.annotations.Nullable;
 ///
 /// Thread safety: the session layer's poller thread only.
 public final class SessionRateLimitContext {
+
+    /// The message carries no `ThrottleInst (1685)`, or the session does not use the extension.
+    public static final int NO_THROTTLE_INST = -1;
+    /// `ThrottleInst (1685)` 0: reject if the throttle limit is exceeded.
+    public static final int THROTTLE_INST_REJECT = 0;
+    /// `ThrottleInst (1685)` 1: queue if the throttle limit is exceeded.
+    public static final int THROTTLE_INST_QUEUE = 1;
 
     private final String sessionKey;
     private final SessionThrottleSettings settings;
@@ -38,6 +47,17 @@ public final class SessionRateLimitContext {
     private Outcome outcome = Outcome.NONE;
     private ThrottleCause cause = ThrottleCause.OVER_LIMIT;
     private boolean disconnecting;
+    /// T-0376 (Rule TX-1): the session dialect's throttle extension, when the session uses it.
+    private @Nullable OeThrottleExtension extension;
+    /// T-0376 (Rule TX-5): the `ThrottleInst (1685)` of the message being processed, or
+    /// [#NO_THROTTLE_INST]; set only on a session that uses the extension.
+    private int requestThrottleInst = NO_THROTTLE_INST;
+    /// T-0376 (Rule TX-6): the throttle rejected the message because its `ThrottleInst` asked it to.
+    private boolean rejectedOnRequest;
+    /// T-0376 (Rule TX-4): the generation of the announced limits last looked at.
+    private long announcedGeneration;
+    /// T-0376 (Rule TX-4): the effective limits last announced to the client.
+    private @Nullable AnnouncedLimits announced;
     /// Published by the session thread for the gauges, which other threads read.
     private volatile double publishedUtilizationPct = 100.0;
     private volatile double publishedOtrRatio;
@@ -185,6 +205,93 @@ public final class SessionRateLimitContext {
     public void beginMessage(final int length) {
         currentLength = length;
         outcome = Outcome.NONE;
+        rejectedOnRequest = false;
+    }
+
+    /// T-0376 (Rule TX-1): records the session dialect's throttle extension, when the session uses
+    /// it, at logon. From then the limits announced are those in force now (Rule TX-4).
+    ///
+    /// @param extensionArg the dialect's extension, or `null` when the session does not use it
+    public void extension(final @Nullable OeThrottleExtension extensionArg) {
+        this.extension = extensionArg;
+        this.announcedGeneration = announcedLimitsGeneration();
+        this.announced = AnnouncedLimits.of(settings);
+    }
+
+    /// T-0376 (Rule TX-1): the session dialect's throttle extension, when the session uses it.
+    ///
+    /// @return the extension, or `null`
+    public @Nullable OeThrottleExtension extension() {
+        return extension;
+    }
+
+    /// T-0376 (Rule TX-5): sets the `ThrottleInst (1685)` of the message about to be processed. It is
+    /// kept only on a session that uses the extension, and only for the values FIX defines.
+    ///
+    /// @param throttleInst the instruction, or [#NO_THROTTLE_INST]
+    public void requestThrottleInst(final int throttleInst) {
+        this.requestThrottleInst = extension != null
+                && (throttleInst == THROTTLE_INST_REJECT || throttleInst == THROTTLE_INST_QUEUE)
+                ? throttleInst : NO_THROTTLE_INST;
+    }
+
+    /// T-0376 (Rule TX-5): the `ThrottleInst (1685)` of the message being processed.
+    ///
+    /// @return the instruction, or [#NO_THROTTLE_INST]
+    public int requestThrottleInst() {
+        return requestThrottleInst;
+    }
+
+    /// T-0376 (Rule TX-6): records that the throttle rejected the message because its `ThrottleInst`
+    /// asked it to.
+    void rejectedOnRequest() {
+        this.rejectedOnRequest = true;
+    }
+
+    /// T-0376 (Rule TX-6): whether the throttle rejected the message because its `ThrottleInst` asked
+    /// it to.
+    ///
+    /// @return whether it did
+    public boolean wasRejectedOnRequest() {
+        return rejectedOnRequest;
+    }
+
+    /// T-0376 (Rule TX-4): whether the effective limits announced to the client have changed since they
+    /// were last announced, marking them announced. A setting written with its old value, or a venue
+    /// default that the session overrides, changes nothing.
+    ///
+    /// @return whether they have
+    public boolean takeAnnouncedLimitsChange() {
+        long now = announcedLimitsGeneration();
+        if (now == announcedGeneration) {
+            return false;
+        }
+        announcedGeneration = now;
+        AnnouncedLimits limits = AnnouncedLimits.of(settings);
+        if (limits.equals(announced)) {
+            return false;
+        }
+        announced = limits;
+        return true;
+    }
+
+    /// The effective settings a `ThrottleParamsGrp` and its text describe (Rule TX-4).
+    private record AnnouncedLimits(boolean enabled, double capacity, double refillPerSecond, RateLimitAction action,
+            int queueMaxMessages, long queueMaxWaitNanos, boolean disconnectEnabled, int disconnectMaxThrottled,
+            int disconnectWindowSeconds) {
+
+        static AnnouncedLimits of(final SessionThrottleSettings s) {
+            return new AnnouncedLimits(s.enabled(), s.capacity(), s.refillPerSecond(), s.action(), s.queueMaxMessages(),
+                    s.queueMaxWaitNanos(), s.disconnectEnabled(), s.disconnectMaxThrottled(),
+                    s.disconnectWindowSeconds());
+        }
+    }
+
+    /// The settings a `ThrottleParamsGrp` and its text describe: the switch, the bucket, the action
+    /// and queue, and the disconnection (Rule TX-4); not the warning threshold.
+    private long announcedLimitsGeneration() {
+        return settings.switchGeneration() + settings.bucketGeneration() + settings.queueGeneration()
+                + settings.breachGeneration();
     }
 
     /// Starts processing a message released from the queue (Rule RL-16): its rate-limit step

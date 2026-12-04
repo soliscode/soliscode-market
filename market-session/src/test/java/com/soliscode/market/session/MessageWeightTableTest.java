@@ -30,6 +30,14 @@ class MessageWeightTableTest {
     }
 
     @Test
+    @DisplayName("T-0376: the counted types are those with a weight above 0, in order")
+    void countedTypes() {
+        assertThat(MessageWeightTable.defaults().countedTypes()).containsExactly("AJ", "D", "G", "R", "S");
+        assertThat(MessageWeightTable.allOnes().countedTypes()).containsExactly("AJ", "D", "F", "G", "R", "S", "Z",
+                "q");
+    }
+
+    @Test
     @DisplayName("the defaults are 0 for the cancel types and 1 for the others")
     void defaults() {
         MessageWeightTable table = MessageWeightTable.defaults();

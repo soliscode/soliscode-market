@@ -811,9 +811,9 @@ a plugin that lacks something does not compile, rather than inheriting an answer
   `ThrottleParamsGrp` is written. Its free text goes in the message's own text field.
 
 **The throttle extension (Rule CAP-3).** This task builds what the dialect must decode and encode,
-with the types above. Nothing uses it yet: no limits are announced, `ThrottleInst` does not change
-the action, and every throttle reject stays as Rule RL-6 has it. That is #376 (Rules TX-1 to TX-8).
-Until then a `UserRequest` is answered as on any session, `35=j` with `380=3`.
+with the types above. T-0376 built their use (Feature 027 Rules TX-1 to TX-8, and its design's
+"Throttle Extension", "As built"). A `UserRequest` on a session without the extension is answered as
+on any session, `35=j` with `380=3`.
 
 **Messages outside the dialect.** RFQ is supported in SP2, in both directions *(user; amends OQ-3)*.
 On a FIXT.1.1 session, every message written by a generated FIX 4.4 encoder (`f`, `h`, `y`, `d`, and
@@ -912,7 +912,7 @@ it could change how or when the order trades, whatever its value. Informational 
 
 | Class | Components and fields |
 |-------|-----------------------|
-| Supported | `DisplayQty (1138)`, `ThrottleInst (1685)` (decoded; used from #376) |
+| Supported | `DisplayQty (1138)`, `ThrottleInst (1685)` (decoded; used since T-0376) |
 | Refused, whole components | `TriggeringInstruction` (1100 to 1114, 1628), `PegInstructions`, `MatchingInstructions`, `ValueChecksGrp`, `DisclosureInstructionGrp`, `StrategyParametersGrp`, `TargetParties` (who may trade with it), `RateSource`, `TrdRegPublicationGrp` (waivers, and how the order is shown), `OrderAttributeGrp` (2594 has `HIDDEN`), `Stipulations` (SP2-only on `G`, below), and `DisplayInstruction` but for 1138 |
 | Refused, fields of the message | 1805, 1803, 1804 (auctions), 1822 `MinQtyMethod`, 1089 `MatchIncrement`, 1090 `MaxPriceLevels`, 2676 `MaximumPriceDeviation`, 2362 and 2964 (self-match prevention), 1300 `MarketSegmentID`, 1092 `PriceProtectionScope`, 1740 to 1742 (negotiated and upfront price), 1629 and 1916 (exposure time), 1810 and 1811 (release), 2829 `DuplicateClOrdIDIndicator`, 797 `CopyMsgIndicator` (a copy must not become an order), 2704 `ExDestinationType` (can limit it to a systematic internaliser), 1080 and 1081 (can name an order or quote), 1806 `RefClOrdID` (can name another order), 2679 `OrderOwnershipIndicator` (a change of party) |
 | Ignored, whole components | What is traded: `Instrument`, `UndInstrmtGrp`, `FinancingDetails`, `SpreadOrBenchmarkCurveData`. Who, and what happens after: `Parties`, `PreAllocGrp`, `CommissionData`, `CommissionDataGrp`, `TrdRegTimestamps` |

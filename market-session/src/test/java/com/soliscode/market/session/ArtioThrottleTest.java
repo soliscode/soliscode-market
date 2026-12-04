@@ -58,6 +58,27 @@ class ArtioThrottleTest {
         throttle.afterMessage(entry, request, type);
     }
 
+    /// An arriving message with a `ThrottleInst`, as the acceptor runs it (T-0376).
+    private void arrive(final String type, final String id, final int throttleInst) {
+        UnsafeBuffer m = new UnsafeBuffer((type + ":" + id).getBytes(StandardCharsets.US_ASCII));
+        throttle.beforeArrival(entry);
+        QueuedRequest request = new QueuedRequest().fix(m, 0, m.capacity(), type.charAt(0));
+        if (throttle.gate(entry, request, type, throttleInst)) {
+            return;
+        }
+        if (checker.check(type, ctx) == null) {
+            events.add("processed " + type + ":" + id);
+        }
+        throttle.afterMessage(entry, request, type);
+    }
+
+    /// T-0376: the session uses the throttle extension (Rule TX-1).
+    private void extensionOn() {
+        ctx.extension(java.util.Objects.requireNonNull(
+                new com.soliscode.market.session.fixoe.plugins.fix50sp2standard.Fix50Sp2OeStandardPlugin()
+                        .throttleExtension()));
+    }
+
     /// Fills the bucket (capacity 1, no refill) as time would.
     private void refill() {
         ctx.tokenBucket().reset();
@@ -402,6 +423,77 @@ class ArtioThrottleTest {
         assertThat(RateLimitChecker.throttled(ctx)).isTrue();
     }
 
+    @Test
+    @DisplayName("AC-RL-72: under DROP, an order with ThrottleInst=1 is queued; under QUEUE, ThrottleInst=0 rejects")
+    void throttleInstChoosesTheAction() {
+        extensionOn();
+        venue.setAction(RateLimitAction.DROP);
+        arrive("D", "1", SessionRateLimitContext.NO_THROTTLE_INST);
+        arrive("D", "2", SessionRateLimitContext.THROTTLE_INST_QUEUE);
+        assertThat(ctx.queue().size()).isEqualTo(1);
+        venue.setAction(RateLimitAction.QUEUE);
+        arrive("D", "3", SessionRateLimitContext.THROTTLE_INST_REJECT);
+
+        assertThat(events).containsExactly("processed D:1", "reject D:3 380=10");
+        assertThat(ctx.queue().size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("AC-RL-74: over the limit is 380=8, and so is a message queued by ThrottleInst=1 that expires")
+    void overTheLimitAndExpiredAreReason8() {
+        extensionOn();
+        venue.setAction(RateLimitAction.REJECT);
+        venue.setQueueMaxWaitMillis(1);
+        arrive("D", "1", SessionRateLimitContext.NO_THROTTLE_INST);
+        arrive("G", "2", SessionRateLimitContext.NO_THROTTLE_INST);
+        arrive("D", "3", SessionRateLimitContext.THROTTLE_INST_QUEUE);
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+        throttle.dutyCycle();
+
+        assertThat(events).containsExactly("processed D:1", "reject G:2 380=8", "reject D:3 380=8");
+    }
+
+    @Test
+    @DisplayName("AC-RL-75: the message that triggers a disconnection is 380=9, then the Logout")
+    void theDisconnectingMessageIsReason9() {
+        extensionOn();
+        venue.setAction(RateLimitAction.REJECT);
+        venue.setDisconnectEnabled(true);
+        venue.setDisconnectMaxThrottled(1);
+        venue.setDisconnectWindowSeconds(10);
+        arrive("D", "1", SessionRateLimitContext.NO_THROTTLE_INST);
+        arrive("D", "2", SessionRateLimitContext.NO_THROTTLE_INST);
+        arrive("D", "3", SessionRateLimitContext.NO_THROTTLE_INST);
+
+        assertThat(events).containsExactly("processed D:1", "reject D:2 380=8", "reject D:3 380=9",
+                "logout " + ThrottleCause.LOGOUT_TEXT);
+    }
+
+    @Test
+    @DisplayName("TX-5: without the extension, ThrottleInst is not read")
+    void withoutTheExtensionThrottleInstIsNotRead() {
+        venue.setAction(RateLimitAction.DROP);
+        arrive("D", "1", SessionRateLimitContext.NO_THROTTLE_INST);
+        arrive("D", "2", SessionRateLimitContext.THROTTLE_INST_QUEUE);
+
+        assertThat(events).containsExactly("processed D:1", "dropped D:2");
+        assertThat(ctx.requestThrottleInst()).isEqualTo(SessionRateLimitContext.NO_THROTTLE_INST);
+    }
+
+    @Test
+    @DisplayName("TX-4: a runtime change of an extension session's limits is announced once, at the next check")
+    void aRuntimeChangeIsAnnouncedOnce() {
+        extensionOn();
+        long now = System.nanoTime() + 1_000_000_000L;
+        assertThat(throttle.announceLimitChanges(now)).isZero();
+
+        venue.setSessionCapacity(5);
+        assertThat(throttle.announceLimitChanges(now + 1L)).as("not before the interval has passed").isZero();
+        assertThat(throttle.announceLimitChanges(now + 200_000_000L)).isEqualTo(1);
+        assertThat(throttle.announceLimitChanges(now + 400_000_000L)).isZero();
+        assertThat(events).containsExactly("limits changed");
+    }
+
     private final class Host implements ThrottleHost {
         /// The protocol and FIXP number of each FIXP request released or rejected.
         private final List<String> origins = new ArrayList<>();
@@ -425,6 +517,20 @@ class ArtioThrottleTest {
             origin(request);
             events.add("reject " + ArtioMarketAcceptor.msgTypeToString(request.messageType()) + ":"
                     + text(request) + " " + text);
+        }
+
+        @Override
+        public void reject(final QueuedRequest request, final String text, final int extensionReason) {
+            if (ctx.extension() == null) {
+                reject(request, text);
+                return;
+            }
+            events.add("reject " + text(request) + " 380=" + extensionReason);
+        }
+
+        @Override
+        public void limitsChanged() {
+            events.add("limits changed");
         }
 
         @Override

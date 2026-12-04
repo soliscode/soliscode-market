@@ -47,6 +47,23 @@ class InboundOrderContextTest {
     }
 
     @Test
+    @DisplayName("T-0376: a ThrottleInst of 0 or 1 is kept; any other value, or none, is no instruction")
+    void throttleInstIsKeptOnlyForTheValuesFixDefines() {
+        assertThat(ctx.throttleInst).isEqualTo(SessionRateLimitContext.NO_THROTTLE_INST);
+        field(InboundOrderContext.TAG_THROTTLE_INST, "1");
+        assertThat(ctx.throttleInst).isEqualTo(SessionRateLimitContext.THROTTLE_INST_QUEUE);
+        field(InboundOrderContext.TAG_THROTTLE_INST, "0");
+        assertThat(ctx.throttleInst).isEqualTo(SessionRateLimitContext.THROTTLE_INST_REJECT);
+        for (final String other : new String[] {"2", "01", "", "x"}) {
+            field(InboundOrderContext.TAG_THROTTLE_INST, other);
+            assertThat(ctx.throttleInst).as(other).isEqualTo(SessionRateLimitContext.NO_THROTTLE_INST);
+        }
+        field(InboundOrderContext.TAG_THROTTLE_INST, "1");
+        ctx.reset();
+        assertThat(ctx.throttleInst).isEqualTo(SessionRateLimitContext.NO_THROTTLE_INST);
+    }
+
+    @Test
     @DisplayName("an ApplVerID is kept, compared with a dialect's, and cleared by a reset")
     void anApplVerIdIsKeptComparedAndCleared() {
         byte[] nine = "9".getBytes(StandardCharsets.US_ASCII);

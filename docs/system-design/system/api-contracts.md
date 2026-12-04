@@ -1863,7 +1863,7 @@ dialect, an `ApplVerID (1128)` other than the dialect's is answered with `Reject
 **FIX 5.0 SP2 order entry (T-0182, Feature 040 design §6.2).** The dialect is `fix.5.0sp2.oe.standard`, over
 FIXT.1.1 with `ApplVerID` 9. It takes `D`, `F`, `G` and `q`, and writes `8`, `9`, `j` and `r`. Every FIXT.1.1
 Logon the venue sends has `1137=9`, and every application message `1128=9`. A message with no
-`1128` is taken as 9. `BE` is answered with a `35=j`, `380=3`, until #376. FIX 4.4 does not change,
+`1128` is taken as 9. `BE` is answered with a `UserResponse` on a session with the throttle extension (Feature 027 Rule TX-3, T-0376), and with a `35=j`, `380=3`, on any other. FIX 4.4 does not change,
 but for the exceptions in `RELEASES.md`.
 
 - **A session for each version.** A participant has a session of its own, with its own numbers and

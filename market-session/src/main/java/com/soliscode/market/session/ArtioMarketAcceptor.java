@@ -32,17 +32,12 @@ import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
-import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
-import com.soliscode.market.session.artiogen.decoder.SecurityDefinitionRequestDecoder;
-import com.soliscode.market.session.artiogen.decoder.SecurityListRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
-import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
-import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
@@ -134,6 +129,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// T-0303: a dealer's pass (QuoteRequestReject, reason 10) and QuoteStatusRequest.
     private static final long MSG_TYPE_QUOTE_REQUEST_REJECT  = ('A' | ((long) 'G' << 8));
     private static final long MSG_TYPE_QUOTE_STATUS_REQUEST  = 'a';
+    private static final long MSG_TYPE_USER_REQUEST          = ('B' | ((long) 'E' << 8));
     // T-0261: the session-level messages (Artio's, not the venue's).
     private static final long MSG_TYPE_HEARTBEAT             = '0';
     private static final long MSG_TYPE_TEST_REQUEST          = '1';
@@ -162,7 +158,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         @SuppressWarnings("UnusedVariable")
         private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
     private final ArtioFixTranslator artioFixTranslator;
-    private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
     /// T-0303: sessions disconnected because the membership removed them.
     private final Set<String> removedSessions = ConcurrentHashMap.newKeySet();
@@ -183,6 +178,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
     /// T-0375 (Feature 027): runs the message-rate throttle; `null` when no rate-limit factory is wired.
     private final @Nullable ArtioThrottle throttle;
+    /// T-0376 (Feature 027 Rules TX-1 to TX-7): the FIX throttle extension; `null` without a throttle.
+    private final @Nullable FixThrottleExtension throttleExtension;
     private final Map<String, Integer> dealerCompIdToId;
 
     /// T-0131 — venue-wide allocator that resolves a stable
@@ -287,12 +284,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// before each decode. Thread-safe in the single-threaded library
     /// poll thread that owns [SessionHandler] callbacks.
     private final SecurityStatusRequestDecoder securityStatusRequestDecoder = new SecurityStatusRequestDecoder();
-    private final SecurityListRequestDecoder securityListRequestDecoder = new SecurityListRequestDecoder();
-    private final SecurityDefinitionRequestDecoder securityDefinitionRequestDecoder =
-            new SecurityDefinitionRequestDecoder();
-
-    /// Reusable decoder for inbound `OrderMassStatusRequest (35=AF)`.
-    private final OrderMassStatusRequestDecoder massStatusRequestDecoder = new OrderMassStatusRequestDecoder();
 
     /// Reusable inbound-tag scanner — extracts ClOrdID / OrigClOrdID /
     /// Symbol / Side from inbound order messages so the rejection callback
@@ -319,8 +310,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// The rejects the acceptor sends (moved out of it, T-0375).
     private final OeRejectSender rejects;
 
-    /// Reusable view for the order-status reports of a mass status request (library poll thread).
-    private final MutableOeExecReportView statusReportView = new MutableOeExecReportView();
+    /// The answers to mass status and instrument discovery requests (moved out, T-0376).
+    private final ArtioQueryRequests queries;
 
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
@@ -391,7 +382,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.dropCopyDispatcher = dropCopyDispatcherArg;
         this.cancelOnDisconnectHandler = cancelOnDisconnectHandlerArg;
         this.artioFixTranslator = artioFixTranslatorArg;
-        this.execReportBuilder = execReportBuilderArg;
+        this.queries = new ArtioQueryRequests(orderContextStoreArg, execReportBuilderArg, oeSenderArg);
         this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
         this.orderIdSource = new OrderIdSource(orderIdAllocatorArg);
         this.featureSet = featureSetArg;
@@ -400,6 +391,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.rateLimitContextFactory = rateLimitContextFactoryArg;
         this.throttle = rateLimitContextFactoryArg == null ? null
                 : new ArtioThrottle(rateLimitContextFactoryArg.checker());
+        this.throttleExtension = rateLimitContextFactoryArg == null ? null
+                : new FixThrottleExtension(oeSenderArg, rateLimitContextFactoryArg.checker().weightTable());
         this.dealerCompIdToId = dealerCompIdToIdArg;
         this.logonGates = new LogonGates(recovered, pendingCancelAllRegistryArg, dealerCompIdToIdArg);
         this.participantIdAllocator = participantIdAllocatorArg;
@@ -846,6 +839,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         // object, or hands a new one): at its logon it is invited again, once.
         boolean awayNowBack = session.state() != SessionState.DISCONNECTED
                 && registeredAway.remove(compositeKey);
+        extensionReattached(session, intId, awayNowBack);
         if (awayNowBack && takenOverDealer != null && intId != null) {
             sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, targetCompId);
         }
@@ -884,6 +878,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             SessionRateLimitContext rlCtx = rateLimitContextFactory.create(senderCompId, targetCompId, compositeKey);
             rateLimitCtxByIntSessionId.put(intSessionId, rlCtx);
             throttle.register(intSessionId, new FixThrottleHost(session, intSessionId), rlCtx);
+            extensionLoggedOn(session, rlCtx);
         }
         registerDealer(session, info, compositeKey, targetCompId, intSessionId);
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
@@ -898,6 +893,33 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     orderEntrySessions.logonLater(intSessionId, targetCompId, logonNumber));
         } else {
             orderEntrySessions.logon(connected, intSessionId, targetCompId, logonNumber);
+        }
+    }
+
+    /// T-0376 (Feature 027 Rules TX-1, TX-2): whether the session uses the throttle extension, decided
+    /// at its logon by its dialect, and its limits announced if it does.
+    private void extensionLoggedOn(final Session session, final SessionRateLimitContext rlCtx) {
+        final OeSessionDialects.Dialect dialect = dialects.forSession(session.id());
+        if (throttleExtension != null) {
+            throttleExtension.loggedOn(session, rlCtx, dialect != null ? dialect.plugin() : null,
+                    session.state() != SessionState.DISCONNECTED);
+        }
+    }
+
+    /// T-0376 (Feature 027 Rule TX-6): an order request released from the throttle's queue, and taken, on a
+    /// session with the extension: its answer carries `ThrottleStatus=1`.
+    private void markReleased(final Session session, final long messageType, final SessionRateLimitContext ctx) {
+        if (ctx.extension() != null && isOrderRequest(messageType) && inboundContext.clOrdId != null) {
+            oeSender.releasedRequests().record(session.id(), inboundContext.clOrdId, inboundContext.throttleInst);
+        }
+    }
+
+    /// T-0376: a session taken over offline (T-0269) uses the throttle extension or not by the dialect of its
+    /// participant's Logon, and is told its limits then.
+    private void extensionReattached(final Session session, final @Nullable Integer intId, final boolean loggedOn) {
+        SessionRateLimitContext rlCtx = loggedOn && intId != null ? rateLimitCtxByIntSessionId.get(intId) : null;
+        if (rlCtx != null) {
+            extensionLoggedOn(session, rlCtx);
         }
     }
 
@@ -994,6 +1016,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
         if (intSessionId != null) {
             orderEntryDisconnected(intSessionId, compositeKey, ck);
+            if (throttleExtension != null) {
+                oeSender.releasedRequests().forget(session.id()); // T-0376
+            }
         }
 
         // Remove dealer mapping if present.
@@ -1323,7 +1348,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         final ArtioThrottle t = throttle;
         if (t != null && throttled != null && t.counts(msgTypeStr)) {
             QueuedRequest request = inboundRequest.fix(buffer, offset, length, messageType);
-            if (!t.gate(throttled, request, msgTypeStr)) {
+            // T-0376 (Rule TX-5): ThrottleInst is read on a NewOrderSingle or OrderCancelReplaceRequest only.
+            int throttleInst = messageType == MSG_TYPE_NEW_ORDER_SINGLE || messageType == MSG_TYPE_ORDER_CANCEL_REPLACE
+                    ? inboundContext.throttleInst : SessionRateLimitContext.NO_THROTTLE_INST;
+            if (!t.gate(throttled, request, msgTypeStr, throttleInst)) {
                 dispatchApplication(buffer, offset, length, session, messageType, intSessionId, compositeKey);
                 t.afterMessage(throttled, request, msgTypeStr);
             }
@@ -1353,6 +1381,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if ((inboundContext.possDup || inboundContext.replayedRepeat) && isOrderRequest(messageType)
                 && alreadyTaken(compositeKey)) {
             return;
+        }
+        if (rateLimitCtx != null && rateLimitCtx.releasing()) {
+            markReleased(session, messageType, rateLimitCtx);
         }
         if (dispatchOrderRequest(buffer, offset, length, messageType, intSessionId, firmId, participantCompId,
                 rateLimitCtx, rejectCallback)) {
@@ -1479,10 +1510,13 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                     session.compositeKey().remoteCompId(), new ArtioSessionSink(session, oeSender)),
                     rejectCallback);
         } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
-            handleMassStatus(buffer, offset, length, intSessionId, session);
+            queries.massStatus(buffer, offset, length, intSessionId, session);
+        } else if (messageType == MSG_TYPE_USER_REQUEST && throttleExtension != null && throttleExtension
+                .userRequest(session, rateLimitCtxByIntSessionId.get(intSessionId), buffer, offset, length)) {
+            LOG.debug("UserRequest answered on {} (throttle extension)", compositeKey); // T-0376, Rule TX-3
         } else if ((messageType == MSG_TYPE_SECURITY_LIST_REQ || messageType == MSG_TYPE_SECURITY_DEFINITION_REQ)
                 && instrumentDiscovery != null) {
-            handleInstrumentDiscovery(messageType, buffer, offset, length, session);
+            queries.instrumentDiscovery(instrumentDiscovery, messageType, buffer, offset, length, session);
         } else {
             // T-0261: an application message the venue does not handle is refused, as FIX asks
             // (BusinessMessageReject, BusinessRejectReason 3), not passed over in silence.
@@ -1645,6 +1679,35 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
 
         @Override
+        public void reject(final QueuedRequest request, final String text, final int extensionReason) {
+            SessionRateLimitContext ctx = rateLimitCtxByIntSessionId.get(intSessionId);
+            FixThrottleExtension ext = throttleExtension;
+            if (ctx == null || ctx.extension() == null || ext == null) {
+                reject(request, text);
+                return;
+            }
+            scan(request); // T-0376 (Rule TX-6): a BusinessMessageReject for every type, 380 = 8, 9 or 10
+            long type = request.messageType();
+            // 10 for a message that carried ThrottleInst=0, whatever rejected it, unless it disconnects (9)
+            int reason = extensionReason == REJECT_THROTTLE_LIMIT_EXCEEDED
+                    && (type == MSG_TYPE_NEW_ORDER_SINGLE || type == MSG_TYPE_ORDER_CANCEL_REPLACE)
+                    && inboundContext.throttleInst == SessionRateLimitContext.THROTTLE_INST_REJECT
+                    ? REJECT_THROTTLED_ON_REQUEST : extensionReason;
+            String msgType = msgTypeToString(type);
+            LOG.warn("Rate limit: {} 35={} id={} rejected (380={}): {}", binding.keyText(session), msgType,
+                    refId(type), reason, text);
+            ext.reject(session, msgType, refId(type), inboundContext.msgSeqNum, reason, text);
+        }
+
+        @Override
+        public void limitsChanged() {
+            SessionRateLimitContext ctx = rateLimitCtxByIntSessionId.get(intSessionId);
+            if (ctx != null && throttleExtension != null) {
+                throttleExtension.limitsChanged(session, ctx);
+            }
+        }
+
+        @Override
         public void dropped(final QueuedRequest request) {
             scan(request);
             LOG.warn("Rate limit: {} 35={} id={} dropped without reply", binding.keyText(session),
@@ -1653,6 +1716,10 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
         @Override
         public void warn(final String text) {
+            SessionRateLimitContext ctx = rateLimitCtxByIntSessionId.get(intSessionId);
+            if (ctx != null && throttleExtension != null && throttleExtension.warn(session, ctx, text)) {
+                return; // T-0376 (Rule TX-7)
+            }
             oeSender.sendEncoded(session, ArtioKillSwitchNotifier.buildMessage(TRAD_SES_STATUS_RATE_WARNING,
                     text));
         }
@@ -1754,68 +1821,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param orderId the cancelled order
     void recordMassCancelConfirmation(final long orderId) {
         orderEntryCore.recordMassCancelConfirmation(orderId);
-    }
-
-    /// T-0129 slice 4c1 — Handles `OrderMassStatusRequest (35=AF)`.
-    /// Streams an `ExecutionReport ExecType=I (OrderStatus)` per
-    /// non-terminal order owned by this session. Honors the optional
-    /// `Symbol (55)` filter. No 35=8 end-of-stream marker is emitted
-    /// (FIX 4.4 §6.5b doesn't require one).
-    private void handleMassStatus(final DirectBuffer buffer, final int offset,
-                                   final int length, final int intSessionId,
-                                   final Session session) {
-        massStatusRequestDecoder.reset();
-        massStatusRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
-        final String massStatusReqId = massStatusRequestDecoder.massStatusReqIDAsString();
-        // Instrument is optional on 35=AF. T-0182: asked its length when absent, the decoder throws.
-        final @Nullable String symbolFilter = massStatusRequestDecoder.hasSymbol()
-                ? massStatusRequestDecoder.symbolAsString() : null;
-
-        orderContextStore.enumerateOpenOrders(intSessionId, session.compositeKey().remoteCompId(), ctx -> {
-            if (symbolFilter != null && !symbolFilter.equals(ctx.symbol())) {
-                return;
-            }
-            execReportBuilder.fillOrderStatus(ctx, massStatusReqId, statusReportView);
-            // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
-            final long pos = oeSender.sendExecutionReport(session, statusReportView);
-            if (pos < 0L) {
-                LOG.warn("Artio backpressure on MassStatus ER rc={} session={}", pos, session.compositeKey());
-            }
-        });
-    }
-
-    /// Feature 041: answers a `SecurityListRequest (35=x)` with a `SecurityList (35=y)`, or a
-    /// `SecurityDefinitionRequest (35=c)` with a `SecurityDefinition (35=d)`. T-0343: a SecurityList
-    /// may be several fragments, sent in order; a fragment not sent ends the answer. A request that
-    /// cannot be answered is logged, not thrown to the library poller.
-    private void handleInstrumentDiscovery(final long messageType, final DirectBuffer buffer, final int offset,
-                                           final int length, final Session session) {
-        InstrumentDiscovery discovery = instrumentDiscovery;
-        if (discovery == null) {
-            return;
-        }
-        try {
-            List<? extends Encoder> answer;
-            if (messageType == MSG_TYPE_SECURITY_LIST_REQ) {
-                securityListRequestDecoder.reset();
-                securityListRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
-                answer = discovery.securityList(securityListRequestDecoder);
-            } else {
-                securityDefinitionRequestDecoder.reset();
-                securityDefinitionRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
-                answer = List.of(discovery.securityDefinition(securityDefinitionRequestDecoder));
-            }
-            for (int i = 0; i < answer.size(); i++) {
-                long pos = oeSender.sendEncoded(session, answer.get(i));
-                if (pos < 0L) {
-                    LOG.warn("Instrument discovery reply not sent rc={} session={} message={} of {}", pos,
-                            session.compositeKey(), i + 1, answer.size());
-                    return;
-                }
-            }
-        } catch (final RuntimeException e) {
-            LOG.warn("Instrument discovery request not answered: session={}", session.compositeKey(), e);
-        }
     }
 
     /// Decodes the inbound `SecurityStatusRequest (35=e)` bytes and hands

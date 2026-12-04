@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -62,6 +63,7 @@ import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
+import com.soliscode.market.api.fixoe.spi.OeUserNotificationView;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.artiogen.builder.SecurityDefinitionEncoder;
 import com.soliscode.market.session.artiogen.builder.SecurityListEncoder;
@@ -86,6 +88,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
@@ -118,6 +121,7 @@ class ArtioMarketAcceptorBranchesTest {
     private final ArtioFixTranslator translator = MockTranslators.translator();
     private final ArtioExecutionReportBuilder reports = mock(ArtioExecutionReportBuilder.class);
     private final OeOutboundSender oe = mock(OeOutboundSender.class);
+    private final ReleasedRequests released = new ReleasedRequests();
     private final Map<String, Integer> dealers = new ConcurrentHashMap<>();
 
     @BeforeEach
@@ -128,6 +132,7 @@ class ArtioMarketAcceptorBranchesTest {
                 SessionRegistry.SessionType.DROP_COPY, Set.of(), false));
         when(translator.rfqIds()).thenReturn(new RfqIds(16));
         when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix44OeStandardPlugin()));
+        when(oe.releasedRequests()).thenReturn(released);
         when(oe.sendEncoded(any(), any())).thenAnswer(
                 inv -> SessionOutboundWriter.send(inv.getArgument(0), inv.getArgument(1)));
         when(translator.rfqLists()).thenReturn(mock(ArtioRfqListTranslator.class));
@@ -378,6 +383,117 @@ class ArtioMarketAcceptorBranchesTest {
         assertThat(acceptor.idToSessionMap().get(dealers.get(TARGET))).isSameAs(back);
         verify(rfq, times(1)).send(any());
         assertThat(lastRfq(8).dealerId()).isEqualTo(dealers.get(TARGET));
+    }
+
+    @Test
+    @DisplayName("T-0376: a queued Quote's ThrottleInst is not read; queued messages that expire are 35=j 380=8 with "
+            + "their own RefSeqNum, type and id; a PossDup order already taken is not marked")
+    void queuedMessagesOnAnExtensionSession() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(1);
+        venue.setSessionRefillPerSecond(0);
+        venue.setAction(RateLimitAction.QUEUE);
+        venue.setQueueMaxWaitMillis(1);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.allOnes(), venue), SessionRateLimitOverrides.none(), 60,
+                false, new SessionRateLimitContextFactory.ExtensionDefaults(true, false));
+        when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix50Sp2OeStandardPlugin()));
+        List<String> rejects = new ArrayList<>(); // the view is reused: what each was when it was sent
+        when(oe.sendBusinessReject(any(), any())).thenAnswer(inv -> {
+            OeRejectView r = inv.getArgument(1);
+            rejects.add(r.refSeqNum() + ":" + r.refMsgType() + ":" + r.refId() + ":" + r.businessRejectReason());
+            return 1L;
+        });
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session s = session(TARGET, 310L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        seed(1L, "O1", 1, "AAPL");
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenAnswer(call -> {
+                    limits.checker().check("D", call.getArgument(8));
+                    return null;
+                });
+
+        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+                .thenAnswer(call -> {
+                    limits.checker().check("S", call.getArgument(6));
+                    return null;
+                });
+        when(translator.translateCancelReplace(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), anyInt(), any(),
+                any())).thenAnswer(call -> {
+                    limits.checker().check("G", call.getArgument(7));
+                    return null;
+                });
+
+        deliver(acceptor, s, "34=2|35=D|11=C1|55=AAPL|54=1|", 'D');                 // the bucket's token
+        deliver(acceptor, s, "34=3|35=S|117=QT1|131=QR9|1685=0|", 'S');            // queued, not rejected
+        deliver(acceptor, s, "34=4|35=G|11=G1|41=O1|55=AAPL|54=1|", 'G');           // queued
+        LockSupport.parkNanos(5_000_000L);
+        acceptor.throttleDutyCycle();
+        assertThat(rejects).containsExactly("3:S:QT1:8", "4:G:G1:8");
+
+        deliver(acceptor, s, "34=5|35=D|11=C5|55=AAPL|54=1|", 'D');                 // queued
+        deliver(acceptor, s, "34=6|35=D|11=O1|43=Y|55=AAPL|54=1|", 'D');            // queued: a resend of O1
+        venue.setEnabled(false);
+        acceptor.throttleDutyCycle();
+        assertThat(released.take(310L, "C5")).isEqualTo(SessionRateLimitContext.NO_THROTTLE_INST);
+        assertThat(released.isEmpty()).as("O1 was already taken: no answer, no mark").isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0376 (Codex): a weight-0 replace with ThrottleInst=0 that cannot join a full queue is 380=10")
+    void aWeightZeroReplaceWithThrottleInstZeroIsReason10() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(1);
+        venue.setSessionRefillPerSecond(0);
+        venue.setAction(RateLimitAction.QUEUE);
+        venue.setQueueMaxMessages(1);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.of(1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0), venue),
+                SessionRateLimitOverrides.none(), 60, false,
+                new SessionRateLimitContextFactory.ExtensionDefaults(true, false));
+        when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix50Sp2OeStandardPlugin()));
+        List<String> rejects = new ArrayList<>();
+        when(oe.sendBusinessReject(any(), any())).thenAnswer(inv -> {
+            OeRejectView r = inv.getArgument(1);
+            rejects.add(r.refMsgType() + ":" + r.refId() + ":" + r.businessRejectReason());
+            return 1L;
+        });
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session s = session(TARGET, 320L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenAnswer(call -> {
+                    limits.checker().check("D", call.getArgument(8));
+                    return null;
+                });
+
+        deliver(acceptor, s, "34=2|35=D|11=C1|55=AAPL|54=1|", 'D');                 // the bucket's token
+        deliver(acceptor, s, "34=3|35=D|11=C2|55=AAPL|54=1|", 'D');                 // queued: the queue is full
+        deliver(acceptor, s, "34=4|35=G|11=G1|41=C1|55=AAPL|54=1|1685=0|", 'G');    // weight 0: must join it
+        deliver(acceptor, s, "34=5|35=G|11=G2|41=C1|55=AAPL|54=1|", 'G');
+
+        assertThat(rejects).containsExactly("G:G1:10", "G:G2:8");
+    }
+
+    @Test
+    @DisplayName("T-0376: a session taken over offline is told its limits at its participant's logon, once")
+    void aSessionTakenOverOfflineIsToldItsLimitsAtItsLogon() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.allOnes(), venue), SessionRateLimitOverrides.none(), 60,
+                false, new SessionRateLimitContextFactory.ExtensionDefaults(true, true));
+        when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix50Sp2OeStandardPlugin()));
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session away = session(TARGET, 41L, SessionState.DISCONNECTED);
+        acceptor.onSessionAcquired(away, mock(SessionAcquiredInfo.class));
+        verify(oe, never()).sendUserNotification(any(), any());
+
+        Session back = session(TARGET, 41L, SessionState.ACTIVE);
+        acceptor.onSessionStart(back);
+        acceptor.onSessionStart(back);
+
+        verify(oe, times(1)).sendUserNotification(eq(back), any());
     }
 
     @Test
@@ -901,6 +1017,57 @@ class ArtioMarketAcceptorBranchesTest {
         assertThat(others.getAllValues()).extracting(r -> r.refMsgType() + ":" + r.refId())
                 .containsExactly("q:", "R:QR1", "S:QT1", "Z:QT2", "AJ:RESP1");
         verify(s, atLeastOnce()).logoutAndDisconnect();
+    }
+
+    @Test
+    @DisplayName("T-0376: an SP2 session with the extension: its limits at logon, ThrottleInst, 380=10, the warning, "
+            + "UserRequest, a released order marked, and a runtime change")
+    void anSp2SessionWithTheThrottleExtension() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        venue.setSessionCapacity(1);
+        venue.setSessionRefillPerSecond(0);
+        venue.setAction(RateLimitAction.QUEUE);
+        venue.setWarningThresholdPct(90.0);
+        SessionRateLimitContextFactory limits = new SessionRateLimitContextFactory(venue,
+                new RateLimitChecker(MessageWeightTable.allOnes(), venue), SessionRateLimitOverrides.none(), 60,
+                false, new SessionRateLimitContextFactory.ExtensionDefaults(true, true));
+        when(oe.dialects()).thenReturn(OeSessionDialects.single(new Fix50Sp2OeStandardPlugin()));
+        List<String> notes = new ArrayList<>(); // the views are reused: what each was when it was sent
+        when(oe.sendUserNotification(any(), any())).thenAnswer(inv -> {
+            OeUserNotificationView n = inv.getArgument(1);
+            notes.add(n.userStatus() + (n.throttle() != null ? "+group" : ""));
+            return 1L;
+        });
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session s = session(TARGET, 300L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenAnswer(call -> {
+                    limits.checker().check("D", call.getArgument(8));
+                    return null;
+                });
+
+        deliver(acceptor, s, "34=2|35=D|11=C1|55=AAPL|54=1|", 'D');           // the bucket's token; the warning
+        deliver(acceptor, s, "34=3|35=D|11=C2|55=AAPL|54=1|1685=0|", 'D');    // rejected on request
+        deliver(acceptor, s, "34=4|35=D|11=C3|55=AAPL|54=1|1685=1|", 'D');    // queued
+        deliver(acceptor, s, "34=5|35=BE|923=U1|924=5|553=" + TARGET + "|", 'B' | ((long) 'E' << 8));
+        deliver(acceptor, s, "34=6|35=D|55=AAPL|54=1|", 'D');                 // queued, with no ClOrdID
+        deliver(acceptor, s, "34=7|35=R|131=QR1|", 'R');                     // queued: not an order request
+
+        assertThat(notes).containsExactly("1+group", "6+group");
+        OeRejectView reject = lastBusinessReject();
+        assertThat(reject.businessRejectReason()).isEqualTo(ThrottleHost.REJECT_THROTTLED_ON_REQUEST);
+        assertThat(reject.refMsgType() + ":" + reject.refId()).isEqualTo("D:C2");
+        verify(oe).sendUserResponse(eq(s), argThat(r -> r.userStatus() == 1 && r.throttle() != null));
+
+        venue.setEnabled(false);
+        acceptor.throttleDutyCycle();
+        assertThat(released.take(300L, "C3")).as("released, its answer marked")
+                .isEqualTo(SessionRateLimitContext.THROTTLE_INST_QUEUE);
+        assertThat(released.isEmpty()).as("only an order request with a ClOrdID is marked").isTrue();
+        LockSupport.parkNanos(150_000_000L);
+        acceptor.throttleDutyCycle();
+        assertThat(notes).as("switched off: no group").containsExactly("1+group", "6+group", "9");
     }
 
     @Test

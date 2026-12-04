@@ -166,7 +166,7 @@ class Fix50Sp2OrderEntrySystemTest {
             sp2.sendWithHeader("D", "1128=9|", order("V2", '1', 10, "100"));
             sp2.report("V2", '0');
 
-            // BE is decoded, and its behaviour is #376's. Discovery is written for SP2.
+            // BE is answered only on a session with the throttle extension (T-0376). Discovery is written for SP2.
             sp2.send("BE", "923=U1|924=1|553=" + SP2 + "|");
             assertThat(sp2.await(m -> type(m).equals("j"), "BE's refusal")).contains("|372=BE|").contains("|380=3|");
             sp2.send("x", "320=L1|559=4|");
