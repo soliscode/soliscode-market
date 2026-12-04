@@ -188,7 +188,7 @@ class MatchingClusterMigrationTest {
     private static ClusterSessionTransport connect(final SpikeCluster cluster) {
         return ClusterSessionTransport.connect(cluster.clientAeron(), cluster.clientAeronDirectory(),
                 cluster.ingressEndpoints(), "aeron:udp?endpoint=127.0.0.1:0", cluster.outputChannel(),
-                ClusterProtocol.OUTPUT_STREAM_ID, 1, 1, Duration.ofMillis(RESEND_MS).toNanos());
+                ClusterProtocol.OUTPUT_STREAM_ID, 1, Duration.ofMillis(RESEND_MS).toNanos());
     }
 
     private static ShardMigrationAgent.Progress progress(final ShardMigrationAgent agent) {
@@ -236,7 +236,7 @@ class MatchingClusterMigrationTest {
     /// Every member of a shard has the same state.
     private static void agreeOnState(final SpikeCluster cluster, final Runnable work) {
         int leader = cluster.awaitLeader(TIMEOUT);
-        ClusterCommandClient digests = cluster.client(9, 1, (request, outcome, command) -> { });
+        ClusterCommandClient digests = cluster.client(9, (request, outcome, command) -> { });
         // T-0511: a client asks for nothing before it knows the shard's incarnation.
         SpikeCluster.await(() -> digests.incarnation() != 0L, TIMEOUT, digests::poll, "the shard's incarnation");
         assertThat(digests.requestDigest()).isTrue();

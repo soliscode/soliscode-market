@@ -79,7 +79,8 @@ class SessionContextRecoveryHookTest {
         @SuppressWarnings("unchecked")
         com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
                 com.soliscode.market.api.MatchingEvent> transport = mock(com.soliscode.market.api.Transport.class);
-        org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true); // T-0543: with the client's sequence
         @SuppressWarnings("unchecked")
         com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
                 com.soliscode.market.api.MatchingEvent>[] shards = new com.soliscode.market.api.Transport[] {transport};
@@ -115,7 +116,8 @@ class SessionContextRecoveryHookTest {
             com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
                     com.soliscode.market.api.MatchingEvent> transport =
                     mock(com.soliscode.market.api.Transport.class);
-            org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+            org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true); // T-0543: with the client's sequence
             @SuppressWarnings("unchecked")
             com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
                     com.soliscode.market.api.MatchingEvent>[] shards =
@@ -155,7 +157,8 @@ class SessionContextRecoveryHookTest {
         @SuppressWarnings("unchecked")
         com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
                 com.soliscode.market.api.MatchingEvent> transport = mock(com.soliscode.market.api.Transport.class);
-        org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true); // T-0543: with the client's sequence
         @SuppressWarnings("unchecked")
         com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
                 com.soliscode.market.api.MatchingEvent>[] shards = new com.soliscode.market.api.Transport[] {transport};

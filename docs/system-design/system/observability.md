@@ -334,6 +334,12 @@ A member of a matching cluster reports four gauges for each shard that it is a m
 
 The incarnation itself is in the member's log lines: at start, when it is set, and at a fork.
 
+### Matching Cluster: Epochs, Fences And Refused Replays (T-0543)
+
+- `matching.cluster.replays.refused` (a member, for each shard, label `shard`): replay requests that the member refused as the leader, because its ring (`market.cluster.output-ring`) no longer held the first record asked for (ADR 056, section 4). The consumer that asked has a hole in the output that the leader cannot fill: it says so in its own log and reads no further. Above 0, find that consumer (a gateway or a market-data process that was away for longer than the ring holds) and restart it. A gateway that starts against a shard whose ring has moved past its first record is such a consumer until gateways read their state back (T-0513).
+- `matching.cluster.producer.fenced` (a session or admin process on a matching cluster): 1 once the process's producer is fenced in a shard: another process with its producer id has been given a newer epoch there (a takeover), or a shard's log was restored and forked under a gateway. The process serves nothing more and is stopping, with **exit status 71**. After a takeover this is the old gateway's expected end; without one, two processes run with one producer id.
+- Each grant of an epoch is a line in the leader's log (`producer N was given epoch E at command C (fence record R)`), and in the producer's (`the shard gave epoch E`).
+
 ### Matching Cluster: The Output Recording (T-0533)
 
 A member of a matching cluster records its shard's output in its own archive (ADR 041, "The output on disk"), and reports seven gauges for each shard that it is a member of (label `shard`), and an eighth below:
@@ -358,6 +364,7 @@ A replica of the aggregation cluster (ADR 055) reports nine gauges of its own, a
 - `aggregation.replica.incomplete`: 1 for a replica that started with no checkpoint at a recording that does not start at its log's first record: orders older than that have no record. It stays.
 - `aggregation.replica.records`: the open records.
 - `aggregation.replica.moved-instruments`: the instruments whose records ended at a move between shards (ADR 055, section 6).
+- `aggregation.replica.used-clordids` (T-0543, ADR 056): the used `ClOrdID`s that the replica keeps: those of open orders, and of orders that closed within `market.aggregation.clordid-retention` of the shard's log time. `aggregation.replica.sessions`: the sessions that it keeps a state and a report tail for, counted once for each shard. Both are in the heap and in every checkpoint. `aggregation.replica.gateway-requests`: the gateways' requests answered since the start, whatever the answer (0 on a replica with no `market.aggregation.gateway-endpoint`).
 - `aggregation.replica.checkpoints`: checkpoints written since the replica started. `aggregation.replica.checkpoint.bytes` and `aggregation.replica.checkpoint.write-millis`: the last one's size, and how long reading stopped while it was written.
 - `aggregation.replica.shard.member`: the member that the shard is read from, -1 while it is not read. It is never the leader of a shard with several members, and it is the same on every replica.
 - `aggregation.replica.shard.record`: the number of the last output record applied. `aggregation.replica.shard.entry-time`: the time, in the shard's log, of that record's entry; the venue's time less this is how far the replica is behind.

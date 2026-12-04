@@ -115,6 +115,45 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
+    @DisplayName("a fenced producer stops the process once, in an orderly way, with a status of its own, and the "
+            + "watchdog halts with the same status if the shutdown does not finish")
+    void aFencedProducerStopsTheProcessWithItsOwnStatus() {
+        guard.stopFenced("matching-cluster-session-active, shard 0: another process has a newer epoch");
+        guard.stopFenced("shard 1 too");
+
+        awaitUntil(Duration.ofSeconds(5), () -> exits.size() == 1 && halts.size() == 1);
+        assertThat(exits).as("one orderly exit, however many shards say so")
+                .containsExactly(AeronClientTerminationGuard.FENCED_EXIT_CODE);
+        assertThat(halts).containsExactly(AeronClientTerminationGuard.FENCED_EXIT_CODE);
+        assertThat(AeronClientTerminationGuard.FENCED_EXIT_CODE).isEqualTo(71)
+                .isNotEqualTo(AeronClientTerminationGuard.EXIT_CODE);
+    }
+
+    @Test
+    @DisplayName("a fenced stop closes the FIX engine and its library in the ordinary way: no Aeron client has "
+            + "died, and the sessions are logged out")
+    void aFencedStopClosesTheEngineNormally() {
+        guard.stopFenced("fenced");
+        List<String> closed = new ArrayList<>();
+
+        guard.closeUnlessTerminating("artioOeEngine", () -> closed.add("engine"));
+
+        assertThat(closed).containsExactly("engine");
+    }
+
+    @Test
+    @DisplayName("a fence during a normal shutdown starts nothing: the process is stopping already")
+    void aFenceDuringANormalShutdownStartsNothing() throws Exception {
+        guard.shuttingDown();
+
+        guard.stopFenced("fenced while it stops");
+
+        TimeUnit.MILLISECONDS.sleep(2 * SHUTDOWN_TIMEOUT_MS);
+        assertThat(exits).isEmpty();
+        assertThat(halts).isEmpty();
+    }
+
+    @Test
     @DisplayName("during a normal shutdown a dying client is left alone")
     void duringANormalShutdownADyingClientIsLeftAlone() {
         guard.shuttingDown();

@@ -27,7 +27,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
@@ -81,11 +83,13 @@ import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -127,7 +131,7 @@ class ArtioMarketAcceptorBranchesTest {
         when(oe.sendEncoded(any(), any())).thenAnswer(
                 inv -> SessionOutboundWriter.send(inv.getArgument(0), inv.getArgument(1)));
         when(translator.rfqLists()).thenReturn(mock(ArtioRfqListTranslator.class));
-        when(dispatcher.dispatch(any())).thenReturn(true);
+        when(dispatcher.dispatch(any(), anyLong())).thenReturn(true); // T-0543: with the client's sequence number
         when(rfq.send(any())).thenReturn(true);
     }
 
@@ -616,7 +620,7 @@ class ArtioMarketAcceptorBranchesTest {
         StampedCommand cmd = new StampedCommand(1, 77L);
         when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
                 anyInt(), any(), any())).thenReturn(cmd);
-        when(dispatcher.dispatch(cmd)).thenReturn(false);
+        when(dispatcher.dispatch(eq(cmd), anyLong())).thenReturn(false);
 
         deliver(acceptor, s, "35=D|11=C9|55=AAPL|54=1|38=1|40=2|44=1|", 'D');
 
@@ -638,7 +642,7 @@ class ArtioMarketAcceptorBranchesTest {
         seed(1L, "O1", 1, "AAPL");
         seed(2L, "O2", 2, "MSFT");
         massCancel("M1", '7', null, null);
-        when(dispatcher.dispatch(any())).thenReturn(true, false);
+        when(dispatcher.dispatch(any(), anyLong())).thenReturn(true, false);
 
         deliver(acceptor, s, "35=q|11=M1|530=7|", 'q');
 
@@ -826,7 +830,7 @@ class ArtioMarketAcceptorBranchesTest {
         verify(translator).translateNewOrder(any(), anyInt(), anyInt(), eq(1), eq(42L), eq(7), eq(TARGET), eq(0),
                 isNull(), any());
         verify(orphans).claim(42L);
-        verify(dispatcher, never()).dispatch(any());
+        verify(dispatcher, never()).dispatch(any(), anyLong());
 
         deliver(acceptor, s, "35=D|43=Y|11=C4|", 'D');
         deliver(acceptor, s, "35=F|43=Y|11=C5|41=C4|", 'F');
@@ -1285,6 +1289,221 @@ class ArtioMarketAcceptorBranchesTest {
                 .isEqualTo(clOrdId + " 4");
         verify(oe, times(1)).sendBusinessReject(any(), any());
         verify(oe, times(1)).sendMassCancelReport(any(), any()); // M1's
+    }
+
+    // ------------------------------------------- T-0543: what the log entries carry
+
+    @Test
+    @DisplayName("T-0543: a logon sends the session's logon entry: its number, the number of its Logon and the CompID "
+            + "that its orders' client blocks carry")
+    void aLogonSendsTheSessionsLogonEntry() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 300L, SessionState.ACTIVE);
+        when(s.lastReceivedMsgSeqNum()).thenReturn(1);
+
+        acceptor.onSessionStart(s);
+
+        ArgumentCaptor<Integer> number = ArgumentCaptor.forClass(Integer.class);
+        ArgumentCaptor<CharSequence> compId = ArgumentCaptor.forClass(CharSequence.class);
+        verify(dispatcher).dispatchSession(eq(true), number.capture(), compId.capture(), eq(1L));
+        assertThat(compId.getValue().toString()).isEqualTo(TARGET);
+
+        deliver(acceptor, s, "35=D|34=2|11=C1|55=AAPL|54=1|38=1|40=2|44=1|", 'D');
+
+        ArgumentCaptor<String> blockSender = ArgumentCaptor.forClass(String.class);
+        verify(translator).translateNewOrder(any(), anyInt(), anyInt(), eq(number.getValue()), anyLong(), anyInt(),
+                blockSender.capture(), anyInt(), any(), any());
+        assertThat(blockSender.getValue()).as("the translator puts it in the order's client block as senderCompId")
+                .isEqualTo(compId.getValue().toString());
+        verify(dispatcher, never()).dispatchSession(eq(false), anyInt(), any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0543: a disconnect sends the session's logoff entry before the cancel on disconnect's CancelAll")
+    void aDisconnectSendsTheLogoffEntryBeforeTheCancelAll() {
+        CancelOnDisconnectHandler cancelling = new CancelOnDisconnectHandler(registry, store, dispatcher,
+                new PendingCancelAllRegistry(), sessionId -> new SessionDispatcherTest.StubMatchingCommand(
+                        CommandType.CANCEL_ALL.wireValue(), 0, sessionId, 0));
+        ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store,
+                dispatcher, rfq, dropCopy, cancelling, translator, reports, new PendingCancelAllRegistry(), null,
+                new FeatureSetHolder(allFeatures()), Map.of(), mock(Transport.class), null, true,
+                dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
+        Session s = session(TARGET, 310L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        ArgumentCaptor<Integer> number = ArgumentCaptor.forClass(Integer.class);
+        verify(dispatcher).dispatchSession(eq(true), number.capture(), eq(TARGET), eq(0L));
+        int session = number.getValue();
+        store.put(new MutableOrderContext(new OrderContext(1L, "O1", 1, session, 0, 0, 0, 10_000L, 100L, 0L, 0L, 0,
+                7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), "AAPL", null, TARGET));
+
+        acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
+
+        InOrder order = inOrder(dispatcher);
+        order.verify(dispatcher).dispatchSession(true, session, TARGET, 0L);
+        order.verify(dispatcher).dispatchSession(false, session, TARGET, 0L);
+        ArgumentCaptor<MatchingCommand> cancelAll = ArgumentCaptor.forClass(MatchingCommand.class);
+        order.verify(dispatcher).dispatch(cancelAll.capture());
+        assertThat(cancelAll.getValue().commandType()).isEqualTo(CommandType.CANCEL_ALL.wireValue());
+        assertThat(cancelAll.getValue().sessionId()).isEqualTo(session);
+        verify(dispatcher, times(1)).dispatchSession(eq(false), anyInt(), any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0543: a displaced session's disconnect still sends its logoff entry, and no cancel on disconnect")
+    void aDisplacedSessionsDisconnectStillSendsItsLogoffEntry() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session first = session(TARGET, 320L, SessionState.ACTIVE);
+        acceptor.onSessionStart(first);
+        ArgumentCaptor<Integer> number = ArgumentCaptor.forClass(Integer.class);
+        verify(dispatcher).dispatchSession(eq(true), number.capture(), eq(TARGET), eq(0L));
+        acceptor.markDisplacement(KEY);
+
+        acceptor.onDisconnect(1, first, DisconnectReason.LOGOUT);
+
+        verify(dispatcher).dispatchSession(false, number.getValue(), TARGET, 0L);
+        verify(cod, never()).onDisconnect(anyInt(), any(), any());
+    }
+
+    @Test
+    @DisplayName("T-0543: a session taken over offline has no logon entry until its participant logs on: then one, "
+            + "with its Logon's sequence number, and none at the sequence-reset re-fire")
+    void aSessionTakenOverOfflineHasItsLogonEntryAtItsParticipantsLogon() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session away = session(TARGET, 360L, SessionState.DISCONNECTED);
+
+        acceptor.registerTakenOverSession(away);
+
+        assertThat(acceptor.sessionFor(KEY)).as("registered").isSameAs(away);
+        verify(dispatcher, never()).dispatchSession(anyBoolean(), anyInt(), any(), anyLong());
+
+        Session back = session(TARGET, 360L, SessionState.ACTIVE);
+        when(back.lastReceivedMsgSeqNum()).thenReturn(5);
+        acceptor.onSessionStart(back);
+
+        ArgumentCaptor<Integer> number = ArgumentCaptor.forClass(Integer.class);
+        verify(dispatcher, times(1).description("with the number of the participant's Logon"))
+                .dispatchSession(eq(true), number.capture(), eq(TARGET), eq(5L));
+        assertThat(acceptor.idToSessionMap().get(number.getValue())).as("the session's own number").isSameAs(back);
+
+        acceptor.onSessionStart(back);
+        verify(dispatcher, times(1)).dispatchSession(eq(true), anyInt(), any(), anyLong());
+
+        acceptor.onDisconnect(1, back, DisconnectReason.REMOTE_DISCONNECT);
+        InOrder order = inOrder(dispatcher, cod);
+        order.verify(dispatcher).dispatchSession(false, number.getValue(), TARGET, 0L);
+        order.verify(cod).onDisconnect(number.getValue(), SENDER, TARGET);
+        verify(dispatcher, times(2)).dispatchSession(anyBoolean(), anyInt(), any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0543: a session taken over offline whose participant never logged on sends no logoff entry at its "
+            + "disconnect, and its cancel on disconnect still runs")
+    void aSessionThatNeverLoggedOnSendsNoLogoffEntry() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session away = session(TARGET, 370L, SessionState.DISCONNECTED);
+        acceptor.registerTakenOverSession(away);
+        acceptor.onSessionStart(away); // the re-fire while its participant is still away
+
+        acceptor.onDisconnect(1, away, DisconnectReason.REMOTE_DISCONNECT);
+
+        verify(dispatcher, never()).dispatchSession(anyBoolean(), anyInt(), any(), anyLong());
+        verify(cod).onDisconnect(anyInt(), eq(SENDER), eq(TARGET));
+    }
+
+    @Test
+    @DisplayName("T-0543: a logon's re-fire sends no second logon entry, and a second disconnect no second logoff")
+    void aLogonsReFireSendsNoSecondLogonEntry() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 380L, SessionState.ACTIVE);
+
+        acceptor.onSessionAcquired(s, mock(SessionAcquiredInfo.class));
+        acceptor.onSessionStart(s);
+        acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
+        acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
+
+        verify(dispatcher, times(1)).dispatchSession(eq(true), anyInt(), eq(TARGET), anyLong());
+        verify(dispatcher, times(1)).dispatchSession(eq(false), anyInt(), eq(TARGET), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0543: a drop-copy session's logon and disconnect send no entry: it enters no orders")
+    void aDropCopySessionSendsNoEntry() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session dc = session("DC1", 330L, SessionState.ACTIVE);
+
+        acceptor.onSessionStart(dc);
+        acceptor.onDisconnect(1, dc, DisconnectReason.LOGOUT);
+
+        verify(dispatcher, never()).dispatchSession(anyBoolean(), anyInt(), any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0543: a FIX message's MsgSeqNum goes with the command that it makes: a new order, a cancel and a "
+            + "replace; a message with none carries 0, not the last one's")
+    void aFixMessagesMsgSeqNumGoesWithItsCommand() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 340L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        StampedCommand order = new StampedCommand(1, 71L);
+        StampedCommand cancel = new StampedCommand(1, 72L);
+        StampedCommand replace = new StampedCommand(1, 73L);
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenReturn(order);
+        when(translator.translateCancel(any(), anyInt(), anyInt(), anyInt(), any(), any(), any()))
+                .thenReturn(cancel);
+        when(translator.translateCancelReplace(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), anyInt(),
+                any(), any())).thenReturn(replace);
+
+        deliver(acceptor, s, "35=D|34=17|11=C1|55=AAPL|54=1|38=1|40=2|44=1|", 'D');
+        deliver(acceptor, s, "35=F|34=18|11=X1|41=C1|55=AAPL|54=1|", 'F');
+        deliver(acceptor, s, "35=G|34=19|11=X2|41=C1|55=AAPL|54=1|38=2|40=2|44=1|", 'G');
+
+        InOrder sent = inOrder(dispatcher);
+        sent.verify(dispatcher).dispatch(order, 17L);
+        sent.verify(dispatcher).dispatch(cancel, 18L);
+        sent.verify(dispatcher).dispatch(replace, 19L);
+
+        deliver(acceptor, s, "35=F|11=X3|41=C1|55=AAPL|54=1|", 'F');
+        sent.verify(dispatcher).dispatch(cancel, 0L);
+        verify(dispatcher, times(4)).dispatch(any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0543: a message released from the throttle's queue carries its own MsgSeqNum, not that of the "
+            + "message that arrived last")
+    void aReleasedMessageCarriesItsOwnMsgSeqNum() {
+        RateLimitSettings venue = RateLimitSettings.withDefaults(true);
+        SessionRateLimitContextFactory limits = oneMessage(venue, RateLimitAction.QUEUE);
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, limits);
+        Session s = session(TARGET, 350L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        List<SessionRateLimitContext> state = new ArrayList<>();
+        when(translator.translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(), any(),
+                anyInt(), any(), any())).thenAnswer(call -> {
+                    SessionRateLimitContext ctx = call.getArgument(8);
+                    state.add(ctx);
+                    long orderId = call.getArgument(4);
+                    return limits.checker().check("D", ctx) == null ? new StampedCommand(1, orderId) : null;
+                });
+
+        deliver(acceptor, s, "35=D|34=21|11=C1|55=AAPL|54=1|", 'D');   // the bucket's token
+        deliver(acceptor, s, "35=D|34=22|11=C2|55=AAPL|54=1|", 'D');   // stopped at step 11: queued
+        deliver(acceptor, s, "35=D|34=23|11=C3|55=AAPL|54=1|", 'D');   // queued behind it
+        ArgumentCaptor<Long> sequences = ArgumentCaptor.forClass(Long.class);
+        verify(dispatcher, times(1)).dispatch(any(), sequences.capture());
+        assertThat(sequences.getAllValues()).containsExactly(21L);
+
+        state.get(0).tokenBucket().reset();
+        acceptor.throttleDutyCycle();
+        sequences = ArgumentCaptor.forClass(Long.class);
+        verify(dispatcher, times(2)).dispatch(any(), sequences.capture());
+        assertThat(sequences.getAllValues()).as("22 is released after 23 arrived").containsExactly(21L, 22L);
+
+        state.get(0).tokenBucket().reset();
+        acceptor.throttleDutyCycle();
+        sequences = ArgumentCaptor.forClass(Long.class);
+        verify(dispatcher, times(3)).dispatch(any(), sequences.capture());
+        assertThat(sequences.getAllValues()).containsExactly(21L, 22L, 23L);
     }
 
     // ----------------------------------------------------------------- helpers

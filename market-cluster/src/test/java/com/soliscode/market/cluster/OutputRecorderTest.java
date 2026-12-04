@@ -156,6 +156,53 @@ class OutputRecorderTest {
     }
 
     @Test
+    @DisplayName("T-0543: a recording with a fence, session, alive and suspended-end record is read, and its end found")
+    void aRecordingWithTheNewRecordsIsRead() {
+        OutputStream stream = new OutputStream(16);
+        stream.incarnation(THIS_LOG);
+        List<byte[]> records = new ArrayList<>();
+        stream.beginEntry(1L, 100L);
+        stream.incarnationChanged(0L, 1L, 0L, 0L);
+        records.add(copy(stream, 1L));
+        stream.beginEntry(2L, 200L);
+        stream.fence(7, 42);
+        records.add(copy(stream, 2L));
+        int[] kinds = {ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_SUSPENDED_END, ClusterProtocol.OUT_SESSION,
+            ClusterProtocol.OUT_ALIVE};
+        for (int i = 0; i < kinds.length; i++) {
+            stream.beginEntry(3L + i, (3L + i) * 100L);
+            stream.headerOnly(kinds[i]);
+            records.add(copy(stream, 3L + i));
+        }
+        long recordingId = record(THIS_LOG, records, 0);
+        MemberArchive member = new MemberArchive(aeron, archive, new File(dir.toFile(), "cluster"),
+                dir.resolve("archive").toFile(), () -> false);
+        MemberArchive.Recording recording = member.describe(recordingId);
+
+        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition());
+        assertThat(end).isNotNull();
+        assertThat(end.number()).as("the last record, an alive entry's, is a whole record").isEqualTo(6L);
+        assertThat(end.position()).isEqualTo(recording.stopPosition());
+
+        List<Integer> delivered = new ArrayList<>();
+        List<Long> positions = new ArrayList<>();
+        try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4395, null,
+                (place, buffer, offset, length) -> {
+                    delivered.add(ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)));
+                    positions.add(place.logPosition());
+                })) {
+            await(() -> {
+                reader.poll();
+                return delivered.size() >= 6;
+            });
+        }
+        assertThat(delivered).containsExactly(ClusterProtocol.OUT_INCARNATION, ClusterProtocol.OUT_FENCE,
+                ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_SUSPENDED_END, ClusterProtocol.OUT_SESSION,
+                ClusterProtocol.OUT_ALIVE);
+        assertThat(positions).containsExactly(100L, 200L, 300L, 400L, 500L, 600L);
+    }
+
+    @Test
     @DisplayName("a reader that stops at a fork delivers nothing more, and says so at every poll")
     void aReaderThatStopsStaysStopped() {
         // Records 1 to 4 of this log, a fork as record 5 with the restore boundary before record 4's

@@ -9,7 +9,8 @@ package com.soliscode.market.app.config;
 /// replays as it grows. Every record starts with its type (int) and the time it was written (epoch
 /// milliseconds, long); then, little-endian, strings as a length (short) and ASCII bytes:
 ///
-/// - [#START]: the writer's start time (long), its producer epoch (int).
+/// - [#START]: the writer's start time (long), and the same in seconds since the venue's origin (int;
+///   until T-0543 the writer's producer epoch).
 /// - [#SENT]: sequence number (int), sequence index (int), message type (long), venue CompID,
 ///   participant CompID, the message (length int, bytes).
 /// - [#SEQUENCE]: the venue's session id (int), last sent (int), last received (int), sequence index

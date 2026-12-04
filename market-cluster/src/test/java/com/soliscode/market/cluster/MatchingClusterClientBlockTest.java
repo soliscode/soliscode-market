@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.function.IntConsumer;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -52,8 +53,22 @@ class MatchingClusterClientBlockTest {
         private final Map<Long, byte[]> orders = new LinkedHashMap<>();
         private final Map<Long, byte[]> suspended = new LinkedHashMap<>();
         private final ClientBlock block = new ClientBlock();
+        /// T-0543: the client's sequence number that each order's and suspended order's entry was sent with.
+        private final Map<Long, Long> sequences = new HashMap<>();
+        /// T-0543: the session entries, the suspended orders' ends and the alive entries that were
+        /// sent, in order, as [#entryOf] writes one that was read back.
+        private final List<String> entries = new ArrayList<>();
+        private boolean withEntries;
         private int count;
+        private long nextSequence = 1_000L;
         private long nextSuspended = SUSPENDED_ORDERS_FROM;
+
+        /// T-0543: this workload also sends, after every fortieth command, a session's logon, the end
+        /// of the suspended order, an alive entry and the session's logoff.
+        Sent withEntries() {
+            this.withEntries = true;
+            return this;
+        }
 
         /// Sends a flow's commands: every new order with a block (small, with texts of 300 bytes, or
         /// of the longest length, in turn), and a suspended order after every fortieth command.
@@ -64,7 +79,10 @@ class MatchingClusterClientBlockTest {
                 if (command.commandType() == CommandType.NEW_ORDER.wireValue()) {
                     byte[] bytes = encode(ClientBlock.TYPE_ORDER, command.orderId(), command.instrumentId(), count++);
                     orders.put(command.orderId(), bytes);
-                    SpikeCluster.await(() -> client.send(command, bytes, bytes.length) > 0, TIMEOUT, work, "room");
+                    long sequence = nextSequence++;
+                    sequences.put(command.orderId(), sequence);
+                    SpikeCluster.await(() -> client.send(command, bytes, bytes.length, sequence) > 0, TIMEOUT, work,
+                            "room");
                 } else {
                     SpikeCluster.await(() -> client.send(command) > 0, TIMEOUT, work, "room");
                 }
@@ -72,11 +90,63 @@ class MatchingClusterClientBlockTest {
                     long orderId = nextSuspended++;
                     byte[] bytes = encode(ClientBlock.TYPE_SUSPENDED, orderId, 1, count++);
                     suspended.put(orderId, bytes);
-                    SpikeCluster.await(() -> client.sendSuspended(bytes, bytes.length) > 0, TIMEOUT, work, "room");
+                    long sequence = nextSequence++;
+                    sequences.put(orderId, sequence);
+                    SpikeCluster.await(() -> client.sendSuspended(bytes, bytes.length, sequence) > 0, TIMEOUT, work,
+                            "room");
+                    if (withEntries) {
+                        sendEntries(client, orderId, work);
+                    }
                 }
                 work.run();
             }
             SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the acknowledgements");
+        }
+
+        /// T-0543: a session's logon, the end of a suspended order, an alive entry and the logoff.
+        private void sendEntries(final ClusterCommandClient client, final long suspendedOrder, final Runnable work) {
+            int session = (int) (suspendedOrder - SUSPENDED_ORDERS_FROM) + 1;
+            String sender = "SENDER-" + session;
+            int reason = session % 2 == 0 ? ClusterProtocol.END_EXPIRED : ClusterProtocol.END_CANCELLED;
+            long logon = nextSequence++;
+            long end = nextSequence++;
+            long logoff = nextSequence++;
+            SpikeCluster.await(() -> client.sendSession(true, session, sender, logon) > 0, TIMEOUT, work, "room");
+            entries.add("logon " + session + " " + sender + " seq " + logon);
+            String cancel = reason == ClusterProtocol.END_CANCELLED ? "CXL-" + suspendedOrder : "";
+            SpikeCluster.await(() -> client.sendSuspendedEnd(suspendedOrder, reason, cancel, end) > 0, TIMEOUT, work,
+                    "room");
+            entries.add("end " + suspendedOrder + " " + reason + " [" + cancel + "] seq " + end);
+            SpikeCluster.await(() -> client.sendAlive() > 0, TIMEOUT, work, "room");
+            entries.add("alive seq 0");
+            SpikeCluster.await(() -> client.sendSession(false, session, sender, logoff) > 0, TIMEOUT, work, "room");
+            entries.add("logoff " + session + " " + sender + " seq " + logoff);
+        }
+
+        /// One of T-0543's entries as it was read back with its record, or `null` for any other.
+        static @Nullable String entryOf(final Read read) {
+            ClientBlockReader.Entry entry = read.entry();
+            ClientBlockReader.Session session = entry.session();
+            ClientBlockReader.SuspendedEnd end = entry.end();
+            String sequence = " seq " + entry.clientSequence();
+            if (read.recordKind() == ClusterProtocol.OUT_SESSION) {
+                assertThat(session).as("a session's record has a session entry").isNotNull();
+                assertThat(entry.kind()).isIn(ClusterProtocol.SESSION_LOGON, ClusterProtocol.SESSION_LOGOFF);
+                return (entry.kind() == ClusterProtocol.SESSION_LOGON ? "logon " : "logoff ") + session.number() + " "
+                        + session.senderCompId() + sequence;
+            }
+            if (read.recordKind() == ClusterProtocol.OUT_SUSPENDED_END) {
+                assertThat(end).as("an end's record has an end entry").isNotNull();
+                assertThat(entry.kind()).isEqualTo(ClusterProtocol.SUSPENDED_END);
+                return "end " + end.orderId() + " " + end.reason() + " [" + end.clOrdId() + "]" + sequence;
+            }
+            if (read.recordKind() == ClusterProtocol.OUT_ALIVE) {
+                assertThat(entry.kind()).isEqualTo(ClusterProtocol.ALIVE);
+                return "alive" + sequence;
+            }
+            assertThat(session).isNull();
+            assertThat(end).isNull();
+            return null;
         }
 
         private byte[] encode(final int type, final long orderId, final int instrumentId, final int size) {
@@ -103,10 +173,12 @@ class MatchingClusterClientBlockTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("client-block"), 3,
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 8, 64 * 1024)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(41, 4);
-            Sent sent = new Sent();
+            // T-0543: with a session's logon and logoff, a suspended order's end and an alive entry
+            // among the orders, so that the recorder, the gap's filler and the readers meet their records.
+            Sent sent = new Sent().withEntries();
             sent.send(client, flow, 600, work);
             MatchingClusterOutputRecordingTest.awaitRecorded(cluster, leader, cluster.service(leader).eventNumber(),
                     work);
@@ -135,7 +207,7 @@ class MatchingClusterClientBlockTest {
             for (int member = 0; member < 3; member++) {
                 List<Read> reads = read(cluster, member, null, records, work);
                 assertThat(reads).as("member %d: every record", member).hasSize((int) records);
-                assertBlocks(reads, sent);
+                assertBlocks(reads, sent, client);
                 if (first == null) {
                     first = reads;
                 } else {
@@ -164,7 +236,7 @@ class MatchingClusterClientBlockTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             Map<Long, Long> commandOf = new HashMap<>();
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> {
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> {
                 assertThat(outcome).as("the service takes a block of any version: it reads none")
                         .isEqualTo(ClusterProtocol.APPLIED);
                 commandOf.put(request, command);
@@ -177,7 +249,7 @@ class MatchingClusterClientBlockTest {
                     .sessionId(1).instrumentId(1).orderId(9_000_001L).side(0).orderType(2).price(900L).quantity(1)
                     .accountId(1).firmId(1).clOrdId("");
             byte[] newer = sent.encode(ClientBlock.TYPE_ORDER, 9_000_001L, 1, 0);
-            newer[0] = 2; // a block of version 2
+            newer[0] = 3; // a block of version 3
             long[] request = new long[1];
             SpikeCluster.await(() -> {
                 request[0] = client.send(order, newer, newer.length);
@@ -211,7 +283,7 @@ class MatchingClusterClientBlockTest {
                     .hasMessageContaining("record " + named.recordNumber())
                     .hasMessageContaining("incarnation " + Long.toHexString(named.incarnation()))
                     .hasMessageContaining("command " + command)
-                    .hasMessageContaining("version 2");
+                    .hasMessageContaining("version 3");
             assertThat(before).as("every record before it was delivered, and none of the refused entry")
                     .hasSize((int) named.recordNumber() - 1);
             assertThat(before.get(before.size() - 1).place().recordNumber()).isEqualTo(named.recordNumber() - 1);
@@ -250,7 +322,7 @@ class MatchingClusterClientBlockTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             // An outbox of 16 requests: a ring of 8,192 bytes, which four of the longest entries fill.
             ClusterCommandClient client = ClusterCommandClient.connect(cluster.clientAeronDirectory(),
-                    cluster.ingressEndpoints(), "aeron:udp?endpoint=127.0.0.1:0", 1, 1, 16,
+                    cluster.ingressEndpoints(), "aeron:udp?endpoint=127.0.0.1:0", 1, 16,
                     Duration.ofMillis(2_000).toNanos(), (request, outcome, command) -> assertThat(outcome)
                             .as("each request applied once, in order").isEqualTo(ClusterProtocol.APPLIED));
             Runnable work = client::poll;
@@ -345,7 +417,7 @@ class MatchingClusterClientBlockTest {
             try (ShardedClusterTransport venue = new ShardedClusterTransport(new ClusterSessionTransport[] {
                 ClusterSessionTransport.connect(cluster.clientAeron(), cluster.clientAeronDirectory(),
                         cluster.ingressEndpoints(), "aeron:udp?endpoint=127.0.0.1:0", cluster.outputChannel(),
-                        ClusterProtocol.OUTPUT_STREAM_ID, 1, 1, Duration.ofMillis(2_000).toNanos(), 0)},
+                        ClusterProtocol.OUTPUT_STREAM_ID, 1, Duration.ofMillis(2_000).toNanos(), 0)},
                     new int[] {0, 0, 0, 0, 0})) {
                 Runnable work = () -> {
                     while (venue.poll() != null) {
@@ -412,7 +484,7 @@ class MatchingClusterClientBlockTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("client-block-allocation"), 3,
                 new SpikeVenue(new int[] {1}, 1 << 16, 0), "backoff", 2_000, 1 << 14)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             Sent sent = new Sent();
             byte[][] blocks = {sent.encode(ClientBlock.TYPE_ORDER, 1L, 1, 0),
@@ -455,6 +527,132 @@ class MatchingClusterClientBlockTest {
         }
     }
 
+    @Test
+    @DisplayName("T-0543: each entry holds the client's sequence number, and a replace's holds its block")
+    void theClientsSequenceNumberIsInEachEntry() {
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("client-block-sequence"), 3,
+                new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
+            int leader = cluster.awaitLeader(TIMEOUT);
+            List<Integer> outcomes = new ArrayList<>();
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> outcomes.add(outcome));
+            Runnable work = client::poll;
+            Sent sent = new Sent();
+            ClientBlock block = new ClientBlock();
+            long orderId = 7_000_001L;
+            long suspendedId = SUSPENDED_ORDERS_FROM + 1;
+
+            // A new order, with the value that the gateway counted for it.
+            byte[] order = sent.encode(ClientBlock.TYPE_ORDER, orderId, 1, 0);
+            ClientBlock.Order decoded = ClientBlock.decode(order, 0, order.length);
+            assertThat(block.encode(ClientBlock.TYPE_ORDER, decoded.order(), decoded.account(), decoded.senderCompId(),
+                    decoded.execInstText())).isTrue();
+            block.counted(123_456L);
+            assertThat(client.send(resting(orderId), block.bytes(), block.length(), 11L)).isEqualTo(1L);
+            // Its replace, with the order as it is after it, and the replace's own ClOrdID.
+            OrderContext after = new OrderContext(orderId, "CL-REPLACED", 1, 1, 0, 2, 0, 901L, 2L, 0L, 0L, 7, 3, 0L,
+                    0L, null, 0L, (byte) 0, 0, 0L, 0);
+            assertThat(block.encode(ClientBlock.TYPE_REPLACE, after, "ACC-7", "SENDER", null)).isTrue();
+            block.counted(1_802L);
+            MutableMatchingCommand replace = new MutableMatchingCommand()
+                    .commandType(CommandType.CANCEL_REPLACE.wireValue()).sessionId(1).instrumentId(1).orderId(orderId)
+                    .orderType(2).price(901L).quantity(2).clOrdId("");
+            assertThat(client.send(replace, block.bytes(), block.length(), 12L)).isEqualTo(2L);
+            // Its cancel, which has no block.
+            assertThat(client.send(new MutableMatchingCommand().commandType(CommandType.CANCEL.wireValue())
+                    .sessionId(1).instrumentId(1).orderId(orderId).clOrdId(""), 13L)).isEqualTo(3L);
+            // A suspended order, a session's logon, the suspended order's end, an alive entry, the logoff.
+            byte[] suspended = sent.encode(ClientBlock.TYPE_SUSPENDED, suspendedId, 1, 0);
+            assertThat(client.sendSuspended(suspended, suspended.length, 14L)).isEqualTo(4L);
+            assertThat(client.sendSession(true, 3, "SENDER-A", 15L)).isEqualTo(5L);
+            assertThatThrownBy(() -> client.sendSuspendedEnd(suspendedId, 0, "", 16L))
+                    .as("an end has one of two reasons").isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("reason 0");
+            assertThatThrownBy(() -> client.sendSuspendedEnd(suspendedId, 3, "", 16L))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> client.sendSuspendedEnd(suspendedId, ClusterProtocol.END_CANCELLED,
+                    "C".repeat(ClusterProtocol.MAX_CLORDID_LENGTH + 1), 16L))
+                    .as("a ClOrdID longer than a command's").isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("65 characters");
+            assertThat(client.requestNumber()).as("nothing was kept for them").isEqualTo(5L);
+            assertThat(client.sendSuspendedEnd(suspendedId, ClusterProtocol.END_CANCELLED, "CXL-ü-1", 16L))
+                    .isEqualTo(6L);
+            assertThat(client.sendAlive()).isEqualTo(7L);
+            assertThat(client.sendSession(false, 3, "SENDER-A", 17L)).isEqualTo(8L);
+            // An expiry's end has no ClOrdID, and one of the longest length is kept whole.
+            String longest = "X".repeat(ClusterProtocol.MAX_CLORDID_LENGTH);
+            assertThat(client.sendSuspendedEnd(suspendedId + 1, ClusterProtocol.END_EXPIRED, "", 0L)).isEqualTo(9L);
+            assertThat(client.sendSuspendedEnd(suspendedId + 2, ClusterProtocol.END_CANCELLED, longest, 18L))
+                    .isEqualTo(10L);
+            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the acknowledgements");
+            assertThat(outcomes).as("each is applied").hasSize(10).containsOnly(ClusterProtocol.APPLIED);
+            long records = cluster.service(leader).eventNumber();
+            MatchingClusterOutputRecordingTest.awaitRecorded(cluster, leader, records, work);
+
+            // The entries of the member's log, one for each position that a record names, in order.
+            List<Read> entries = new ArrayList<>();
+            long position = -1L;
+            for (final Read read : read(cluster, leader, null, records, work)) {
+                if (read.place().logPosition() != position) {
+                    entries.add(read);
+                }
+                position = read.place().logPosition();
+            }
+            assertThat(entries).extracting(read -> read.entry().kind()).as("the log's entries that wrote output")
+                    .containsExactly(ClusterProtocol.INCARNATION, ClusterProtocol.OPEN_EPOCH, ClusterProtocol.COMMAND,
+                            ClusterProtocol.COMMAND, ClusterProtocol.COMMAND, ClusterProtocol.SUSPENDED,
+                            ClusterProtocol.SESSION_LOGON, ClusterProtocol.SUSPENDED_END, ClusterProtocol.ALIVE,
+                            ClusterProtocol.SESSION_LOGOFF, ClusterProtocol.SUSPENDED_END,
+                            ClusterProtocol.SUSPENDED_END);
+            assertThat(entries.get(10).entry().end()).as("an expiry's end: no ClOrdID")
+                    .isEqualTo(new ClientBlockReader.SuspendedEnd(suspendedId + 1, ClusterProtocol.END_EXPIRED, ""));
+            assertThat(entries.get(11).entry().end()).isEqualTo(new ClientBlockReader.SuspendedEnd(suspendedId + 2,
+                    ClusterProtocol.END_CANCELLED, longest));
+            assertThat(entries).extracting(read -> read.entry().clientSequence())
+                    .as("the client's sequence number of each: 0 for what the producer made itself")
+                    .containsExactly(0L, 0L, 11L, 12L, 13L, 14L, 15L, 16L, 0L, 17L, 0L, 18L);
+            assertThat(entries.subList(2, 10)).as("the numbered entries carry the epoch that the shard gave")
+                    .allSatisfy(read -> assertThat(read.entry().producerEpoch()).isEqualTo(client.epoch()));
+            assertThat(client.epoch()).isPositive();
+
+            Read fence = entries.get(1);
+            assertThat(fence.recordKind()).isEqualTo(ClusterProtocol.OUT_FENCE);
+            assertThat(fence.place().recordNumber()).isEqualTo(client.fenceRecord());
+            ClientBlock.Order sentOrder = entries.get(2).entry().block();
+            assertThat(sentOrder).isNotNull();
+            assertThat(sentOrder.type()).isEqualTo(ClientBlock.TYPE_ORDER);
+            assertThat(sentOrder.order().orderId()).isEqualTo(orderId);
+            assertThat(sentOrder.counted()).as("the value that the gateway counted").isEqualTo(123_456L);
+            assertThat(entries.get(2).entry().commandType()).isEqualTo(CommandType.NEW_ORDER.wireValue());
+            ClientBlock.Order replaced = entries.get(3).entry().block();
+            assertThat(replaced).as("a replace's entry has the order as it is after it").isNotNull();
+            assertThat(replaced.type()).isEqualTo(ClientBlock.TYPE_REPLACE);
+            assertThat(replaced.order().clOrdId()).isEqualTo("CL-REPLACED");
+            assertThat(replaced.order().price()).isEqualTo(901L);
+            assertThat(replaced.counted()).isEqualTo(1_802L);
+            assertThat(entries.get(3).entry().commandType()).isEqualTo(CommandType.CANCEL_REPLACE.wireValue());
+            assertThat(entries.get(4).entry().block()).as("a cancel has no block").isNull();
+            assertThat(entries.get(4).entry().commandType()).isEqualTo(CommandType.CANCEL.wireValue());
+            ClientBlock.Order held = entries.get(5).entry().block();
+            assertThat(held).isNotNull();
+            assertThat(held.type()).isEqualTo(ClientBlock.TYPE_SUSPENDED);
+            assertThat(entries.get(5).recordKind()).isEqualTo(ClusterProtocol.OUT_SUSPENDED);
+            assertThat(entries.get(6).recordKind()).isEqualTo(ClusterProtocol.OUT_SESSION);
+            assertThat(entries.get(6).entry().session()).isEqualTo(new ClientBlockReader.Session(3, "SENDER-A"));
+            assertThat(entries.get(7).recordKind()).isEqualTo(ClusterProtocol.OUT_SUSPENDED_END);
+            assertThat(entries.get(7).entry().end())
+                    .as("the end's order, reason and the cancel's ClOrdID, a byte above 0x7F kept")
+                    .isEqualTo(new ClientBlockReader.SuspendedEnd(suspendedId, ClusterProtocol.END_CANCELLED,
+                            "CXL-ü-1"));
+            assertThat(entries.get(8).recordKind()).isEqualTo(ClusterProtocol.OUT_ALIVE);
+            assertThat(entries.get(9).recordKind()).isEqualTo(ClusterProtocol.OUT_SESSION);
+            assertThat(entries.get(9).entry().session()).isEqualTo(new ClientBlockReader.Session(3, "SENDER-A"));
+            for (int i = 6; i < 10; i++) {
+                assertThat(entries.get(i).entry().block()).isNull();
+            }
+            client.close();
+        }
+    }
+
     private static MutableMatchingCommand resting(final long orderId) {
         return new MutableMatchingCommand().commandType(CommandType.NEW_ORDER.wireValue()).sessionId(1)
                 .instrumentId(1).orderId(orderId).side(0).orderType(2).price(900L).quantity(1).accountId(1).firmId(1)
@@ -463,13 +661,23 @@ class MatchingClusterClientBlockTest {
 
     /// Every block that was sent is read back, byte for byte, with the records of its entry, and
     /// every suspended order has one record that says so.
-    private static void assertBlocks(final List<Read> reads, final Sent sent) {
+    private static void assertBlocks(final List<Read> reads, final Sent sent, final ClusterCommandClient client) {
         Map<Long, Long> orderPositions = new HashMap<>();
         Map<Long, Long> suspendedPositions = new HashMap<>();
+        List<String> entries = new ArrayList<>();
         boolean overMtu = false;
         ClientBlock again = new ClientBlock();
         for (final Read read : reads) {
             ClientBlock.Order block = read.entry().block();
+            String entry = Sent.entryOf(read);
+            if (entry != null) {
+                entries.add(entry);
+                assertThat(block).isNull();
+            }
+            if (block != null) {
+                assertThat(read.entry().clientSequence()).as("order %d's client sequence number",
+                        block.order().orderId()).isEqualTo(sent.sequences.get(block.order().orderId()));
+            }
             if (read.recordKind() == ClusterProtocol.OUT_SUSPENDED) {
                 assertThat(read.entry().kind()).isEqualTo(ClusterProtocol.SUSPENDED);
                 assertThat(block).isNotNull();
@@ -489,8 +697,19 @@ class MatchingClusterClientBlockTest {
                 overMtu |= bytes.length == ClientBlock.MAX_LENGTH;
             }
             assertThat(read.entry().producerId()).isEqualTo(1);
-            assertThat(read.entry().producerEpoch()).isEqualTo(1);
+            // T-0543: a numbered entry carries the epoch that the shard gave; the proposal of the
+            // incarnation and the request for the epoch, which are not numbered, carry none.
+            boolean numbered = read.recordKind() != ClusterProtocol.OUT_INCARNATION
+                    && read.recordKind() != ClusterProtocol.OUT_FENCE;
+            assertThat(read.entry().producerEpoch()).as("record %d's entry", read.place().recordNumber())
+                    .isEqualTo(numbered ? client.epoch() : 0);
+            if (read.recordKind() == ClusterProtocol.OUT_FENCE) {
+                assertThat(read.entry().kind()).isEqualTo(ClusterProtocol.OPEN_EPOCH);
+                assertThat(read.place().recordNumber()).as("the client's fence record").isEqualTo(client.fenceRecord());
+            }
         }
+        assertThat(entries).as("T-0543: every session entry, end and alive entry, once each, in the order sent")
+                .isEqualTo(sent.entries).isNotEmpty();
         assertThat(orderPositions.keySet()).as("every new order's block").isEqualTo(sent.orders.keySet());
         assertThat(suspendedPositions.keySet()).as("every suspended order").isEqualTo(sent.suspended.keySet());
         assertThat(overMtu).as("an entry of 2,048 bytes, in two fragments of the log").isTrue();

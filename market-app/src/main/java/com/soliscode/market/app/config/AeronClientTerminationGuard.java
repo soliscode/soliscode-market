@@ -55,6 +55,10 @@ public final class AeronClientTerminationGuard {
 
     /// Exit status of a venue process stopped by this guard (`EX_SOFTWARE` from `sysexits.h`).
     public static final int EXIT_CODE = 70;
+    /// T-0543 (ADR 056, section 1): exit status of a venue process that stopped because its producer
+    /// is fenced in a matching shard, or because a shard's log was restored under it. It has a
+    /// status of its own, so that what started the process can tell it from a fault.
+    public static final int FENCED_EXIT_CODE = 71;
 
     private static final Logger LOG = LoggerFactory.getLogger(AeronClientTerminationGuard.class);
     private static final long HOLD_PARK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
@@ -64,6 +68,8 @@ public final class AeronClientTerminationGuard {
     private final IntConsumer exit;
     private final IntConsumer halt;
     private final AtomicBoolean terminating = new AtomicBoolean();
+    /// T-0543: the process is stopping because its producer is fenced; no Aeron client has died.
+    private final AtomicBoolean fencedStop = new AtomicBoolean();
     private volatile boolean shuttingDown;
     private volatile boolean halted;
 
@@ -203,6 +209,25 @@ public final class AeronClientTerminationGuard {
                 || (error instanceof AeronException aeron && aeron.category() == AeronException.Category.FATAL);
     }
 
+    /// T-0543 (ADR 056, section 1): stops the process, once and in an orderly way, because its
+    /// producer is fenced: another process of the producer holds the epoch now, or a shard's log was
+    /// restored under this one. The shutdown closes the acceptor and disconnects the sessions; the
+    /// producer sends the shards nothing more. If the shutdown does not finish in the configured
+    /// time, the JVM is halted with the same status. Does nothing if the context is already closing.
+    ///
+    /// @param cause what fenced the producer, for the log
+    public void stopFenced(final String cause) {
+        // Its own flag: the Aeron clients are alive, so the shutdown closes the FIX engine and its
+        // library in the ordinary way, which logs the sessions out ([#closeUnlessTerminating]).
+        if (shuttingDown || terminating.get() || !fencedStop.compareAndSet(false, true)) {
+            return;
+        }
+        LOG.error("This process is fenced ({}). It serves nothing more: it is stopping now, in an orderly way, "
+                + "with exit code {}.", cause, FENCED_EXIT_CODE);
+        start("cluster-fence-exit", () -> exit.accept(FENCED_EXIT_CODE));
+        start("cluster-fence-watchdog", () -> haltAfterTimeout(FENCED_EXIT_CODE));
+    }
+
     /// Starts stopping the process, once. Returns `false` when the context is already closing.
     private boolean begin(final String clientName, final Throwable error) {
         if (shuttingDown) {
@@ -215,7 +240,7 @@ public final class AeronClientTerminationGuard {
                     + "timeout ({} ms), or the media driver died.",
                     clientName, error.toString(), EXIT_CODE, driverTimeoutMs, error);
             start("aeron-termination-exit", () -> exit.accept(EXIT_CODE));
-            start("aeron-termination-watchdog", this::haltAfterTimeout);
+            start("aeron-termination-watchdog", () -> haltAfterTimeout(EXIT_CODE));
         }
         return true;
     }
@@ -233,15 +258,14 @@ public final class AeronClientTerminationGuard {
         }
     }
 
-    private void haltAfterTimeout() {
+    private void haltAfterTimeout(final int status) {
         final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(shutdownTimeoutMs);
         while (System.nanoTime() < deadline) {
             LockSupport.parkNanos(HOLD_PARK_NANOS);
         }
-        LOG.error("Orderly shutdown after an Aeron client termination did not finish within {} ms; halting",
-                shutdownTimeoutMs);
+        LOG.error("Orderly shutdown did not finish within {} ms; halting with status {}", shutdownTimeoutMs, status);
         halted = true;
-        halt.accept(EXIT_CODE);
+        halt.accept(status);
     }
 
     private static void start(final String name, final Runnable task) {

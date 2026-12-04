@@ -32,7 +32,7 @@ class MatchingClusterLogMarkerTest {
     void theLogIsNamedAndFollowed() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("log-marker"), 3,
                 new SpikeVenue(4, 1 << 12), "backoff", 2_000, 1 << 12, 64 * 1024);
-                ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { })) {
+                ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { })) {
             int leader = cluster.awaitLeader(TIMEOUT);
             Runnable work = client::poll;
             MatchingClusterClientBlockTest.Sent sent = new MatchingClusterClientBlockTest.Sent();

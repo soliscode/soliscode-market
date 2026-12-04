@@ -48,7 +48,7 @@ class ClusterCommandClientSessionTest {
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             cluster.awaitLeader(TIMEOUT);
             long[] applied = {0};
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> applied[0]++);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> applied[0]++);
             Runnable work = client::poll;
             long deadline = System.nanoTime() + IDLE_MILLIS * 1_000_000L;
             while (System.nanoTime() < deadline) {
@@ -69,7 +69,7 @@ class ClusterCommandClientSessionTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("session-lost"), 3,
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             assertThat(client.send(order(1))).isEqualTo(1L);
             SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the first order");
@@ -79,31 +79,40 @@ class ClusterCommandClientSessionTest {
             assertThat(client.send(order(2))).isEqualTo(2L);
             SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the order after reconnecting");
             int leader = cluster.awaitLeader(TIMEOUT);
-            assertThat(cluster.service(leader).commandNumber()).as("the incarnation, then two orders").isEqualTo(3L);
+            assertThat(cluster.service(leader).commandNumber())
+                    .as("the incarnation, the epoch's grant, then two orders").isEqualTo(4L);
             client.close();
         }
     }
 
     @Test
-    @DisplayName("a producer of an older epoch is refused, acknowledges nothing and applies nothing")
+    @DisplayName("T-0543: the process that opened its epoch first is refused once another opens one")
     void aProducerOfAnOlderEpochIsRefused() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("session-stale"), 3,
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient newer = cluster.client(1, 2, (request, outcome, command) -> { });
-            assertThat(newer.send(order(1))).isEqualTo(1L);
-            SpikeCluster.await(() -> newer.unacknowledged() == 0, TIMEOUT, newer::poll, "the newer epoch's order");
-
             List<Integer> outcomes = new ArrayList<>();
-            ClusterCommandClient older = cluster.client(1, 1, (request, outcome, command) -> outcomes.add(outcome));
-            assertThat(older.send(order(2))).isEqualTo(1L);
+            ClusterCommandClient older = cluster.client(1, (request, outcome, command) -> outcomes.add(outcome));
+            assertThat(older.send(order(1))).isEqualTo(1L);
+            SpikeCluster.await(() -> older.unacknowledged() == 0, TIMEOUT, older::poll, "the older process's order");
+            assertThat(outcomes).containsExactly(ClusterProtocol.APPLIED);
+            outcomes.clear();
+
+            ClusterCommandClient newer = cluster.client(1, (request, outcome, command) -> { });
+            assertThat(newer.send(order(2))).isEqualTo(1L);
+            SpikeCluster.await(() -> newer.unacknowledged() == 0, TIMEOUT, newer::poll, "the newer process's order");
+            assertThat(newer.epoch()).as("the shard gave the later process the higher epoch")
+                    .isGreaterThan(older.epoch());
+
             assertThat(older.send(order(3))).isEqualTo(2L);
-            SpikeCluster.await(() -> outcomes.size() >= 2, TIMEOUT, older::poll, "both refusals");
+            assertThat(older.send(order(4))).isEqualTo(3L);
+            SpikeCluster.await(() -> !outcomes.isEmpty(), TIMEOUT, older::poll, "a refusal");
 
             assertThat(outcomes).containsOnly(ClusterProtocol.STALE_EPOCH);
             assertThat(older.unacknowledged()).as("a refusal acknowledges nothing").isEqualTo(2L);
+            assertThat(older.fenced()).isTrue();
             assertThat(cluster.service(cluster.awaitLeader(TIMEOUT)).commandNumber())
-                    .as("the incarnation, then the newer epoch's order").isEqualTo(2L);
+                    .as("the incarnation, then each process's grant and its first order").isEqualTo(5L);
             older.close();
             newer.close();
         }

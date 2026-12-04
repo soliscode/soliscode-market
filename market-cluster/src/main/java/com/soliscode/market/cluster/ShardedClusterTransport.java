@@ -5,6 +5,7 @@
 package com.soliscode.market.cluster;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -77,21 +78,26 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
 
     @Override
     public boolean send(final MatchingCommand command) {
+        return send(command, 0L);
+    }
+
+    @Override
+    public boolean send(final MatchingCommand command, final long clientSequence) {
         synchronized (lock) {
             if (MatchingInstruments.isVenueWide(command)) {
                 boolean sent = true;
                 for (final ClusterSessionTransport shard : shards) {
-                    sent &= shard.send(command);
+                    sent &= shard.send(command, clientSequence);
                 }
                 return sent;
             }
             int instrumentId = command.instrumentId();
             ArrayDeque<Held> queue = held.get(instrumentId);
             if (queue != null) {
-                queue.add(new Held(encode(command), NO_BLOCK));
+                queue.add(new Held(encode(command), NO_BLOCK, clientSequence, 0L, 0));
                 return true;
             }
-            return shards[shardOf(instrumentId)].send(command);
+            return shards[shardOf(instrumentId)].send(command, clientSequence);
         }
     }
 
@@ -99,14 +105,20 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
     /// cuts over is held with a copy of its block.
     @Override
     public boolean send(final MatchingCommand command, final ClientBlock block) {
+        return send(command, block, 0L);
+    }
+
+    @Override
+    public boolean send(final MatchingCommand command, final ClientBlock block, final long clientSequence) {
         synchronized (lock) {
             int instrumentId = command.instrumentId();
             ArrayDeque<Held> queue = held.get(instrumentId);
             if (queue != null) {
-                queue.add(new Held(encode(command), Arrays.copyOf(block.bytes(), block.length())));
+                queue.add(new Held(encode(command), Arrays.copyOf(block.bytes(), block.length()), clientSequence,
+                        0L, 0));
                 return true;
             }
-            return shards[shardOf(instrumentId)].send(command, block);
+            return shards[shardOf(instrumentId)].send(command, block, clientSequence);
         }
     }
 
@@ -114,13 +126,49 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
     /// instrument's queue, in order with its commands, while the instrument cuts over.
     @Override
     public boolean sendSuspended(final int instrumentId, final ClientBlock block) {
+        return sendSuspended(instrumentId, block, 0L);
+    }
+
+    @Override
+    public boolean sendSuspended(final int instrumentId, final ClientBlock block, final long clientSequence) {
         synchronized (lock) {
             ArrayDeque<Held> queue = held.get(instrumentId);
             if (queue != null) {
-                queue.add(new Held(null, Arrays.copyOf(block.bytes(), block.length())));
+                queue.add(new Held(null, Arrays.copyOf(block.bytes(), block.length()), clientSequence, 0L, 0));
                 return true;
             }
-            return shards[shardOf(instrumentId)].sendSuspended(instrumentId, block);
+            return shards[shardOf(instrumentId)].sendSuspended(instrumentId, block, clientSequence);
+        }
+    }
+
+    /// T-0543: a suspended order's end goes to its instrument's shard, in order with the
+    /// instrument's other requests while it cuts over.
+    @Override
+    public boolean sendSuspendedEnd(final int instrumentId, final long orderId, final int reason,
+            final CharSequence clOrdId, final long clientSequence) {
+        synchronized (lock) {
+            ArrayDeque<Held> queue = held.get(instrumentId);
+            if (queue != null) {
+                // The end's ClOrdID is held where a command's block would be.
+                queue.add(new Held(null, clOrdId.toString().getBytes(StandardCharsets.ISO_8859_1), clientSequence,
+                        orderId, reason));
+                return true;
+            }
+            return shards[shardOf(instrumentId)].sendSuspendedEnd(instrumentId, orderId, reason, clOrdId,
+                    clientSequence);
+        }
+    }
+
+    /// T-0543: a session's logon or logoff is an entry in every shard.
+    @Override
+    public boolean sendSession(final boolean logon, final int sessionNumber, final CharSequence senderCompId,
+            final long clientSequence) {
+        synchronized (lock) {
+            boolean sent = true;
+            for (final ClusterSessionTransport shard : shards) {
+                sent &= shard.sendSession(logon, sessionNumber, senderCompId, clientSequence);
+            }
+            return sent;
         }
     }
 
@@ -261,13 +309,19 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
         int count = queue.size();
         for (final Held entry : queue) {
             byte[] command = entry.command;
+            if (command == null && entry.endReason != 0) {
+                shards[shard].sendSuspendedEnd(instrumentId, entry.endOrderId, entry.endReason,
+                        new String(entry.block, StandardCharsets.ISO_8859_1), entry.clientSequence);
+                continue;
+            }
             if (command == null) {
-                shards[shard].sendSuspended(entry.block, entry.block.length);
+                shards[shard].sendSuspended(entry.block, entry.block.length, entry.clientSequence);
                 continue;
             }
             decodeBuffer.clear();
             decodeBuffer.put(command);
-            shards[shard].send(codec.decodeCommand(decodeBuffer, 0), entry.block, entry.block.length);
+            shards[shard].send(codec.decodeCommand(decodeBuffer, 0), entry.block, entry.block.length,
+                    entry.clientSequence);
         }
         return count;
     }
@@ -280,14 +334,22 @@ public final class ShardedClusterTransport implements Transport<MatchingCommand,
     }
 
     /// A request held while its instrument cuts over: a command with its client block (empty for a
-    /// command that has none), or a suspended order's block alone.
+    /// command that has none), a suspended order's block alone, or a suspended order's end.
     private static final class Held {
         private final byte @Nullable [] command;
         private final byte[] block;
+        private final long clientSequence;
+        private final long endOrderId;
+        /// The reason of a suspended order's end; 0 for any other request.
+        private final int endReason;
 
-        Held(final byte @Nullable [] commandArg, final byte[] blockArg) {
+        Held(final byte @Nullable [] commandArg, final byte[] blockArg, final long clientSequenceArg,
+                final long endOrderIdArg, final int endReasonArg) {
             this.command = commandArg;
             this.block = blockArg;
+            this.clientSequence = clientSequenceArg;
+            this.endOrderId = endOrderIdArg;
+            this.endReason = endReasonArg;
         }
     }
 

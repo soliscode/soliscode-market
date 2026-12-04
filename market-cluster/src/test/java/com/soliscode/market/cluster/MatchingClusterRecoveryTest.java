@@ -42,7 +42,7 @@ class MatchingClusterRecoveryTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             long[] lastAckNanos = {0};
             long[] maxAckGapNanos = {0};
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> {
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> {
                 long now = System.nanoTime();
                 if (lastAckNanos[0] != 0) {
                     maxAckGapNanos[0] = Math.max(maxAckGapNanos[0], now - lastAckNanos[0]);

@@ -17,6 +17,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
@@ -29,6 +31,10 @@ import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardP
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -287,5 +293,152 @@ class ArtioOrderEntrySessionsTest {
                 .isEqualTo(com.soliscode.market.api.features.FeatureRejectText.forValue(
                         com.soliscode.market.api.features.MassOpFeature.MASS_CANCEL));
         assertThat(sessions.catalogRefusal('D')).as("gated by its fields, not its type").isNull();
+    }
+
+    // ------------------------------------------------- T-0543: logon and logoff entries
+
+    /// Another protocol's sessions whose entries, and whose cancel on disconnect, go to one shard
+    /// that keeps what it is given in order.
+    private static final class Entries {
+        private final NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        private final SessionDispatcher dispatcher = new SessionDispatcher(new Transport[] {shard}, new int[] {0, 0});
+        private final SessionRegistry registry = new SessionRegistry();
+        private final OrderContextStore store = new OrderContextStore();
+        private final ArtioOrderEntrySessions sessions;
+
+        Entries() {
+            registry.register(INFO);
+            CancelOnDisconnectHandler cod = new CancelOnDisconnectHandler(registry, store, dispatcher,
+                    new PendingCancelAllRegistry(), sessionId -> new SessionDispatcherTest.StubMatchingCommand(
+                            CommandType.CANCEL_ALL.wireValue(), 0, sessionId, 0));
+            sessions = new ArtioOrderEntrySessions(() -> 9, ConcurrentHashMap.newKeySet(), registry, null,
+                    new ConcurrentHashMap<>(), null, new ConcurrentHashMap<>(), null, cod,
+                    new FeatureSetHolder(MarketFeatureSet.empty()));
+        }
+
+        /// An open order of session 9, so that its cancel on disconnect has something to cancel.
+        void openOrder() {
+            store.put(new MutableOrderContext(new OrderContext((9L << 48) | 1L, "O1", 1, 9, 0, 0, 0, 10_000L, 100L,
+                    0L, 0L, 1, 7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), "AAPL", null, "CLIENT1"));
+        }
+    }
+
+    @Test
+    @DisplayName("T-0543: a registration sends the session's logon entry: its number and the participant's CompID")
+    void aRegistrationSendsTheLogonEntry() {
+        Entries entries = new Entries();
+        entries.sessions.entriesVia(entries.dispatcher);
+
+        Registration registration = entries.sessions.register(INFO, "FIXP:VENUE->CLIENT1", host);
+
+        assertThat(registration.sessionId()).isEqualTo(9);
+        assertThat(entries.shard.sessions).containsExactly(
+                new NewOrderBlocksTest.SessionEntry(true, 9, INFO.targetCompId(), 0L));
+        assertThat(entries.shard.order).containsExactly("logon");
+    }
+
+    @Test
+    @DisplayName("T-0543: a disconnect sends the logoff entry before the cancel on disconnect's CancelAll, once")
+    void aDisconnectSendsTheLogoffEntryBeforeTheCancelAll() {
+        Entries entries = new Entries();
+        entries.sessions.entriesVia(entries.dispatcher);
+        Registration registration = entries.sessions.register(INFO, "k", host);
+        entries.openOrder();
+
+        entries.sessions.disconnected(registration);
+        entries.sessions.disconnected(registration);
+
+        assertThat(entries.shard.order).containsExactly("logon", "logoff",
+                "command:" + CommandType.CANCEL_ALL.wireValue());
+        assertThat(entries.shard.sessions.get(1))
+                .isEqualTo(new NewOrderBlocksTest.SessionEntry(false, 9, "CLIENT1", 0L));
+        assertThat(entries.shard.plain.get(0).sessionId()).as("the cancel-all is the same session's").isEqualTo(9);
+    }
+
+    @Test
+    @DisplayName("T-0543: with no dispatcher for the entries nothing is sent but the cancel on disconnect")
+    void withoutADispatcherNoEntryIsSent() {
+        Entries entries = new Entries();
+
+        Registration registration = entries.sessions.register(INFO, "k", host);
+        entries.openOrder();
+        entries.sessions.disconnected(registration);
+
+        assertThat(entries.shard.sessions).isEmpty();
+        assertThat(entries.shard.order).containsExactly("command:" + CommandType.CANCEL_ALL.wireValue());
+    }
+
+    @Test
+    @DisplayName("T-0543: an entry that the shard does not take fails neither the registration nor the disconnect")
+    void anEntryNotTakenFailsNothing() {
+        Entries entries = new Entries();
+        entries.sessions.entriesVia(entries.dispatcher);
+        entries.shard.closed = true;
+
+        Registration registration = entries.sessions.register(INFO, "k", host);
+        assertThat(entries.registry.getBySessionId(9)).isEqualTo(INFO);
+        entries.shard.closed = false;
+        entries.sessions.entry(true, 9, "CLIENT1", 3L);
+        entries.sessions.disconnected(registration);
+
+        assertThat(entries.shard.sessions).as("the logon entry that was not taken is not sent again; the logoff is")
+                .containsExactly(new NewOrderBlocksTest.SessionEntry(false, 9, "CLIENT1", 0L));
+        assertThat(entries.registry.getBySessionId(9)).isNull();
+    }
+
+    @Test
+    @DisplayName("T-0543: a session has one logon entry, only when its participant is connected, and a logoff entry "
+            + "only after a logon entry")
+    void oneLogonEntryForAConnectedParticipantAndALogoffOnlyAfterIt() {
+        Entries entries = new Entries();
+        entries.sessions.entriesVia(entries.dispatcher);
+
+        entries.sessions.logon(false, 4, "CLIENT1", 7L);
+        entries.sessions.entry(false, 4, "CLIENT1", 0L);
+        assertThat(entries.shard.sessions).as("away: no logon entry, and so no logoff").isEmpty();
+
+        entries.sessions.logon(true, 4, "CLIENT1", -5L);
+        entries.sessions.logon(true, 4, "CLIENT1", 8L);
+        entries.sessions.logon(true, 5, "CLIENT2", 9L);
+        entries.sessions.entry(false, 4, "CLIENT1", 0L);
+        entries.sessions.entry(false, 4, "CLIENT1", 0L);
+        entries.sessions.logon(true, 4, "CLIENT1", 10L);
+
+        assertThat(entries.shard.sessions).containsExactly(
+                new NewOrderBlocksTest.SessionEntry(true, 4, "CLIENT1", 0L),
+                new NewOrderBlocksTest.SessionEntry(true, 5, "CLIENT2", 9L),
+                new NewOrderBlocksTest.SessionEntry(false, 4, "CLIENT1", 0L),
+                new NewOrderBlocksTest.SessionEntry(true, 4, "CLIENT1", 10L));
+    }
+
+    @Test
+    @DisplayName("T-0543: a dispatcher that throws at the logon entry does not keep the session from registering, and "
+            + "at the logoff entry the cancel on disconnect still runs")
+    void aThrowingDispatcherFailsNeitherTheRegistrationNorTheCancelOnDisconnect() {
+        SessionDispatcher throwing = mock(SessionDispatcher.class);
+        when(throwing.dispatchSession(anyBoolean(), anyInt(), any(), anyLong()))
+                .thenThrow(new IllegalStateException("the cluster client is closed"));
+        CancelOnDisconnectHandler cod = mock(CancelOnDisconnectHandler.class);
+        Set<Integer> ids = ConcurrentHashMap.newKeySet();
+        SessionRegistry registry = new SessionRegistry();
+        ArtioOrderEntrySessions sessions = new ArtioOrderEntrySessions(() -> 9, ids, registry, null,
+                new ConcurrentHashMap<>(), null, new ConcurrentHashMap<>(), null, cod,
+                new FeatureSetHolder(MarketFeatureSet.empty()));
+        sessions.entriesVia(throwing);
+
+        Registration registration = sessions.register(INFO, "k", host);
+
+        assertThat(registration.sessionId()).isEqualTo(9);
+        assertThat(registry.getBySessionId(9)).as("registered, though its logon entry failed").isEqualTo(INFO);
+        assertThat(ids).containsExactly(9);
+        verify(throwing).dispatchSession(true, 9, "CLIENT1", 0L);
+
+        sessions.disconnected(registration);
+
+        verify(throwing).dispatchSession(false, 9, "CLIENT1", 0L);
+        verify(cod).onDisconnect(9, "VENUE", "CLIENT1");
+        assertThat(registry.getBySessionId(9)).isNull();
+        assertThat(ids).isEmpty();
     }
 }

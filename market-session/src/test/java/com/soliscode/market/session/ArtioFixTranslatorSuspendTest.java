@@ -319,6 +319,49 @@ class ArtioFixTranslatorSuspendTest {
         assertThat(orderContextStore.get(24L)).as("the next order is taken").isNotNull();
     }
 
+    @Test
+    @DisplayName("T-0543: a client's cancel of a suspended order sends one end entry, as cancelled, and no command")
+    void aSuspendedOrdersCancelSendsOneEndEntry() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        NewOrderSingleEncoder nos = buildLimitNos("S-543", '1', 100L, "100");
+        nos.execInst("S");
+        translator.blocks().clientSequence(8L);
+        assertThat(callNewOrder(nos, 30L)).isNull();
+        assertThat(shard.suspendedSequences).as("the order's own entry").containsExactly(8L);
+
+        translator.blocks().clientSequence(9L);
+        assertThat(callCancel(buildCancel("CXL-543", "S-543"))).as("no command: the engine never had it").isNull();
+
+        assertThat(rejections).isEmpty();
+        assertThat(suspendedCancelCallbacks).containsExactly(30L);
+        assertThat(shard.ends).as("with the cancel's own ClOrdID")
+                .containsExactly(new NewOrderBlocksTest.End(1, 30L, Transport.END_CANCELLED, "CXL-543", 9L));
+        assertThat(Objects.requireNonNull(orderContextStore.get(30L)).isCancelRequested()).isTrue();
+
+        translator.blocks().clientSequence(10L);
+        assertThat(callCancel(buildCancel("CXL-544", "CXL-543"))).isNull();
+
+        assertThat(shard.ends).as("a second cancel sends nothing more").hasSize(1);
+        assertThat(shard.plain).as("no command went to matching").isEmpty();
+        assertThat(shard.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0543: with no open-exposure limit a suspended order's entry and a new order's block count 0")
+    void withNoExposureLimitTheBlocksCountZero() {
+        NewOrderBlocksTest.BlockTransport shard = shards();
+        NewOrderSingleEncoder suspended = buildLimitNos("S-545", '1', 100L, "100");
+        suspended.execInst("S");
+        callNewOrder(suspended, 31L);
+        callNewOrder(buildLimitNos("N-545", '1', 100L, "100"), 32L);
+        assertThat(translator.blocks().dispatch(dispatcher(shard),
+                new SessionDispatcherTest.StubMatchingCommand(CommandType.NEW_ORDER.wireValue(), 1, 1, 32L))).isTrue();
+
+        assertThat(rejections).isEmpty();
+        assertThat(ClientBlock.decode(shard.suspended.get(0), 0, shard.suspended.get(0).length).counted()).isZero();
+        assertThat(ClientBlock.decode(shard.sent.get(0), 0, shard.sent.get(0).length).counted()).isZero();
+    }
+
     /// A field of a day limit order to buy 100 AAPL at 100, or `null` for a field that it lacks.
     private static @Nullable Object limitOrderField(final String name, final String clOrdId) {
         return switch (name) {

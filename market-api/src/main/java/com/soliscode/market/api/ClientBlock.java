@@ -21,7 +21,7 @@ import org.jspecify.annotations.Nullable;
 /// | Offset | Field | |
 /// |-------:|-------|-|
 /// | 0 | version | short |
-/// | 2 | type | short: [#TYPE_ORDER], [#TYPE_SUSPENDED] |
+/// | 2 | type | short: [#TYPE_ORDER], [#TYPE_SUSPENDED], [#TYPE_REPLACE] |
 /// | 4 | length | int: the whole block, this header included |
 /// | 8 | orderId | long |
 /// | 16 | instrumentId, sessionId, side, orderType, timeInForce | five ints |
@@ -32,7 +32,8 @@ import org.jspecify.annotations.Nullable;
 /// | 104 | pegOffset | int |
 /// | 108 | pegLimitPrice | long |
 /// | 116 | execInst | int: the flags |
-/// | 120 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, `ExecInst` as sent |
+/// | 120 | counted | long: the value that the gateway counted against the session's open exposure (T-0543) |
+/// | 128 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, `ExecInst` as sent |
 ///
 /// A text is a 16-bit length and that many bytes, one for each character as the decoder gave it
 /// (read back as ISO-8859-1; a character that is not one byte is written as `?`); a text that the
@@ -43,8 +44,8 @@ import org.jspecify.annotations.Nullable;
 /// copies its bytes before its send returns. Decoding allocates; it is not on the order path.
 public final class ClientBlock {
 
-    /// The version of the layout above.
-    public static final int VERSION = 1;
+    /// The version of the layout above. 2 is T-0543's: the counted value, and the replace's type.
+    public static final int VERSION = 2;
     /// Type: an order whose entry also holds its matching command.
     public static final int TYPE_ORDER = 1;
     /// Type: an order that entered suspended (`ExecInst` S): its entry has no matching command.
@@ -52,9 +53,12 @@ public final class ClientBlock {
     /// Type kept for the cancel of a suspended order (T-0496). It has no layout yet, and
     /// [#decode] refuses it.
     public static final int TYPE_SUSPENDED_CANCEL = 3;
-    /// The longest block: a log entry's limit (2,048 bytes) less its header (20) and the matching
+    /// Type: an order as it is after a replace (T-0543), behind the replace's matching command: its
+    /// terms as the gateway applied them, and the replace's own `ClOrdID`.
+    public static final int TYPE_REPLACE = 4;
+    /// The longest block: a log entry's limit (2,048 bytes) less its header (28) and the matching
     /// command (164). `market-cluster` tests that it is what `ClusterProtocol` allows.
-    public static final int MAX_LENGTH = 1864;
+    public static final int MAX_LENGTH = 1856;
     /// The length of a text that the order does not have.
     public static final int ABSENT = 0xFFFF;
 
@@ -80,7 +84,8 @@ public final class ClientBlock {
     private static final int PEG_OFFSET_OFFSET = 104;
     private static final int PEG_LIMIT_OFFSET = 108;
     private static final int EXEC_INST_OFFSET = 116;
-    private static final int TEXTS_OFFSET = 120;
+    private static final int COUNTED_OFFSET = 120;
+    private static final int TEXTS_OFFSET = 128;
     private static final int TEXTS = 5;
     private static final char REPLACEMENT = 0xFFFD;
 
@@ -136,18 +141,19 @@ public final class ClientBlock {
 
     /// A decoded block.
     ///
-    /// @param type [#TYPE_ORDER] or [#TYPE_SUSPENDED]
+    /// @param type [#TYPE_ORDER], [#TYPE_SUSPENDED] or [#TYPE_REPLACE]
     /// @param order the order's numbers, its `ClOrdID` and its expiry date
     /// @param account the account as sent, or `null`
     /// @param senderCompId the sender, or `null`
     /// @param execInstText `ExecInst` as sent, or `null`
+    /// @param counted the value that the gateway counted against the session's open exposure
     public record Order(int type, OrderContext order, @Nullable String account, @Nullable String senderCompId,
-            @Nullable String execInstText) {
+            @Nullable String execInstText, long counted) {
     }
 
     /// Writes an order into this block, replacing what it held.
     ///
-    /// @param type [#TYPE_ORDER] or [#TYPE_SUSPENDED]
+    /// @param type [#TYPE_ORDER], [#TYPE_SUSPENDED] or [#TYPE_REPLACE]
     /// @param order the order
     /// @param account the account as sent, or `null`
     /// @param senderCompId the sender, or `null`
@@ -170,8 +176,31 @@ public final class ClientBlock {
         SHORT.set(bytes, TYPE_OFFSET, (short) type);
         INT.set(bytes, LENGTH_OFFSET, end);
         putNumbers(order);
+        LONG.set(bytes, COUNTED_OFFSET, 0L);
         length = end;
         return true;
+    }
+
+    /// T-0543: sets, in the block that [#encode] last wrote, the order's peg values: a replace that
+    /// names none leaves the order's as they are, and the block takes them without a second order
+    /// being made to encode.
+    ///
+    /// @param pegType the peg type's wire value
+    /// @param pegOffset the peg offset
+    /// @param pegLimitPrice the peg's limit price
+    public void peg(final byte pegType, final int pegOffset, final long pegLimitPrice) {
+        INT.set(bytes, PEG_TYPE_OFFSET, pegType & 0xFF);
+        INT.set(bytes, PEG_OFFSET_OFFSET, pegOffset);
+        LONG.set(bytes, PEG_LIMIT_OFFSET, pegLimitPrice);
+    }
+
+    /// T-0543: sets, in the block that [#encode] last wrote, the value that the gateway counted
+    /// against the session's open exposure for the order. A gateway knows it only after its checks,
+    /// which run after the block is made.
+    ///
+    /// @param value the counted value, 0 if the gateway counts none
+    public void counted(final long value) {
+        LONG.set(bytes, COUNTED_OFFSET, value);
     }
 
     private void putNumbers(final OrderContext order) {
@@ -279,9 +308,9 @@ public final class ClientBlock {
                     + ": this release reads version " + VERSION);
         }
         int type = (short) SHORT.get(source, offset + TYPE_OFFSET) & 0xFFFF;
-        if (type != TYPE_ORDER && type != TYPE_SUSPENDED) {
+        if (type != TYPE_ORDER && type != TYPE_SUSPENDED && type != TYPE_REPLACE) {
             throw new RefusedException(Refusal.UNKNOWN_TYPE, "a client block of type " + type
-                    + ": this release reads types " + TYPE_ORDER + " and " + TYPE_SUSPENDED);
+                    + ": this release reads types " + TYPE_ORDER + ", " + TYPE_SUSPENDED + " and " + TYPE_REPLACE);
         }
         int stated = (int) INT.get(source, offset + LENGTH_OFFSET);
         if (stated != available) {
@@ -298,7 +327,8 @@ public final class ClientBlock {
         if (clOrdId == null) {
             throw new RefusedException(Refusal.BAD_LENGTH, "a client block with no ClOrdID");
         }
-        return new Order(type, numbers(source, offset, clOrdId, expireDate), account, senderCompId, execInstText);
+        return new Order(type, numbers(source, offset, clOrdId, expireDate), account, senderCompId, execInstText,
+                (long) LONG.get(source, offset + COUNTED_OFFSET));
     }
 
     private static OrderContext numbers(final byte[] source, final int at, final String clOrdId,

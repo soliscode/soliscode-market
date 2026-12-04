@@ -22,6 +22,7 @@ class OrderRecordsTest {
     private static final byte[] BLOCK = {1, 2, 3};
 
     private final OrderRecords records = new OrderRecords(2);
+    private long reports;
 
     private OrderRecord open(final int shard, final long recordNumber, final long orderId, final int instrument,
             final String sender, final String clOrdId, final long quantity) {
@@ -31,7 +32,13 @@ class OrderRecordsTest {
 
     private void report(final int shard, final long orderId, final ExecType type, final long fill,
             final long leaves) {
-        records.report(shard, orderId, type.wireValue(), 0, fill, leaves, "");
+        report(shard, orderId, type, 0, fill, leaves, "");
+    }
+
+    private void report(final int shard, final long orderId, final ExecType type, final int refused,
+            final long fill, final long leaves, final String clOrdId) {
+        RecordFeed.report(records, shard, 1_000 + ++reports, RecordFeed.exec(orderId, type, fill, 1_000, leaves,
+                clOrdId).refusal(refused, refused == 0 ? 0 : 1));
     }
 
     @Test
@@ -77,14 +84,13 @@ class OrderRecordsTest {
     }
 
     @Test
-    @DisplayName("a refused cancel or replace, a bust and a correction change nothing")
-    void refusalsAndBustsChangeNothing() {
+    @DisplayName("a refused cancel or replace and a bust's correction change nothing")
+    void refusalsAndCorrectionsChangeNothing() {
         OrderRecord record = open(0, 1, 10, 1, "S1", "A", 100);
         report(0, 10, ExecType.NEW, 0, 100);
 
-        records.report(0, 10, ExecType.REJECTED.wireValue(), 2, 0, 0, ""); // a refused cancel: leaves 0
-        records.report(0, 10, ExecType.REJECTED.wireValue(), 3, 0, 0, ""); // a refused replace
-        report(0, 10, ExecType.BUST_CANCEL, 5, 0);
+        report(0, 10, ExecType.REJECTED, 2, 0, 0, ""); // a refused cancel: leaves 0
+        report(0, 10, ExecType.REJECTED, 3, 0, 0, ""); // a refused replace
         report(0, 10, ExecType.BUST_CORRECT, 5, 0);
 
         assertThat(records.all()).containsExactly(record);
@@ -98,7 +104,7 @@ class OrderRecordsTest {
         OrderRecord record = open(0, 1, 10, 1, "S1", "A", 100);
         report(0, 10, ExecType.PARTIAL_FILL, 20, 80);
 
-        records.report(0, 10, ExecType.REPLACE.wireValue(), 0, 0, 50, "A2");
+        report(0, 10, ExecType.REPLACE, 0, 0, 50, "A2");
 
         assertThat(records.find("S1", "A")).isEmpty();
         assertThat(records.find("S1", "A2")).containsExactly(record);
@@ -115,7 +121,7 @@ class OrderRecordsTest {
         OrderRecord second = open(0, 2, 11, 1, "S1", "B", 100);
         assertThat(records.clashes(0)).isZero();
 
-        records.report(0, 11, ExecType.REPLACE.wireValue(), 0, 0, 80, "A");
+        report(0, 11, ExecType.REPLACE, 0, 0, 80, "A");
 
         assertThat(records.find("S1", "A")).containsExactly(first, second);
         assertThat(records.find("S1", "B")).isEmpty();
@@ -129,7 +135,7 @@ class OrderRecordsTest {
     void replaceWithNothingOpenKeepsTheRecord() {
         OrderRecord record = open(0, 1, 10, 1, "S1", "A", 100);
 
-        records.report(0, 10, ExecType.REPLACE.wireValue(), 0, 0, 0, "A2");
+        report(0, 10, ExecType.REPLACE, 0, 0, 0, "A2");
 
         assertThat(records.all()).containsExactly(record);
         assertThat(record.openQuantity()).isZero();

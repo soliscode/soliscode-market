@@ -105,7 +105,8 @@ public final class MatchingClusteredService implements ClusteredService {
     static final int SNAPSHOT_MAGIC = 0x4D43_5356;
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
-    private static final int SNAPSHOT_VERSION = 5;
+    private static final int SNAPSHOT_VERSION = 6;
+    private static final long NANOS_PER_SECOND = 1_000_000_000L;
     /// T-0511: the command number at which the member warns that the fill id's range runs out.
     private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;
     private static final int SNAPSHOT_CHUNK = 64 * 1024;
@@ -156,6 +157,8 @@ public final class MatchingClusteredService implements ClusteredService {
     private volatile long otherVersionRequests;
     /// T-0520: the requests whose length their kind cannot have, which were not read.
     private volatile long malformedRequests;
+    /// T-0543: replay requests refused because the ring no longer held their first record.
+    private volatile long replayRefusals;
     /// The kinds whose first malformed request has been logged, one bit each; not in the snapshot.
     private long malformedKindsLogged;
     private volatile int incarnationCount;
@@ -359,13 +362,16 @@ public final class MatchingClusteredService implements ClusteredService {
             return;
         }
         switch (kind) {
-            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.FORK,
-                    ClusterProtocol.SUSPENDED, ClusterProtocol.MIGRATE_BEGIN, ClusterProtocol.MIGRATE_LOAD,
-                    ClusterProtocol.MIGRATE_APPLY,
+            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR,
+                    ClusterProtocol.SUSPENDED, ClusterProtocol.SUSPENDED_END, ClusterProtocol.SESSION_LOGON,
+                    ClusterProtocol.SESSION_LOGOFF, ClusterProtocol.ALIVE, ClusterProtocol.MIGRATE_BEGIN,
+                    ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY,
                     ClusterProtocol.MIGRATE_FENCE, ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL ->
                     onLoggedRequest(session, kind, buffer, offset, whole ? length : -length, position);
             case ClusterProtocol.INCARNATION -> propose(session, buffer, offset, position);
-            case ClusterProtocol.REPLAY -> output.replay(buffer.getLong(body), buffer.getLong(body + 8));
+            case ClusterProtocol.FORK -> onFork(session, buffer, offset, position);
+            case ClusterProtocol.OPEN_EPOCH -> openEpoch(session, buffer, offset, timestamp, position);
+            case ClusterProtocol.REPLAY -> replay(session, buffer, offset);
             case ClusterProtocol.BOOK_REFRESH -> refreshMarketData(buffer.getLong(body), position);
             case ClusterProtocol.ADD_OUTPUT_DESTINATION -> addDestination(buffer.getStringAscii(body));
             case DIGEST -> digest();
@@ -377,10 +383,11 @@ public final class MatchingClusteredService implements ClusteredService {
     /// Whether a kind is a numbered request: kept in its producer's outbox, and acknowledged.
     private static boolean isNumbered(final int kind) {
         return switch (kind) {
-            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR, ClusterProtocol.FENCE, ClusterProtocol.FORK,
-                    ClusterProtocol.SUSPENDED, ClusterProtocol.MIGRATE_BEGIN, ClusterProtocol.MIGRATE_LOAD,
-                    ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE, ClusterProtocol.MIGRATE_ACTIVATE,
-                    ClusterProtocol.MIGRATE_CANCEL -> true;
+            case ClusterProtocol.COMMAND, ClusterProtocol.COLLAR,
+                    ClusterProtocol.SUSPENDED, ClusterProtocol.SUSPENDED_END, ClusterProtocol.SESSION_LOGON,
+                    ClusterProtocol.SESSION_LOGOFF, ClusterProtocol.ALIVE, ClusterProtocol.MIGRATE_BEGIN,
+                    ClusterProtocol.MIGRATE_LOAD, ClusterProtocol.MIGRATE_APPLY, ClusterProtocol.MIGRATE_FENCE,
+                    ClusterProtocol.MIGRATE_ACTIVATE, ClusterProtocol.MIGRATE_CANCEL -> true;
             default -> false;
         };
     }
@@ -450,14 +457,107 @@ public final class MatchingClusteredService implements ClusteredService {
             output.incarnationChanged(0L, number, 0L, 0L);
             LOG.info("Log incarnation {} set at command {} (shard {})", Long.toHexString(proposed), number, shard);
         }
+        incarnationReply(buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET),
+                buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET), boundary);
+        offerReply(session, ClusterProtocol.REPLY_LENGTH);
+    }
+
+    private void incarnationReply(final int producer, final int epoch, final long boundary) {
         replyBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.INCARNATION_REPLY));
-        replyBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET));
-        replyBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET));
+        replyBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producer);
+        replyBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
         replyBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, 0L);
         replyBuffer.putLong(ClusterProtocol.REPLY_INCARNATION_OFFSET, incarnation);
         replyBuffer.putLong(ClusterProtocol.REPLY_BOUNDARY_OFFSET, boundary);
+    }
+
+    /// T-0511: the operator's fork of a restored log. T-0543: it is not a numbered request, and its
+    /// sender opens no epoch: a fence record of the fork's own sender, written after the restore's
+    /// boundary and before the fork's record, would be a record of the old incarnation that a reader
+    /// at the boundary cannot read past. A fork to the incarnation that the log is already in is a
+    /// repeat of one that was applied, and changes nothing. Every connected client is then told the
+    /// new incarnation, so that a gateway that was not stopped for the restore stops itself (ADR
+    /// 056, section 1), and any other producer opens its epoch again.
+    private void onFork(final ClientSession session, final DirectBuffer buffer, final int offset,
+            final long position) {
+        int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
+        long proposed = buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH);
+        int outcome;
+        long applied = 0L;
+        if (incarnations.isEmpty()) {
+            outcome = ClusterProtocol.NO_INCARNATION;
+        } else if (proposed == incarnation) {
+            outcome = ClusterProtocol.DUPLICATE;
+        } else {
+            applied = nextCommandNumber();
+            output.beginEntry(applied, position);
+            outcome = fork(proposed, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH + Long.BYTES), position);
+            Cluster running = cluster;
+            if (outcome == ClusterProtocol.APPLIED && running != null) {
+                incarnationReply(0, 0, output.lastOutputPosition());
+                running.forEachClientSession(client -> offerReply(client, ClusterProtocol.REPLY_LENGTH));
+            }
+        }
+        ack(session, producer, 0, 0L, outcome, applied);
+    }
+
+    /// T-0543 (ADR 056, section 1): a producer asks for its epoch. The shard gives one that this log
+    /// has never given the producer, in log order, so every member gives the same; the producer's
+    /// request mark starts again at 0. The entry takes a command number and writes the fence
+    /// record: every request of the producer that was applied in an earlier epoch has its records
+    /// before that one, and none is applied after it. A shard with no incarnation writes no record,
+    /// and so gives no epoch: the producer asks again once the incarnation is set.
+    private void openEpoch(final ClientSession session, final DirectBuffer buffer, final int offset,
+            final long timestamp, final long position) {
+        if (incarnations.isEmpty()) {
+            return;
+        }
+        int producer = buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET);
+        if (!marks.canOpen(producer)) {
+            // Every member refuses it alike, before a command number is taken: nothing is written.
+            LOG.error("Shard {}: producer {} has used every epoch, and is given no other. Give the process "
+                    + "another producer id.", shard, producer);
+            return;
+        }
+        long number = nextCommandNumber();
+        output.beginEntry(number, position);
+        int epoch = marks.open(producer, timestamp / NANOS_PER_SECOND - ClusterProtocol.EPOCH_ORIGIN_SECONDS);
+        output.fence(producer, epoch);
+        LOG.info("Shard {}: producer {} was given epoch {} at command {} (fence record {})", shard, producer, epoch,
+                number, output.eventNumber());
+        replyBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.EPOCH_GRANT));
+        replyBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producer);
+        replyBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
+        replyBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH));
+        replyBuffer.putLong(ClusterProtocol.GRANT_RECORD_OFFSET, output.eventNumber());
+        replyBuffer.putLong(ClusterProtocol.GRANT_INCARNATION_OFFSET, incarnation);
+        offerReply(session, ClusterProtocol.GRANT_LENGTH);
+    }
+
+    /// A consumer asks the leader to publish part of the output again. T-0543: a request whose
+    /// first record the leader's ring no longer holds is refused, and the consumer is told.
+    private void replay(final ClientSession session, final DirectBuffer buffer, final int offset) {
+        long from = buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH);
+        long oldest = output.replay(from, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH + Long.BYTES));
+        if (oldest == 0L) {
+            return;
+        }
+        long refusals = replayRefusals + 1; // one writer, the service thread
+        replayRefusals = refusals;
+        replyBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.REPLAY_REFUSED));
+        replyBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET));
+        replyBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET));
+        replyBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, 0L);
+        replyBuffer.putLong(ClusterProtocol.REFUSED_FROM_OFFSET, from);
+        replyBuffer.putLong(ClusterProtocol.REFUSED_OLDEST_OFFSET, oldest);
+        offerReply(session, ClusterProtocol.REFUSED_LENGTH);
+    }
+
+    /// Offers a reply to a session; on a follower the offer does nothing, and a reply that the
+    /// leader cannot send is asked for again by its client.
+    private void offerReply(final ClientSession session, final int length) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (session.offer(replyBuffer, 0, ClusterProtocol.REPLY_LENGTH) > 0) {
+            if (session.offer(replyBuffer, 0, length) > 0) {
                 return;
             }
         }
@@ -491,7 +591,7 @@ public final class MatchingClusteredService implements ClusteredService {
             outcome = ClusterProtocol.REFUSED;
         } else {
             outcome = applyRequest(kind, buffer, offset + ClusterProtocol.HEADER_LENGTH,
-                    length - ClusterProtocol.HEADER_LENGTH, position);
+                    length - ClusterProtocol.HEADER_LENGTH);
         }
         ack(session, producer, epoch, request, outcome, commandNumber);
     }
@@ -504,8 +604,7 @@ public final class MatchingClusteredService implements ClusteredService {
         };
     }
 
-    private int applyRequest(final int kind, final DirectBuffer buffer, final int body, final int bodyLength,
-            final long position) {
+    private int applyRequest(final int kind, final DirectBuffer buffer, final int body, final int bodyLength) {
         switch (kind) {
             case ClusterProtocol.COMMAND -> {
                 if (commandNumber > ClusterProtocol.FILL_ID_COMMAND_LIMIT) {
@@ -518,9 +617,6 @@ public final class MatchingClusteredService implements ClusteredService {
                 // not read: the record's kind says what the entry is, past the fill id's range too.
                 output.suspended();
             }
-            case ClusterProtocol.FORK -> {
-                return fork(buffer.getLong(body), buffer.getLong(body + 8), position);
-            }
             case ClusterProtocol.COLLAR -> {
                 collarSet = true;
                 collarProtection = buffer.getInt(body);
@@ -528,9 +624,10 @@ public final class MatchingClusteredService implements ClusteredService {
                 collarReference = buffer.getInt(body + 8);
                 applyCollar(venue().instruments());
             }
-            case ClusterProtocol.FENCE -> {
-                // T-0269: the producer's epoch is open; nothing to apply.
-            }
+            case ClusterProtocol.SUSPENDED_END -> output.headerOnly(ClusterProtocol.OUT_SUSPENDED_END);
+            case ClusterProtocol.SESSION_LOGON, ClusterProtocol.SESSION_LOGOFF ->
+                    output.headerOnly(ClusterProtocol.OUT_SESSION);
+            case ClusterProtocol.ALIVE -> output.headerOnly(ClusterProtocol.OUT_ALIVE);
             default -> migrate(kind, buffer, body, bodyLength);
         }
         return ClusterProtocol.APPLIED;
@@ -1275,6 +1372,14 @@ public final class MatchingClusteredService implements ClusteredService {
     /// @return the count since the member started
     public long malformedRequests() {
         return malformedRequests;
+    }
+
+    /// T-0543: replay requests that this member refused as the leader, because its ring no longer
+    /// held their first record. May be read from any thread.
+    ///
+    /// @return the count
+    public long replayRefusals() {
+        return replayRefusals;
     }
 
     /// T-0511: the share of the fill id's command numbers that the shard has used, 0 to 1, and 1

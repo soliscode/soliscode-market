@@ -10,6 +10,7 @@ import java.util.Arrays;
 import org.agrona.BufferUtil;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.aggregation.AggregationException.Reason;
 import com.soliscode.market.api.ClientBlock;
@@ -59,38 +60,120 @@ public final class RecordApplier {
                     + shard + " is of format version " + ClusterProtocol.versionOf(kindField)
                     + "; this release reads version " + ClusterProtocol.FORMAT_VERSION);
         }
-        ClientBlock.Order block = entry.block();
-        if (block != null && records.firstOfEntry(shard, place)) {
-            open(shard, place, entry, block);
-        }
+        ReadBackState readBack = records.readBack();
         int body = offset + ClusterProtocol.OUT_BODY_OFFSET;
         int kind = ClusterProtocol.kindOf(kindField);
-        if (kind == ClusterProtocol.OUT_EVENT) {
-            decodeView.putBytes(0, buffer, body, length - ClusterProtocol.OUT_BODY_OFFSET);
-            MatchingEvent event = codec.decode(decodeBuffer, 0);
-            // Only an execution report names an order: a phase change has the instrument's id there.
-            if (event.eventType() == EventType.EXEC_REPORT.wireValue()) {
-                records.report(shard, event.orderId(), event.execType(), event.refusedCommandType(),
-                        event.fillQuantity(), event.leavesQuantity(), event.clOrdId());
+        long time = entry.timestamp();
+        if (kind == ClusterProtocol.OUT_FENCE) {
+            // T-0543: the fence's entry is the successor's, not the old gateway's: the sessions are
+            // logged off with their tails as the old gateway's last entry left them.
+            readBack.fence(shard, buffer.getInt(body), buffer.getInt(body + Integer.BYTES), place.incarnation(),
+                    place.recordNumber(), time);
+            records.applied(shard, place);
+            return;
+        }
+        readBack.entry(shard, entry.producerId(), time);
+        ClientBlock.Order block = entry.block();
+        byte[] replaceBlock = null;
+        if (block != null) {
+            boolean first = records.firstOfEntry(shard, place);
+            if (first) {
+                readBack.count(shard, entry.producerId(), block.order().orderId());
             }
-        } else if (kind == ClusterProtocol.OUT_MIGRATION && buffer.getInt(body) == ClusterProtocol.MIG_FENCED) {
-            records.fence(shard, buffer.getInt(body + Integer.BYTES));
+            if (block.type() == ClientBlock.TYPE_REPLACE) {
+                replaceBlock = encoded(shard, place, block);
+                if (first) {
+                    usedByReplace(shard, entry, block);
+                }
+            } else if (first) {
+                open(shard, place, entry, block);
+            }
+        }
+        switch (kind) {
+            case ClusterProtocol.OUT_EVENT -> event(shard, place, buffer, offset, length, entry, block, replaceBlock);
+            case ClusterProtocol.OUT_MIGRATION -> {
+                if (buffer.getInt(body) == ClusterProtocol.MIG_FENCED) {
+                    records.fence(shard, buffer.getInt(body + Integer.BYTES));
+                }
+            }
+            case ClusterProtocol.OUT_SESSION -> session(shard, place, entry);
+            case ClusterProtocol.OUT_SUSPENDED_END -> {
+                ClientBlockReader.SuspendedEnd end = entry.end();
+                if (end != null) {
+                    records.endSuspended(shard, end.orderId(), end.clOrdId(), entry.producerId());
+                }
+            }
+            default -> {
+                // A kind with nothing more for the records: market data, a refresh's end, a change of
+                // incarnation, a suspended order's own record (its entry's block made it), an alive
+                // entry (its time is taken above).
+            }
         }
         records.applied(shard, place);
+    }
+
+    private void event(final int shard, final Place place, final DirectBuffer buffer, final int offset,
+            final int length, final ClientBlockReader.Entry entry, final ClientBlock.@Nullable Order block,
+            final byte @Nullable [] replaceBlock) {
+        decodeView.putBytes(0, buffer, offset + ClusterProtocol.OUT_BODY_OFFSET,
+                length - ClusterProtocol.OUT_BODY_OFFSET);
+        MatchingEvent event = codec.decode(decodeBuffer, 0);
+        // Only an execution report names an order: a phase change has the instrument's id there.
+        if (event.eventType() == EventType.EXEC_REPORT.wireValue()) {
+            byte[] record = new byte[length];
+            buffer.getBytes(offset, record);
+            boolean ofThisOrder = block != null && replaceBlock != null && block.order().orderId() == event.orderId();
+            records.report(shard, place, event, entry, record, ofThisOrder ? replaceBlock : null,
+                    ofThisOrder ? block.order().clOrdId() : "");
+        } else if (event.eventType() == EventType.EOD_CUT.wireValue()) {
+            records.readBack().dayEnd(shard); // T-0543: a logged-off session's tail is cut at the day end
+        }
+    }
+
+    /// T-0543: a replace's own `ClOrdID` is a used one, whether the engine applies the replace or
+    /// refuses it. If its order has no open record any more, it is kept as a closed order's.
+    private void usedByReplace(final int shard, final ClientBlockReader.Entry entry, final ClientBlock.Order block) {
+        String sender = block.senderCompId() == null ? "" : block.senderCompId();
+        long orderId = block.order().orderId();
+        if (records.hasOpen(shard, orderId)) {
+            records.readBack().used(shard, sender, block.order().clOrdId(), orderId, entry.producerId());
+        } else {
+            records.readBack().usedOfClosed(shard, sender, block.order().clOrdId(), orderId, entry.producerId());
+        }
+    }
+
+    /// T-0543: a session's logon or logoff entry.
+    private void session(final int shard, final Place place, final ClientBlockReader.Entry entry) {
+        ClientBlockReader.Session session = entry.session();
+        if (session == null) {
+            return;
+        }
+        if (entry.kind() == ClusterProtocol.SESSION_LOGON) {
+            records.readBack().logon(shard, session.senderCompId(), session.number(), entry.producerId(),
+                    entry.producerEpoch(), place.recordNumber(), entry.timestamp());
+        } else {
+            records.readBack().logoff(shard, session.senderCompId(), session.number(), entry.producerId(),
+                    place.recordNumber(), entry.timestamp());
+        }
+    }
+
+    /// The block's bytes as the log holds them: the codec writes one layout for one order.
+    private byte[] encoded(final int shard, final Place place, final ClientBlock.Order block) {
+        if (!encoder.encode(block.type(), block.order(), block.account(), block.senderCompId(),
+                block.execInstText())) {
+            throw new AggregationException(Reason.BAD_RECORD, "the client block of record " + place.recordNumber()
+                    + " of shard " + shard + " cannot be written again");
+        }
+        encoder.counted(block.counted());
+        return Arrays.copyOf(encoder.bytes(), encoder.length());
     }
 
     private void open(final int shard, final Place place, final ClientBlockReader.Entry entry,
             final ClientBlock.Order block) {
         OrderContext order = block.order();
-        // The block's bytes as the log holds them: the codec writes one layout for one order.
-        if (!encoder.encode(block.type(), order, block.account(), block.senderCompId(), block.execInstText())) {
-            throw new AggregationException(Reason.BAD_RECORD, "the client block of record " + place.recordNumber()
-                    + " of shard " + shard + " cannot be written again");
-        }
         records.open(new OrderRecord.Origin(shard, place.recordNumber(), place.incarnation(),
                 place.commandNumber(), place.count(), place.logPosition(), order.orderId(), order.instrumentId(),
                 entry.producerId(), entry.producerEpoch()), block.senderCompId(), order.clOrdId(),
-                Arrays.copyOf(encoder.bytes(), encoder.length()), block.type() == ClientBlock.TYPE_SUSPENDED,
-                order.quantity());
+                encoded(shard, place, block), block.type() == ClientBlock.TYPE_SUSPENDED, order.quantity());
     }
 }

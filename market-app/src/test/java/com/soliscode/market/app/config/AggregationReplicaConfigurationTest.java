@@ -64,6 +64,10 @@ class AggregationReplicaConfigurationTest {
         assertThat(settings.peers()).isEmpty();
         assertThat(settings.readinessFile()).isNull();
         assertThat(settings.aeronDirectory()).isNotBlank();
+        // T-0543 (ADR 056): what a replica keeps for gateways, and that it answers none by default.
+        assertThat(settings.readBack().clOrdIdRetention()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(settings.readBack().reportHold()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(settings.readBack().gatewayEndpoint()).isNull();
     }
 
     @Test
@@ -81,6 +85,9 @@ class AggregationReplicaConfigurationTest {
         all.put("market.aggregation.checkpoint-endpoint", "10.0.0.9:44501");
         all.put("market.aggregation.peers", "10.0.0.8:44503, 10.0.0.7:44505");
         all.put("market.readiness-file", "/var/run/replica.ready");
+        all.put("market.aggregation.gateway-endpoint", "10.0.0.9:44502");
+        all.put("market.aggregation.clordid-retention", "3m");
+        all.put("market.aggregation.report-hold", "45s");
 
         ReplicaSettings settings = AggregationReplicaConfiguration.settings(environment(all));
 
@@ -96,6 +103,9 @@ class AggregationReplicaConfigurationTest {
         assertThat(settings.checkpointEndpoint()).isEqualTo("10.0.0.9:44501");
         assertThat(settings.peers()).containsExactly("10.0.0.8:44503", "10.0.0.7:44505");
         assertThat(settings.readinessFile()).isEqualTo(Path.of("/var/run/replica.ready"));
+        assertThat(settings.readBack().gatewayEndpoint()).isEqualTo("10.0.0.9:44502");
+        assertThat(settings.readBack().clOrdIdRetention()).isEqualTo(Duration.ofMinutes(3));
+        assertThat(settings.readBack().reportHold()).isEqualTo(Duration.ofSeconds(45));
     }
 
     @Test
@@ -119,5 +129,14 @@ class AggregationReplicaConfigurationTest {
         assertThatThrownBy(() -> AggregationReplicaConfiguration.settings(environment(noPort)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("market.aggregation.replay-endpoint").hasMessageContaining("host:port");
+        // T-0543: the gateway endpoint without a port, and a retention or a hold that is not positive.
+        for (final String[] bad : new String[][] {{"gateway-endpoint", "10.0.0.9"}, {"clordid-retention", "0s"},
+            {"report-hold", "-1s"}}) {
+            Map<String, Object> wrong = required();
+            wrong.put("market.aggregation." + bad[0], bad[1]);
+            assertThatThrownBy(() -> AggregationReplicaConfiguration.settings(environment(wrong)))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.aggregation.")
+                    .hasMessageContaining(bad[0]);
+        }
     }
 }

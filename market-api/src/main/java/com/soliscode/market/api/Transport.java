@@ -24,6 +24,11 @@ import org.jspecify.annotations.Nullable;
 /// @param <E> the event type flowing from consumer back to producer
 public interface Transport<C, E> extends AutoCloseable {
 
+    /// T-0543 (ADR 056, section 2): a suspended order's end: its expiry.
+    int END_EXPIRED = 1;
+    /// T-0543: a suspended order's end: its client's cancel.
+    int END_CANCELLED = 2;
+
     /// Sends a command to the consumer side.
     ///
     /// Backpressure: if the underlying buffer is full, this method returns `false`.
@@ -62,6 +67,79 @@ public interface Transport<C, E> extends AutoCloseable {
     /// @return `true` if the entry was enqueued, or the transport keeps none; `false` if the
     ///         transport is closed
     default boolean sendSuspended(final int instrumentId, final ClientBlock block) {
+        return true;
+    }
+
+    /// T-0543 (ADR 056, section 2): as [#send(Object)], with the number of the client's message
+    /// that the command came from, which a matching shard's log entry carries. The default drops
+    /// the number.
+    ///
+    /// @param command the command to send; must not be null
+    /// @param clientSequence the client's sequence number, or 0 for a command that the sender made
+    ///        itself
+    ///
+    /// @return `true` if the command was enqueued; `false` if the buffer is full
+    default boolean send(final C command, final long clientSequence) {
+        return send(command);
+    }
+
+    /// T-0543: as [#send(Object, ClientBlock)], with the number of the client's message. A
+    /// replace's command has a block too: the order as it is after the replace.
+    ///
+    /// @param command the command to send; must not be null
+    /// @param block the order's block
+    /// @param clientSequence the client's sequence number, or 0
+    ///
+    /// @return `true` if the command was enqueued; `false` if the buffer is full
+    default boolean send(final C command, final ClientBlock block, final long clientSequence) {
+        return send(command, block);
+    }
+
+    /// T-0543: as [#sendSuspended(int, ClientBlock)], with the number of the client's message.
+    ///
+    /// @param instrumentId the order's instrument, which chooses the shard
+    /// @param block the order's block
+    /// @param clientSequence the client's sequence number, or 0
+    ///
+    /// @return `true` if the entry was enqueued, or the transport keeps none; `false` if the
+    ///         transport is closed
+    default boolean sendSuspended(final int instrumentId, final ClientBlock block, final long clientSequence) {
+        return sendSuspended(instrumentId, block);
+    }
+
+    /// T-0543 (ADR 056, section 2): the end of a suspended order, which the matching engine never
+    /// had: a log entry of its own, in the shard that holds the order's entry.
+    ///
+    /// The default does nothing and returns `true`: without a matching cluster no log holds the
+    /// order.
+    ///
+    /// @param instrumentId the order's instrument, which chooses the shard
+    /// @param orderId the order
+    /// @param reason [#END_EXPIRED] or [#END_CANCELLED]
+    /// @param clOrdId the `ClOrdID` of the client's cancel, or empty for an expiry
+    /// @param clientSequence the number of the client's cancel, or 0 for an expiry
+    ///
+    /// @return `true` if the entry was enqueued, or the transport keeps none; `false` if the
+    ///         transport is closed
+    default boolean sendSuspendedEnd(final int instrumentId, final long orderId, final int reason,
+            final CharSequence clOrdId, final long clientSequence) {
+        return true;
+    }
+
+    /// T-0543 (ADR 056, section 2): a session's logon or logoff, a log entry in every matching
+    /// shard.
+    ///
+    /// The default does nothing and returns `true`.
+    ///
+    /// @param logon `true` for a logon, `false` for a logoff
+    /// @param sessionNumber the session's number in this sender's commands
+    /// @param senderCompId the session's `SenderCompID`
+    /// @param clientSequence the number of the client's Logon or Logout, or 0
+    ///
+    /// @return `true` if every shard's entry was enqueued, or the transport keeps none; `false` if
+    ///         the transport is closed
+    default boolean sendSession(final boolean logon, final int sessionNumber, final CharSequence senderCompId,
+            final long clientSequence) {
         return true;
     }
 

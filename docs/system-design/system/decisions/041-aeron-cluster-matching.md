@@ -171,6 +171,12 @@ member.
    a message at or below it, and answers it with the original outcome or a "duplicate" status, as
    the command type requires.
 
+   **T-0543 ([ADR 056](056-gateways-read-state-back.md), section 1): the shard gives the epoch.**
+   A producer's epoch was its start time in seconds, from its own clock. A producer now asks the
+   shard for it (`OPEN_EPOCH`), the shard gives one that its log has never given that producer and
+   writes a fence record, and a request in any other epoch is refused. The `FENCE` request and the
+   epoch setting are gone. The request identity is as above.
+
    For a resend to carry the same identity after the session process restarts, or a cold spare
    takes over, the client keeps a **durable outbox**: each command, its request identity, its shard
    and whether it was acknowledged. `OrderIdAllocator`'s watermark only stops new ids colliding, and
@@ -366,7 +372,9 @@ Consequences:
   stay bustable on `S`.
 - **The session routes by instrument to a shard's cluster**, reads every shard's output stream, and
   moves an instrument's route at the cut-over. The order-id floor (`epoch << 20`) is per producer, not
-  per shard, so order ids stay unique across shards.
+  per shard, so order ids stay unique across shards. *(T-0543: the floor is the process's start
+  time in seconds shifted by 20 bits, as before, and no longer the epoch, which each shard gives;
+  ADR 056 has the ids counted from the logs, with T-0513.)*
 - **A deployment has a shard id per matching member** in the manifest; members of different shards
   have their own ports and directories.
 - The orchestrator's `SeqNumFencedHandoff` (T-0081, a primary and standby) does not take part: the
@@ -450,6 +458,14 @@ disk, filling gaps and readers by identity are T-0533. The user's decisions are 
 - **The fork is sent by an operator's command line,** which can be run again after it was cut off.
   It is a producer of its own (a producer id from its settings, an epoch from the clock as the
   other producers take theirs).
+  - **T-0543 (ADR 056, "As built"): the fork is not a numbered request any more, the command line
+    opens no epoch and sends no fence.** An epoch's grant writes a fence record, and one of the
+    command line's own would lie after the restore's boundary and before the fork's record, where
+    a reader at the boundary cannot read past it. A fork to the incarnation that the log is
+    already in changes nothing, which is what the request's number gave before. The steps are a
+    proposal, the fork, and a proposal again. When a fork is applied, the leader tells every
+    connected client the new incarnation: a gateway that was not stopped for the restore then
+    stops itself, and any other producer opens its epoch again.
   - **The boundary does not move while the fork is tried.** The service keeps the log position of
     the last client message that wrote an output record, from the log and in its snapshot, and
     the answer to a proposal gives it. A proposal that changes nothing and a fence write no
@@ -1097,7 +1113,9 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
   to a reader of the block.
 - **The side as sent** (SP2's short sales) is T-0527, which adds a field and a block version.
 - **A block is never cut, and is at most 1,864 bytes** (`ClientBlock#MAX_LENGTH`: the entry limit
-  less the header and the command). The constant is in `market-api`, where the session layer can
+  less the header and the command). *(T-0543: 1,856 bytes, since the header is 8 bytes longer, with
+  the client's sequence number; the block is version 2, with the value counted against the
+  session's open exposure, and a gateway's replace has a block too: ADR 056, section 2.)* The constant is in `market-api`, where the session layer can
   read it, and a test in `market-cluster` keeps it equal to what `ClusterProtocol` allows.
 - **A gateway refuses an order whose block is longer,** in the translator, before the order's
   context is stored and before anything is sent: an `ExecutionReport` with `ExecType` 8 and a

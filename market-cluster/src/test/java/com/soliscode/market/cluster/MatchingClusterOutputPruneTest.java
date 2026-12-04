@@ -48,7 +48,7 @@ class MatchingClusterOutputPruneTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 8, 64 * 1024, SEGMENT)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             int member = (leader + 1) % 3;
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(13, 4);
             MatchingClusterClientBlockTest.Sent sent = new MatchingClusterClientBlockTest.Sent();

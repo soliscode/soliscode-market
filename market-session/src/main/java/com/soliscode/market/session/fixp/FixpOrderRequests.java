@@ -68,6 +68,7 @@ public final class FixpOrderRequests implements FixpApplicationHandler, FixpThro
             return;
         }
         FixpRejectSink r = rejects.begin(session, seqNo, views);
+        core.clientSequence(seqNo); // T-0543: in the request's log entry
         String missing = missingRequired(templateId);
         boolean stored = true;
         if (missing != null) {

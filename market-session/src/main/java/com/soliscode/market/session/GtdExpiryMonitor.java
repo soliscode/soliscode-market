@@ -25,6 +25,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TimeInForce;
+import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 
 /// Dedicated low-priority thread that monitors GTD order expiry times and synthesizes
@@ -192,7 +193,9 @@ public final class GtdExpiryMonitor implements Runnable {
             due = take(e -> e.expireAt() <= now || (opens != null
                     && closedNow.test(e.instrumentId()) && e.expireAt() < opens.applyAsLong(e.instrumentId())));
             for (final GtdEntry entry : due) {
-                overdueAtRecovery.add(entry.orderId());
+                if (!entry.suspended()) { // no confirmation comes for a suspended order's end
+                    overdueAtRecovery.add(entry.orderId());
+                }
             }
         }
         for (final GtdEntry entry : due) {
@@ -308,7 +311,15 @@ public final class GtdExpiryMonitor implements Runnable {
     public void track(final MutableOrderContext ctx) {
         if (ctx.timeInForce() == TimeInForce.GTD.wireValue() && ctx.gtdExpireAt() > 0) {
             unregister(ctx.orderId());
-            register(ctx.gtdExpireAt(), ctx.orderId(), (int) (ctx.orderId() >>> 48), ctx.instrumentId());
+            // T-0543 (ADR 056, section 2): the engine never had a suspended order, so its expiry is
+            // an entry of its own, not a cancel (T-0516's fault). The queued expiry itself says so:
+            // an expiry that this monitor's thread has already taken stays a suspended order's,
+            // whatever happens to the order meanwhile.
+            synchronized (lock) {
+                expiryQueue.add(new GtdEntry(ctx.gtdExpireAt(), ctx.orderId(), (int) (ctx.orderId() >>> 48),
+                        ctx.instrumentId(), ctx.isSuspended()));
+                lock.notifyAll();
+            }
         }
     }
 
@@ -373,7 +384,7 @@ public final class GtdExpiryMonitor implements Runnable {
     /// @param instrumentId instrument for routing the synthetic cancel
     public void register(final long expireAt, final long orderId, final int sessionId, final int instrumentId) {
         synchronized (lock) {
-            expiryQueue.add(new GtdEntry(expireAt, orderId, sessionId, instrumentId));
+            expiryQueue.add(new GtdEntry(expireAt, orderId, sessionId, instrumentId, false));
             lock.notifyAll();
         }
     }
@@ -432,6 +443,10 @@ public final class GtdExpiryMonitor implements Runnable {
     private void dispatchExpiry(final GtdEntry entry) {
         try {
             lastDispatchMillis = clock.getAsLong();
+            if (entry.suspended()) {
+                endSuspended(entry);
+                return;
+            }
             MatchingCommand cancelCmd = cancelCommandFactory.buildCancel(
                     entry.sessionId(), entry.instrumentId(), entry.orderId());
             expiring.add(entry.orderId());
@@ -456,8 +471,35 @@ public final class GtdExpiryMonitor implements Runnable {
         }
     }
 
+    /// T-0543: a suspended order's expiry is the end entry of its record in the shard's log. The
+    /// replies to its client, and the order's context, are T-0496's.
+    private void endSuspended(final GtdEntry entry) {
+        if (!sessionDispatcher.dispatchSuspendedEnd(entry.instrumentId(), entry.orderId(), Transport.END_EXPIRED,
+                "", 0L)) {
+            lastDispatchOutcome = "failed: suspended order " + entry.orderId() + " requeued";
+            LOG.error("The end of suspended order {} at its expiry was not sent; requeued", entry.orderId());
+            synchronized (lock) {
+                expiryQueue.add(entry);
+            }
+            return;
+        }
+        lastDispatchOutcome = "end of suspended order " + entry.orderId() + " sent";
+        LOG.info("Suspended order {} of session {} ended at its expiry", entry.orderId(), entry.sessionId());
+    }
+
+    /// T-0543: a suspended order was ended by its client's cancel: its expiry, if it is still
+    /// queued, sends nothing. One that this monitor's thread has already taken is sent as the
+    /// suspended order's end that it is (a second end, which names no record), never as a cancel.
+    ///
+    /// @param orderId the order
+    public void suspendedEnded(final long orderId) {
+        synchronized (lock) {
+            expiryQueue.removeIf(entry -> entry.orderId() == orderId && entry.suspended());
+        }
+    }
+
     /// GTD expiry entry sorted by expireAt time (ascending).
-    private record GtdEntry(long expireAt, long orderId, int sessionId, int instrumentId)
+    private record GtdEntry(long expireAt, long orderId, int sessionId, int instrumentId, boolean suspended)
             implements Comparable<GtdEntry> {
         @Override
         public int compareTo(final GtdEntry other) {

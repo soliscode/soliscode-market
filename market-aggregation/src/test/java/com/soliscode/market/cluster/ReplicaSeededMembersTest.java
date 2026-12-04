@@ -57,7 +57,7 @@ class ReplicaSeededMembersTest {
         org.agrona.IoUtil.delete(dir.toFile(), true);
         try (SpikeCluster cluster = new SpikeCluster(dir.resolve("shard"), 3, new SpikeVenue(QUIET_INSTRUMENT,
                 1 << 12), "backoff", 2_000, 1 << 12, 64 * 1024, SEGMENT);
-                ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { })) {
+                ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { })) {
             int leader = cluster.awaitLeader(TIMEOUT);
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(29, QUIET_INSTRUMENT - 1);

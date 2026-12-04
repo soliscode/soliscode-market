@@ -20,8 +20,9 @@ import com.soliscode.market.matching.VenueSnapshots;
 final class ReferenceVenue {
 
     private final MatchingVenue venue;
-    /// T-0511: the cluster's first command number is the incarnation's; commands start at 2.
-    private long commandNumber = 1L;
+    /// T-0511: the cluster's first command number is the incarnation's. T-0543: the second is the
+    /// grant of the producer's epoch; the one producer's commands start at 3.
+    private long commandNumber = 2L;
 
     ReferenceVenue(final MatchingVenue.Factory factory) {
         this.venue = factory.create(new Discard());

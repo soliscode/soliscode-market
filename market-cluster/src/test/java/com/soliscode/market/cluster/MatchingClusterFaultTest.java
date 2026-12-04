@@ -105,7 +105,7 @@ class MatchingClusterFaultTest {
         FaultRun(final SpikeProcesses processesArg) {
             this.processes = processesArg;
             Arrays.fill(ackLatency, -1L);
-            this.client = processesArg.client(1, 1, this::onAck);
+            this.client = processesArg.client(1, this::onAck);
             this.reader = new OutputStreamReader(processesArg.clientAeron(), processesArg.outputChannel(),
                     SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> delivered[0]++,
                     client::requestReplay);

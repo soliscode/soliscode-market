@@ -53,8 +53,8 @@ class CheckpointFileTest {
         } else {
             Arrays.stream(opens).forEach(Runnable::run);
         }
-        records.report(0, 10, ExecType.PARTIAL_FILL.wireValue(), 0, 30, 70, "");
-        records.report(0, 10, ExecType.REPLACE.wireValue(), 0, 0, 50, "A2");
+        RecordFeed.report(records, 0, 20, RecordFeed.exec(10, ExecType.PARTIAL_FILL, 30, 1_000, 70, ""));
+        RecordFeed.report(records, 0, 21, RecordFeed.exec(10, ExecType.REPLACE, 0, 0, 50, "A2"));
         records.fence(1, 44);
         records.incompleteFrom(1, 2);
         records.applied(0, new Place(FIRST, FIRST + 5, 0, 1009, 2, 9, 576));
@@ -87,7 +87,7 @@ class CheckpointFileTest {
         assertThat(suspended.suspended()).isTrue();
         assertThat(read.find("", "C")).hasSize(1);
         // What was read goes on as the state that was written: a report finds its record by order id.
-        read.report(1, 12, ExecType.CANCELLED.wireValue(), 0, 0, 0, "");
+        RecordFeed.report(read, 1, 22, RecordFeed.exec(12, ExecType.CANCELLED, 0, 0, 0, ""));
         assertThat(read.size()).isEqualTo(2);
     }
 
@@ -96,7 +96,8 @@ class CheckpointFileTest {
     void oneFileForAState() throws IOException {
         OrderRecords one = state(false);
         OrderRecords other = state(true);
-        other.report(2, 999, ExecType.FILL.wireValue(), 0, 1, 0, ""); // counted, and not part of the state
+        // Counted, and not part of the state.
+        RecordFeed.report(other, 2, 23, RecordFeed.exec(999, ExecType.FILL, 1, 1_000, 0, ""));
         Path first = dir.resolve("one.ckpt");
         Path second = dir.resolve("other.ckpt");
 
@@ -140,7 +141,32 @@ class CheckpointFileTest {
     }
 
     @Test
-    @DisplayName("a file of another format version is refused, though its checksum is right")
+    @DisplayName("the retention of used ClOrdIDs and the hold of reports are part of the state: a checkpoint "
+            + "holds them, and the state that is read has them")
+    void theRetentionAndTheHoldAreReadBack() throws IOException {
+        OrderRecords kept = new OrderRecords(2, 777_000_000_000L, 55_000_000_000L);
+        open(kept, 0, 4, 10, "S1", "A", false);
+        Path file = dir.resolve("values.ckpt");
+        CheckpointFile.write(kept, file);
+
+        OrderRecords read = CheckpointFile.read(file, 2);
+
+        assertThat(read.readBack().clOrdIdRetentionNanos()).isEqualTo(777_000_000_000L);
+        assertThat(read.readBack().reportHoldNanos()).isEqualTo(55_000_000_000L);
+        assertThat(state(false).readBack().clOrdIdRetentionNanos()).as("the default: 10 minutes")
+                .isEqualTo(600_000_000_000L);
+        assertThat(state(false).readBack().reportHoldNanos()).as("the default: 30 seconds").isEqualTo(30_000_000_000L);
+        // Another retention is another state: the same records give another file.
+        OrderRecords other = new OrderRecords(2, 777_000_000_001L, 55_000_000_000L);
+        open(other, 0, 4, 10, "S1", "A", false);
+        Path second = dir.resolve("other.ckpt");
+        CheckpointFile.write(other, second);
+        assertThat(Files.readAllBytes(second)).isNotEqualTo(Files.readAllBytes(file));
+    }
+
+    @Test
+    @DisplayName("a file of version 1, the format before the read-back state, is refused before a record of it "
+            + "is read, though its checksum is right")
     void anotherVersionIsRefused() throws IOException {
         Path file = dir.resolve("old.ckpt");
         CheckpointFile.write(state(false), file);
@@ -151,7 +177,9 @@ class CheckpointFileTest {
         ByteBuffer.wrap(bytes).putInt(bytes.length - Integer.BYTES, (int) checksum.getValue());
         Files.write(file, bytes);
 
-        assertRefused(file, "is of format version 0; this release reads version 1");
+        assertThat(CheckpointFile.FORMAT_VERSION).isEqualTo(2);
+        assertRefused(file, "is of format version 1; this release reads version 2");
+        assertThat(CheckpointFile.parseHeading(bytes)).as("its heading is not read either").isNull();
     }
 
     @Test

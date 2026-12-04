@@ -82,7 +82,7 @@ public final class MarketDataStreamReader implements AutoCloseable {
             final int outputStreamId, final OutputStreamReader.MarketDataHandler handler) {
         // No commands: a small outbox, and resends never arise.
         ClusterCommandClient client = ClusterCommandClient.connect(aeronDirectoryName, ingressEndpoints, egressChannel,
-                0, 1, 16, Long.MAX_VALUE / 2, (request, outcome, command) -> { });
+                0, 16, Long.MAX_VALUE / 2, (request, outcome, command) -> { });
         return new MarketDataStreamReader(client, aeron, outputChannel, outputStreamId, handler);
     }
 

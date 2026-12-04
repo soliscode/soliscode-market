@@ -7,6 +7,7 @@ package com.soliscode.market.session;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntSupplier;
 
 import org.jspecify.annotations.Nullable;
@@ -31,6 +32,10 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
     private static final Logger LOG = LoggerFactory.getLogger(ArtioOrderEntrySessions.class);
 
     private final IntSupplier allocator;
+    /// T-0543: where a session's logon and logoff entries go; `null` until [#entriesVia].
+    private @Nullable SessionDispatcher entries;
+    /// T-0543: the sessions that have a logon entry and no logoff entry yet.
+    private final Set<Integer> entered = ConcurrentHashMap.newKeySet();
     private final Set<Integer> otherProtocolIds;
     private final SessionRegistry sessionRegistry;
     private final @Nullable ParticipantIdAllocator participantIdAllocator;
@@ -81,6 +86,59 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
         return gated != null && !featureSet.supports(gated) ? FeatureRejectText.forValue(gated) : null;
     }
 
+    /// T-0543: sets where a session's logon and logoff entries go; nowhere until then.
+    ///
+    /// @param dispatcher the dispatcher to the matching shards
+    void entriesVia(final SessionDispatcher dispatcher) {
+        this.entries = dispatcher;
+    }
+
+    /// T-0543 (ADR 056, section 2): the logon entry of a session, once, and only when its participant
+    /// is connected. A session that a spare takes over offline is registered while its participant
+    /// is away: it is logged off in the log until the participant's own Logon, so that the replica
+    /// keeps its reports.
+    ///
+    /// @param connected whether the participant is connected
+    /// @param sessionId the session's number, or `null` for a session that has none
+    /// @param participantCompId the participant's CompID
+    /// @param clientSequence the number of the client's Logon, or 0
+    void logon(final boolean connected, final @Nullable Integer sessionId, final String participantCompId,
+            final long clientSequence) {
+        if (connected && sessionId != null) {
+            entry(true, sessionId, participantCompId, clientSequence);
+        }
+    }
+
+    /// T-0543 (ADR 056, section 2): a session's logon and its logoff are log entries in every
+    /// matching shard: the session's `SenderCompID` and the number that this gateway uses for it in
+    /// its commands. A transport that is not a matching cluster's keeps none. A logoff goes before
+    /// the session's cancel on disconnect, so that the cancels' reports are after it.
+    ///
+    /// @param logon `true` for a logon, `false` for a logoff
+    /// @param sessionId the session's number
+    /// @param participantCompId the participant's CompID, as its orders' client blocks have it
+    /// @param clientSequence the number of the client's Logon, or 0
+    void entry(final boolean logon, final int sessionId, final String participantCompId,
+            final long clientSequence) {
+        // One logon entry for a session, and a logoff only for a session that has one.
+        if (logon ? !entered.add(sessionId) : !entered.remove(sessionId)) {
+            return;
+        }
+        SessionDispatcher dispatcher = entries;
+        try {
+            if (dispatcher != null && !dispatcher.dispatchSession(logon, sessionId, participantCompId,
+                    Math.max(clientSequence, 0L))) {
+                LOG.error("The {} entry of session {} ({}) was not taken by every matching shard",
+                        logon ? "logon" : "logoff", sessionId, participantCompId);
+            }
+        } catch (final RuntimeException e) {
+            // The entry's failure must not keep the session from its registration or, at a
+            // disconnect, from its cancel on disconnect.
+            LOG.error("The {} entry of session {} ({}) failed", logon ? "logon" : "logoff", sessionId,
+                    participantCompId, e);
+        }
+    }
+
     @Override
     public Registration register(final SessionInfo info, final String sessionKey, final ThrottleHost host) {
         int sessionId = allocator.getAsInt();
@@ -102,6 +160,7 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
                         ctx);
             }
             LOG.info("Session logged on: {} intSessionId={}", sessionKey, sessionId);
+            entry(true, sessionId, info.targetCompId(), 0L); // T-0543
             return new Handle(info, sessionKey, sessionId, participantId, limits);
         } catch (final RuntimeException e) {
             release(sessionId);
@@ -136,6 +195,8 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
         participantIdBySessionId.remove(sessionId);
         sessionRegistry.unbindSessionId(sessionId);
         try {
+            // T-0543: the logoff entry first, so that the cancel on disconnect's reports are after it.
+            entry(false, sessionId, handle.info.targetCompId(), 0L);
             cancelOnDisconnect.onDisconnect(sessionId, handle.info.senderCompId(), handle.info.targetCompId());
         } finally {
             // after cancel on disconnect, whose pending cancel-all keeps the id from the allocator

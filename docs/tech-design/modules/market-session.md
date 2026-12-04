@@ -508,3 +508,18 @@ Feature 011 design "Disclosure models", Rule RF-AN; api-contracts "Who is named"
 - **Who is named.** The RFQ engine decides; the session layer only names. `ArtioRfqResponsePoller.counterpartyPartyId(event)` turns a non-zero `RfqEvent.counterpartyId()` into the PartyID (448): participant id → CompID (`RfqIds`) → firm (`setFirms(...)`, from the session registry); the firm id when the CompID has a firm, else the CompID. A participant id with no CompID names no one, with a WARN once per participant. The poller keeps no decision of its own, so a resend, an offline fill and a fill read back after a restart name what the event says.
 - **Parties (453).** One entry: PartyIDSource (447) `D` and PartyRole (452) `PARTY_ROLE_LIQUIDITY_PROVIDER` (35) for the dealer on every message to the requester, `PARTY_ROLE_ORDER_ORIGINATION_FIRM` (13) for the requester on the invitation (in each NoRelatedSym entry) and the dealer's status answer, `PARTY_ROLE_CONTRA_FIRM` (17) for the requester on the dealer's fill.
 - **Drop copy.** `RfqTradeDownstream` marks a `DropCopyTradeRecord` `anonymous` when the requester's leg names no one. `DropCopyConsumerThread` passes its session's firm to `ArtioTradeCaptureReportBuilder.build(record, recipientFirmId)`, which on an anonymous record leaves out the Account and ClOrdID of the side that isn't that firm's. OrderID and Side stay.
+
+## What a gateway puts in a matching shard's log (T-0543)
+
+The design is ADR 056, section 2, with "As built". On a transport that is not a matching cluster's, each of these does nothing (`Transport`'s defaults).
+
+| Class | Responsibility |
+|---|---|
+| `SessionDispatcher` | Dispatches with the client's sequence number; `dispatchSession` gives each transport a session's logon or logoff once, though it may serve several slots; `dispatchSuspendedEnd` |
+| `NewOrderBlocks` | `clientSequence`: the number of the client's message that the order-entry thread is translating, which every dispatch through it carries. `makeReplace` and `acceptedReplace`: a replace's command goes with a block of the order as the context holds it after the replace. `accepted`, `sendSuspended`, `acceptedReplace` take the value that the checks counted against the session's open exposure. `endCancelled`: a suspended order's end, once, with the cancel's `ClOrdID`. `named`: a cancel's command gets the cancel's own `ClOrdID` |
+| `PreTradeValidator` | `lastSessionCounted`: what the last `validate` counted against the session's open exposure |
+| `GtdExpiryMonitor` | A suspended good-till-date order is followed from its acceptance, and its expiry is an end entry, not a cancel; it holds no logon at recovery |
+| `ArtioOrderEntrySessions`, `ArtioMarketAcceptor` | A session's logon entry at its registration and its logoff entry at its disconnect, before the cancel on disconnect, for FIX and FIXP. The acceptor gives the core each message's `MsgSeqNum`; `FixpOrderRequests` gives FIXP's sequence number |
+| `OrphanOrders` | An order kept for its resend never takes its `ClOrdID` from a cancel's confirmation or a refusal, which now carry the cancel's |
+
+`ArtioFixTranslator` and `ArtioMarketAcceptor` are at the file-length limit (2,000 lines): what this task adds to them is in `NewOrderBlocks` and `ArtioOrderEntrySessions`.

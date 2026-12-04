@@ -150,8 +150,10 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final String CLUSTER = "--market.cluster.";
     private static final String AGGREGATION = "--market.aggregation.";
     private static final String UDP_ENDPOINT = "aeron:udp?endpoint=";
-    /// T-0539: the aggregation replicas' ports, from `aeronBasePort + 3500`: two for each replica.
+    /// T-0539: the aggregation replicas' ports, from `aeronBasePort + 3500`: three for each replica
+    /// (T-0543 added the third, where it answers gateways).
     private static final int AGGREGATION_OFFSET = 3_500;
+    private static final int AGGREGATION_PORTS = 3;
     private static final String BROADCAST_AERON = "--market.admin.broadcast-channel.aeron.";
     private static final String MANUAL_MDC = "aeron:udp?control-mode=manual";
 
@@ -533,10 +535,11 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     }
 
     /// T-0539 (ADR 055): an aggregation replica's settings. It finds each shard's members by the
-    /// cluster's hosts and base ports, as a member does. Each replica has two ports of its own, by
-    /// its place among the replicas (from `aeronBasePort + 3500`): its replays arrive at the first
-    /// and a peer's requests for a checkpoint at the second. Its peers are the other replicas, and
-    /// its directory is its own, beside the cluster's.
+    /// cluster's hosts and base ports, as a member does. Each replica has three ports of its own, by
+    /// its place among the replicas (from `aeronBasePort + 3500`): its replays arrive at the first,
+    /// a peer's requests for a checkpoint at the second, and the gateways' requests at the third
+    /// (T-0543, ADR 056). Its peers are the other replicas, and its directory is its own, beside the
+    /// cluster's.
     ///
     /// **It declares no readiness file.** A replica with no checkpoint waits for every peer to
     /// answer before it reads, and a deploy starts processes one at a time and waits for each one's
@@ -563,6 +566,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             if (replica.id().equals(host.id())) {
                 cmd.add(AGGREGATION + "replay-endpoint=" + aggregationEndpoint(replica, index, 0));
                 cmd.add(AGGREGATION + "checkpoint-endpoint=" + aggregationEndpoint(replica, index, 1));
+                cmd.add(AGGREGATION + "gateway-endpoint=" + aggregationEndpoint(replica, index, 2));
             } else {
                 peers.add(aggregationEndpoint(replica, index, 1));
             }
@@ -572,9 +576,9 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
     }
 
-    /// One of the two ports of the replica at `index` among the deployment's replicas, as `host:port`.
+    /// One of the three ports of the replica at `index` among the deployment's replicas, as `host:port`.
     private String aggregationEndpoint(final HostSpec host, final int index, final int offset) {
-        return host.address() + ":" + (aeronBasePort + AGGREGATION_OFFSET + 2 * index + offset);
+        return host.address() + ":" + (aeronBasePort + AGGREGATION_OFFSET + AGGREGATION_PORTS * index + offset);
     }
 
     /// T-0269 (ADR 043): the session process and its cold spare replicate the order-entry sessions,

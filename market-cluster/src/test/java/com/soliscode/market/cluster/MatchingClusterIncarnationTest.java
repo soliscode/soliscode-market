@@ -50,7 +50,7 @@ class MatchingClusterIncarnationTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("incarnation-restart"), 3,
                 new SpikeVenue(4, 1 << 12), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeCluster.await(() -> client.incarnation() != 0L, TIMEOUT, work, "the proposal's answer");
             long incarnation = client.incarnation();
@@ -61,7 +61,7 @@ class MatchingClusterIncarnationTest {
             assertThat(cluster.running().stream().map(i -> cluster.service(i).incarnation()).distinct())
                     .as("every member's incarnation").containsExactly(incarnation);
 
-            ClusterCommandClient second = cluster.client(2, 1, (request, outcome, command) -> { });
+            ClusterCommandClient second = cluster.client(2, (request, outcome, command) -> { });
             SpikeCluster.await(() -> second.incarnation() != 0L, TIMEOUT, second::poll, "the second proposal");
             assertThat(second.incarnation()).as("a second client's proposal changes nothing").isEqualTo(incarnation);
             assertThat(cluster.service(leader).commandNumber()).as("and takes no command number").isEqualTo(commands);
@@ -124,7 +124,7 @@ class MatchingClusterIncarnationTest {
         Path saved = dir.resolveSibling("incarnation-restored-saved");
         try (SpikeCluster cluster = new SpikeCluster(dir, 3, new SpikeVenue(4, 1 << 12), "backoff", 2_000, 1 << 14)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Ids kept = new Ids();
             OutputStreamReader reader = reader(cluster, client, kept);
             Runnable work = () -> {
@@ -147,7 +147,7 @@ class MatchingClusterIncarnationTest {
             List.of(0, 1, 2).forEach(cluster::stop);
             copy(dir, saved);
             List.of(0, 1, 2).forEach(cluster::restart);
-            Ids lost = tail(cluster, 2, eventsSaved);
+            Ids lost = tail(cluster, eventsSaved);
             assertThat(lost.incarnation).as("the same log goes on").isEqualTo(incarnation);
             assertThat(lost.execIds).isNotEmpty().doesNotContainAnyElementsOf(kept.execIds);
             // T-0520: a consumer's place in the lost end, as it saved it: the end's last record.
@@ -171,7 +171,7 @@ class MatchingClusterIncarnationTest {
             long forked = cluster.service(restoredLeader).incarnation();
             assertThat(forked).as("the fork's incarnation").isNotZero().isNotEqualTo(incarnation);
             long forkEvent = cluster.service(restoredLeader).eventNumber();
-            ClusterCommandClient operator = cluster.client(9, Integer.MAX_VALUE, (request, outcome, command) -> { });
+            ClusterCommandClient operator = cluster.client(9, (request, outcome, command) -> { });
             assertThat(ForkShardLogMain.fork(operator, forked)).as("run again with its number: nothing more is done")
                     .isEqualTo(forked);
             assertThat(cluster.service(restoredLeader).eventNumber()).isEqualTo(forkEvent);
@@ -190,10 +190,16 @@ class MatchingClusterIncarnationTest {
             cluster.service(restoredLeader).outputRecord(forkEvent - 1, lastKept);
             assertThat(boundary).as("it is where the entry of the restored log's last record ends")
                     .isEqualTo(lastKept.getLong(ClusterProtocol.OUT_POSITION_OFFSET));
+            // T-0543: the fork's sender opens no epoch, so no fence record of it is in the window
+            // between the restore's boundary and the fork.
             assertThat(forkEvent - 1).as("the fork's record follows the restored log's last").isEqualTo(eventsSaved);
+            assertThat(ClusterProtocol.kindOf(lastKept.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                    .as("the restored log's last record is none of the fork's sender")
+                    .isNotEqualTo(ClusterProtocol.OUT_FENCE);
+            assertThat(operator.epoch()).as("the operator's client has no epoch").isZero();
             operator.close();
 
-            Ids again = tail(cluster, 3, forkEvent);
+            Ids again = tail(cluster, forkEvent);
             assertThat(again.incarnation).as("every member took the fork").isEqualTo(forked);
             assertThat(cluster.running().stream().map(i -> cluster.service(i).incarnation()).distinct())
                     .containsExactly(forked);
@@ -211,6 +217,27 @@ class MatchingClusterIncarnationTest {
             MatchingClusterOutputRecordingTest.awaitRecorded(cluster, 0, through, () -> { });
             assertThat(through).as("the new end reaches past the place's record").isGreaterThan(
                     lostPlace.recordNumber());
+            // T-0543: a reader that holds nothing of the lost end reads through the fork: one from the
+            // recording's front, and one whose place is the restored log's last record, at the boundary.
+            List<byte[]> front = MatchingClusterOutputRecordingTest.read(cluster, 0, null, through, () -> { });
+            assertThat(front).as("from the front, through the fork, to the end").hasSize((int) through);
+            assertThat(ClusterProtocol.kindOf(new UnsafeBuffer(front.get((int) forkEvent - 1))
+                    .getInt(ClusterProtocol.OUT_KIND_OFFSET))).isEqualTo(ClusterProtocol.OUT_INCARNATION);
+            for (int i = 0; i < front.size(); i++) {
+                UnsafeBuffer read = new UnsafeBuffer(front.get(i));
+                boolean operatorsFence = ClusterProtocol.kindOf(read.getInt(ClusterProtocol.OUT_KIND_OFFSET))
+                        == ClusterProtocol.OUT_FENCE && read.getInt(ClusterProtocol.OUT_BODY_OFFSET) == 9;
+                assertThat(operatorsFence).as("record %d is a fence record of the fork's sender", i + 1).isFalse();
+            }
+            OutputRecordingScan.Place atBoundary = OutputRecordingScan.Place.of(incarnation,
+                    new UnsafeBuffer(front.get((int) eventsSaved - 1)), 0);
+            assertThat(atBoundary.logPosition()).isEqualTo(boundary);
+            List<byte[]> fromBoundary = MatchingClusterOutputRecordingTest.read(cluster, 0, atBoundary, through,
+                    () -> { });
+            assertThat(fromBoundary).as("from the boundary: the fork's record and what follows")
+                    .hasSize((int) (through - eventsSaved));
+            assertThat(fromBoundary.get(0)).isEqualTo(front.get((int) eventsSaved));
+
             List<OutputRecordingScan.Place> given = new ArrayList<>();
             try (AeronArchive archive = cluster.archive(0);
                     OutputRecordingReader blocks = OutputRecordingReader.openWithBlocks(archive,
@@ -235,7 +262,7 @@ class MatchingClusterIncarnationTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("incarnation-credentials"), 3,
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             SpikeCluster.await(() -> client.incarnation() != 0L, TIMEOUT, client::poll, "a client of this release");
             ConsensusModule.Context context = cluster.member(leader).consensusModule();
             long committed = context.commitPositionCounter().get();
@@ -262,7 +289,7 @@ class MatchingClusterIncarnationTest {
                 new SpikeVenue(1, 1 << 10), "backoff", 2_000, 1 << 10)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             List<Integer> outcomes = new java.util.ArrayList<>();
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> outcomes.add(outcome));
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> outcomes.add(outcome));
             Runnable work = client::poll;
             SpikeCluster.await(() -> client.incarnation() != 0L, TIMEOUT, work, "the proposal's answer");
             long incarnation = client.incarnation();
@@ -300,7 +327,7 @@ class MatchingClusterIncarnationTest {
             assertThat(client.wrongVersion()).isTrue();
             assertThat(outcomes).containsExactly(ClusterProtocol.WRONG_VERSION, ClusterProtocol.WRONG_VERSION);
             long commands = cluster.service(leader).commandNumber();
-            assertThat(client.sendFence()).as("kept in the outbox").isEqualTo(1L);
+            assertThat(client.sendAlive()).as("kept in the outbox").isEqualTo(1L);
             for (int i = 0; i < 200; i++) {
                 work.run();
             }
@@ -357,7 +384,7 @@ class MatchingClusterIncarnationTest {
     private static Ids idsOfANewLog(final Path dir) {
         try (SpikeCluster cluster = new SpikeCluster(dir, 3, new SpikeVenue(4, 1 << 12), "backoff", 2_000, 1 << 14)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Ids ids = new Ids();
             OutputStreamReader reader = reader(cluster, client, ids);
             Runnable work = () -> {
@@ -373,11 +400,11 @@ class MatchingClusterIncarnationTest {
         }
     }
 
-    /// Runs the same commands after the saved point, as a gateway with a new epoch, and returns the
+    /// Runs the same commands after the saved point, as a gateway that the shard gives a new epoch, and returns the
     /// ids of the records after `fromEvent`.
-    private static Ids tail(final SpikeCluster cluster, final int epoch, final long fromEvent) {
+    private static Ids tail(final SpikeCluster cluster, final long fromEvent) {
         int leader = cluster.awaitLeader(TIMEOUT);
-        ClusterCommandClient client = cluster.client(1, epoch, (request, outcome, command) -> { });
+        ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
         Ids ids = new Ids();
         ids.fromEvent = fromEvent;
         OutputStreamReader reader = reader(cluster, client, ids);

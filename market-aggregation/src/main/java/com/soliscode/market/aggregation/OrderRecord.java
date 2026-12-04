@@ -24,12 +24,20 @@ public final class OrderRecord {
     private final int producerId;
     private final int producerEpoch;
     private final String senderCompId;
-    private final byte[] block;
+    private byte[] block;
     private final boolean suspended;
     private String clOrdId;
+    /// T-0543: the `ClOrdID` that the record had before its last replace; empty if none.
+    private String previousClOrdId = "";
     private long openQuantity;
     private long doneQuantity;
+    /// T-0543: the value of the order's fills: the sum of price times quantity.
+    private long fillValue;
     private boolean replaced;
+    /// T-0543: where the entry of the replace whose block the record has ends in the log; 0 if the
+    /// block is the order's own. One replace's block is taken once, whichever of its records shows
+    /// first that it was accepted.
+    private long replacePosition;
 
     /// What a record is made from: the first output record of its entry, and the entry.
     ///
@@ -124,7 +132,8 @@ public final class OrderRecord {
         return clOrdId;
     }
 
-    /// The client block of the order's entry.
+    /// The client block in force: that of the order's entry, or of its last accepted replace
+    /// (T-0543), which is the order as it is after the replace.
     ///
     /// @return a copy of its bytes
     public byte[] block() {
@@ -143,7 +152,8 @@ public final class OrderRecord {
         return suspended;
     }
 
-    /// Whether the order was replaced: the block is then the order as first sent.
+    /// Whether the order was replaced. The block is then that of the last replace whose entry had
+    /// one, or the order as first sent if no replace's entry had a block.
     ///
     /// @return `true` after a replace
     public boolean replaced() {
@@ -164,23 +174,70 @@ public final class OrderRecord {
         return doneQuantity;
     }
 
+    /// The `ClOrdID` that the order had before its last replace (FIX's `OrigClOrdID`).
+    ///
+    /// @return the `ClOrdID`, empty if the order was never replaced
+    public String previousClOrdId() {
+        return previousClOrdId;
+    }
+
+    /// The value of the order's fills: the sum of price times quantity, less what a bust took back.
+    ///
+    /// @return the value
+    public long fillValue() {
+        return fillValue;
+    }
+
+    /// Where the entry of the replace whose block the record has ends in the shard's log.
+    ///
+    /// @return the log position, 0 if the block is the order's own
+    public long replacePosition() {
+        return replacePosition;
+    }
+
     void open(final long quantity) {
         openQuantity = quantity;
     }
 
-    void fill(final long quantity) {
+    void fill(final long quantity, final long price) {
         doneQuantity += quantity;
+        fillValue += quantity * price;
     }
 
-    void replace(final String newClOrdId, final long quantity) {
+    /// A bust of a fill takes the fill's quantity and value back, as a gateway does.
+    void bust(final long quantity, final long price) {
+        doneQuantity -= quantity;
+        fillValue -= quantity * price;
+    }
+
+    /// T-0543: an accepted replace's block becomes the record's, and the `ClOrdID` that the record
+    /// had becomes its previous one.
+    void switchTo(final byte[] replaceBlock, final String newClOrdId, final long position) {
+        block = replaceBlock;
+        previousClOrdId = clOrdId;
         clOrdId = newClOrdId;
+        replaced = true;
+        replacePosition = position;
+    }
+
+    /// A replace's report whose entry had no block (an admin's, or a release before T-0543): the
+    /// record takes the report's `ClOrdID`, and keeps its block.
+    void replace(final String newClOrdId, final long quantity) {
+        if (!newClOrdId.equals(clOrdId)) {
+            previousClOrdId = clOrdId;
+            clOrdId = newClOrdId;
+        }
         openQuantity = quantity;
         replaced = true;
     }
 
     /// Restores what the checkpoint holds beyond the constructor's fields.
-    void restore(final long done, final boolean wasReplaced) {
+    void restore(final long done, final boolean wasReplaced, final long value, final String previous,
+            final long position) {
         doneQuantity = done;
         replaced = wasReplaced;
+        fillValue = value;
+        previousClOrdId = previous;
+        replacePosition = position;
     }
 }

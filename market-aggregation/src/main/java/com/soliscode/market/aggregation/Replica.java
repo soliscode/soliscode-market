@@ -57,6 +57,7 @@ public final class Replica implements AutoCloseable {
     private volatile @Nullable Aeron aeron;
     private volatile @Nullable LeaderWatch watch;
     private volatile @Nullable CheckpointServer server;
+    private volatile @Nullable ReadBackServer readBackServer;
     private volatile boolean stopping;
     private volatile @Nullable String stoppedBecause;
     private volatile boolean ready;
@@ -71,6 +72,8 @@ public final class Replica implements AutoCloseable {
     private final AtomicLongArray clashes;
     private volatile int openRecords;
     private volatile int movedInstruments;
+    private volatile int usedClOrdIds;
+    private volatile int sessions;
     private volatile boolean incomplete;
     private final AtomicLongArray members;
     private final AtomicLongArray moves;
@@ -86,7 +89,7 @@ public final class Replica implements AutoCloseable {
         this.settings = settingsArg;
         removeReadiness(); // before anything can refuse the start: a file of an earlier run says nothing
         this.store = new CheckpointStore(settingsArg.directory(), settingsArg.checkpointHistory());
-        this.records = store.load(settingsArg.shards().size());
+        this.records = sameValues(store.load(settingsArg.shards().size()));
         this.entryTimes = new AtomicLongArray(settingsArg.shards().size());
         this.passedBy = new AtomicLongArray(settingsArg.shards().size());
         this.clashes = new AtomicLongArray(settingsArg.shards().size());
@@ -109,7 +112,38 @@ public final class Replica implements AutoCloseable {
         if (endpoint != null) {
             this.server = new CheckpointServer(client, endpoint, store);
         }
+        String gateways = settings.readBack().gatewayEndpoint();
+        if (gateways != null) {
+            // T-0543: an answer is assembled on the applying thread, and sent from the server's.
+            this.readBackServer = new ReadBackServer(client, gateways, this::inspect, this::ready);
+        }
         thread.start();
+    }
+
+    /// T-0543: a state made with this replica's retention of used `ClOrdID`s and hold of reports.
+    private OrderRecords emptyState() {
+        return new OrderRecords(settings.shards().size(), settings.readBack().clOrdIdRetention().toNanos(),
+                settings.readBack().reportHold().toNanos());
+    }
+
+    /// T-0543: the retention and the hold are part of the state. A checkpoint that was made with
+    /// other values holds other used `ClOrdID`s and other tails than this replica would: it is
+    /// refused, and the replica does not go on from it.
+    private @Nullable OrderRecords sameValues(final @Nullable OrderRecords state) {
+        if (state == null) {
+            return null;
+        }
+        ReadBackState kept = state.readBack();
+        long retention = settings.readBack().clOrdIdRetention().toNanos();
+        long hold = settings.readBack().reportHold().toNanos();
+        if (kept.clOrdIdRetentionNanos() != retention || kept.reportHoldNanos() != hold) {
+            throw new AggregationException(AggregationException.Reason.CHECKPOINT_MISFIT, "the checkpoint was made "
+                    + "with a ClOrdID retention of " + kept.clOrdIdRetentionNanos() + " ns and a report hold of "
+                    + kept.reportHoldNanos() + " ns, and the replica is set to " + retention + " ns and " + hold
+                    + " ns. Every replica is given the same values; to change them, start every replica without "
+                    + "its checkpoints");
+        }
+        return state;
     }
 
     private void run() {
@@ -139,18 +173,18 @@ public final class Replica implements AutoCloseable {
         Aeron client = aeron;
         if (settings.peers().isEmpty() || client == null) {
             LOG.info("The replica has no checkpoint and no peer: it starts at each recording's first record");
-            return new OrderRecords(settings.shards().size());
+            return emptyState();
         }
         CheckpointClient copier = new CheckpointClient(client, settings, store, shard -> watchedLeader(shard),
             reason -> waitingFor = reason, () -> stopping);
         OrderRecords copied = copier.copyNewest();
         waitingFor = null;
         if (copied != null || stopping) {
-            return copied;
+            return sameValues(copied);
         }
         LOG.info("The replica has no checkpoint and no peer has one that can be used: it starts at each "
                 + "recording's first record");
-        return new OrderRecords(settings.shards().size());
+        return emptyState();
     }
 
     private int watchedLeader(final int shard) {
@@ -232,6 +266,8 @@ public final class Replica implements AutoCloseable {
     private void publish(final OrderRecords state) {
         openRecords = state.size();
         movedInstruments = state.moved().size();
+        usedClOrdIds = state.readBack().used().size();
+        sessions = state.readBack().sessions().size();
         incomplete = !state.incomplete().isEmpty();
         for (int shard = 0; shard < state.shardCount(); shard++) {
             passedBy.lazySet(shard, state.reportsPassedBy(shard));
@@ -335,6 +371,29 @@ public final class Replica implements AutoCloseable {
 
     /// A reader of the records that waits for the applying thread, and its completion.
     private record Inspection(Consumer<OrderRecords> reader, CountDownLatch done, AtomicBoolean failed) {
+    }
+
+    /// T-0543: how many used `ClOrdID`s the replica keeps: those of open orders, and of orders that
+    /// closed within the retention.
+    ///
+    /// @return the count
+    public int usedClOrdIds() {
+        return usedClOrdIds;
+    }
+
+    /// T-0543: how many sessions the replica keeps a state for, counted once for each shard.
+    ///
+    /// @return the count
+    public int sessions() {
+        return sessions;
+    }
+
+    /// T-0543: the gateways' requests that the replica has answered, whatever the answer.
+    ///
+    /// @return the count, 0 if the replica answers no gateway
+    public long gatewayRequests() {
+        ReadBackServer answering = readBackServer;
+        return answering == null ? 0L : answering.answered();
     }
 
     /// Asks for a checkpoint now, whether or not anything was applied since the last one.
@@ -479,6 +538,7 @@ public final class Replica implements AutoCloseable {
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        CloseHelper.quietClose(readBackServer);
         CloseHelper.quietClose(server);
         CloseHelper.quietClose(watch);
         CloseHelper.quietClose(aeron);

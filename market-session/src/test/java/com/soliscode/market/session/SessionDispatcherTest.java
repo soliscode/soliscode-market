@@ -142,6 +142,120 @@ class SessionDispatcherTest {
         assertThat(dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 2), block)).isFalse();
     }
 
+    @Test
+    @DisplayName("T-0543: one transport that serves every slot, as a matching cluster's, gets a session entry once")
+    void aSessionEntryGoesOnceToATransportThatServesEverySlot() {
+        NewOrderBlocksTest.BlockTransport cluster = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        SessionDispatcher sessions = new SessionDispatcher(new Transport[] {cluster, cluster, cluster},
+                new int[] {0, 1, 2});
+
+        assertThat(sessions.dispatchSession(true, 7, "TRADER1", 1L)).isTrue();
+        assertThat(sessions.dispatchSession(false, 7, "TRADER1", 0L)).isTrue();
+
+        assertThat(cluster.sessions).containsExactly(
+                new NewOrderBlocksTest.SessionEntry(true, 7, "TRADER1", 1L),
+                new NewOrderBlocksTest.SessionEntry(false, 7, "TRADER1", 0L));
+    }
+
+    @Test
+    @DisplayName("T-0543: transports that differ get a session entry once each, also one that serves two slots")
+    void aSessionEntryGoesOnceToEachDistinctTransport() {
+        NewOrderBlocksTest.BlockTransport first = new NewOrderBlocksTest.BlockTransport();
+        NewOrderBlocksTest.BlockTransport second = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        SessionDispatcher sessions = new SessionDispatcher(new Transport[] {first, second, first},
+                new int[] {0, 1, 2});
+
+        assertThat(sessions.dispatchSession(true, 9, "TRADER2", 4L)).isTrue();
+
+        NewOrderBlocksTest.SessionEntry logon = new NewOrderBlocksTest.SessionEntry(true, 9, "TRADER2", 4L);
+        assertThat(first.sessions).containsExactly(logon);
+        assertThat(second.sessions).containsExactly(logon);
+    }
+
+    @Test
+    @DisplayName("T-0543: a session entry that one transport refuses answers false, and the others still get it")
+    void aSessionEntryThatATransportRefusesAnswersFalse() {
+        NewOrderBlocksTest.BlockTransport refusing = new NewOrderBlocksTest.BlockTransport();
+        NewOrderBlocksTest.BlockTransport taking = new NewOrderBlocksTest.BlockTransport();
+        refusing.closed = true;
+        @SuppressWarnings("unchecked")
+        SessionDispatcher sessions = new SessionDispatcher(new Transport[] {refusing, taking}, new int[] {0, 1});
+
+        assertThat(sessions.dispatchSession(true, 9, "TRADER2", 4L)).isFalse();
+
+        assertThat(refusing.sessions).isEmpty();
+        assertThat(taking.sessions).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("T-0543: a transport that keeps no log takes a session entry and a suspended order's end")
+    void aTransportWithoutALogTakesTheNewEntriesAndSendsNothing() {
+        assertThat(dispatcher.dispatchSession(true, 7, "TRADER1", 1L)).isTrue();
+        assertThat(dispatcher.dispatchSuspendedEnd(2, 5L, Transport.END_CANCELLED, "CXL-5", 3L)).isTrue();
+        assertThat(shard0.sent).isEmpty();
+        assertThat(shard1.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0543: a suspended order's end goes to its instrument's shard, as it was given")
+    void aSuspendedOrdersEndGoesToItsInstrumentsShard() {
+        NewOrderBlocksTest.BlockTransport first = new NewOrderBlocksTest.BlockTransport();
+        NewOrderBlocksTest.BlockTransport second = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        SessionDispatcher ends = new SessionDispatcher(new Transport[] {first, second}, new int[] {0, 0, 1});
+
+        assertThat(ends.dispatchSuspendedEnd(2, 5L, Transport.END_CANCELLED, "CXL-5", 12L)).isTrue();
+        assertThat(ends.dispatchSuspendedEnd(1, 6L, Transport.END_EXPIRED, "", 0L)).isTrue();
+        assertThat(ends.dispatchSuspendedEnd(99, 7L, Transport.END_EXPIRED, "", 0L))
+                .as("an instrument off the map is on shard 0").isTrue();
+        second.closed = true;
+        assertThat(ends.dispatchSuspendedEnd(2, 8L, Transport.END_EXPIRED, "", 0L)).isFalse();
+
+        assertThat(second.ends)
+                .containsExactly(new NewOrderBlocksTest.End(2, 5L, Transport.END_CANCELLED, "CXL-5", 12L));
+        assertThat(first.ends).containsExactly(new NewOrderBlocksTest.End(1, 6L, Transport.END_EXPIRED, "", 0L),
+                new NewOrderBlocksTest.End(99, 7L, Transport.END_EXPIRED, "", 0L));
+        assertThat(Transport.END_EXPIRED).isNotEqualTo(Transport.END_CANCELLED);
+    }
+
+    @Test
+    @DisplayName("T-0543: a broadcast command and a single-shard command carry the client's sequence number")
+    void aBroadcastAndASingleShardCommandCarryTheClientSequence() {
+        NewOrderBlocksTest.BlockTransport first = new NewOrderBlocksTest.BlockTransport();
+        NewOrderBlocksTest.BlockTransport second = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        SessionDispatcher sequenced = new SessionDispatcher(new Transport[] {first, second}, new int[] {0, 0, 1});
+
+        assertThat(sequenced.dispatch(command(CommandType.CANCEL_ALL.wireValue(), 0), 31L)).isTrue();
+        assertThat(sequenced.dispatch(command(CommandType.CANCEL.wireValue(), 2), 32L)).isTrue();
+        assertThat(sequenced.dispatch(command(CommandType.CANCEL.wireValue(), 1))).isTrue();
+
+        assertThat(first.plainSequences).as("the broadcast, then the command without a number: 0")
+                .containsExactly(31L, 0L);
+        assertThat(second.plainSequences).containsExactly(31L, 32L);
+    }
+
+    @Test
+    @DisplayName("T-0543: a command with its block, and a suspended order's block, carry the client's sequence number")
+    void aBlockCarriesTheClientSequence() {
+        NewOrderBlocksTest.BlockTransport first = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        SessionDispatcher sequenced = new SessionDispatcher(new Transport[] {first}, new int[] {0, 0});
+        ClientBlock block = new ClientBlock();
+        assertThat(block.encode(ClientBlock.TYPE_ORDER, new OrderContext(5L, "C", 1, 1, 0, 2, 0, 1L, 1L, 0L, 0L, 1, 1,
+                0L, 0L, null, 0L, (byte) 0, 0, 0L, 0), null, null, null)).isTrue();
+
+        assertThat(sequenced.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1), block, 33L)).isTrue();
+        assertThat(sequenced.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1), block)).isTrue();
+        assertThat(sequenced.dispatchSuspended(1, block, 34L)).isTrue();
+        assertThat(sequenced.dispatchSuspended(1, block)).isTrue();
+
+        assertThat(first.sentSequences).containsExactly(33L, 0L);
+        assertThat(first.suspendedSequences).containsExactly(34L, 0L);
+    }
+
     // --- Stub implementations ---
 
     static class FakeTransport implements Transport<MatchingCommand, MatchingEvent> {

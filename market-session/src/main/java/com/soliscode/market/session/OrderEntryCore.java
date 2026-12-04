@@ -26,6 +26,14 @@ import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 /// only mutator.
 public interface OrderEntryCore {
 
+    /// T-0543 (ADR 056, section 2): the number of the client's message that the next requests come
+    /// from. A matching shard's log entry carries it. A protocol's front sets it before it gives the
+    /// core a request. The default drops it.
+    ///
+    /// @param sequence the client's sequence number, or 0 if the message has none
+    default void clientSequence(final long sequence) {
+    }
+
     /// What became of a throttled request's reject.
     enum ThrottledReject {
         /// The message type has none of these rejects.

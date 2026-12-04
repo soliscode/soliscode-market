@@ -46,7 +46,7 @@ public final class OrderEntrySessionsFixture {
     private final CancelOnDisconnectHandler cancelOnDisconnect = mock(CancelOnDisconnectHandler.class);
     private final AtomicInteger nextId = new AtomicInteger(1);
     private final FeatureSetHolder featureSet = new FeatureSetHolder(massCancelEnabled());
-    private final OrderEntrySessions sessions;
+    private final ArtioOrderEntrySessions sessions;
 
     /// Creates the sessions with the throttle's action.
     ///
@@ -103,6 +103,13 @@ public final class OrderEntrySessionsFixture {
     /// @return the catalog
     public FeatureSetHolder featureSet() {
         return featureSet;
+    }
+
+    /// T-0543: sets where the sessions' logon and logoff entries go, as the acceptor does.
+    ///
+    /// @param dispatcher the dispatcher to the matching shards
+    public void entriesVia(final SessionDispatcher dispatcher) {
+        sessions.entriesVia(dispatcher);
     }
 
     /// Returns the sessions.

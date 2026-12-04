@@ -42,8 +42,8 @@ import uk.co.real_logic.artio.session.SessionWriter;
 /// its acceptor:
 ///
 /// 1. **The journal.** What has arrived of the active's journal is applied ([SessionJournalFollower]);
-///    the process opens a producer epoch newer than the active's, and issues order ids and `ExecID`s
-///    above it.
+///    the process issues order ids and `ExecID`s above the time now, which is later than the
+///    active's start.
 /// 2. **The sessions.** Each participant the journal named is taken over offline: its session, with
 ///    the messages the spare holds, numbered on from the active's (the last number held, or the
 ///    active's last recorded, whichever is higher, plus a margin over what the active may have sent
@@ -53,9 +53,10 @@ import uk.co.real_logic.artio.session.SessionWriter;
 ///    where the active's journal ended are marked `PossResend=Y`, with the `ExecID` they had. An
 ///    order of the active's the spare has no context for is kept until its participant sends it again
 ///    ([OrphanOrders]).
-/// 4. **The fence.** A request on each shard opens this process's producer epoch: no request of the
-///    active's can be applied after it, and the poller routes every event up to it before the
-///    acceptor is bound, so a request the participant sends again is known for what it is.
+/// 4. **The fence.** Each shard gives this process the producer's epoch (T-0543, ADR 056 section 1):
+///    no request of the active's can be applied after that entry, and the poller routes every event
+///    up to its fence record before the acceptor is bound, so a request the participant sends again
+///    is known for what it is.
 /// 5. **Good-till-date orders** are registered for expiry, as after a restart.
 /// 6. **Its own journal** opens, with every context, for a spare of its own.
 ///
@@ -65,6 +66,8 @@ public final class SessionTakeover {
 
     private static final Logger LOG = LoggerFactory.getLogger(SessionTakeover.class);
     private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(15);
+    /// T-0543: how long a shard may take to give this process the producer's epoch.
+    private static final long OPEN_EPOCH_NANOS = TimeUnit.SECONDS.toNanos(30);
 
     private final SessionJournalFollower follower;
     private final FollowingRouting routing;
@@ -75,7 +78,7 @@ public final class SessionTakeover {
     private final OrderContextStore store;
     private final @Nullable GtdExpiryMonitor gtdExpiryMonitor;
     private final ExecIdGenerator execIdGenerator;
-    private final int bootEpoch;
+    private final int bootSeconds;
     private final int outboundMargin;
     private final Supplier<SessionJournalPublisher> journal;
     private volatile boolean takenOver;
@@ -96,14 +99,14 @@ public final class SessionTakeover {
     /// @param storeArg the order contexts
     /// @param gtdExpiryMonitorArg the good-till-date expiry monitor, if any
     /// @param execIdGeneratorArg issues the `ExecID`s of the reports the session layer makes itself
-    /// @param bootEpochArg the producer epoch this process started with
+    /// @param bootSecondsArg when this process started, in seconds since the venue's origin
     /// @param outboundMarginArg the margin above the last number of the active's this spare knows
     /// @param journalArg opens this process's own journal
     public SessionTakeover(final SessionJournalFollower followerArg, final FollowingRouting routingArg,
             final List<ClusterSessionTransport> shardsArg, final FixLibrary libraryArg,
             final ArtioMarketAcceptor acceptorArg, final ArtioOutboundEventPoller pollerArg,
             final OrderContextStore storeArg, final @Nullable GtdExpiryMonitor gtdExpiryMonitorArg,
-            final ExecIdGenerator execIdGeneratorArg, final int bootEpochArg, final int outboundMarginArg,
+            final ExecIdGenerator execIdGeneratorArg, final int bootSecondsArg, final int outboundMarginArg,
             final Supplier<SessionJournalPublisher> journalArg) {
         this.follower = followerArg;
         this.routing = routingArg;
@@ -114,7 +117,7 @@ public final class SessionTakeover {
         this.store = storeArg;
         this.gtdExpiryMonitor = gtdExpiryMonitorArg;
         this.execIdGenerator = execIdGeneratorArg;
-        this.bootEpoch = bootEpochArg;
+        this.bootSeconds = bootSecondsArg;
         this.outboundMargin = outboundMarginArg;
         this.journal = journalArg;
     }
@@ -128,11 +131,10 @@ public final class SessionTakeover {
         LOG.info("Session takeover: applying what has arrived of the active's journal");
         follower.drainAndStop(TimeUnit.MILLISECONDS.toNanos(500), TimeUnit.SECONDS.toNanos(5));
 
-        // A new producer epoch, newer than the active's whenever the two started: the order ids and
-        // the ExecIDs this process issues start above it, and every order id below is the active's.
-        int epoch = Math.max(MatchingChannelCluster.epochNow(), bootEpoch + 1);
-        openEpoch(epoch);
-        long floor = (long) epoch << 20;
+        // The order ids and the ExecIDs that this process issues start above the time now, later than
+        // the active's start whenever the two started: every order id below is the active's. (T-0543:
+        // from the time, no longer from the producer's epoch, which each shard gives at the fence.)
+        long floor = (long) Math.max(MatchingChannelCluster.secondsNow(), bootSeconds + 1) << 20;
         acceptor.raiseOrderIdFloor(floor);
         execIdGenerator.raiseFloor(floor);
         OrphanOrders orphans = new OrphanOrders(follower::participantOfSession);
@@ -150,16 +152,6 @@ public final class SessionTakeover {
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
     }
 
-    private void openEpoch(final int epoch) {
-        for (final ClusterSessionTransport transport : shards) {
-            try {
-                transport.newEpoch(epoch);
-            } catch (final IllegalStateException e) {
-                LOG.warn("Session takeover: the epoch stays ({})", e.getMessage());
-            }
-        }
-    }
-
     private int takeOverSessions() {
         int sessions = 0;
         for (final SessionJournalFollower.Participant p : follower.participants()) {
@@ -170,16 +162,18 @@ public final class SessionTakeover {
         return sessions;
     }
 
-    /// A fence on each shard, and every event up to it routed.
+    /// The fence on each shard, and every event up to it routed. T-0543 (ADR 056, section 1): the
+    /// shard gives this process the producer's epoch, and the grant is the fence: every request of
+    /// the active that was applied has its records before the fence record.
     ///
-    /// @return the last record announced on each shard after its fence
+    /// @return the fence record of each shard
     private long[] fence() {
         long[] targets = new long[shards.size()];
         for (int shard = 0; shard < shards.size(); shard++) {
             ClusterSessionTransport transport = shards.get(shard);
-            long request = transport.sendFence();
-            await(() -> transport.acknowledgedThrough() >= request, "the fence of shard " + shard);
-            targets[shard] = transport.announced();
+            int epoch = transport.openEpoch(OPEN_EPOCH_NANOS);
+            targets[shard] = transport.fenceRecord();
+            LOG.info("Session takeover: shard {} gave epoch {}, fence record {}", shard, epoch, targets[shard]);
         }
         routing.awaitDrained(targets);
         await(routing::drained, "the events up to the fence");

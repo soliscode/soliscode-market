@@ -188,6 +188,74 @@ class PreTradeValidatorNotionalTest {
                 .isEqualTo(PreTradeValidator.ORDER_NOTIONAL_EXCEEDED);
     }
 
+    // ------------------------------------------- T-0543: the counted value
+
+    @Test
+    @DisplayName("T-0543: a limit order's counted value is its price times its quantity on the instrument's basis")
+    void aLimitOrdersCountedValueIsOnTheInstrumentsBasis() {
+        PreTradeValidator v = validator(limits(-1, 10_000_000 * DOLLAR, -1));
+        assertThat(v.lastSessionCounted()).as("before any order").isZero();
+
+        assertThat(validate(v, limit(EQUITY, Side.BUY, px("10"), 100))).isNull();
+        assertThat(v.lastSessionCounted()).as("100 × $10, per unit").isEqualTo(1_000 * DOLLAR);
+
+        assertThat(validate(v, limit(TREASURY, Side.BUY, px("99.5"), 1_000_000))).isNull();
+        assertThat(v.lastSessionCounted()).as("one million face at 99.5 percent of par").isEqualTo(995_000 * DOLLAR);
+    }
+
+    @Test
+    @DisplayName("T-0543: a market order's counted value is from the reference price that the check used")
+    void aMarketOrdersCountedValueIsFromItsReferencePrice() {
+        PreTradeValidator v = validator(limits(-1, 10_000_000 * DOLLAR, -1));
+        bestPrices.update(EQUITY, px("99"), px("101"));
+
+        assertThat(validate(v, market(EQUITY, Side.BUY, 100))).isNull();
+        assertThat(v.lastSessionCounted()).as("a buy, at the best ask").isEqualTo(10_100 * DOLLAR);
+        assertThat(validate(v, market(EQUITY, Side.SELL, 100))).isNull();
+        assertThat(v.lastSessionCounted()).as("a sell, at the best bid").isEqualTo(9_900 * DOLLAR);
+    }
+
+    @Test
+    @DisplayName("T-0543: with no open-exposure limit the counted value is 0")
+    void withNoOpenExposureLimitTheCountedValueIsZero() {
+        PreTradeValidator v = validator(limits(-1, -1, 10_000_000 * DOLLAR));
+        assertThat(validate(v, limit(EQUITY, Side.BUY, px("10"), 100))).isNull();
+        assertThat(v.lastSessionCounted()).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0543: the counted value is of the last check only: a cancel, or an order refused before it, has 0")
+    void theCountedValueIsOfTheLastCheckOnly() {
+        PreTradeValidator v = validator(limits(-1, 10_000_000 * DOLLAR, 1_500 * DOLLAR));
+        assertThat(validate(v, limit(EQUITY, Side.BUY, px("10"), 100))).isNull();
+        assertThat(v.lastSessionCounted()).isEqualTo(1_000 * DOLLAR);
+
+        OrderContext second = new OrderContext((1L << 48) | 2L, "ORD-543", EQUITY, 1, Side.BUY.wireValue(),
+                OrderType.LIMIT.wireValue(), 0, px("10"), 200, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        assertThat(validate(v, second)).as("$2,000 is over the order cap of $1,500")
+                .isEqualTo(PreTradeValidator.ORDER_NOTIONAL_EXCEEDED);
+        assertThat(v.lastSessionCounted()).as("refused: nothing counted").isZero();
+
+        assertThat(validate(v, limit(EQUITY, Side.BUY, px("10"), 120))).as("the first order again, larger").isNull();
+        assertThat(v.lastSessionCounted()).isEqualTo(1_200 * DOLLAR);
+        assertThat(v.validate(second, EQUITY, null, "F", 0, "SENDER", 0, System.currentTimeMillis()))
+                .as("a cancel passes every check").isNull();
+        assertThat(v.lastSessionCounted()).as("a cancel counts nothing").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0543: a replace's counted value is the whole order as replaced, not the change")
+    void aReplacesCountedValueIsTheWholeOrderAsReplaced() {
+        PreTradeValidator v = validator(limits(-1, 10_000_000 * DOLLAR, -1));
+        assertThat(validate(v, limit(EQUITY, Side.BUY, px("10"), 100))).isNull();
+
+        assertThat(v.validate(limit(EQUITY, Side.BUY, px("11"), 300), EQUITY, null, "G", 0, "SENDER", 0,
+                System.currentTimeMillis())).isNull();
+
+        assertThat(v.lastSessionCounted()).as("300 × $11").isEqualTo(3_300 * DOLLAR);
+        assertThat(v.lastPriorSessionNotional()).as("what it replaced").isEqualTo(1_000 * DOLLAR);
+    }
+
     // --------------------------------------------------------------- helpers
 
     /// Daily notional, open exposure and order notional caps (-1 = none).

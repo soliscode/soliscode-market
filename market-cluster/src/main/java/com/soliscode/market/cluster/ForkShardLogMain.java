@@ -5,13 +5,11 @@
 package com.soliscode.market.cluster;
 
 import java.security.SecureRandom;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.api.RealTime;
 
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
@@ -43,9 +41,7 @@ public final class ForkShardLogMain {
 
     private static final Logger LOG = LoggerFactory.getLogger(ForkShardLogMain.class);
     private static final long TIMEOUT_NANOS = 60_000_000_000L;
-    private static final long EPOCH_ORIGIN_SECONDS = 1_767_225_600L; // 2026-01-01T00:00:00Z, as the venue's producers
     private static final int OUTBOX = 16;
-    private static final long EPOCH_WAIT_NANOS = 10_000_000L;
     private static final int HEX = 16;
     private static final int MIN_ARGS = 3;
 
@@ -67,9 +63,6 @@ public final class ForkShardLogMain {
 
         /// Asks the shard for its incarnation again.
         void askIncarnation();
-
-        /// Sends a fence.
-        void sendFence();
 
         /// Sends the fork.
         ///
@@ -108,28 +101,13 @@ public final class ForkShardLogMain {
             return 2;
         }
         long earlier = args.length > MIN_ARGS ? Long.parseUnsignedLong(args[MIN_ARGS], HEX) : 0L;
-        int epoch = nextEpoch();
         try (MediaDriver driver = MediaDriver.launchEmbedded(new MediaDriver.Context()
                 .threadingMode(ThreadingMode.SHARED).dirDeleteOnStart(true).dirDeleteOnShutdown(true));
                 ClusterCommandClient client = ClusterCommandClient.connect(driver.aeronDirectoryName(), args[0],
-                        args[1], Integer.parseInt(args[2]), epoch, OUTBOX, 1_000_000_000L,
+                        args[1], Integer.parseInt(args[2]), OUTBOX, 1_000_000_000L,
                         (request, outcome, command) -> { })) {
             return fork(client, earlier) != 0L ? 0 : 1;
         }
-    }
-
-    /// This run's producer epoch: the seconds since the epochs' origin, taken at the start of the next
-    /// second. Two runs one after the other therefore never share an epoch, and the later one's is
-    /// the higher: with the same epoch, the shard would take the second run's fork for a repeat of
-    /// the first run's request.
-    ///
-    /// @return the epoch
-    static int nextEpoch() {
-        long second = RealTime.millis() / 1_000L;
-        while (RealTime.millis() / 1_000L == second) {
-            LockSupport.parkNanos(EPOCH_WAIT_NANOS);
-        }
-        return (int) (second + 1 - EPOCH_ORIGIN_SECONDS);
     }
 
     /// Forks the log of the shard a client is connected to.
@@ -152,11 +130,6 @@ public final class ForkShardLogMain {
             @Override
             public void askIncarnation() {
                 client.askIncarnation();
-            }
-
-            @Override
-            public void sendFence() {
-                client.sendFence();
             }
 
             @Override
@@ -199,12 +172,6 @@ public final class ForkShardLogMain {
                 + "it again with {} as its last argument.", Long.toHexString(parent), Long.toHexString(incarnation),
                 boundary, Long.toHexString(incarnation));
         int outcome = sendFork(client, incarnation, boundary, timeoutNanos);
-        if (outcome == ClusterProtocol.STALE_EPOCH) {
-            LOG.error("The fork was not applied: another run of this producer has a later epoch (this host's "
-                    + "clock is behind that run's). Nothing changed. Run this on a host whose clock is right, or "
-                    + "when the clocks agree, with {}.", Long.toHexString(incarnation));
-            return 0L;
-        }
         if (outcome != ClusterProtocol.APPLIED && outcome != ClusterProtocol.DUPLICATE) {
             LOG.error("The fork was not applied (outcome {}; -1 is no answer in the time allowed). If it was "
                     + "refused, nothing changed: run this again for another number. If it was not answered, run "
@@ -223,20 +190,22 @@ public final class ForkShardLogMain {
         return incarnation;
     }
 
-    /// Sends the fence and the fork, and waits for the fork's outcome.
+    /// Sends the fork, and waits for its outcome. T-0543: the fork is not a numbered request, and this
+    /// producer opens no epoch: nothing is written between the restore's boundary and the fork's
+    /// record. A second run's fork to another number is a fork of its own, and one to the same
+    /// number, once the first was applied, changes nothing.
     ///
     /// @return the outcome, or -1 if none came in the time allowed
     private static int sendFork(final Shard client, final long incarnation, final long boundary,
             final long timeoutNanos) {
         int[] outcome = {-1};
-        long[] forkRequest = {0L};
         client.onAck((request, result, command) -> {
-            if (request == forkRequest[0]) {
+            if (request == 0L) {
                 outcome[0] = result;
             }
         });
-        client.sendFence();
-        forkRequest[0] = client.sendFork(incarnation, boundary);
+        // Offered until the cluster takes it: it is not kept in an outbox.
+        await(client, () -> client.sendFork(incarnation, boundary) == 0L, timeoutNanos);
         await(client, () -> outcome[0] >= 0, timeoutNanos);
         return outcome[0];
     }

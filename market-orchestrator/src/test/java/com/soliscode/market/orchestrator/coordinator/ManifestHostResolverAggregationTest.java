@@ -77,11 +77,14 @@ class ManifestHostResolverAggregationTest {
         Map<String, String> first = args(resolver, "host-2:aggregation-replica");
         Map<String, String> second = args(resolver, "host-3:aggregation-replica");
 
+        // T-0543: three ports for each replica; the third is where it answers gateways.
         assertThat(first).containsEntry("market.aggregation.replay-endpoint", "10.0.0.2:44500")
             .containsEntry("market.aggregation.checkpoint-endpoint", "10.0.0.2:44501")
-            .containsEntry("market.aggregation.peers", "10.0.0.3:44503");
-        assertThat(second).containsEntry("market.aggregation.replay-endpoint", "10.0.0.3:44502")
-            .containsEntry("market.aggregation.checkpoint-endpoint", "10.0.0.3:44503")
+            .containsEntry("market.aggregation.gateway-endpoint", "10.0.0.2:44502")
+            .containsEntry("market.aggregation.peers", "10.0.0.3:44504");
+        assertThat(second).containsEntry("market.aggregation.replay-endpoint", "10.0.0.3:44503")
+            .containsEntry("market.aggregation.checkpoint-endpoint", "10.0.0.3:44504")
+            .containsEntry("market.aggregation.gateway-endpoint", "10.0.0.3:44505")
             .containsEntry("market.aggregation.peers", "10.0.0.2:44501");
     }
 

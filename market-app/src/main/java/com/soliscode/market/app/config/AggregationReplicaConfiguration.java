@@ -47,6 +47,9 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 /// | `egress-endpoint` | Where the clusters answer. Default: the replay endpoint's host, any port. |
 /// | `checkpoint-endpoint` | Where this replica answers a peer's request for a checkpoint. Unset: it answers none. |
 /// | `peers` | The other replicas' checkpoint endpoints, separated by commas. |
+/// | `gateway-endpoint` | Where this replica answers gateways (T-0543, ADR 056). Unset: it answers none. |
+/// | `clordid-retention` | How long a used `ClOrdID` is kept after its order closed. Default `10m`. |
+/// | `report-hold` | How long a report is held in a logged-on session's tail. Default `30s`. |
 ///
 /// `market.readiness-file` is written while the replica is ready, and removed while it waits or
 /// after it has stopped reading.
@@ -96,12 +99,32 @@ public class AggregationReplicaConfiguration {
                 replay, environment.getProperty(PREFIX + "archive-response-endpoint", anyPort),
                 environment.getProperty(PREFIX + "egress-endpoint", anyPort),
                 checkpoint.isBlank() ? null : checkpoint, list(environment.getProperty(PREFIX + "peers", "")),
-                readiness.isBlank() ? null : Path.of(readiness));
+                readiness.isBlank() ? null : Path.of(readiness), readBack(environment));
+    }
+
+    /// T-0543 (ADR 056, "Settings"): what the replica keeps for gateways, and where it answers them.
+    private static ReplicaSettings.ReadBack readBack(final Environment environment) {
+        String gateways = environment.getProperty(PREFIX + "gateway-endpoint", "");
+        try {
+            if (!gateways.isBlank()) {
+                ReplicaSettings.hostOf(gateways);
+            }
+            return new ReplicaSettings.ReadBack(
+                    environment.getProperty(PREFIX + "clordid-retention", Duration.class,
+                            ReplicaSettings.ReadBack.DEFAULTS.clOrdIdRetention()),
+                    environment.getProperty(PREFIX + "report-hold", Duration.class,
+                            ReplicaSettings.ReadBack.DEFAULTS.reportHold()),
+                    gateways.isBlank() ? null : gateways);
+        } catch (final IllegalArgumentException e) {
+            throw new IllegalStateException(PREFIX + "gateway-endpoint, clordid-retention or report-hold: "
+                    + e.getMessage(), e);
+        }
     }
 
     /// The replica's gauges (`observability.md`, "Aggregation Replica"). For the replica:
     /// `aggregation.replica.ready`, `.stopped`, `.waiting`, `.incomplete`, `.records`,
-    /// `.moved-instruments`, `.checkpoints`, `.checkpoint.bytes`, `.checkpoint.write-millis`. For
+    /// `.moved-instruments`, `.used-clordids`, `.sessions`, `.gateway-requests` (T-0543),
+    /// `.checkpoints`, `.checkpoint.bytes`, `.checkpoint.write-millis`. For
     /// each shard, tagged `shard`: `aggregation.replica.shard.member`, `.record`, `.entry-time`,
     /// `.held`, `.moves`, `.reports-passed-by`, `.clashes`.
     ///
@@ -120,6 +143,10 @@ public class AggregationReplicaConfiguration {
             Gauge.builder("aggregation.replica.incomplete", replica, r -> r.incomplete() ? 1 : 0).register(registry);
             Gauge.builder("aggregation.replica.records", replica, Replica::openRecords).register(registry);
             Gauge.builder("aggregation.replica.moved-instruments", replica, Replica::movedInstruments)
+                    .register(registry);
+            Gauge.builder("aggregation.replica.used-clordids", replica, Replica::usedClOrdIds).register(registry);
+            Gauge.builder("aggregation.replica.sessions", replica, Replica::sessions).register(registry);
+            Gauge.builder("aggregation.replica.gateway-requests", replica, Replica::gatewayRequests)
                     .register(registry);
             Gauge.builder("aggregation.replica.checkpoints", replica, Replica::checkpoints).register(registry);
             Gauge.builder("aggregation.replica.checkpoint.bytes", replica, Replica::lastCheckpointBytes)

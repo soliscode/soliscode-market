@@ -57,7 +57,7 @@ class ReplicaStartTest {
                 .isInstanceOfSatisfying(AggregationException.class,
                         e -> assertThat(e.reason()).isEqualTo(AggregationException.Reason.CHECKPOINT_REFUSED))
                 .hasMessageContaining(String.valueOf(newest.getFileName()))
-                .hasMessageContaining("format version 0; this release reads version 1");
+                .hasMessageContaining("format version 0; this release reads version 2");
         assertThat(Files.readAllBytes(newest)).as("the refused file is left as it is").isEqualTo(bytes);
         assertThat(ready).as("a readiness file of an earlier run does not outlive a refused start").doesNotExist();
     }
@@ -87,5 +87,57 @@ class ReplicaStartTest {
                 .isFalse();
         assertThat(replica.member(0)).isEqualTo(-1);
         assertThat(replica.openRecords()).isZero();
+    }
+
+    private ReplicaSettings settings(final Duration retention, final Duration hold) {
+        ShardSource source = new ShardSource(List.of("localhost"), 20_000);
+        return new ReplicaSettings(dir, List.of(source, source), Duration.ofMinutes(1), Duration.ofMillis(20),
+                Duration.ofHours(24), "unused", "localhost:0", "localhost:0", "localhost:0", null, List.of(),
+                dir.resolve("ready"), new ReplicaSettings.ReadBack(retention, hold, null));
+    }
+
+    @Test
+    @DisplayName("a replica set to another ClOrdID retention or report hold than its own checkpoint was made with "
+            + "does not start, and names both values; with the checkpoint's values it starts")
+    void otherValuesThanTheCheckpointsStopTheStart() {
+        CheckpointStore store = new CheckpointStore(dir, Duration.ofHours(24));
+        OrderRecords records = new OrderRecords(2, Duration.ofMinutes(7).toNanos(), Duration.ofSeconds(20).toNanos());
+        records.applied(0, new Place(5, 5, 0, 7, 1, 7, 448));
+        Path newest = store.write(records);
+
+        assertThatThrownBy(() -> new Replica(settings(Duration.ofMinutes(10), Duration.ofSeconds(20))))
+                .isInstanceOfSatisfying(AggregationException.class,
+                        e -> assertThat(e.reason()).isEqualTo(AggregationException.Reason.CHECKPOINT_MISFIT))
+                .hasMessageContaining("a ClOrdID retention of 420000000000 ns and a report hold of 20000000000 ns")
+                .hasMessageContaining("set to 600000000000 ns and 20000000000 ns");
+        assertThatThrownBy(() -> new Replica(settings(Duration.ofMinutes(7), Duration.ofSeconds(30))))
+                .isInstanceOfSatisfying(AggregationException.class,
+                        e -> assertThat(e.reason()).isEqualTo(AggregationException.Reason.CHECKPOINT_MISFIT))
+                .hasMessageContaining("a ClOrdID retention of 420000000000 ns and a report hold of 20000000000 ns")
+                .hasMessageContaining("set to 420000000000 ns and 30000000000 ns");
+        assertThatThrownBy(() -> new Replica(settings(2))).as("the defaults are other values too")
+                .isInstanceOf(AggregationException.class);
+        assertThat(newest).as("the refused checkpoint is left").exists();
+
+        Replica replica = new Replica(settings(Duration.ofMinutes(7), Duration.ofSeconds(20)));
+        assertThat(replica.place(0).recordNumber()).isEqualTo(7);
+        assertThat(replica.usedClOrdIds()).isZero();
+        assertThat(replica.sessions()).isZero();
+        assertThat(replica.gatewayRequests()).as("a replica with no gateway endpoint answers none").isZero();
+    }
+
+    @Test
+    @DisplayName("the settings' defaults are a retention of 10 minutes, a hold of 30 seconds and no gateway "
+            + "endpoint; a retention or a hold that is not positive is refused")
+    void theReadBackSettings() {
+        ReplicaSettings defaults = settings(2);
+
+        assertThat(defaults.readBack().clOrdIdRetention()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(defaults.readBack().reportHold()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(defaults.readBack().gatewayEndpoint()).isNull();
+        assertThatThrownBy(() -> new ReplicaSettings.ReadBack(Duration.ZERO, Duration.ofSeconds(30), null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("positive");
+        assertThatThrownBy(() -> new ReplicaSettings.ReadBack(Duration.ofMinutes(10), Duration.ofSeconds(-1), null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("positive");
     }
 }

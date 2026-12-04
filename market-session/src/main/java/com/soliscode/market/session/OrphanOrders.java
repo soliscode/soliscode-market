@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RealTime;
 
@@ -78,7 +79,10 @@ public final class OrphanOrders {
             byOrderId.put(event.orderId(), orphan);
         }
         orphan.events.add(copy(event));
-        if (orphan.clOrdId.isEmpty() && !event.clOrdId().isEmpty()) {
+        // T-0543: a cancel's command carries the cancel's own ClOrdID now, and so do its reports: the
+        // order's ClOrdID is never taken from a cancel's confirmation or from a refusal.
+        if (orphan.clOrdId.isEmpty() && !event.clOrdId().isEmpty() && event.refusedCommandType() == 0
+                && event.execType() != ExecType.CANCELLED.wireValue()) {
             orphan.clOrdId = event.clOrdId();
         }
         LOG.info("Order {} has no context: event kept (execType={}) until its ClOrdID {} is sent again",

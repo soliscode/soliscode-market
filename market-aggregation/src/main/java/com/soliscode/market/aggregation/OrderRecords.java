@@ -20,7 +20,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.aggregation.AggregationException.Reason;
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.cluster.ClientBlockReader;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
 
 /// T-0539 (ADR 055, sections 4 to 6) — a replica's state: the record of every client order that is
@@ -49,6 +52,8 @@ public final class OrderRecords {
     private final NavigableMap<Integer, Long> incompleteFrom = new TreeMap<>();
     private final long[] reportsPassedBy;
     private final long[] clashes;
+    /// T-0543 (ADR 056, section 3): what a gateway reads back beside the records.
+    private final ReadBackState readBack;
 
     /// A record's name.
     ///
@@ -83,10 +88,20 @@ public final class OrderRecords {
         }
     }
 
-    /// Creates an empty state.
+    /// Creates an empty state, with the default retention of used `ClOrdID`s and hold of reports.
     ///
     /// @param shardCountArg how many shards the replica reads
     public OrderRecords(final int shardCountArg) {
+        this(shardCountArg, ReadBackState.DEFAULT_CLORDID_RETENTION_NANOS, ReadBackState.DEFAULT_REPORT_HOLD_NANOS);
+    }
+
+    /// Creates an empty state.
+    ///
+    /// @param shardCountArg how many shards the replica reads
+    /// @param clOrdIdRetentionNanos how long a used `ClOrdID` is kept after its order closed
+    /// @param reportHoldNanos how long a report is held in a logged-on session's tail
+    public OrderRecords(final int shardCountArg, final long clOrdIdRetentionNanos, final long reportHoldNanos) {
+        this.readBack = new ReadBackState(shardCountArg, clOrdIdRetentionNanos, reportHoldNanos);
         this.shardCount = shardCountArg;
         this.places = new Place[shardCountArg];
         this.reportsPassedBy = new long[shardCountArg];
@@ -101,6 +116,14 @@ public final class OrderRecords {
     /// @return the shard count
     public int shardCount() {
         return shardCount;
+    }
+
+    /// T-0543: what a gateway reads back beside the records: the used `ClOrdID`s, the producers,
+    /// the sessions and their report tails.
+    ///
+    /// @return that part of the state
+    public ReadBackState readBack() {
+        return readBack;
     }
 
     /// Whether an output record is the first of its entry that this state meets: its log position
@@ -131,6 +154,7 @@ public final class OrderRecords {
         OrderRecord record = new OrderRecord(origin, senderCompId == null ? "" : senderCompId, clOrdId, block,
                 suspended, quantity);
         add(record, true);
+        readBack.used(record.shard(), record.senderCompId(), clOrdId, record.orderId(), origin.producerId());
         return record;
     }
 
@@ -160,23 +184,31 @@ public final class OrderRecords {
         sameKey.add(record);
     }
 
-    /// Applies an execution report of a shard's output to the order's record (section 4's table).
-    /// A report for an order without a record is counted and passed by.
+    /// Applies an execution report of a shard's output to the order's record (section 4's table),
+    /// and adds it to the report tail of the order's session (T-0543, ADR 056 section 3). A report
+    /// for an order without a record is counted and passed by.
+    ///
+    /// - The report's `ClOrdID` is that of the request that made it: it is a used one.
+    /// - The engine's refusal of a cancel or a replace changes nothing of the order. It is in the
+    ///   tail if its record has the refused request's `ClOrdID`; one with none is the refusal of a
+    ///   cancel that the venue made itself, for which no reply is made.
+    /// - An accepted replace's block becomes the record's at the first record of the replace's
+    ///   entry that shows that it was accepted: a fill that the replace itself made, or its report.
+    /// - A fill adds its quantity and value, and a bust of a fill takes them back.
     ///
     /// @param shard the shard whose output reports it
-    /// @param orderId the report's order id
-    /// @param execType the report's type ([ExecType]'s wire value)
-    /// @param refusedCommandType the request that the report refuses, or 0
-    /// @param fillQuantity the report's fill quantity
-    /// @param leavesQuantity the report's leaves
-    /// @param clOrdId the report's `ClOrdID`: for a replace, the replace's own
+    /// @param place the report's output record
+    /// @param event the report
+    /// @param entry the record's entry in the shard's log
+    /// @param record the output record's bytes, header included; kept in the tail, not copied
+    /// @param replaceBlock the client block of the entry, if the entry is a replace of this order
+    ///        with a block; else `null`
+    /// @param replaceClOrdId that block's `ClOrdID`, or empty
     /// @throws AggregationException if two open records of the shard have the order id
-    public void report(final int shard, final long orderId, final int execType, final int refusedCommandType,
-            final long fillQuantity, final long leavesQuantity, final String clOrdId) {
-        if (refusedCommandType != 0 || execType == ExecType.BUST_CANCEL.wireValue()
-                || execType == ExecType.BUST_CORRECT.wireValue()) {
-            return; // a refused cancel or replace, or a change to a trade: nothing about the order
-        }
+    public void report(final int shard, final Place place, final MatchingEvent event,
+            final ClientBlockReader.Entry entry, final byte[] record, final byte @Nullable [] replaceBlock,
+            final String replaceClOrdId) {
+        long orderId = event.orderId();
         List<OrderRecord> found = byOrderId.get(shard).get(orderId);
         if (found == null || found.isEmpty()) {
             reportsPassedBy[shard]++;
@@ -187,33 +219,120 @@ public final class OrderRecords {
                     + orderId + ", which two open records have: first output records "
                     + found.get(0).firstRecordNumber() + " and " + found.get(1).firstRecordNumber());
         }
-        OrderRecord record = found.get(0);
-        if (execType == ExecType.NEW.wireValue()) {
-            record.open(leavesQuantity);
-        } else if (execType == ExecType.PARTIAL_FILL.wireValue()) {
-            record.fill(fillQuantity);
-            record.open(leavesQuantity);
-        } else if (execType == ExecType.REPLACE.wireValue()) {
-            rekey(record, clOrdId, leavesQuantity);
-        } else if (execType == ExecType.FILL.wireValue() || execType == ExecType.CANCELLED.wireValue()
-                || execType == ExecType.EXPIRED.wireValue() || execType == ExecType.REJECTED.wireValue()) {
-            end(record);
+        OrderRecord order = found.get(0);
+        String requestClOrdId = event.clOrdId();
+        ClientBlock.Order block = entry.block();
+        // A report's ClOrdID is its command's, which holds 64 bytes of it. An entry with a block for
+        // this order has its whole ClOrdID there, and that one was kept at the entry: the echo is
+        // kept only for a request with no block (a cancel).
+        if (!requestClOrdId.isEmpty() && (block == null || block.order().orderId() != orderId)) {
+            readBack.used(shard, order.senderCompId(), requestClOrdId, orderId, entry.producerId());
         }
-        // Any other type is one that this release does not write: nothing is guessed from it.
+        if (event.refusedCommandType() != 0) {
+            if (!requestClOrdId.isEmpty()) {
+                tail(shard, place, entry, order, record);
+            }
+            return;
+        }
+        int execType = event.execType();
+        switchBlock(order, place, event, replaceBlock, replaceClOrdId);
+        change(order, place, event);
+        // A bust's correction, and any type that this release does not write, changes nothing.
+        tail(shard, place, entry, order, record);
+        if (execType == ExecType.FILL.wireValue() || execType == ExecType.CANCELLED.wireValue()
+                || execType == ExecType.EXPIRED.wireValue() || execType == ExecType.REJECTED.wireValue()) {
+            end(order);
+        }
+    }
+
+    /// An accepted replace's block becomes the record's, once for the replace's entry: at a fill
+    /// that the replace itself made, or at its report, whichever comes first.
+    private void switchBlock(final OrderRecord order, final Place place, final MatchingEvent event,
+            final byte @Nullable [] replaceBlock, final String replaceClOrdId) {
+        if (replaceBlock != null && order.replacePosition() != place.logPosition()
+                && (event.isReplaceFill() || event.execType() == ExecType.REPLACE.wireValue())) {
+            unkey(order);
+            order.switchTo(replaceBlock, replaceClOrdId, place.logPosition());
+            key(order, "A replace's ClOrdID");
+        }
+    }
+
+    /// What a report that is not a refusal changes of the order's quantities and `ClOrdID`.
+    private void change(final OrderRecord order, final Place place, final MatchingEvent event) {
+        int execType = event.execType();
+        if (execType == ExecType.NEW.wireValue()) {
+            order.open(event.leavesQuantity());
+        } else if (execType == ExecType.PARTIAL_FILL.wireValue() || execType == ExecType.FILL.wireValue()) {
+            order.fill(event.fillQuantity(), event.fillPrice());
+            order.open(event.leavesQuantity());
+        } else if (execType == ExecType.REPLACE.wireValue()) {
+            if (order.replacePosition() == place.logPosition()) {
+                order.open(event.leavesQuantity());
+            } else {
+                rekey(order, event.clOrdId(), event.leavesQuantity()); // a replace whose entry has no block
+            }
+        } else if (execType == ExecType.BUST_CANCEL.wireValue()) {
+            order.bust(event.fillQuantity(), event.fillPrice());
+        }
+    }
+
+    private void tail(final int shard, final Place place, final ClientBlockReader.Entry entry,
+            final OrderRecord order, final byte[] record) {
+        readBack.report(shard, order.senderCompId(), new ReadBackState.Report(place.recordNumber(),
+                place.incarnation(), entry.timestamp(), record, ReadBackState.After.of(order)));
+    }
+
+    /// Whether an order of a shard has an open record.
+    ///
+    /// @param shard the shard
+    /// @param orderId the order
+    /// @return `true` if at least one open record of the shard has the order id
+    public boolean hasOpen(final int shard, final long orderId) {
+        List<OrderRecord> found = byOrderId.get(shard).get(orderId);
+        return found != null && !found.isEmpty();
+    }
+
+    /// T-0543 (ADR 056, section 2): a suspended order's end entry: its record ends. An end that
+    /// names an order without a record, or one that is not suspended, changes nothing.
+    ///
+    /// The `ClOrdID` of the client's cancel, which the end carries, is a used one, and closes with
+    /// the order.
+    ///
+    /// @param shard the shard whose log holds the end
+    /// @param orderId the order
+    /// @param cancelClOrdId the `ClOrdID` of the client's cancel, empty for an expiry
+    /// @param producerId the gateway that sent the end
+    /// @return whether a record ended
+    public boolean endSuspended(final int shard, final long orderId, final String cancelClOrdId,
+            final int producerId) {
+        List<OrderRecord> found = byOrderId.get(shard).get(orderId);
+        if (found == null || found.size() != 1 || !found.get(0).suspended()) {
+            return false;
+        }
+        if (!cancelClOrdId.isEmpty()) {
+            readBack.used(shard, found.get(0).senderCompId(), cancelClOrdId, orderId, producerId);
+        }
+        end(found.get(0));
+        return true;
     }
 
     private void rekey(final OrderRecord record, final String clOrdId, final long leavesQuantity) {
         unkey(record);
         // A replace's report always carries the replace's own ClOrdID; an empty one keeps the old.
         record.replace(clOrdId.isEmpty() ? record.clOrdId() : clOrdId, leavesQuantity);
+        // A replace's ClOrdID is cut at 64 bytes in the output: two can then be equal.
+        key(record, "A replace's ClOrdID");
+    }
+
+    /// Puts a record under its key again, after its `ClOrdID` changed; a clash is counted.
+    private void key(final OrderRecord record, final String what) {
         List<OrderRecord> sameKey = byKey.computeIfAbsent(key(record), key -> new ArrayList<>(1));
         if (!sameKey.isEmpty()) {
-            // A replace's ClOrdID is cut at 64 bytes in the output: two can then be equal.
             clashes[record.shard()]++;
-            LOG.warn("A replace's ClOrdID is that of an open order: shard {} record {} (order id {}), and shard {} "
-                    + "record {} (order id {}). Both records are kept.", record.shard(), record.firstRecordNumber(),
-                    record.orderId(), sameKey.get(0).shard(), sameKey.get(0).firstRecordNumber(),
-                    sameKey.get(0).orderId());
+            LOG.warn("{} is that of an open order: shard {} record {} (order id {}), and shard {} "
+                    + "record {} (order id {}). Both records are kept.", what, record.shard(),
+                    record.firstRecordNumber(), record.orderId(), sameKey.get(0).shard(),
+                    sameKey.get(0).firstRecordNumber(), sameKey.get(0).orderId());
         }
         sameKey.add(record);
     }
@@ -238,6 +357,7 @@ public final class OrderRecords {
             sameId.remove(record);
             if (sameId.isEmpty()) {
                 ids.remove(record.orderId());
+                readBack.closed(record.shard(), record.orderId()); // T-0543: its used ClOrdIDs' retention starts
             }
         }
     }
@@ -272,6 +392,13 @@ public final class OrderRecords {
     /// @param shard the shard, as the replica numbers it
     /// @param place the record
     public void applied(final int shard, final Place place) {
+        places[shard] = place;
+        readBack.applied(shard, place.recordNumber(), place.incarnation());
+    }
+
+    /// Puts back a shard's place that a checkpoint held. The incarnations of the shard's records
+    /// are restored from the checkpoint themselves.
+    void restorePlace(final int shard, final Place place) {
         places[shard] = place;
     }
 

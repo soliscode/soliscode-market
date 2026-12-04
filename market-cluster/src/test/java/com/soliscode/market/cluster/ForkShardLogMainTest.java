@@ -23,14 +23,15 @@ class ForkShardLogMainTest {
     private static final long PARENT = 0x1111L;
 
     @Test
-    @DisplayName("a first run sends a fence, then the fork with the boundary it read, and reports the new incarnation")
-    void aFirstRunSendsAFenceThenTheFork() {
+    @DisplayName("a first run sends the fork alone, with the boundary it read, and reports the new incarnation")
+    void aFirstRunSendsTheFork() {
         FakeShard shard = new FakeShard(PARENT, 4_096L);
 
         long forked = ForkShardLogMain.fork(shard, 0L, SHORT);
 
         assertThat(forked).isNotZero().isNotEqualTo(PARENT);
-        assertThat(shard.sent).containsExactly("fence", "fork " + Long.toHexString(forked) + " 4096");
+        assertThat(shard.sent).as("T-0543: the fork alone: no fence, and no request for an epoch")
+                .containsExactly("fork " + Long.toHexString(forked) + " 4096");
         assertThat(shard.incarnation).isEqualTo(forked);
     }
 
@@ -43,7 +44,7 @@ class ForkShardLogMainTest {
 
         FakeShard cutOff = new FakeShard(PARENT, 4_096L);
         assertThat(ForkShardLogMain.fork(cutOff, 0x7777L, SHORT)).isEqualTo(0x7777L);
-        assertThat(cutOff.sent).containsExactly("fence", "fork 7777 4096");
+        assertThat(cutOff.sent).containsExactly("fork 7777 4096");
     }
 
     @Test
@@ -63,14 +64,33 @@ class ForkShardLogMainTest {
         assertThat(ForkShardLogMain.fork(refusing, 0L, SHORT)).isZero();
         assertThat(refusing.incarnation).isEqualTo(PARENT);
 
-        FakeShard later = new FakeShard(PARENT, 4_096L);
-        later.forkOutcome = ClusterProtocol.STALE_EPOCH; // another run of this producer has a later epoch
-        assertThat(ForkShardLogMain.fork(later, 0L, SHORT)).isZero();
-        assertThat(later.incarnation).isEqualTo(PARENT);
+        FakeShard exhausted = new FakeShard(PARENT, 4_096L);
+        exhausted.forkOutcome = ClusterProtocol.NO_INCARNATION; // any outcome but applied or duplicate
+        assertThat(ForkShardLogMain.fork(exhausted, 0L, SHORT)).isZero();
+        assertThat(exhausted.incarnation).isEqualTo(PARENT);
 
         FakeShard deaf = new FakeShard(PARENT, 4_096L);
         deaf.forkOutcome = -1;
         assertThat(ForkShardLogMain.fork(deaf, 0L, SHORT)).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0543: a fork that the cluster does not take is offered again until it does, and is sent once")
+    void aForkThatIsNotTakenIsOfferedAgain() {
+        FakeShard busy = new FakeShard(PARENT, 4_096L);
+        busy.pushBacks = 3;
+
+        long forked = ForkShardLogMain.fork(busy, 0L, SHORT);
+
+        assertThat(forked).isNotZero();
+        assertThat(busy.offers).as("three pushed back, then taken").isEqualTo(4);
+        assertThat(busy.sent).as("the same fork each time: one reached the shard")
+                .containsExactly("fork " + Long.toHexString(forked) + " 4096");
+
+        FakeShard closed = new FakeShard(PARENT, 4_096L);
+        closed.pushBacks = Integer.MAX_VALUE;
+        assertThat(ForkShardLogMain.fork(closed, 0L, SHORT)).as("never taken: not forked").isZero();
+        assertThat(closed.sent).isEmpty();
     }
 
     @Test
@@ -93,15 +113,6 @@ class ForkShardLogMainTest {
     }
 
     @Test
-    @DisplayName("two runs one after the other have different epochs, the later one the higher")
-    void twoRunsHaveDifferentEpochs() {
-        int first = ForkShardLogMain.nextEpoch();
-        int second = ForkShardLogMain.nextEpoch();
-
-        assertThat(second).isGreaterThan(first);
-    }
-
-    @Test
     @DisplayName("too few arguments are refused with status 2, before anything is started")
     void tooFewArgumentsAreRefused() {
         assertThat(ForkShardLogMain.run(new String[] {"0=localhost:9000", "aeron:udp?endpoint=localhost:0"}))
@@ -114,7 +125,9 @@ class ForkShardLogMainTest {
         private final long boundary;
         private long incarnation;
         private long pendingFork;
-        private long forkRequest;
+        /// How many offers of the fork the cluster pushes back before it takes one.
+        private int pushBacks;
+        private int offers;
         private int forkOutcome = ClusterProtocol.APPLIED;
         private boolean applyOnDuplicate;
         private boolean keepsParent;
@@ -141,16 +154,13 @@ class ForkShardLogMainTest {
         }
 
         @Override
-        public void sendFence() {
-            sent.add("fence");
-        }
-
-        @Override
         public long sendFork(final long newIncarnation, final long boundaryArg) {
+            if (offers++ < pushBacks) {
+                return -1L;
+            }
             sent.add("fork " + Long.toHexString(newIncarnation) + " " + boundaryArg);
             pendingFork = newIncarnation;
-            forkRequest = 2L;
-            return forkRequest;
+            return 0L; // T-0543: a fork is not numbered: its outcome is acknowledged as request 0
         }
 
         @Override
@@ -169,8 +179,8 @@ class ForkShardLogMainTest {
                 incarnation = pendingFork;
             }
             pendingFork = 0L;
-            listener.onAck(1L, ClusterProtocol.APPLIED, 0L); // the fence's: not the fork's request
-            listener.onAck(forkRequest, forkOutcome, 0L);
+            listener.onAck(1L, ClusterProtocol.REFUSED, 0L); // another request's: not the fork's
+            listener.onAck(0L, forkOutcome, 0L);
             return 1;
         }
     }

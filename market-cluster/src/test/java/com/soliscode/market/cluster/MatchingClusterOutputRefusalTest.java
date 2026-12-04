@@ -30,7 +30,7 @@ class MatchingClusterOutputRefusalTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             int member = (leader + 1) % 3;
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(17, 4);
             MatchingClusterOutputRecordingTest.send(client, flow, 300, work);
@@ -87,7 +87,7 @@ class MatchingClusterOutputRefusalTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             int member = (leader + 1) % 3;
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             MatchingClusterOutputRecordingTest.send(client, new SpikeWorkload.RandomFlow(19, 4), 300, work);
             long records = cluster.service(leader).eventNumber();
@@ -110,9 +110,12 @@ class MatchingClusterOutputRefusalTest {
             assertThat(restarted.recorder().checked()).as("not reported as checked").isFalse();
 
             // The operator's fork: its record is numbered below the recording's last.
-            SpikeCluster.await(() -> client.sendFork(0x5EED_0000_0000_0533L, client.restoreBoundary()) > 0, TIMEOUT,
-                    work, "the fork sent");
-            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the fork");
+            // T-0543: a fork is not kept in the outbox: it is offered until the cluster takes it.
+            long boundary = client.restoreBoundary();
+            SpikeCluster.await(() -> client.sendFork(0x5EED_0000_0000_0533L, boundary) == 0L, TIMEOUT, work,
+                    "the fork sent");
+            SpikeCluster.await(() -> cluster.service(leader).incarnation() == 0x5EED_0000_0000_0533L, TIMEOUT, work,
+                    "the fork");
             SpikeCluster.await(() -> restarted.recorder().state() == OutputRecorder.REFUSED, TIMEOUT, work,
                     "the refusal at the fork");
             assertThat(restarted.recorder().refusal()).contains("record " + lostEnd)

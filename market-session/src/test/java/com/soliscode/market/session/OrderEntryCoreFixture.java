@@ -15,6 +15,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.Account;
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentConfigOverrides;
@@ -25,6 +26,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SecurityIdSource;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
@@ -66,6 +68,13 @@ public final class OrderEntryCoreFixture {
     private final ArtioOrderEntryCore core;
     private final OrderEntrySink sink = new RecordingSink();
     private final OrderEntryOrigin origin;
+    /// T-0543: the shard that the commands go to with their client blocks and the number of the
+    /// client's message, as the acceptor dispatches them.
+    private final NewOrderBlocksTest.BlockTransport logShard = new NewOrderBlocksTest.BlockTransport();
+    @SuppressWarnings("unchecked")
+    private final SessionDispatcher dispatcher = new SessionDispatcher(new Transport[] {logShard},
+            new int[] {0, 0, 0, 0});
+    private final List<String> dispatchedClOrdIds = new ArrayList<>();
     private boolean failDispatch;
     private long massCancelReportResult = 1L;
 
@@ -144,7 +153,63 @@ public final class OrderEntryCoreFixture {
             return false;
         }
         commands.add("dispatched " + cmd.commandType() + " " + cmd.orderId());
-        return true;
+        dispatchedClOrdIds.add(cmd.clOrdId());
+        return translator.blocks().dispatch(dispatcher, cmd); // T-0543: as the acceptor's dispatchMatching
+    }
+
+    /// T-0543: returns the dispatcher to the fixture's shard, for a session's logon and logoff
+    /// entries.
+    ///
+    /// @return the dispatcher
+    public SessionDispatcher dispatcher() {
+        return dispatcher;
+    }
+
+    /// T-0543: returns the number of the client's message that each dispatched command carried, in
+    /// order.
+    ///
+    /// @return the client sequence numbers
+    public List<Long> clientSequences() {
+        return logShard.commandSequences;
+    }
+
+    /// T-0543: returns the `ClOrdID` that each dispatched command carried, in order: empty for a
+    /// command that has none.
+    ///
+    /// @return the commands' `ClOrdID`s
+    public List<String> commandClOrdIds() {
+        return dispatchedClOrdIds;
+    }
+
+    /// T-0543: returns the client block of each command dispatched with one, in order.
+    ///
+    /// @return the blocks, decoded
+    public List<ClientBlock.Order> blocks() {
+        List<ClientBlock.Order> decoded = new ArrayList<>();
+        for (final byte[] bytes : logShard.sent) {
+            decoded.add(ClientBlock.decode(bytes, 0, bytes.length));
+        }
+        return decoded;
+    }
+
+    /// T-0543: returns the sessions' logon and logoff entries and the commands, in the order that
+    /// the shard was given them: `logon <session> <CompID> <sequence>`, `logoff ...`, or
+    /// `command <type>`.
+    ///
+    /// @return what the shard was given, as text
+    public List<String> entries() {
+        List<String> entries = new ArrayList<>();
+        int session = 0;
+        for (final String kind : logShard.order) {
+            if ("logon".equals(kind) || "logoff".equals(kind)) {
+                NewOrderBlocksTest.SessionEntry entry = logShard.sessions.get(session++);
+                entries.add(kind + " " + entry.sessionNumber() + " " + entry.senderCompId() + " "
+                        + entry.clientSequence());
+            } else {
+                entries.add(kind.replace("block:", "command ").replace("command:", "command "));
+            }
+        }
+        return entries;
     }
 
     /// Sets the answer to a mass cancel that names no instrument the venue knows.
@@ -391,7 +456,8 @@ public final class OrderEntryCoreFixture {
         @Override
         public MatchingCommand cancel(final int sessionId, final int instrumentId, final long orderId) {
             built.add("cancel " + sessionId + " " + instrumentId + " " + orderId);
-            return command(2, sessionId, instrumentId, orderId);
+            // T-0543: a command that takes the cancel's ClOrdID, as the venue's mutable command does
+            return new NewOrderBlocksTest.NamedCommand(2, instrumentId, sessionId, orderId);
         }
 
         @Override

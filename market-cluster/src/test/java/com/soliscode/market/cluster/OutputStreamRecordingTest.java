@@ -284,6 +284,33 @@ class OutputStreamRecordingTest {
         assertThat(written).as("nothing of the gap was written").containsExactly(4L, 5L, 6L);
     }
 
+    @Test
+    @DisplayName("T-0543: a replay refused for the ring publishes nothing, and one that the ring holds is published")
+    void aRefusedReplayPublishesNothing() {
+        OutputStream stream = stream(8);
+        stream.leader(true);
+        stream.publication(publication);
+        try (Subscription subscription = aeron.addSubscription(CHANNEL, STREAM)) {
+            awaitConnected();
+            write(stream, 1, 20);
+            assertThat(numbers(subscription, 20)).as("the stream itself").hasSize(20);
+
+            assertThat(stream.replay(5, 20)).as("the ring holds 13 to 20").isEqualTo(13L);
+            assertThat(stream.doWork()).as("nothing is published for a refused request").isZero();
+            assertThat(subscription.poll((buffer, offset, length, header) -> { }, 16)).isZero();
+
+            assertThat(stream.replay(13, Long.MAX_VALUE)).isZero();
+            assertThat(stream.doWork()).isEqualTo(8);
+            assertThat(numbers(subscription, 8)).containsExactly(13L, 14L, 15L, 16L, 17L, 18L, 19L, 20L);
+
+            // A refused request does not narrow or widen one in progress.
+            assertThat(stream.replay(15, 16)).isZero();
+            assertThat(stream.replay(2, 20)).isEqualTo(13L);
+            assertThat(stream.doWork()).isEqualTo(2);
+            assertThat(numbers(subscription, 2)).containsExactly(15L, 16L);
+        }
+    }
+
     private static OutputStream stream(final int capacity) {
         OutputStream stream = new OutputStream(capacity);
         stream.shard(0);

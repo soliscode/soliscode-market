@@ -18,6 +18,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.features.MassOpFeature;
@@ -405,6 +406,107 @@ class FixpOrderRequestsTest {
         assertThat(bmr.text()).isEqualTo(FeatureRejectText.forValue(MassOpFeature.MASS_CANCEL));
         assertThat(core.commands()).as("the order still had the bucket's token").hasSize(2);
         assertThat(fixture.session(CLIENT).state().highestAccepted()).isEqualTo(2);
+    }
+
+    // ------------------------------------------- T-0543: what the log entries carry
+
+    @Test
+    @DisplayName("T-0543: a request's seqNo goes with the command that it makes: a new order, a replace and a cancel")
+    void aRequestsSeqNoGoesWithItsCommand() {
+        withCapacity(10);
+        TestClient client = fixture.established();
+        core.seedOrder(900L, "O1", "AAPL", 100L);
+        core.seedOrder(901L, "O2", "AAPL", 100L);
+        newOrder(client, new SbeRequest());
+        client.bytes(SbeRequest.bytes(out, request(r -> {
+            r.clOrdId = "O1-R";
+            r.origClOrdId = "O1";
+            r.price = 10_500_000_000L;
+        }).sbeOrder(out, true)));
+        cancel(client, request(r -> {
+            r.clOrdId = "O2-X";
+            r.origClOrdId = "O2";
+        }));
+        fixture.poll();
+
+        assertThat(client.drain()).isEmpty();
+        assertThat(core.commands()).filteredOn(c -> c.startsWith("dispatched"))
+                .containsExactly("dispatched 1 " + core.blocks().get(0).order().orderId(), "dispatched 3 900",
+                        "dispatched 2 901");
+        assertThat(core.clientSequences()).as("the new order's, the replace's and the cancel's seqNo")
+                .containsExactly(1L, 2L, 3L);
+        assertThat(core.commandClOrdIds()).as("the cancel's command has the cancel's own ClOrdID")
+                .containsExactly("", "", "O2-X");
+        assertThat(core.blocks()).as("the new order's block and the replace's").hasSize(2);
+        assertThat(core.blocks().get(0).type()).isEqualTo(ClientBlock.TYPE_ORDER);
+        assertThat(core.blocks().get(0).order().clOrdId()).isEqualTo("C1");
+        assertThat(core.blocks().get(1).type()).isEqualTo(ClientBlock.TYPE_REPLACE);
+        assertThat(core.blocks().get(1).order().clOrdId()).isEqualTo("O1-R");
+        assertThat(core.blocks().get(1).order().orderId()).isEqualTo(900L);
+    }
+
+    @Test
+    @DisplayName("T-0543: a mass cancel's cancels, which the gateway makes itself, have no ClOrdID")
+    void aMassCancelsCancelsHaveNoClOrdId() {
+        withCapacity(10);
+        TestClient client = fixture.established();
+        core.seedOrder(900L, "O1", "AAPL", 100L);
+        massCancel(client, request(r -> {
+            r.clOrdId = "M1";
+            r.symbol = "";
+        }));
+        fixture.poll();
+
+        assertThat(core.commands()).contains("dispatched 2 900");
+        assertThat(core.commandClOrdIds()).as("not the mass cancel's, nor the order's").containsExactly("");
+    }
+
+    @Test
+    @DisplayName("T-0543: a request released from the throttle's queue carries its own seqNo, not the last to arrive")
+    void aReleasedRequestCarriesItsOwnSeqNo() {
+        fixture.close();
+        limits = new OrderEntrySessionsFixture(RateLimitAction.QUEUE);
+        core = new OrderEntryCoreFixture(limits);
+        fixture = fixture();
+        TestClient client = fixture.established();
+        newOrder(client, new SbeRequest()); // the bucket's token
+        newOrder(client, new SbeRequest().clOrdId("C2"));
+        newOrder(client, new SbeRequest().clOrdId("C3"));
+        fixture.poll();
+        assertThat(core.clientSequences()).as("2 and 3 are queued").containsExactly(1L);
+
+        limits.contexts().values().forEach(limits::refill);
+        limits.dutyCycle();
+        assertThat(core.clientSequences()).as("2 is released after 3 arrived").containsExactly(1L, 2L);
+        assertThat(core.blocks().get(1).order().clOrdId()).isEqualTo("C2");
+
+        limits.contexts().values().forEach(limits::refill);
+        limits.dutyCycle();
+        assertThat(core.clientSequences()).containsExactly(1L, 2L, 3L);
+        assertThat(core.blocks().get(2).order().clOrdId()).isEqualTo("C3");
+    }
+
+    @Test
+    @DisplayName("T-0543: a session's logon entry has its number and the CompID that its orders' blocks carry; its "
+            + "disconnect sends the logoff entry")
+    void aSessionsLogonEntryHasTheCompIdOfItsOrdersBlocks() {
+        limits.entriesVia(core.dispatcher());
+        TestClient client = fixture.established();
+        newOrder(client, new SbeRequest());
+        fixture.poll();
+
+        ClientBlock.Order block = core.blocks().get(0);
+        int sessionNumber = block.order().sessionId();
+        assertThat(block.senderCompId()).isEqualTo(CLIENT);
+        assertThat(core.entries()).containsExactly("logon " + sessionNumber + " " + block.senderCompId() + " 0",
+                "command 1");
+
+        client.channel().endOfStream();
+        fixture.poll();
+
+        assertThat(core.entries()).containsExactly("logon " + sessionNumber + " " + CLIENT + " 0", "command 1",
+                "logoff " + sessionNumber + " " + CLIENT + " 0");
+        verify(limits.cancelOnDisconnect()).onDisconnect(sessionNumber, "VENUE", CLIENT);
     }
 
     /// A fixture whose core is `stub`.

@@ -6,6 +6,7 @@ package com.soliscode.market.api;
 
 import java.util.Arrays;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -125,12 +126,87 @@ class ClientBlockTest {
     @Test
     void anotherVersionIsRefused() {
         byte[] bytes = minimal();
-        bytes[VERSION_OFFSET] = 2;
+        assertThat(bytes[VERSION_OFFSET]).as("T-0543: this release writes version 2").isEqualTo((byte) 2);
+        bytes[VERSION_OFFSET] = 3;
 
         assertThatThrownBy(() -> ClientBlock.decode(bytes, 0, bytes.length))
                 .isInstanceOfSatisfying(ClientBlock.RefusedException.class,
                         e -> assertThat(e.refusal()).isEqualTo(ClientBlock.Refusal.UNKNOWN_VERSION))
-                .hasMessageContaining("version 2");
+                .hasMessageContaining("version 3").hasMessageContaining("reads version 2");
+    }
+
+    @Test
+    @DisplayName("T-0543: a block of version 1, which has no counted value, is refused, never read out of place")
+    void aBlockOfTheVersionBeforeIsRefused() {
+        byte[] bytes = minimal();
+        bytes[VERSION_OFFSET] = 1;
+
+        assertThat(ClientBlock.version(bytes, 0)).isEqualTo(1);
+        assertThatThrownBy(() -> ClientBlock.decode(bytes, 0, bytes.length))
+                .isInstanceOfSatisfying(ClientBlock.RefusedException.class,
+                        e -> assertThat(e.refusal()).isEqualTo(ClientBlock.Refusal.UNKNOWN_VERSION))
+                .hasMessageContaining("version 1").hasMessageContaining("reads version 2");
+    }
+
+    @Test
+    @DisplayName("T-0543: peg values set after the block is encoded are read back, and move no other field")
+    void thePegValuesSetAfterwardsAreReadBack() {
+        ClientBlock block = new ClientBlock();
+        OrderContext plain = order("CL-1", null);
+        block.encode(ClientBlock.TYPE_REPLACE, plain, "ACC", "FIRM_A", null);
+        byte[] before = copy(block);
+
+        block.peg((byte) 3, -25, 123_456_789L);
+
+        byte[] after = copy(block);
+        OrderContext read = ClientBlock.decode(after, 0, after.length).order();
+        assertThat(read.pegType()).isEqualTo((byte) 3);
+        assertThat(read.pegOffset()).isEqualTo(-25);
+        assertThat(read.pegLimitPrice()).isEqualTo(123_456_789L);
+        assertThat(after).hasSameSizeAs(before);
+        block.peg(plain.pegType(), plain.pegOffset(), plain.pegLimitPrice());
+        assertThat(copy(block)).as("with the order's own values again, the block is as it was").isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("T-0543: the counted value is 0 until it is set, is read back, and a new order in the block clears it")
+    void theCountedValueIsReadBack() {
+        ClientBlock block = new ClientBlock();
+        block.encode(ClientBlock.TYPE_ORDER, order("CL-1", null), "ACC", "FIRM_A", null);
+        byte[] unset = copy(block);
+        assertThat(ClientBlock.decode(unset, 0, unset.length).counted()).isZero();
+
+        block.counted(1_234_567_890_123L);
+        byte[] set = copy(block);
+        ClientBlock.Order read = ClientBlock.decode(set, 0, set.length);
+        assertThat(read.counted()).isEqualTo(1_234_567_890_123L);
+        assertThat(read.order()).as("the counted value moves no other field").isEqualTo(order("CL-1", null));
+        assertThat(read.account()).isEqualTo("ACC");
+        assertThat(read.senderCompId()).isEqualTo("FIRM_A");
+        assertThat(set).hasSameSizeAs(unset);
+
+        block.encode(ClientBlock.TYPE_ORDER, order("CL-2", null), null, null, null);
+        byte[] next = copy(block);
+        assertThat(ClientBlock.decode(next, 0, next.length).counted()).as("not the order before's").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0543: a replace's block is read back with its type, and the limits are a header of 28 bytes' ones")
+    void aReplacesBlockIsReadBack() {
+        ClientBlock block = new ClientBlock();
+        OrderContext after = order("CL-REPLACED", "20261231");
+        assertThat(block.encode(ClientBlock.TYPE_REPLACE, after, "ACC-9", "FIRM_A", "6")).isTrue();
+        block.counted(42L);
+        byte[] bytes = copy(block);
+
+        ClientBlock.Order read = ClientBlock.decode(bytes, 0, bytes.length);
+        assertThat(read.type()).isEqualTo(ClientBlock.TYPE_REPLACE);
+        assertThat(read.order()).isEqualTo(after);
+        assertThat(read.counted()).isEqualTo(42L);
+        assertThat(ClientBlock.TYPE_REPLACE).isEqualTo(4);
+        assertThat(ClientBlock.VERSION).isEqualTo(2);
+        assertThat(ClientBlock.MAX_LENGTH).as("an entry of 2,048 bytes less its header of 28 and the command's 164")
+                .isEqualTo(1856);
     }
 
     @Test

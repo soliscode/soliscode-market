@@ -246,13 +246,11 @@ public final class SpikeCluster implements AutoCloseable {
     /// A new client for a producer.
     ///
     /// @param producerId the producer
-    /// @param epoch its epoch
     /// @param listener receives acks
     /// @return the client
-    public ClusterCommandClient client(final int producerId, final int epoch,
-            final ClusterCommandClient.AckListener listener) {
+    public ClusterCommandClient client(final int producerId, final ClusterCommandClient.AckListener listener) {
         return ClusterCommandClient.connect(clientAeronDirectory(), ingressEndpoints(),
-                "aeron:udp?endpoint=" + HOST + ":0", producerId, epoch, 1 << 16,
+                "aeron:udp?endpoint=" + HOST + ":0", producerId, 1 << 16,
                 Duration.ofMillis(Math.max(500, heartbeatTimeoutMs)).toNanos(), listener);
     }
 

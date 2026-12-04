@@ -97,7 +97,10 @@ public final class OutputRecording {
             case ClusterProtocol.OUT_MIGRATION, ClusterProtocol.OUT_REFRESHED -> 8;
             case ClusterProtocol.OUT_MD -> ClusterProtocol.OUT_MD_BODY_OFFSET - ClusterProtocol.OUT_BODY_OFFSET;
             case ClusterProtocol.OUT_INCARNATION -> ClusterProtocol.OUT_INCARNATION_BODY_LENGTH;
-            case ClusterProtocol.OUT_SUSPENDED -> 0; // T-0520: the header alone
+            // T-0520, T-0543: the header alone; the entry at the record's position says the rest
+            case ClusterProtocol.OUT_SUSPENDED, ClusterProtocol.OUT_SUSPENDED_END, ClusterProtocol.OUT_SESSION,
+                    ClusterProtocol.OUT_ALIVE -> 0;
+            case ClusterProtocol.OUT_FENCE -> ClusterProtocol.OUT_FENCE_BODY_LENGTH;
             default -> -1;
         };
     }

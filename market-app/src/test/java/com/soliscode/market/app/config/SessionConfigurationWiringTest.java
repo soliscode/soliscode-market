@@ -40,6 +40,34 @@ class SessionConfigurationWiringTest {
     private final ArtioOutboundEventPoller poller = mock(ArtioOutboundEventPoller.class);
 
     @Test
+    @DisplayName("T-0543: the expiry monitor follows the translator's suspended orders: an accepted one is "
+            + "tracked, and one that its client ends is dropped")
+    @SuppressWarnings("unchecked")
+    void theExpiryMonitorFollowsSuspendedOrders() {
+        com.soliscode.market.session.ArtioFixTranslator translator =
+                org.mockito.Mockito.mock(com.soliscode.market.session.ArtioFixTranslator.class);
+        com.soliscode.market.session.NewOrderBlocks blocks =
+                org.mockito.Mockito.mock(com.soliscode.market.session.NewOrderBlocks.class);
+        org.mockito.Mockito.when(translator.blocks()).thenReturn(blocks);
+        com.soliscode.market.session.GtdExpiryMonitor monitor =
+                org.mockito.Mockito.mock(com.soliscode.market.session.GtdExpiryMonitor.class);
+
+        SessionConfiguration.followSuspended(translator, monitor);
+
+        org.mockito.ArgumentCaptor<java.util.function.Consumer<com.soliscode.market.session.MutableOrderContext>>
+                accepted = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        org.mockito.ArgumentCaptor<java.util.function.LongConsumer> ended =
+                org.mockito.ArgumentCaptor.forClass(java.util.function.LongConsumer.class);
+        org.mockito.Mockito.verify(blocks).suspendedExpiry(accepted.capture(), ended.capture());
+        com.soliscode.market.session.MutableOrderContext order =
+                org.mockito.Mockito.mock(com.soliscode.market.session.MutableOrderContext.class);
+        accepted.getValue().accept(order);
+        ended.getValue().accept(42L);
+        org.mockito.Mockito.verify(monitor).track(order);
+        org.mockito.Mockito.verify(monitor).suspendedEnded(42L);
+    }
+
+    @Test
     @DisplayName("each mass-cancel setting has its default when the block or its key is left out")
     void theMassCancelSettingsDefault() {
         assertThat(SessionConfiguration.massCancelSemantics(null))

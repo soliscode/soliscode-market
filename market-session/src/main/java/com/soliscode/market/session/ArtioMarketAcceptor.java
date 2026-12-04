@@ -259,7 +259,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// which [#allocateSessionId] skips.
     private final Set<Integer> otherProtocolSessionIds = ConcurrentHashMap.newKeySet();
     /// Feature 042: another protocol's sessions, registered as this acceptor's.
-    private final OrderEntrySessions orderEntrySessions;
+    private final ArtioOrderEntrySessions orderEntrySessions;
     /// T-0148 / ADR-020 — participant CompID -> live Session. The CompID is
     /// stable across session-layer restarts (the integer sessionId is not),
     /// so the outbound poller falls back to this map when an event's
@@ -408,6 +408,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 sessionRegistryArg, participantIdAllocatorArg, participantIdByIntSessionId, rateLimitContextFactoryArg,
                 rateLimitCtxByIntSessionId, throttle, cancelOnDisconnectHandlerArg, featureSetArg);
         artioFixTranslatorArg.blocks().via(sessionDispatcherArg, () -> dispatchFailureHandler);
+        this.orderEntrySessions.entriesVia(sessionDispatcherArg);
         this.orderEntryCore = new ArtioOrderEntryCore(artioFixTranslatorArg, orderContextStoreArg, orderIdSource,
                 rateLimitCtxByIntSessionId, throttle, this::dispatchMatching, () -> venueClock.millis(),
                 this::requesterSink, massCancelSemanticsArg, massCancelConfirmationTimeoutSecondsArg,
@@ -834,6 +835,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         Session registered = sessionByCompositeKey.get(compositeKey);
         Integer intId = intSessionIdByCompositeKey.get(compositeKey);
         Integer takenOverDealer = dealerCompIdToId.get(targetCompId);
+        // T-0543: its logon entry, once its participant is connected
+        orderEntrySessions.logon(session.state() != SessionState.DISCONNECTED, intId, targetCompId,
+                session.lastReceivedMsgSeqNum());
         if (registered != null && registered != session && intId != null) {
             sessionByCompositeKey.put(compositeKey, session);
             sessionByIntId.put(intId, session);
@@ -890,6 +894,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         registerDealer(session, info, compositeKey, targetCompId, intSessionId);
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
+        orderEntrySessions.logon(session.state() != SessionState.DISCONNECTED, intSessionId, targetCompId,
+                session.lastReceivedMsgSeqNum());
     }
 
     /// Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
@@ -1047,6 +1053,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         participantIdByIntSessionId.remove(intSessionId);
         sessionRegistry.unbindSessionId(intSessionId);
+        orderEntrySessions.entry(false, intSessionId, ck.remoteCompId(), 0L); // T-0543: before the cancels
 
         // Cancel-on-disconnect (skipped on authenticated displacement).
         boolean displaced = displacedSessions.remove(compositeKey);
@@ -1326,6 +1333,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             return;
         }
         artioFixTranslator.dialect(dialect.plugin());
+        orderEntryCore.clientSequence(inboundContext.msgSeqNum); // T-0543: in the entries of what it makes
         CompositeKey ck = session.compositeKey();
         String participantCompId = ck.remoteCompId();
         SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), participantCompId);
@@ -1359,13 +1367,8 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final ArtioFixTranslator.RejectionCallback rejectCallback) {
         MatchingCommand cmd;
         if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
-            // T-0129 slice 4c2c — orderId must encode sessionId in the
-            // upper 16 bits so the outbound `ArtioOutboundEventPoller`
-            // (mirrors the QFJ SessionResponsePoller fallback) can
-            // recover sessionId from the event via
-            // `(int)(orderId >>> 48)`. Without the encoding the poller
-            // sees sessionId=0 and the ER never routes back to the
-            // originating session.
+            // T-0129 slice 4c2c — orderId encodes sessionId in the upper 16 bits, so that the outbound
+            // `ArtioOutboundEventPoller` recovers the session from the event (`(int) (orderId >>> 48)`).
             long orderId = orderEntryCore.nextOrderId(intSessionId);
             cmd = artioFixTranslator.translateNewOrder(
                     buffer, offset, length, intSessionId, orderId, firmId,
@@ -1743,9 +1746,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 w.setParticipantId(participantId);
             }
         }
-        // T-0129 slice 4b — no per-session transport lookup (slice 3's was broken, and never
-        // consulted). Per-session transports are a Topology B/C optimisation deferred to T-0131 —
-        // sessionDispatcher's shard mapping is the live routing path.
         // T-0520: a new order's command goes with its client block.
         if (!artioFixTranslator.blocks().dispatch(sessionDispatcher, cmd)) {
             dispatchFailureHandler.onDispatchFailure(cmd, rejectCallback);

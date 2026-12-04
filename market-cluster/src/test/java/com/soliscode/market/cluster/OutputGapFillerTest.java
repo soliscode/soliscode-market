@@ -98,14 +98,53 @@ class OutputGapFillerTest {
         assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(0));
         assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
-        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_SUSPENDED + 1));
-        assertThat(OutputRecording.isRecord(record, 0, length)).as("kind 7 is kept, and not written").isFalse();
-        // T-0520: a suspended order's record is its header alone.
-        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_SUSPENDED));
-        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).isTrue();
+        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_ALIVE + 1));
+        assertThat(OutputRecording.isRecord(record, 0, length)).as("kind 11 is not written").isFalse();
+        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, 2 << 24 | ClusterProtocol.OUT_REFRESHED);
+        assertThat(OutputRecording.isRecord(record, 0, length)).as("T-0543: a record of format 2, T-0520's").isFalse();
+        // T-0520: a suspended order's record is its header alone. T-0543: so are a suspended order's
+        // end, a session's logon or logoff, and an alive entry's.
+        for (final int kind : new int[] {ClusterProtocol.OUT_SUSPENDED, ClusterProtocol.OUT_SUSPENDED_END,
+            ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_ALIVE}) {
+            record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(kind));
+            assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).as("kind %d", kind)
+                    .isTrue();
+        }
+        // T-0543: a fence record has its producer and epoch: its header alone is not one.
+        record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_FENCE));
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET
+                + ClusterProtocol.OUT_FENCE_BODY_LENGTH - 1)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET
+                + ClusterProtocol.OUT_FENCE_BODY_LENGTH)).isTrue();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_REFRESHED));
         record.putLong(ClusterProtocol.OUT_EVENT_OFFSET, 0L);
         assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
+
+        // T-0543: the records as the stream writes them.
+        OutputStream entries = new OutputStream(16);
+        entries.incarnation(0xA1L);
+        entries.beginEntry(1L, 100L);
+        entries.fence(7, 42);
+        entries.beginEntry(2L, 200L);
+        entries.headerOnly(ClusterProtocol.OUT_SESSION);
+        entries.beginEntry(3L, 300L);
+        entries.headerOnly(ClusterProtocol.OUT_ALIVE);
+        entries.beginEntry(4L, 400L);
+        entries.headerOnly(ClusterProtocol.OUT_SUSPENDED_END);
+        int[] kinds = {ClusterProtocol.OUT_FENCE, ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_ALIVE,
+            ClusterProtocol.OUT_SUSPENDED_END};
+        for (int number = 1; number <= 4; number++) {
+            int written = entries.read(number, record);
+            assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
+                    .isEqualTo(kinds[number - 1]);
+            assertThat(written).isEqualTo(ClusterProtocol.OUT_BODY_OFFSET
+                    + (number == 1 ? ClusterProtocol.OUT_FENCE_BODY_LENGTH : 0));
+            assertThat(OutputRecording.isRecord(record, 0, written)).as("record %d", number).isTrue();
+        }
+        entries.read(1L, record);
+        assertThat(record.getInt(ClusterProtocol.OUT_BODY_OFFSET)).as("the fence record's producer").isEqualTo(7);
+        assertThat(record.getInt(ClusterProtocol.OUT_BODY_OFFSET + 4)).as("and its epoch").isEqualTo(42);
 
         // A fork's record with its header only: its parent and restore boundary would be read past its end.
         stream.incarnation(0xB2L);

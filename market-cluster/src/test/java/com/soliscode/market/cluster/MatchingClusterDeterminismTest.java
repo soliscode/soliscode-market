@@ -38,7 +38,7 @@ class MatchingClusterDeterminismTest {
                 new SpikeVenue(4, 1 << 15), "backoff", 2_000, 1 << 16)) {
             cluster.awaitLeader(TIMEOUT);
             List<long[]> outcomes = new ArrayList<>();
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) ->
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) ->
                     outcomes.add(new long[] {request, outcome, command}));
             long[] delivered = {0};
             OutputStreamReader reader = new OutputStreamReader(cluster.clientAeron(), cluster.outputChannel(),
@@ -74,9 +74,11 @@ class MatchingClusterDeterminismTest {
 
             assertThat(outcomes).as("every request applied once").hasSize((int) requests)
                     .allMatch(o -> o[1] == ClusterProtocol.APPLIED);
-            assertThat(commands).as("one command number per request, after the incarnation's").isEqualTo(requests + 1);
-            // T-0511: the log's first record is its incarnation's, which is not an event.
-            assertThat(delivered[0]).as("events delivered, once each").isEqualTo(events - 1);
+            assertThat(commands).as("one command number per request, after the incarnation's and the epoch's grant")
+                    .isEqualTo(requests + 2);
+            // T-0511: the log's first record is its incarnation's, which is not an event. T-0543: the
+            // second is the producer's fence record, which is none either.
+            assertThat(delivered[0]).as("events delivered, once each").isEqualTo(events - 2);
             LOG.info("Output stream: {} gaps recovered by replay, {} duplicates dropped, {} leader offers given up",
                     reader.gaps(), reader.duplicates(), cluster.service(leader).outputOfferFailures());
             assertThat(digests).as("the members' state digests").hasSize(3).doesNotContain(0L);

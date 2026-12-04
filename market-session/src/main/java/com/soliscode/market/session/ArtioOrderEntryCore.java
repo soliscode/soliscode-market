@@ -114,6 +114,11 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
     }
 
     @Override
+    public void clientSequence(final long sequence) {
+        translator.blocks().clientSequence(sequence);
+    }
+
+    @Override
     public void newOrder(final OeNewOrderView request, final OrderEntryOrigin origin, final RejectSink rejects) {
         int sessionId = origin.sessionId();
         MatchingCommand cmd = translator.newOrder(request, sessionId, nextOrderId(sessionId), origin.firmId(),

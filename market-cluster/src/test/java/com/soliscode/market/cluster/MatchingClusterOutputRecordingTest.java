@@ -38,7 +38,7 @@ class MatchingClusterOutputRecordingTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("output-recording"), 3,
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             send(client, new SpikeWorkload.RandomFlow(7, 4), 3_000, work);
             long records = cluster.service(leader).eventNumber();
@@ -70,7 +70,7 @@ class MatchingClusterOutputRecordingTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("output-recording-stall"), 3,
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 8, 64 * 1024)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(11, 4);
             send(client, flow, 300, work);
@@ -133,7 +133,7 @@ class MatchingClusterOutputRecordingTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("output-recording-reader"), 3,
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             send(client, new SpikeWorkload.RandomFlow(23, 4), 1_000, work);
             long records = cluster.service(leader).eventNumber();
@@ -175,7 +175,7 @@ class MatchingClusterOutputRecordingTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 8, 64 * 1024)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             int member = (leader + 1) % 3;
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(29, 4);
             send(client, flow, 300, work);
@@ -234,7 +234,7 @@ class MatchingClusterOutputRecordingTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             int member = (leader + 1) % 3;
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(31, 4);
             send(client, flow, 300, work);
@@ -275,7 +275,7 @@ class MatchingClusterOutputRecordingTest {
                 new SpikeVenue(4, 1 << 12), "backoff", 2_000, 1 << 8, 64 * 1024,
                 MatchingClusterMember.Recording.LOG_TERM_LENGTH, false)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(41, 4);
             OutputRecorder recorder = cluster.member(leader).recorder();
@@ -302,7 +302,7 @@ class MatchingClusterOutputRecordingTest {
                 new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             int member = (leader + 1) % 3;
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Runnable work = client::poll;
             SpikeWorkload.RandomFlow flow = new SpikeWorkload.RandomFlow(37, 4);
             send(client, flow, 300, work);

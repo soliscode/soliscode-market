@@ -44,6 +44,10 @@ thread and its process.
    from the output. The order-context log, the session journal and the spare's replay go. A FIX
    session resumes as in [ADR 043](043-order-entry-session-replication.md), with reports sent again
    from the output.
+   *([ADR 056](056-gateways-read-state-back.md) designs this step and changes its last sentence: a
+   session does not resume its sequence numbers after its gateway is lost. It starts again at 1,
+   and the reports that it may have missed are sent again. The fence and what the log and the
+   replica hold are built (T-0543); the read-back is T-0513.)*
 6. **A breach of a firm-wide limit** does what that limit's list of levels says (alert, throttle,
    reject new orders, reject and cancel all, halt), so the venue can be set to behave as real
    venues do. The totals a gateway admits against have a largest allowed age.

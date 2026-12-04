@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -53,7 +54,7 @@ class ArtioOutboundEventPollerGtdExpiryTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         Transport<MatchingCommand, MatchingEvent> transport = mock(Transport.class);
-        when(transport.send(any())).thenReturn(true);
+        when(transport.send(any(), anyLong())).thenReturn(true); // T-0543: with the client's sequence number
         monitor = new GtdExpiryMonitor(
                 new SessionDispatcher(new Transport[] {transport}, new int[] {0, 0}),
                 (sessionId, instrumentId, orderId) -> {

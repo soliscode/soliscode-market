@@ -144,6 +144,8 @@ public class ClusterMemberConfiguration {
     /// - `matching.cluster.requests.other-version`: requests refused as of another release's format.
     /// - `matching.cluster.requests.malformed`: requests not read because their length is not one
     ///   their kind can have (T-0520).
+    /// - `matching.cluster.replays.refused`: replay requests that this member refused as the leader,
+    ///   because its ring no longer held their first record (T-0543).
     ///
     /// @param members the running members
     /// @return the binder
@@ -161,6 +163,8 @@ public class ClusterMemberConfiguration {
                         MatchingClusteredService::otherVersionRequests).tag("shard", tag).register(registry);
                 Gauge.builder("matching.cluster.requests.malformed", service,
                         MatchingClusteredService::malformedRequests).tag("shard", tag).register(registry);
+                Gauge.builder("matching.cluster.replays.refused", service,
+                        MatchingClusteredService::replayRefusals).tag("shard", tag).register(registry);
                 recordingMeters(registry, members.all().get(shard).recorder(), tag);
             }
         };

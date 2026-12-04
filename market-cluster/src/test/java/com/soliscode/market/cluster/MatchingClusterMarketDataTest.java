@@ -143,7 +143,7 @@ class MatchingClusterMarketDataTest {
     private static ClusterSessionTransport connect(final SpikeCluster cluster) {
         return ClusterSessionTransport.connect(cluster.clientAeron(), cluster.clientAeronDirectory(),
                 cluster.ingressEndpoints(), "aeron:udp?endpoint=127.0.0.1:0", cluster.outputChannel(),
-                ClusterProtocol.OUTPUT_STREAM_ID, 1, 1, Duration.ofMillis(RESEND_MS).toNanos());
+                ClusterProtocol.OUTPUT_STREAM_ID, 1, Duration.ofMillis(RESEND_MS).toNanos());
     }
 
     private MutableMatchingCommand order(final int instrumentId, final int side, final long price) {

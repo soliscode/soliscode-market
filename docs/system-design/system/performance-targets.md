@@ -624,6 +624,57 @@ client counts as latency. A replica in production is a process on another host.
 and `-Dspike.followAlone=true` for the last row. The test's report says how many records the reader
 read and how many waited at the end.
 
+### The epoch that the shard gives, and a replace's block — T-0543 measurements
+
+T-0543 (#543) is the first half of step 3 of architecture 1 (ADR 056): the entry's header is 8 bytes
+longer (the client's sequence number), a producer's epoch and request number are written into the
+request when it is offered, a gateway's replace carries a client block, and the service has new
+kinds of entry. Measured on the development laptop on 2026-12-03, the same way as T-0519's baseline
+and T-0520's (below): `MatchingClusterLatencyBenchmark` with `-Dspike.idle=busy`, three members as
+three processes, from a new order's scheduled send to its `New` event, the matching hop only.
+`master` (`728eac80`, in a worktree) against the branch, the runs taken in turn.
+
+| The cluster's path | `master` (3 runs) | The branch, no block (2 runs) | The branch, 256-byte block on each new order (2 runs) | The branch, a replace for each order with a 256-byte block, and a sequence number on every request (3 runs) | The same, the replace with no block (2 runs) |
+|---|---|---|---|---|---|
+| 1,000 orders/s, p50 | 300–303 µs | 300–303 µs | 301–305 µs | 302–307 µs | 299–300 µs |
+| 1,000 orders/s, p90 | 467–473 µs | 470–472 µs | 471–472 µs | 473–475 µs | 471–472 µs |
+| 1,000 orders/s, p99 | 523–533 µs | 531 µs | 528–531 µs | 0.9–2.1 ms | 0.6–1.1 ms |
+| 1,000 orders/s, p99.9 | 1.8–7.4 ms | 1.4–7.8 ms | 1.0–5.8 ms | 13.3–14.5 ms | 10.8–15.0 ms |
+| 5,000 orders/s, p50 | 111–112 µs | 112–113 µs | 115 µs | 113–114 µs | 111–113 µs |
+| 5,000 orders/s, p90 | 137–138 µs | 138–140 µs | 142–143 µs | 141–144 µs | 138–140 µs |
+| 5,000 orders/s, p99 | 198–372 µs | 235–240 µs | 203–246 µs | 212–357 µs | 199–279 µs |
+| 5,000 orders/s, p99.9 | 0.8–2.9 ms | 1.1–3.7 ms | 0.8–6.8 ms | 1.9–2.5 ms | 1.3–31.3 ms |
+| A replace's send to its `Replaced` report, p50, at 1,000 and at 5,000 orders/s | not sent | not sent | not sent | 310–314 µs, 121–122 µs | 304 µs, 117–118 µs |
+| Bytes allocated for a command on the matching thread, at 5,000 orders/s | 0 | 0 | 0 | 0 | 0 |
+
+- **The longer header and the stamping of a request when it is offered cost nothing that is shown.**
+  The branch with no block is inside `master`'s ranges at p50, p90 and p99, at both rates, to
+  within 2 µs at p50 and p90.
+- **A new order's block costs about 3 µs at p50 and p90 at 5,000 orders a second,** as T-0520 found
+  (115 µs against 112–113, 142–143 against 138–140).
+- **A replace's block costs about 4 to 7 µs on the replace itself:** a replace's report comes 121–122
+  µs after its send with a 256-byte block and 117–118 µs without one at 5,000 orders a second
+  (310–314 against 304 at 1,000). The new orders of the same runs are not slower with it at p50.
+- **With a replace for each order, the tail at 1,000 orders a second is worse, with the block or
+  without it:** p99 is 0.6 to 2.1 ms in the five runs with replaces and 0.52 to 0.53 ms in the
+  seven without, and p99.9 is 10.8 to 15.0 ms against 1.0 to 7.8 ms. The block is not the cause:
+  the two runs whose replaces carry none have the same tail. **What causes it was not found.** A run
+  with replaces sends three requests for an order where the others send two, the replace and the
+  cancel of an order one after the other, and `master`'s benchmark sends no replace, so the same
+  flow was not measured on `master`. At 5,000 orders a second no such difference is shown.
+- **At p99.9 and 5,000 orders a second the runs scatter** (0.8 to 31.3 ms), as in every earlier
+  measurement on this machine. Nothing is read from it.
+- **No allocation is added** for a command on the matching thread.
+- **What was not measured:** the gateway's own path (making the replace's block, the logon and
+  logoff entries, the alive entries); a shard with many gateways' alive entries; an epoch's grant
+  (once at a gateway's start); the replica's cost of keeping the tails and the used `ClOrdID`s,
+  and of answering a gateway; the production target (ADR 041's gate on the target hardware stays
+  open). What else ran on the laptop was not recorded.
+
+**To run them again:** as for T-0533 below, with `-Dspike.clientBlock=256` for the blocks and
+`-Dspike.replace=true` for a replace before each order's cancel (with a block of that size, or none
+at 0) and a client sequence number on every request.
+
 ### The client block in the log entry — T-0520 measurements
 
 T-0520 (#520) is the first half of step 2 of architecture 1: a new order's log entry carries the

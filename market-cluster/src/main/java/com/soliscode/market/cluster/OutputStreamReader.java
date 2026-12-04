@@ -7,10 +7,14 @@ package com.soliscode.market.cluster;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.util.function.LongConsumer;
+import java.util.function.LongSupplier;
 
 import org.agrona.BufferUtil;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
@@ -100,6 +104,18 @@ public final class OutputStreamReader implements AutoCloseable {
         }
     }
 
+    /// T-0543: receives the stream's fence records.
+    @FunctionalInterface
+    public interface FenceHandler {
+        /// A producer was given an epoch.
+        ///
+        /// @param recordNumber the fence record's number
+        /// @param producerId the producer
+        /// @param epoch the epoch that it was given
+        void onFence(long recordNumber, int producerId, int epoch);
+    }
+
+    private static final Logger LOG = LoggerFactory.getLogger(OutputStreamReader.class);
     private static final long REPLAY_INTERVAL_NANOS = 5_000_000L;
     private static final VarHandle ANNOUNCED;
 
@@ -125,6 +141,14 @@ public final class OutputStreamReader implements AutoCloseable {
     private volatile boolean newImage;
     private MigrationHandler migrationHandler = (number, subtype, instrumentId, buffer, offset, length) -> { };
     private MarketDataHandler marketDataHandler = (number, marketDataNumber, buffer, offset, length) -> { };
+    private FenceHandler fenceHandler = (number, producerId, epoch) -> { };
+    /// T-0543: the incarnation that the consumer knows the shard's log by, and what is told of a
+    /// fork from it.
+    private LongSupplier knownIncarnation = () -> 0L;
+    private LongConsumer restoreListener = incarnation -> { };
+    /// T-0543: the first record of a replay request that the leader refused, or 0.
+    private volatile long refusedFrom;
+    private volatile long replayRefusals;
     /// T-0266: a consumer that starts from the stream's current record, not its first.
     private boolean startAtFirstRecord;
 
@@ -173,6 +197,64 @@ public final class OutputStreamReader implements AutoCloseable {
         this.marketDataHandler = marketDataHandlerArg;
     }
 
+    /// T-0543: sets what receives the stream's fence records ([ClusterProtocol#OUT_FENCE]); they are
+    /// passed by until then.
+    ///
+    /// @param fenceHandlerArg the handler
+    public void onFence(final FenceHandler fenceHandlerArg) {
+        this.fenceHandler = fenceHandlerArg;
+    }
+
+    /// T-0543 (ADR 056, section 1): watches for a log that was restored under the consumer. A
+    /// restored log is forked before it is used, and its fork's record names the incarnation that
+    /// it forks from: a fork from the incarnation that the consumer knows is a restore under it. A
+    /// restored log numbers its output again from the restore's boundary, which can be below the
+    /// consumer's place, so every record that arrives is looked at before its number is.
+    ///
+    /// Only a fork's record tells: a record of another incarnation may be one of the log's earlier
+    /// ones, published again for another consumer.
+    ///
+    /// @param knownIncarnationArg the incarnation that the consumer knows the log by; 0 while it
+    ///        knows none
+    /// @param restoreListenerArg is told the fork's new incarnation, each time such a record arrives
+    public void watchIncarnation(final LongSupplier knownIncarnationArg, final LongConsumer restoreListenerArg) {
+        this.knownIncarnation = knownIncarnationArg;
+        this.restoreListener = restoreListenerArg;
+    }
+
+    /// T-0543: the leader refused a replay request, because its ring no longer holds the request's
+    /// first record. If that record is still the next one that this reader needs, it is not asked
+    /// for again: the hole cannot be filled from the leader. What the consumer does then is its own
+    /// matter ([#refusedFrom]). May be called from the thread that polls the cluster client.
+    ///
+    /// @param from the first record that was asked for
+    /// @param oldest the oldest record that the leader's ring holds
+    public void replayRefused(final long from, final long oldest) {
+        if (refusedFrom != from) {
+            LOG.error("The leader no longer holds output record {} (its ring starts at {}): this reader has a "
+                    + "hole that the leader cannot fill, and reads no further", from, oldest);
+        }
+        refusedFrom = from;
+        long refusals = replayRefusals + 1; // one writer
+        replayRefusals = refusals;
+    }
+
+    /// T-0543: the first record of the hole that the leader refused to fill, if the reader still
+    /// waits for it. The thread that polls the reader.
+    ///
+    /// @return the record number, or 0 if no refused hole is open
+    public long refusedFrom() {
+        long from = refusedFrom;
+        return from == lastEventNumber + 1 ? from : 0L;
+    }
+
+    /// T-0543: replay requests of this reader that the leader refused.
+    ///
+    /// @return the count
+    public long replayRefusals() {
+        return replayRefusals;
+    }
+
     /// T-0266: the consumer starts from the first record it receives, not the stream's first: what
     /// came before is not asked for. A market-data process does this, and asks for a book refresh
     /// instead. Call before the first [#poll].
@@ -216,8 +298,10 @@ public final class OutputStreamReader implements AutoCloseable {
         }
     }
 
-    /// The leader changed: ask for everything after the last event delivered.
+    /// The leader changed: ask for everything after the last event delivered. T-0543: a record that
+    /// the leader before refused is asked of this one, whose ring may hold it.
     public void onNewLeader() {
+        refusedFrom = 0L;
         requestReplay(Long.MAX_VALUE, true);
     }
 
@@ -278,6 +362,9 @@ public final class OutputStreamReader implements AutoCloseable {
 
     private void onFragment(final DirectBuffer buffer, final int offset, final int length, final Header header) {
         long number = buffer.getLong(offset + ClusterProtocol.OUT_EVENT_OFFSET);
+        if (length >= ClusterProtocol.OUT_BODY_OFFSET + ClusterProtocol.OUT_INCARNATION_BODY_LENGTH) {
+            lookForFork(buffer, offset);
+        }
         if (startAtFirstRecord) {
             startAtFirstRecord = false;
             lastEventNumber = number - 1;
@@ -307,6 +394,21 @@ public final class OutputStreamReader implements AutoCloseable {
         if (highestSeen > lastEventNumber && replayRequestedFrom != lastEventNumber + 1) {
             // Still a hole further on: ask for it.
             requestReplay(holeEnd(), false);
+        }
+    }
+
+    /// T-0543: a fork's record is looked at before its number, whenever it arrives.
+    private void lookForFork(final DirectBuffer buffer, final int offset) {
+        int kindField = buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET);
+        if (ClusterProtocol.versionOf(kindField) != ClusterProtocol.FORMAT_VERSION
+                || ClusterProtocol.kindOf(kindField) != ClusterProtocol.OUT_INCARNATION) {
+            return;
+        }
+        long known = knownIncarnation.getAsLong();
+        long parent = buffer.getLong(offset + ClusterProtocol.OUT_BODY_OFFSET);
+        long forkedTo = buffer.getLong(offset + ClusterProtocol.OUT_INCARNATION_OFFSET);
+        if (known != 0L && parent == known && forkedTo != known) {
+            restoreListener.accept(forkedTo);
         }
     }
 
@@ -367,12 +469,17 @@ public final class OutputStreamReader implements AutoCloseable {
                 marketDataHandler.onRefreshed(number, buffer.getLong(body));
                 return;
             }
+            case ClusterProtocol.OUT_FENCE -> {
+                fenceHandler.onFence(number, buffer.getInt(body), buffer.getInt(body + Integer.BYTES));
+                return;
+            }
             case ClusterProtocol.OUT_EVENT -> {
                 // An event: below.
             }
             default -> {
-                // T-0511: a kind this reader does not know (a change of incarnation, which T-0533's
-                // readers act on) is skipped, never decoded as an event.
+                // T-0511: a kind this reader does not know or has no use for (a change of incarnation,
+                // which T-0533's readers act on; T-0543's session, alive and suspended-end records)
+                // is passed by, never decoded as an event.
                 return;
             }
         }
@@ -383,6 +490,9 @@ public final class OutputStreamReader implements AutoCloseable {
 
     private void requestReplay(final long to, final boolean force) {
         long from = lastEventNumber + 1;
+        if (from == refusedFrom) {
+            return; // T-0543: the leader has said that it no longer holds it
+        }
         long now = System.nanoTime();
         if (!force && replayRequestedFrom == from && now - replayRequestedAt < REPLAY_INTERVAL_NANOS) {
             return;

@@ -133,13 +133,11 @@ final class SpikeProcesses implements AutoCloseable {
     /// A client for a producer.
     ///
     /// @param producerId the producer
-    /// @param epoch its epoch
     /// @param listener receives acks
     /// @return the client
-    ClusterCommandClient client(final int producerId, final int epoch,
-            final ClusterCommandClient.AckListener listener) {
+    ClusterCommandClient client(final int producerId, final ClusterCommandClient.AckListener listener) {
         return ClusterCommandClient.connect(clientDriver.aeronDirectoryName(), ingressEndpoints(),
-                "aeron:udp?endpoint=localhost:0", producerId, epoch, 1 << 16,
+                "aeron:udp?endpoint=localhost:0", producerId, 1 << 16,
                 Duration.ofMillis(Math.max(500, heartbeatTimeoutMs)).toNanos(), listener);
     }
 

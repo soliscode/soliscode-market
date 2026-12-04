@@ -130,6 +130,8 @@ public final class PreTradeValidator implements VenueClockAware {
     // putting the order back to those. Inbound thread only.
     private boolean lastSessionExposureChanged;
     private long lastPriorSessionNotional = -1L;
+    /// T-0543: what the most recent [#validate] counted against the session's open exposure.
+    private long lastSessionCounted;
     private boolean lastFirmExposureChanged;
     private long lastPriorFirmNotional = -1L;
 
@@ -367,6 +369,16 @@ public final class PreTradeValidator implements VenueClockAware {
         return lastPriorSessionNotional;
     }
 
+    /// T-0543 (ADR 056, section 2): the value that the most recent [#validate] call counted against
+    /// the session's open exposure for the order: what the session's tracker now holds for it. The
+    /// price behind it (a market or pegged order's reference) is not in the order, so the order's
+    /// client block carries the value.
+    ///
+    /// @return the counted value, or 0 if the call counted none (no exposure limit applies)
+    public long lastSessionCounted() {
+        return lastSessionCounted;
+    }
+
     /// Whether the most recent [#validate] call changed what the firm's exposure tracker holds
     /// for the order.
     ///
@@ -435,6 +447,7 @@ public final class PreTradeValidator implements VenueClockAware {
 
         lastSessionExposureChanged = false;
         lastPriorSessionNotional = -1L;
+        lastSessionCounted = 0L;
         lastFirmExposureChanged = false;
         lastPriorFirmNotional = -1L;
         // Cancel requests pass every check but the rate limit, the kill switch included.
@@ -943,6 +956,7 @@ public final class PreTradeValidator implements VenueClockAware {
         }
         lastPriorSessionNotional = prior;
         lastSessionExposureChanged = true;
+        lastSessionCounted = orderNotional;
         return null;
     }
 

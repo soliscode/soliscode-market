@@ -560,6 +560,236 @@ class GtdExpiryMonitorTest {
         }
     }
 
+    // ---- T-0543: a suspended good-till-date order's expiry is an end entry, not a cancel ----
+
+    /// A monitor on a stopped clock whose shard keeps the entries it is given.
+    private GtdExpiryMonitor onAClockAt(final long nowMillis, final NewOrderBlocksTest.BlockTransport shard) {
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {shard};
+        return new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0, 0}),
+                (sid, iid, oid) -> {
+                    dispatched.add(new RecordedCommand(sid, iid, oid));
+                    return new RecordingCommand(sid, iid, oid);
+                }, () -> nowMillis);
+    }
+
+    private static MutableOrderContext suspendedOrder(final long orderId, final long expireAt) {
+        MutableOrderContext ctx = order(orderId, 6, expireAt);
+        ctx.markSuspended();
+        return ctx;
+    }
+
+    @Test
+    @DisplayName("T-0543: a suspended order's expiry sends one end, as expired with no ClOrdID, and no cancel")
+    void aSuspendedOrdersExpirySendsOneEndAndNoCancel() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor expiring = onAClockAt(10_000L, shard);
+        expiring.track(suspendedOrder(70L, 4_000L));
+        assertThat(expiring.pendingCount()).isEqualTo(1);
+
+        assertThat(expiring.expireOverdue()).isEqualTo(1);
+        assertThat(expiring.expireOverdue()).as("taken from the queue: not sent again").isZero();
+
+        assertThat(shard.ends).containsExactly(new NewOrderBlocksTest.End(1, 70L, Transport.END_EXPIRED, "", 0L));
+        assertThat(dispatched).as("no cancel: the engine never had the order").isEmpty();
+        assertThat(shard.plain).isEmpty();
+        assertThat(expiring.isExpiring(70L)).as("no confirmation is to come").isFalse();
+        assertThat(expiring.pendingCount()).isZero();
+        assertThat(expiring.lastDispatchOutcome()).contains("70");
+    }
+
+    @Test
+    @DisplayName("T-0543: the monitor's own thread ends a suspended order at its expiry")
+    @Timeout(10)
+    void theMonitorsThreadEndsASuspendedOrderAtItsExpiry() throws InterruptedException {
+        CountDownLatch ended = new CountDownLatch(1);
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport() {
+            @Override
+            public boolean sendSuspendedEnd(final int instrumentId, final long orderId, final int reason,
+                    final CharSequence clOrdId, final long clientSequence) {
+                shard.sendSuspendedEnd(instrumentId, orderId, reason, clOrdId, clientSequence);
+                ended.countDown();
+                return true;
+            }
+        }};
+        GtdExpiryMonitor running = new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0}),
+                (sid, iid, oid) -> {
+                    dispatched.add(new RecordedCommand(sid, iid, oid));
+                    return new RecordingCommand(sid, iid, oid);
+                });
+        Thread thread = new Thread(running, "test-gtd-suspended");
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            running.track(suspendedOrder(71L, System.currentTimeMillis() + 50L));
+
+            assertThat(ended.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(shard.ends).containsExactly(new NewOrderBlocksTest.End(1, 71L, Transport.END_EXPIRED, "", 0L));
+            assertThat(dispatched).isEmpty();
+            assertThat(running.isExpiring(71L)).isFalse();
+        } finally {
+            running.stop();
+            thread.join(1_000);
+        }
+    }
+
+    @Test
+    @DisplayName("T-0543: a suspended order overdue at recovery sends its end, and logons do not wait for it")
+    void aSuspendedOrderOverdueAtRecoverySendsItsEndAndDoesNotHoldLogons() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor recovering = onAClockAt(10_000L, shard);
+
+        int expired = recovering.recover(List.of(suspendedOrder(72L, 4_000L), suspendedOrder(73L, 20_000L)),
+                instrumentId -> false);
+
+        assertThat(expired).isEqualTo(1);
+        assertThat(recovering.expiredAtRecovery()).isEqualTo(1);
+        assertThat(shard.ends).containsExactly(new NewOrderBlocksTest.End(1, 72L, Transport.END_EXPIRED, "", 0L));
+        assertThat(dispatched).isEmpty();
+        assertThat(recovering.overdueExpiryPending()).as("no confirmation comes for a suspended order's end")
+                .isFalse();
+        assertThat(recovering.pendingCount()).as("the one not yet due stays registered").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("T-0543: at recovery an overdue order that is not suspended holds logons, beside a suspended one")
+    void atRecoveryOnlyTheOrderThatIsNotSuspendedHoldsLogons() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor recovering = onAClockAt(10_000L, shard);
+        MutableOrderContext resting = order(74L, 6, 4_000L);
+
+        assertThat(recovering.recover(List.of(suspendedOrder(75L, 4_000L), resting), instrumentId -> false))
+                .isEqualTo(2);
+
+        assertThat(shard.ends).containsExactly(new NewOrderBlocksTest.End(1, 75L, Transport.END_EXPIRED, "", 0L));
+        assertThat(dispatched).extracting(c -> c.orderId).as("the resting order gets its cancel").containsExactly(74L);
+        assertThat(shard.plain).hasSize(1);
+        assertThat(shard.plainSequences).as("a command that the gateway made").containsExactly(0L);
+        assertThat(recovering.isExpiring(74L)).isTrue();
+        assertThat(recovering.isExpiring(75L)).isFalse();
+        assertThat(recovering.overdueExpiryPending()).isTrue();
+        recovering.onEvent(event(74L, 3, 0), resting);
+        assertThat(recovering.overdueExpiryPending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0543: a suspended order that its client's cancel ended sends nothing at its expiry")
+    void aSuspendedOrderEndedByItsClientSendsNothingAtItsExpiry() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor expiring = onAClockAt(10_000L, shard);
+        expiring.track(suspendedOrder(76L, 4_000L));
+        expiring.track(order(77L, 6, 4_000L));
+
+        expiring.suspendedEnded(76L);
+        expiring.suspendedEnded(77L);
+        assertThat(expiring.pendingCount()).as("an order that is not suspended is not dropped by it").isEqualTo(1);
+
+        assertThat(expiring.expireOverdue()).isEqualTo(1);
+        assertThat(shard.ends).isEmpty();
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(77L);
+    }
+
+    /// The race of a client's cancel with the expiry: `recover` takes both due entries out of the
+    /// queue, then dispatches them one after the other. The first order's dispatch (through the
+    /// shard's stub) calls `suspendedEnded` for the second, as the order-entry thread would between
+    /// the monitor's take and its dispatch.
+    @Test
+    @DisplayName("T-0543: an expiry already taken for dispatch is sent as the suspended order's end, never as a "
+            + "cancel, though its client's cancel ends the order between the take and the dispatch")
+    void anExpiryAlreadyTakenIsSentAsAnEndThoughTheOrderIsEndedMeanwhile() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor[] racing = new GtdExpiryMonitor[1];
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport() {
+            @Override
+            public boolean sendSuspendedEnd(final int instrumentId, final long orderId, final int reason,
+                    final CharSequence clOrdId, final long clientSequence) {
+                if (orderId == 80L) {
+                    racing[0].suspendedEnded(81L); // the client's cancel of 81, after 81's expiry was taken
+                }
+                return shard.sendSuspendedEnd(instrumentId, orderId, reason, clOrdId, clientSequence);
+            }
+
+            @Override
+            public boolean send(final MatchingCommand command, final long clientSequence) {
+                return shard.send(command, clientSequence);
+            }
+        }};
+        racing[0] = new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0}), (sid, iid, oid) -> {
+            dispatched.add(new RecordedCommand(sid, iid, oid));
+            return new RecordingCommand(sid, iid, oid);
+        }, () -> 10_000L);
+
+        int expired = racing[0].recover(List.of(suspendedOrder(80L, 4_000L), suspendedOrder(81L, 5_000L)),
+                instrumentId -> false);
+
+        assertThat(expired).isEqualTo(2);
+        assertThat(shard.ends).as("80 first, by its expiry; 81 still as a suspended order's end").containsExactly(
+                new NewOrderBlocksTest.End(1, 80L, Transport.END_EXPIRED, "", 0L),
+                new NewOrderBlocksTest.End(1, 81L, Transport.END_EXPIRED, "", 0L));
+        assertThat(dispatched).as("no cancel command for either: the engine never had them").isEmpty();
+        assertThat(shard.plain).isEmpty();
+        assertThat(racing[0].isExpiring(81L)).isFalse();
+        assertThat(racing[0].overdueExpiryPending()).isFalse();
+        assertThat(racing[0].pendingCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0543: a suspended order's end not taken by the shard is still its end after its client ended it")
+    void aRequeuedEndStaysASuspendedOrdersEnd() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor expiring = onAClockAt(10_000L, shard);
+        expiring.track(suspendedOrder(82L, 4_000L));
+        shard.closed = true;
+        assertThat(expiring.expireOverdue()).isEqualTo(1);
+        assertThat(expiring.pendingCount()).as("requeued, as a suspended order's").isEqualTo(1);
+
+        expiring.suspendedEnded(82L);
+
+        assertThat(expiring.pendingCount()).as("its client ended it: the requeued expiry is dropped").isZero();
+        shard.closed = false;
+        assertThat(expiring.expireOverdue()).isZero();
+        assertThat(shard.ends).isEmpty();
+        assertThat(dispatched).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0543: a suspended order's end that the shard does not take is sent again at the next sweep")
+    void aSuspendedOrdersEndThatIsNotTakenIsSentAgain() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor expiring = onAClockAt(10_000L, shard);
+        expiring.track(suspendedOrder(78L, 4_000L));
+        shard.closed = true;
+
+        assertThat(expiring.expireOverdue()).isEqualTo(1);
+        assertThat(shard.ends).isEmpty();
+        assertThat(expiring.pendingCount()).as("requeued").isEqualTo(1);
+        assertThat(expiring.lastDispatchOutcome()).startsWith("failed");
+
+        shard.closed = false;
+        assertThat(expiring.expireOverdue()).isEqualTo(1);
+        assertThat(shard.ends).as("still an end, not a cancel")
+                .containsExactly(new NewOrderBlocksTest.End(1, 78L, Transport.END_EXPIRED, "", 0L));
+        assertThat(dispatched).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0543: an order tracked again as not suspended gets a cancel at its expiry")
+    void anOrderTrackedAgainAsNotSuspendedGetsACancel() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        GtdExpiryMonitor expiring = onAClockAt(10_000L, shard);
+        expiring.track(suspendedOrder(79L, 4_000L));
+        expiring.track(order(79L, 6, 4_000L));
+
+        assertThat(expiring.expireOverdue()).isEqualTo(1);
+
+        assertThat(shard.ends).isEmpty();
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(79L);
+        assertThat(expiring.isExpiring(79L)).isTrue();
+    }
+
     /// Marker command type for the test recording factory.
     private record RecordingCommand(int sessionId, int instrumentId, long orderId)
             implements MatchingCommand {
@@ -602,7 +832,7 @@ class GtdExpiryMonitorTest {
     }
 
     /// No-op transport so SessionDispatcher.dispatch is a no-op.
-    private static final class InertTransport
+    private static class InertTransport
             implements Transport<MatchingCommand,
                     MatchingEvent> {
         @Override

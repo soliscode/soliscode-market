@@ -51,12 +51,10 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 public final class CheckpointFile {
 
     /// The format that this release writes and reads.
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;
-    private static final int PLACE_LENGTH = 5 * Long.BYTES + 2 * Integer.BYTES;
-    private static final int RECORD_FIXED_LENGTH = 7 * Long.BYTES + 5 * Integer.BYTES + 1 + 3 * Short.BYTES;
     private static final int SUSPENDED = 1;
     private static final int REPLACED = 2;
     private static final int BUFFER = 1 << 16;
@@ -90,31 +88,109 @@ public final class CheckpointFile {
     /// @param file the file to write; replaced if it is there
     /// @throws UncheckedIOException if the file cannot be written
     public static void write(final OrderRecords records, final Path file) {
-        long length = length(records);
+        records.readBack().settle(); // T-0543: the tails in their settled form
         CRC32C checksum = new CRC32C();
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 StandardOpenOption.TRUNCATE_EXISTING)) {
+            // The length is in the file's start: the body is written once to nowhere, to count it.
+            CountingOutput counted = new CountingOutput();
+            writeBody(records, new DataOutputStream(counted));
+            long length = PREFIX_LENGTH + counted.count + Integer.BYTES;
             OutputStream raw = new BufferedOutputStream(Channels.newOutputStream(channel), BUFFER);
             DataOutputStream out = new DataOutputStream(new CheckedOutputStream(raw, checksum));
             out.writeLong(MARK);
             out.writeInt(FORMAT_VERSION);
             out.writeLong(length);
-            writeHeading(records, out);
-            out.writeInt(records.moved().size());
-            for (final OrderRecords.Moved moved : records.moved()) {
-                out.writeInt(moved.shard());
-                out.writeInt(moved.instrumentId());
-            }
-            out.writeLong(records.size());
-            for (final OrderRecord record : records.all()) {
-                writeRecord(record, out);
-            }
+            writeBody(records, out);
             out.flush();
             new DataOutputStream(raw).writeInt((int) checksum.getValue());
             raw.flush();
             channel.force(true);
         } catch (final IOException e) {
             throw new UncheckedIOException("cannot write checkpoint " + file, e);
+        }
+    }
+
+    private static void writeBody(final OrderRecords records, final DataOutputStream out) throws IOException {
+        writeHeading(records, out);
+        out.writeInt(records.moved().size());
+        for (final OrderRecords.Moved moved : records.moved()) {
+            out.writeInt(moved.shard());
+            out.writeInt(moved.instrumentId());
+        }
+        out.writeLong(records.size());
+        for (final OrderRecord record : records.all()) {
+            writeRecord(record, out);
+        }
+        writeReadBack(records.readBack(), out);
+        out.flush();
+    }
+
+    /// T-0543: the read-back state, every map in the order of its keys.
+    private static void writeReadBack(final ReadBackState state, final DataOutputStream out) throws IOException {
+        out.writeLong(state.clOrdIdRetentionNanos());
+        out.writeLong(state.reportHoldNanos());
+        for (int shard = 0; shard < state.shardCount(); shard++) {
+            out.writeLong(state.shardTime(shard));
+            out.writeInt(state.lineage(shard).size());
+            for (final Map.Entry<Long, Long> from : state.lineage(shard).entrySet()) {
+                out.writeLong(from.getKey());
+                out.writeLong(from.getValue());
+            }
+        }
+        out.writeInt(state.producers().size());
+        for (final Map.Entry<ReadBackState.ProducerKey, ReadBackState.Producer> entry
+                : state.producers().entrySet()) {
+            ReadBackState.Producer producer = entry.getValue();
+            out.writeInt(entry.getKey().shard());
+            out.writeInt(entry.getKey().producerId());
+            out.writeLong(producer.highestCount());
+            out.writeLong(producer.fenceIncarnation());
+            out.writeLong(producer.fenceRecord());
+            out.writeInt(producer.fenceEpoch());
+            out.writeLong(producer.lastEntryTime());
+        }
+        out.writeInt(state.sessions().size());
+        for (final Map.Entry<ReadBackState.SessionKey, ReadBackState.Session> entry : state.sessions().entrySet()) {
+            writeSession(entry.getKey(), entry.getValue(), out);
+        }
+        out.writeLong(state.used().size());
+        for (final Map.Entry<ReadBackState.UsedKey, ReadBackState.Used> entry : state.used().entrySet()) {
+            ReadBackState.UsedKey key = entry.getKey();
+            writeBytes(text(key.senderCompId()), out);
+            writeBytes(text(key.clOrdId()), out);
+            out.writeInt(key.shard());
+            out.writeLong(key.orderId());
+            out.writeInt(entry.getValue().producerId());
+            out.writeByte(entry.getValue().closed() ? 1 : 0);
+            out.writeLong(entry.getValue().closedAt());
+        }
+    }
+
+    private static void writeSession(final ReadBackState.SessionKey key, final ReadBackState.Session session,
+            final DataOutputStream out) throws IOException {
+        out.writeInt(key.shard());
+        writeBytes(text(key.senderCompId()), out);
+        out.writeByte(session.loggedOn() ? 1 : 0);
+        out.writeInt(session.number());
+        out.writeInt(session.producerId());
+        out.writeInt(session.producerEpoch());
+        out.writeLong(session.sinceRecord());
+        out.writeLong(session.sinceTime());
+        List<ReadBackState.Report> tail = session.tail();
+        out.writeInt(tail.size());
+        for (final ReadBackState.Report report : tail) {
+            ReadBackState.After after = report.after();
+            out.writeLong(report.recordNumber());
+            out.writeLong(report.incarnation());
+            out.writeLong(report.time());
+            writeBytes(report.recordBytes(), out);
+            out.writeLong(after.openQuantity());
+            out.writeLong(after.doneQuantity());
+            out.writeLong(after.fillValue());
+            writeBytes(text(after.clOrdId()), out);
+            writeBytes(text(after.previousClOrdId()), out);
+            writeBytes(after.blockBytes(), out);
         }
     }
 
@@ -155,8 +231,11 @@ public final class CheckpointFile {
         out.writeByte((record.suspended() ? SUSPENDED : 0) | (record.replaced() ? REPLACED : 0));
         out.writeLong(record.openQuantity());
         out.writeLong(record.doneQuantity());
+        out.writeLong(record.fillValue());
+        out.writeLong(record.replacePosition());
         writeBytes(text(record.senderCompId()), out);
         writeBytes(text(record.clOrdId()), out);
+        writeBytes(text(record.previousClOrdId()), out);
         writeBytes(record.blockBytes(), out);
     }
 
@@ -170,19 +249,19 @@ public final class CheckpointFile {
         return value.getBytes(StandardCharsets.ISO_8859_1);
     }
 
-    private static long length(final OrderRecords records) {
-        long length = PREFIX_LENGTH + Integer.BYTES;
-        for (int shard = 0; shard < records.shardCount(); shard++) {
-            length += 1 + (records.place(shard) == null ? 0 : PLACE_LENGTH);
+    /// Counts the bytes written to it, and keeps none.
+    private static final class CountingOutput extends OutputStream {
+        private long count;
+
+        @Override
+        public void write(final int value) {
+            count++;
         }
-        length += Integer.BYTES + (long) records.incomplete().size() * (Integer.BYTES + Long.BYTES);
-        length += Integer.BYTES + (long) records.moved().size() * 2 * Integer.BYTES;
-        length += Long.BYTES;
-        for (final OrderRecord record : records.all()) {
-            length += RECORD_FIXED_LENGTH + text(record.senderCompId()).length + text(record.clOrdId()).length
-                    + record.blockBytes().length;
+
+        @Override
+        public void write(final byte[] source, final int offset, final int length) {
+            count += length;
         }
-        return length + Integer.BYTES;
     }
 
     /// Checks a file's mark, version, length and checksum, and reads nothing else from it.
@@ -359,26 +438,102 @@ public final class CheckpointFile {
                 throw new AggregationException(Reason.CHECKPOINT_MISFIT, "checkpoint " + file + " has "
                         + heading.places().size() + " shards, and the replica is set to read " + shardCount);
             }
-            OrderRecords records = new OrderRecords(shardCount);
-            for (int shard = 0; shard < heading.places().size(); shard++) {
-                Place place = heading.places().get(shard);
-                if (place != null) {
-                    records.applied(shard, place);
-                }
-            }
-            heading.incompleteFrom().forEach(records::incompleteFrom);
-            int moved = in.readInt();
-            for (int i = 0; i < moved; i++) {
-                int shard = in.readInt();
-                records.restoreMoved(new OrderRecords.Moved(shard, in.readInt()));
-            }
-            long count = in.readLong();
-            for (long i = 0; i < count; i++) {
-                records.restore(readRecord(in));
-            }
-            return records;
+            return readBody(in, heading, shardCount);
         } catch (final IOException e) {
             throw new UncheckedIOException("cannot read checkpoint " + file, e);
+        }
+    }
+
+    /// Reads what follows the heading. The retention and the hold are at the body's end, and the
+    /// state is made with them: the records are kept until then.
+    private static OrderRecords readBody(final DataInputStream in, final Heading heading, final int shardCount)
+            throws IOException {
+        int moved = in.readInt();
+        List<OrderRecords.Moved> instruments = new ArrayList<>(moved);
+        for (int i = 0; i < moved; i++) {
+            int shard = in.readInt();
+            instruments.add(new OrderRecords.Moved(shard, in.readInt()));
+        }
+        long count = in.readLong();
+        List<OrderRecord> kept = new ArrayList<>((int) Math.min(count, 1 << 20));
+        for (long i = 0; i < count; i++) {
+            kept.add(readRecord(in));
+        }
+        OrderRecords records = new OrderRecords(shardCount, in.readLong(), in.readLong());
+        for (int shard = 0; shard < heading.places().size(); shard++) {
+            Place place = heading.places().get(shard);
+            if (place != null) {
+                records.restorePlace(shard, place);
+            }
+        }
+        heading.incompleteFrom().forEach(records::incompleteFrom);
+        instruments.forEach(records::restoreMoved);
+        kept.forEach(records::restore);
+        readReadBack(in, records.readBack(), heading.places().size());
+        return records;
+    }
+
+    private static void readReadBack(final DataInputStream in, final ReadBackState state, final int shards)
+            throws IOException {
+        for (int shard = 0; shard < shards; shard++) {
+            state.restoreTime(shard, in.readLong());
+            int incarnations = in.readInt();
+            for (int i = 0; i < incarnations; i++) {
+                long firstRecord = in.readLong();
+                state.restoreLineage(shard, firstRecord, in.readLong());
+            }
+        }
+        int producers = in.readInt();
+        for (int i = 0; i < producers; i++) {
+            int shard = in.readInt();
+            ReadBackState.Producer producer = state.restoreProducer(new ReadBackState.ProducerKey(shard, in.readInt()));
+            long highest = in.readLong();
+            long incarnation = in.readLong();
+            long record = in.readLong();
+            int epoch = in.readInt();
+            producer.restore(highest, incarnation, record, epoch, in.readLong());
+        }
+        int sessions = in.readInt();
+        for (int i = 0; i < sessions; i++) {
+            readSession(in, state);
+        }
+        long used = in.readLong();
+        for (long i = 0; i < used; i++) {
+            String sender = new String(readBytes(in), StandardCharsets.ISO_8859_1);
+            String clOrdId = new String(readBytes(in), StandardCharsets.ISO_8859_1);
+            int shard = in.readInt();
+            long orderId = in.readLong();
+            int producerId = in.readInt();
+            boolean closed = in.readByte() != 0;
+            state.restoreUsed(new ReadBackState.UsedKey(sender, clOrdId, shard, orderId), producerId, closed,
+                    in.readLong());
+        }
+        state.restored();
+    }
+
+    private static void readSession(final DataInputStream in, final ReadBackState state) throws IOException {
+        int shard = in.readInt();
+        String sender = new String(readBytes(in), StandardCharsets.ISO_8859_1);
+        ReadBackState.Session session = state.restoreSession(new ReadBackState.SessionKey(shard, sender));
+        boolean loggedOn = in.readByte() != 0;
+        int number = in.readInt();
+        int producerId = in.readInt();
+        int producerEpoch = in.readInt();
+        long sinceRecord = in.readLong();
+        session.restore(loggedOn, number, producerId, producerEpoch, sinceRecord, in.readLong());
+        int reports = in.readInt();
+        for (int i = 0; i < reports; i++) {
+            long recordNumber = in.readLong();
+            long incarnation = in.readLong();
+            long time = in.readLong();
+            byte[] record = readBytes(in);
+            long open = in.readLong();
+            long done = in.readLong();
+            long value = in.readLong();
+            String clOrdId = new String(readBytes(in), StandardCharsets.ISO_8859_1);
+            String previous = new String(readBytes(in), StandardCharsets.ISO_8859_1);
+            session.restore(new ReadBackState.Report(recordNumber, incarnation, time, record,
+                    new ReadBackState.After(open, done, value, clOrdId, previous, readBytes(in))));
         }
     }
 
@@ -396,12 +551,15 @@ public final class CheckpointFile {
         int flags = in.readByte();
         long open = in.readLong();
         long done = in.readLong();
+        long value = in.readLong();
+        long replacePosition = in.readLong();
         String sender = new String(readBytes(in), StandardCharsets.ISO_8859_1);
         String clOrdId = new String(readBytes(in), StandardCharsets.ISO_8859_1);
+        String previous = new String(readBytes(in), StandardCharsets.ISO_8859_1);
         OrderRecord record = new OrderRecord(new OrderRecord.Origin(shard, firstRecordNumber, incarnation,
                 commandNumber, count, logPosition, orderId, instrumentId, producerId, producerEpoch), sender, clOrdId,
                 readBytes(in), (flags & SUSPENDED) != 0, open);
-        record.restore(done, (flags & REPLACED) != 0);
+        record.restore(done, (flags & REPLACED) != 0, value, previous, replacePosition);
         return record;
     }
 

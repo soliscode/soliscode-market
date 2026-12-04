@@ -40,7 +40,7 @@ class MatchingClusterFailoverTest {
             Long2LongHashMap applied = new Long2LongHashMap(-1L);
             long[] lastAckAt = {0};
             long[] duplicates = {0};
-            ClusterCommandClient client = cluster.client(1, 1, (request, outcome, command) -> {
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> {
                 if (outcome == ClusterProtocol.APPLIED) {
                     assertThat(applied.put(request, command)).as("request %d applied twice", request).isEqualTo(-1L);
                 } else if (outcome == ClusterProtocol.DUPLICATE) {
@@ -110,12 +110,13 @@ class MatchingClusterFailoverTest {
             assertThat(applied.size()).as("every request acknowledged, applied or as a duplicate")
                     .isEqualTo((int) requests);
             for (long request = 1; request <= requests; request++) {
-                // T-0511: command 1 is the log's incarnation.
-                assertThat(applied.get(request)).as("request %d's command number", request).isEqualTo(request + 1);
+                // T-0511: command 1 is the log's incarnation. T-0543: command 2 is the epoch's grant.
+                assertThat(applied.get(request)).as("request %d's command number", request).isEqualTo(request + 2);
             }
-            assertThat(commands).isEqualTo(requests + 1);
-            // T-0511: the log's first record is its incarnation's, which is not an event.
-            assertThat(delivered[0]).as("every event delivered once").isEqualTo(events - 1);
+            assertThat(commands).isEqualTo(requests + 2);
+            // T-0511: the log's first record is its incarnation's, which is not an event. T-0543: nor
+            // is the second, the producer's fence record.
+            assertThat(delivered[0]).as("every event delivered once").isEqualTo(events - 2);
             assertThat(survivors.stream().map(i -> cluster.service(i).stateDigest()).distinct())
                     .as("the survivors agree").hasSize(1);
             assertThat(cluster.service(newLeader).canonicalDigest()).as("the book equals the reference's")

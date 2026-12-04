@@ -91,7 +91,7 @@ public final class LeaderWatch implements AutoCloseable {
             try {
                 if (client == null) {
                     client = ClusterCommandClient.connect(aeronDirectory, shards.get(shard).ingressEndpoints(),
-                            egressChannel, EGRESS_STREAM + shard, 0, 0, OUTBOX, RETRY_NANOS,
+                            egressChannel, EGRESS_STREAM + shard, 0, OUTBOX, RETRY_NANOS,
                             (request, outcome, command) -> { });
                 }
                 int work = client.poll();

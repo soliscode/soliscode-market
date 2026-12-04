@@ -129,8 +129,8 @@ class SessionReplicationArchiveFlowTest {
         ArtioOutboundEventPoller sparePoller = mock(ArtioOutboundEventPoller.class);
         OrderContextStore spareStore = new OrderContextStore();
         ClusterSessionTransport spareShard = mock(ClusterSessionTransport.class);
-        when(spareShard.sendFence()).thenReturn(1L);
-        when(spareShard.acknowledgedThrough()).thenReturn(1L);
+        when(spareShard.openEpoch(anyLong())).thenReturn(1);
+        when(spareShard.fenceRecord()).thenReturn(1L);
         when(spareShard.drainedThrough(anyLong())).thenReturn(true);
         FollowingRouting routing = new FollowingRouting(List.of(spareShard));
         SimpleMeterRegistry spareMetrics = new SimpleMeterRegistry();
@@ -201,7 +201,7 @@ class SessionReplicationArchiveFlowTest {
         }
         verify(spareLibrary).requestSession(eq(77L), eq(FixLibrary.NO_MESSAGE_REPLAY),
                 eq(FixLibrary.NO_MESSAGE_REPLAY), anyLong());
-        verify(spareShard).newEpoch(anyInt());
+        verify(spareShard).openEpoch(anyLong());
         verify(spareAcceptor).raiseOrderIdFloor(anyLong());
         verify(sparePoller, atLeastOnce()).setJournal(any());
         assertThat(spare.connected()).as("it writes a journal of its own").isTrue();

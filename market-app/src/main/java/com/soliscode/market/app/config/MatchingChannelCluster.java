@@ -4,7 +4,7 @@
  */
 package com.soliscode.market.app.config;
 
-import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -14,11 +14,13 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.cluster.ClusterProtocol;
 import com.soliscode.market.cluster.ClusterSessionTransport;
 import com.soliscode.market.cluster.ShardedClusterTransport;
@@ -38,11 +40,17 @@ import io.aeron.driver.MediaDriver;
 /// | `output-stream-id` | 4100 | the output stream's id |
 /// | `egress-channel` | `aeron:udp?endpoint=localhost:0` | where the leader acknowledges this process |
 /// | `producer-id` | (required) | this producer: the session process (with its cold spare), the admin process |
-/// | `epoch` | the start time in seconds | this producer's epoch; a replacement starts a higher one |
 /// | `resend-after-ms` | 2000 | how long a request waits for its acknowledgement before the outbox is sent again |
 /// | `directory` | the embedded driver's | the media driver to connect to |
 /// | `shards` | 1 | how many shards (matching clusters) the venue has |
 /// | `shard-<n>.ingress-endpoints`, `shard-<n>.output-channel` | (n ≥ 1) | shard `n`'s (shard 0's: above) |
+///
+/// T-0543 (ADR 056, section 1): there is no `epoch` setting any more, and a process that is given
+/// one does not start. Each shard gives a producer its epoch, and a producer that is fenced stops
+/// its process ([AeronClientTerminationGuard#stopFenced]). Each shard's client has an answer
+/// stream of its own (`ClusterSessionTransport.EGRESS_STREAM` plus the shard's index). A gateway
+/// (the `session-active` profile) sends a shard an alive entry when it has sent it nothing for
+/// `market.session.alive-interval` (10 seconds), and stops when a shard's log is restored under it.
 ///
 /// With more than one shard, commands go to the shard of their instrument (the instrument's
 /// `shard` setting) through a [ShardedClusterTransport], which the migration agent can move an
@@ -52,8 +60,8 @@ public final class MatchingChannelCluster implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingChannelCluster.class);
     private static final String PREFIX = "market.transport.matching-channel.cluster.";
-    /// Epochs from the start time count seconds from here, so that they fit an int until 2094.
-    private static final long EPOCH_ORIGIN_SECONDS = Instant.parse("2026-01-01T00:00:00Z").getEpochSecond();
+    /// T-0543: how long a gateway sends a shard nothing before it sends it an alive entry.
+    private static final String ALIVE_INTERVAL = "market.session.alive-interval";
 
     private final VenueAeronClient client;
     private final Transport<MatchingCommand, MatchingEvent> transport;
@@ -87,12 +95,37 @@ public final class MatchingChannelCluster implements AutoCloseable {
         VenueAeronClient client = VenueAeronClient.connect(environment.getProperty(PREFIX + "directory", ""),
                 mediaDriver, guard, clientName, PREFIX + "directory");
         ClusterSessionTransport[] transports = connectShards(client, settings, clientName);
+        watch(transports, environment, guard, clientName);
         if (transports.length == 1) {
             return new MatchingChannelCluster(client, transports[0], null, settings, transports);
         }
         checkRoute(route, transports.length);
         ShardedClusterTransport venue = new ShardedClusterTransport(transports, route);
         return new MatchingChannelCluster(client, venue, venue, settings, transports);
+    }
+
+    /// T-0543 (ADR 056, sections 1 and 2): a fenced producer of any kind stops its process. A gateway
+    /// (the `session-active` profile) holds state made from the shards' output, so it also stops when
+    /// a shard's log is restored under it, and it says that it is there when it has sent a shard
+    /// nothing for `market.session.alive-interval`.
+    ///
+    /// @param transports each shard's transport
+    /// @param environment the venue's configuration
+    /// @param guard stops the process in an orderly way, if available
+    /// @param clientName the client's name in logs
+    static void watch(final ClusterSessionTransport[] transports, final Environment environment,
+            final @Nullable AeronClientTerminationGuard guard, final String clientName) {
+        boolean gateway = environment.acceptsProfiles(Profiles.of("session-active"));
+        long aliveNanos = environment.getProperty(ALIVE_INTERVAL, Duration.class, Duration.ofSeconds(10)).toNanos();
+        for (int shard = 0; shard < transports.length; shard++) {
+            ClusterSessionTransport transport = transports[shard];
+            String name = clientName + ", shard " + shard;
+            transport.onFenced(reason -> fenced(guard, name, reason));
+            if (gateway) {
+                transport.stopAtRestore();
+                transport.aliveEvery(aliveNanos);
+            }
+        }
     }
 
     /// Connects a session to each shard's cluster.
@@ -103,13 +136,11 @@ public final class MatchingChannelCluster implements AutoCloseable {
         ClusterSessionTransport[] transports = new ClusterSessionTransport[shards.size()];
         for (int i = 0; i < transports.length; i++) {
             Shard shard = shards.get(i);
-            LOG.info("Matching channel ({}): CLUSTER shard {} ingress={} output={} producer={} epoch={} driver={}",
-                    clientName, i, shard.ingressEndpoints(), shard.outputChannel(), settings.producerId(),
-                    settings.epoch(), directory);
+            LOG.info("Matching channel ({}): CLUSTER shard {} ingress={} output={} producer={} driver={}",
+                    clientName, i, shard.ingressEndpoints(), shard.outputChannel(), settings.producerId(), directory);
             transports[i] = ClusterSessionTransport.connect(client.aeron(), directory, shard.ingressEndpoints(),
                     settings.egressChannel(), shard.outputChannel(), settings.outputStreamId(),
-                    settings.producerId(), settings.epoch(),
-                    TimeUnit.MILLISECONDS.toNanos(settings.resendAfterMillis()), i);
+                    settings.producerId(), TimeUnit.MILLISECONDS.toNanos(settings.resendAfterMillis()), i);
         }
         return transports;
     }
@@ -128,11 +159,40 @@ public final class MatchingChannelCluster implements AutoCloseable {
         }
     }
 
-    /// T-0269: a producer epoch for now: seconds since the epochs' origin.
+    /// T-0543: a fenced producer stops its process, with a status of its own. Called on a thread that
+    /// polls or sends, under the transport's lock: the exit runs on a thread of its own.
+    private static void fenced(final @Nullable AeronClientTerminationGuard guard, final String name,
+            final ClusterCommandClient.Fenced reason) {
+        if (guard == null) {
+            LOG.error("Matching channel ({}): the producer is fenced ({}), and sends nothing more", name, reason);
+            return;
+        }
+        guard.stopFenced(name + ": " + (reason == ClusterCommandClient.Fenced.LOG_RESTORED
+                ? "the shard's log was restored under this process"
+                : "another process of this producer has opened a newer epoch"));
+    }
+
+    /// Whether this process's producer is fenced in a shard (T-0543): it then serves nothing more,
+    /// and is stopping.
     ///
-    /// @return the epoch
-    public static int epochNow() {
-        return (int) (RealTime.millis() / 1_000L - EPOCH_ORIGIN_SECONDS);
+    /// @return whether fenced
+    public boolean fenced() {
+        for (final ClusterSessionTransport shard : shardTransports) {
+            if (shard.fenced()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The time now in seconds since the venue's origin (2026-01-01). Until a gateway reads its
+    /// state back (T-0513), the order ids and the `ExecID`s that it makes itself start above this
+    /// value shifted by 20 bits, as they did when it was also the producer's epoch. T-0543: the
+    /// shard gives the epoch, and the ids no longer come from it.
+    ///
+    /// @return the seconds
+    public static int secondsNow() {
+        return (int) (RealTime.millis() / 1_000L - ClusterProtocol.EPOCH_ORIGIN_SECONDS);
     }
 
     /// The channel's settings (the producer and its epoch).
@@ -183,10 +243,11 @@ public final class MatchingChannelCluster implements AutoCloseable {
     /// @param outputStreamId the output stream's id
     /// @param egressChannel where the leader acknowledges
     /// @param producerId this producer
-    /// @param epoch its epoch
+    /// @param startSeconds when this process read its settings, in seconds since the venue's origin:
+    ///        the ids that a gateway makes start above it shifted by 20 bits ([#secondsNow])
     /// @param resendAfterMillis how long a request waits for its acknowledgement
-    public record Settings(List<Shard> shards, int outputStreamId, String egressChannel, int producerId, int epoch,
-            long resendAfterMillis) {
+    public record Settings(List<Shard> shards, int outputStreamId, String egressChannel, int producerId,
+            int startSeconds, long resendAfterMillis) {
 
         /// Reads them from the configuration.
         ///
@@ -194,6 +255,11 @@ public final class MatchingChannelCluster implements AutoCloseable {
         /// @return the settings
         /// @throws IllegalStateException if a required setting is missing
         static Settings of(final Environment environment) {
+            if (environment.containsProperty(PREFIX + "epoch")) {
+                // T-0543 (ADR 056, section 1): a process that is given the setting does not start.
+                throw new IllegalStateException(PREFIX + "epoch is set, and the setting is removed: each matching "
+                        + "shard gives a producer its epoch. Remove the setting.");
+            }
             int count = environment.getProperty(PREFIX + "shards", Integer.class, 1);
             List<Shard> shards = new ArrayList<>();
             shards.add(new Shard(required(environment, "ingress-endpoints"), required(environment, "output-channel")));
@@ -206,8 +272,7 @@ public final class MatchingChannelCluster implements AutoCloseable {
                             ClusterProtocol.OUTPUT_STREAM_ID),
                     environment.getProperty(PREFIX + "egress-channel", "aeron:udp?endpoint=localhost:0"),
                     Integer.parseInt(required(environment, "producer-id")),
-                    environment.getProperty(PREFIX + "epoch", Integer.class,
-                            (int) (RealTime.millis() / 1_000L - EPOCH_ORIGIN_SECONDS)),
+                    secondsNow(),
                     environment.getProperty(PREFIX + "resend-after-ms", Long.class, 2_000L));
         }
 

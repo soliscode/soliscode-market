@@ -204,4 +204,72 @@ class RecordApplierTest {
                 .hasMessageContaining("format version 0");
         assertThat(records.place(0)).isNull();
     }
+
+    /// A state without its places and times: the records, the used `ClOrdID`s, the sessions with
+    /// their tails, and each producer's count and fence.
+    private static String held(final OrderRecords state) {
+        StringBuilder out = new StringBuilder();
+        state.all().forEach(record -> out.append(record.origin()).append(' ').append(record.clOrdId()).append(' ')
+                .append(record.openQuantity()).append(' ').append(record.doneQuantity()).append('\n'));
+        state.readBack().used().forEach((key, used) -> out.append(key).append(' ').append(used.producerId())
+                .append(' ').append(used.closed()).append('\n'));
+        state.readBack().sessions().forEach((key, session) -> out.append(key).append(' ').append(session.loggedOn())
+                .append(' ').append(session.sinceRecord()).append(' ').append(session.tail().size()).append('\n'));
+        state.readBack().producers().forEach((key, producer) -> out.append(key).append(' ')
+                .append(producer.highestCount()).append(' ').append(producer.fenceRecord()).append(' ')
+                .append(producer.fenceEpoch()).append('\n'));
+        return out.toString();
+    }
+
+    @Test
+    @DisplayName("an alive record moves only its producer's last entry time, the shard's time and the place")
+    void anAliveRecordMovesOnlyTheTime() {
+        RecordFeed feed = new RecordFeed(new OrderRecords(2, 1_000, 100));
+        feed.logon(0, 5, 2, 10, 1, "S1");
+        feed.order(0, 5, 2, 11, RecordFeed.block(ClientBlock.TYPE_ORDER, 40, "S1", "A", 100));
+        feed.alive(0, 6, 1, 12); // producer 6 is known, so that the next record adds no producer
+        String before = held(feed.records());
+
+        Place alive = feed.alive(0, 6, 1, 50);
+
+        assertThat(held(feed.records())).isEqualTo(before);
+        assertThat(feed.records().place(0)).isEqualTo(alive);
+        assertThat(feed.readBack().producerOf(0, 6).lastEntryTime()).isEqualTo(50);
+        assertThat(feed.readBack().producerOf(0, 5).lastEntryTime()).as("another producer's").isEqualTo(11);
+        assertThat(feed.readBack().shardTime(0)).isEqualTo(50);
+        assertThat(feed.readBack().shardTime(1)).isZero();
+        assertThat(feed.records().reportsPassedBy(0)).isZero();
+    }
+
+    @Test
+    @DisplayName("market data, a refresh's end, a change of incarnation and a suspended order's record change "
+            + "nothing beyond the place, and what their entry's block makes")
+    void recordsThatArePassedBy() {
+        RecordFeed feed = new RecordFeed(new OrderRecords(2, 1_000, 100));
+        feed.logon(0, 5, 2, 10, 1, "S1");
+        feed.order(0, 5, 2, 11, RecordFeed.block(ClientBlock.TYPE_ORDER, 40, "S1", "A", 100));
+        String before = held(feed.records());
+
+        for (final int kind : new int[] {ClusterProtocol.OUT_MD, ClusterProtocol.OUT_REFRESHED,
+            ClusterProtocol.OUT_INCARNATION, ClusterProtocol.OUT_SUSPENDED}) {
+            // With a body of the order's id where a report has it: nothing of the body is read.
+            Place place = feed.record(0, RecordFeed.command(5, 2, 12, 0, null), kind, 40, 0, 40, 0, 40, 0, 40, 0);
+            assertThat(held(feed.records())).as("kind " + kind).isEqualTo(before);
+            assertThat(feed.records().place(0)).isEqualTo(place);
+        }
+        assertThat(feed.records().reportsPassedBy(0)).isZero();
+
+        // Market data as the first record of a new order's entry: the entry's block makes the record.
+        ClientBlockReader.Entry entry = RecordFeed.order(5, 2, 13, RecordFeed.block(ClientBlock.TYPE_ORDER, 41, "S1",
+                "B", 100));
+        Place first = feed.record(0, entry, ClusterProtocol.OUT_MD, 7, 7);
+        feed.record(0, entry, ClusterProtocol.OUT_MD, 7, 7);
+
+        assertThat(feed.records().size()).isEqualTo(2);
+        OrderRecord made = feed.records().find("S1", "B").get(0);
+        assertThat(made.firstRecordNumber()).isEqualTo(first.recordNumber());
+        assertThat(feed.readBack().used()).containsKey(new ReadBackState.UsedKey("S1", "B", 0, 41));
+        assertThat(feed.readBack().producerOf(0, 5).highestCount()).isEqualTo(41);
+        assertThat(feed.readBack().session(0, "S1").tail()).as("no report was added").hasSize(1);
+    }
 }

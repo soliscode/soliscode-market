@@ -422,8 +422,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
         return true;
     }
 
-    /// T-0520: the client blocks of new orders.
-    NewOrderBlocks blocks() {
+    /// {@return the client blocks of new orders (T-0520) and of replaces (T-0543)}
+    public NewOrderBlocks blocks() {
         return blocks;
     }
 
@@ -659,12 +659,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
         if ((immutable.execInst() & ExecInstFlags.SUSPEND) != 0) {
             ctx.markSuspended();
-            if (blocks.sendSuspended(immutable, rejectCallback)) { // T-0520: its log entry, the block alone
+            if (blocks.sendSuspended(ctx, preTradeValidator.lastSessionCounted(), rejectCallback)) { // T-0520
                 rejectCallback.onOrderSuspended(ctx);
             }
             return null;
         }
-        blocks.accepted(immutable.orderId());
+        blocks.accepted(immutable.orderId(), preTradeValidator.lastSessionCounted());
 
         return commandFactory.newOrder(
                 immutable.sessionId(), immutable.instrumentId(), immutable.orderId(),
@@ -735,10 +735,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null; // throttled (Feature 027): its reply is the session layer's
             }
             long orderId = ctx.orderId();
-            if (ctx.isSuspended()) {
-                orderContextStore.updateClOrdId(orderId, cancelClOrdId);
-                ctx.setCancelRequested(true);
-                rejectCallback.onSuspendedCancel(ctx);
+            if (ctx.isSuspended()) { // T-0543: its end is a log entry; nothing changes unless it is taken
+                blocks.endCancelled(ctx, cancelClOrdId, orderContextStore, rejectCallback);
                 return null;
             }
 
@@ -750,8 +748,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
             // T-0214: the confirmation of this cancel answers a request, so it carries OrigClOrdID.
             ctx.setCancelRequested(true);
-
-            return commandFactory.cancel(sessionId, instrumentId, orderId);
+            // T-0543: the cancel's own ClOrdID goes with its command, so that the shard's log has it.
+            return NewOrderBlocks.named(commandFactory.cancel(sessionId, instrumentId, orderId), cancelClOrdId);
 
         } catch (final Exception e) {
             LOG.error("Failed to translate OrderCancelRequest", e);
@@ -871,11 +869,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
             OrderContext replacementCtx = replacementContext(a, origCtx, instrumentId, sessionId, firmId,
                     replacementExecInst, rateLimitCtx);
-
-            long transactTimeMs = venueClock.millis();
-            String rejection = preTradeValidator.validate(
-                    replacementCtx, instrumentId, rateLimitCtx, "G",
-                    firmId, senderCompId, restingOrderCount, transactTimeMs);
+            String rejection = !blocks.makeReplace(replacementCtx, origCtx, a, senderCompId,
+                    execInstCancelReplacePolicy == ExecInstCancelReplacePolicy.ALLOW_CHANGE)
+                            ? NewOrderBlocks.TOO_LONG_TEXT // T-0543: its block does not fit: refused uncounted
+                            : preTradeValidator.validate(replacementCtx, instrumentId, rateLimitCtx, "G", firmId,
+                                    senderCompId, restingOrderCount, venueClock.millis());
             if (rejection != null) {
                 if (!RateLimitChecker.throttled(rateLimitCtx)) { // a throttled request's reply is the session layer's
                     rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, rejection);
@@ -883,7 +881,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
             applyReplace(a, origCtx, replacementCtx);
-
+            blocks.acceptedReplace(replacementCtx.orderId(), preTradeValidator.lastSessionCounted());
             return commandFactory.cancelReplace(
                     sessionId, instrumentId, replacementCtx.orderId(),
                     replacementCtx.side(), replacementCtx.orderType(),

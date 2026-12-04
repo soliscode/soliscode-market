@@ -66,6 +66,41 @@ class OutputStreamTest {
         assertThat(stream.doWork()).isZero();
     }
 
+    @Test
+    @DisplayName("T-0543: a replay from below the ring is refused whole with the ring's oldest record")
+    void aReplayFromBelowTheRingIsRefused() {
+        OutputStream stream = new OutputStream(16);
+        stream.leader(true);
+        for (int i = 1; i <= 40; i++) {
+            stream.send(event(i));
+        }
+        assertThat(stream.replay(1, 40)).as("the ring holds 25 to 40").isEqualTo(25L);
+        assertThat(stream.replay(24, 30)).isEqualTo(25L);
+        assertThat(stream.replay(24, Long.MAX_VALUE)).isEqualTo(25L);
+        assertThat(stream.replay(25, 40)).as("the ring's oldest record: served").isZero();
+        assertThat(stream.replay(40, 40)).isZero();
+        assertThat(stream.replay(41, 50)).as("after the last record: nothing to do, and no refusal").isZero();
+        assertThat(stream.replay(30, 20)).as("an empty range").isZero();
+
+        stream.leader(false);
+        assertThat(stream.replay(1, 40)).as("a follower refuses nothing: it does not answer").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0543: a member restored from a snapshot refuses a replay from before the snapshot")
+    void aRestoredMemberRefusesAReplayFromBeforeItsSnapshot() {
+        OutputStream stream = new OutputStream(16);
+        stream.restoreEventNumber(41);
+        stream.leader(true);
+        assertThat(stream.replay(41, 41)).as("the snapshot's own record is not in the ring").isEqualTo(42L);
+        stream.send(event(1));
+        stream.send(event(2));
+        assertThat(stream.eventNumber()).isEqualTo(43);
+        assertThat(stream.replay(1, 43)).as("the ring starts after the snapshot").isEqualTo(42L);
+        assertThat(stream.replay(41, 43)).isEqualTo(42L);
+        assertThat(stream.replay(42, 43)).isZero();
+    }
+
     private static MutableMatchingEvent event(final long orderId) {
         MutableMatchingEvent event = new MutableMatchingEvent();
         event.eventType(1);

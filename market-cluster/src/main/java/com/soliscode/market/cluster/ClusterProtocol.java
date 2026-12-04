@@ -7,6 +7,7 @@ package com.soliscode.market.cluster;
 import org.agrona.DirectBuffer;
 
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.Transport;
 
 /// ADR 041 — the layout of the messages between the matching cluster and its clients.
 ///
@@ -18,9 +19,10 @@ import com.soliscode.market.api.ClientBlock;
 /// |-------:|-------|-|
 /// | 0 | kind | int: the format version in its high byte, then the kind ([#COMMAND], [#REPLAY], ...) |
 /// | 4 | producerId | int: the session or admin process that sent it |
-/// | 8 | producerEpoch | int: changes when the producer is replaced |
+/// | 8 | producerEpoch | int: the epoch that the shard gave the producer ([#OPEN_EPOCH], T-0543) |
 /// | 12 | requestNumber | long: per producer and epoch, from 1, no gaps |
-/// | 20 | body | per kind |
+/// | 20 | clientSequence | long: the number of the client's message that the request came from, or 0 (T-0543) |
+/// | 28 | body | per kind |
 ///
 /// Bodies: [#COMMAND] — an SBE `MatchingCommand` ([#COMMAND_LENGTH] bytes) and, for a new order, its
 /// client block behind it (T-0520, below); [#SUSPENDED] — a client block alone;
@@ -127,10 +129,7 @@ public final class ClusterProtocol {
     public static final int BOOK_REFRESH = 5;
     /// Ingress kind: a consumer asks to be added to the output stream's destinations (T-0266).
     public static final int ADD_OUTPUT_DESTINATION = 6;
-    /// Ingress kind: a numbered request that changes nothing (T-0269). A producer's first request in
-    /// a new epoch: once it is acknowledged, no request of an earlier epoch can be applied, and every
-    /// one that was is in the output stream before the record its acknowledgement announces.
-    public static final int FENCE = 7;
+    // Kind 7 was FENCE (T-0269) until T-0543: [#OPEN_EPOCH] is the fence now. It is not used again.
 
     /// Ingress kind: a client proposes the log's incarnation (T-0511). Not numbered.
     public static final int INCARNATION = 8;
@@ -138,9 +137,29 @@ public final class ClusterProtocol {
     public static final int FORK = 9;
 
     /// Ingress kind: an order that entered suspended (T-0520): a numbered request whose body is its
-    /// client block. The service applies nothing and writes one [#OUT_SUSPENDED] record. Kind 13
-    /// is kept for the cancel of a suspended order (T-0496).
+    /// client block. The service applies nothing and writes one [#OUT_SUSPENDED] record.
     public static final int SUSPENDED = 12;
+    /// Ingress kind: the end of a suspended order (T-0543, ADR 056 section 2): a numbered request
+    /// whose body is the order's id (long), the reason ([#END_EXPIRED] or [#END_CANCELLED], int) and
+    /// the `ClOrdID` of the client's cancel (a 16-bit length and that many bytes; none for an expiry).
+    /// The service applies nothing and writes one [#OUT_SUSPENDED_END] record.
+    public static final int SUSPENDED_END = 13;
+    /// Ingress kind: a producer asks for its epoch (T-0543, ADR 056 section 1). Not numbered: it is
+    /// what a producer sends before its first numbered request. Its body is a token (long) that the
+    /// answer repeats. The service gives the producer an epoch that its log has never given, sets
+    /// the producer's request mark to 0, writes one [#OUT_FENCE] record and answers with an
+    /// [#EPOCH_GRANT]. From this entry on, a request of an earlier epoch of the producer is refused.
+    public static final int OPEN_EPOCH = 14;
+    /// Ingress kind: a session logged on at the producer (T-0543): a numbered request whose body is
+    /// the session's number in the producer's commands (int) and its `SenderCompID` (a 16-bit
+    /// length and that many ISO-8859-1 bytes). The service applies nothing and writes one
+    /// [#OUT_SESSION] record.
+    public static final int SESSION_LOGON = 15;
+    /// Ingress kind: a session logged off (T-0543); the body is a [#SESSION_LOGON]'s.
+    public static final int SESSION_LOGOFF = 16;
+    /// Ingress kind: a producer that has sent this shard nothing for a while says that it is there
+    /// (T-0543): a numbered request with no body. The service writes one [#OUT_ALIVE] record.
+    public static final int ALIVE = 17;
 
     /// Ingress kind: the source starts copying and tapping an instrument.
     public static final int MIGRATE_BEGIN = 20;
@@ -159,16 +178,27 @@ public final class ClusterProtocol {
     public static final int ACK = 10;
     /// Egress kind: the answer to an [#INCARNATION] proposal (T-0511).
     public static final int INCARNATION_REPLY = 11;
+    /// Egress kind: the answer to an [#OPEN_EPOCH] (T-0543): the header's epoch is the one given and
+    /// its request field the asker's token, then the fence record's number and its incarnation.
+    public static final int EPOCH_GRANT = 26;
+    /// Egress kind: the leader's ring no longer holds the first record of a [#REPLAY] request
+    /// (T-0543): the first record asked for, and the oldest that the ring holds. Nothing is
+    /// published again for that request.
+    public static final int REPLAY_REFUSED = 27;
 
     /// The version of the formats of this class. 0 is every release before T-0511, 1 is T-0511's
-    /// and T-0533's, and 2 is T-0520's (the client block, the entry limit, the suspended order).
-    public static final int FORMAT_VERSION = 2;
+    /// and T-0533's, 2 is T-0520's (the client block, the entry limit, the suspended order), and 3
+    /// is T-0543's (the epoch that the shard gives, the client's sequence number in the header, the
+    /// session, alive and suspended-end entries).
+    public static final int FORMAT_VERSION = 3;
 
     /// Outcome: applied, with a new command number.
     public static final int APPLIED = 0;
     /// Outcome: already applied before (a resend); nothing done.
     public static final int DUPLICATE = 1;
-    /// Outcome: refused, because the producer has since started a newer epoch.
+    /// Outcome: refused, because the request's epoch is not the one that the shard last gave the
+    /// producer: another process of the producer has opened a newer one (this one is fenced), or
+    /// the request was sent in an epoch that this log never gave.
     public static final int STALE_EPOCH = 2;
     /// Outcome: refused, because an earlier request of the producer is missing (it was lost in a
     /// leader change); the producer resends from its oldest unacknowledged request.
@@ -200,8 +230,20 @@ public final class ClusterProtocol {
     public static final int EPOCH_OFFSET = 8;
     /// Offset of the request number.
     public static final int REQUEST_OFFSET = 12;
+    /// Offset of the client's sequence number (T-0543): the number of the client's message that a
+    /// numbered request came from, or 0 for a request that the producer made itself. No member
+    /// reads it.
+    public static final int CLIENT_SEQUENCE_OFFSET = 20;
     /// Length of the ingress header; the body starts here.
-    public static final int HEADER_LENGTH = 20;
+    public static final int HEADER_LENGTH = 28;
+
+    /// The second of the venue's time that an epoch counts from: 2026-01-01T00:00:00Z. An epoch
+    /// that a shard gives is at least its log's time in seconds since then.
+    public static final long EPOCH_ORIGIN_SECONDS = 1_767_225_600L;
+    /// A [#SUSPENDED_END]'s reason: the order's expiry.
+    public static final int END_EXPIRED = Transport.END_EXPIRED;
+    /// A [#SUSPENDED_END]'s reason: its client's cancel.
+    public static final int END_CANCELLED = Transport.END_CANCELLED;
 
     /// Offset of an ack's outcome.
     public static final int ACK_OUTCOME_OFFSET = 20;
@@ -239,8 +281,38 @@ public final class ClusterProtocol {
     /// Output record kind: a change of incarnation (T-0511).
     public static final int OUT_INCARNATION = 5;
     /// Output record kind: an order that entered suspended (T-0520). It has no body: the order is
-    /// the client block of the entry at the record's log position. Kind 7 is kept for the cancel.
+    /// the client block of the entry at the record's log position.
     public static final int OUT_SUSPENDED = 6;
+    /// Output record kind: the end of a suspended order (T-0543). It has no body: the order and the
+    /// reason are in the entry at the record's log position.
+    public static final int OUT_SUSPENDED_END = 7;
+    /// Output record kind: the fence record (T-0543, ADR 056 section 1): a producer was given an
+    /// epoch. Its body is the producer's id and the epoch (ints). Every request of the producer
+    /// that was applied in an earlier epoch has its records before this one.
+    public static final int OUT_FENCE = 8;
+    /// Output record kind: a session logged on or off (T-0543). It has no body: the entry at the
+    /// record's log position says which, and names the session.
+    public static final int OUT_SESSION = 9;
+    /// Output record kind: a producer said that it is there (T-0543). It has no body.
+    public static final int OUT_ALIVE = 10;
+    /// Length of an [#OUT_FENCE] record's body.
+    public static final int OUT_FENCE_BODY_LENGTH = 8;
+    /// Offset, in an [#EPOCH_GRANT], of the fence record's number.
+    public static final int GRANT_RECORD_OFFSET = 20;
+    /// Offset, in an [#EPOCH_GRANT], of the fence record's incarnation.
+    public static final int GRANT_INCARNATION_OFFSET = 28;
+    /// Length of an [#EPOCH_GRANT].
+    public static final int GRANT_LENGTH = 36;
+    /// Offset, in a [#REPLAY_REFUSED], of the first record that was asked for.
+    public static final int REFUSED_FROM_OFFSET = 20;
+    /// Offset, in a [#REPLAY_REFUSED], of the oldest record that the ring holds.
+    public static final int REFUSED_OLDEST_OFFSET = 28;
+    /// Length of a [#REPLAY_REFUSED].
+    public static final int REFUSED_LENGTH = 36;
+    /// The longest `SenderCompID` in a [#SESSION_LOGON].
+    public static final int MAX_SENDER_LENGTH = 64;
+    /// The longest `ClOrdID` in a [#SUSPENDED_END]: a matching command's.
+    public static final int MAX_CLORDID_LENGTH = 64;
     /// Length of an [#OUT_INCARNATION] record's body.
     public static final int OUT_INCARNATION_BODY_LENGTH = 32;
     /// Offset, in an [#INCARNATION_REPLY], of the shard's incarnation.
@@ -315,6 +387,17 @@ public final class ClusterProtocol {
         if (kind == SUSPENDED) {
             return body <= MAX_BLOCK_LENGTH; // a block alone is no longer than one behind a command
         }
+        if (kind == ALIVE || kind == OPEN_EPOCH) {
+            return body == shortestBody(kind); // T-0543: these have one length
+        }
+        if (kind == SUSPENDED_END) {
+            int stated = buffer.getShort(offset + HEADER_LENGTH + Long.BYTES + Integer.BYTES) & 0xFFFF;
+            return stated <= MAX_CLORDID_LENGTH && body == shortestBody(kind) + stated;
+        }
+        if (kind == SESSION_LOGON || kind == SESSION_LOGOFF) {
+            int stated = buffer.getShort(offset + HEADER_LENGTH + Integer.BYTES) & 0xFFFF;
+            return stated <= MAX_SENDER_LENGTH && body == Integer.BYTES + Short.BYTES + stated;
+        }
         if (kind == ADD_OUTPUT_DESTINATION) {
             int stated = buffer.getInt(offset + HEADER_LENGTH);
             return stated >= 0 && body - Integer.BYTES >= stated;
@@ -331,8 +414,10 @@ public final class ClusterProtocol {
             case COMMAND -> COMMAND_LENGTH;
             case SUSPENDED -> ClientBlock.MIN_LENGTH;
             case COLLAR, MIGRATE_ACTIVATE -> 12;
+            case SUSPENDED_END -> Long.BYTES + Integer.BYTES + Short.BYTES;
             case FORK, REPLAY -> 16;
-            case BOOK_REFRESH, INCARNATION -> 8;
+            case BOOK_REFRESH, INCARNATION, OPEN_EPOCH -> 8;
+            case SESSION_LOGON, SESSION_LOGOFF -> Integer.BYTES + Short.BYTES;
             case ADD_OUTPUT_DESTINATION, MIGRATE_BEGIN, MIGRATE_FENCE, MIGRATE_CANCEL -> 4;
             case MIGRATE_LOAD -> 20;
             case MIGRATE_APPLY -> 20 + COMMAND_LENGTH;

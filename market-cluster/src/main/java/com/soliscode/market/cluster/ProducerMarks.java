@@ -10,9 +10,13 @@ import com.soliscode.market.matching.SnapshotBuffer;
 
 /// ADR 041 item 4 — for every producer (a session or admin process), the epoch it is in and the
 /// highest request number applied in it. Requests are applied one past the mark only: a resend at
-/// or below it is a duplicate, one beyond the next is a gap, and a message from an older epoch is
-/// stale. A new epoch starts at request 1. Part of the replicated, snapshotted state of the
-/// service; bounded by the number of producers.
+/// or below it is a duplicate, one beyond the next is a gap, and a message from any other epoch
+/// than the producer's is stale. Part of the replicated, snapshotted state of the service; bounded
+/// by the number of producers.
+///
+/// T-0543 (ADR 056, section 1): the service gives the epoch ([#open]), in log order, so that no
+/// epoch of a producer is given twice in a log's history. A request in an epoch that was not
+/// given (a producer that never opened one, or a number above the one given) is stale too.
 ///
 /// Thread safety: the service thread only.
 final class ProducerMarks {
@@ -23,7 +27,7 @@ final class ProducerMarks {
         NEW,
         /// At or below the mark: a resend.
         DUPLICATE,
-        /// From an epoch the producer has left.
+        /// Not in the epoch that the producer was last given.
         STALE_EPOCH,
         /// Skips ahead of the next expected number: an earlier request is missing.
         GAP
@@ -39,23 +43,8 @@ final class ProducerMarks {
     /// @return the verdict
     Verdict admit(final int producerId, final int epoch, final long requestNumber) {
         long[] mark = marks.get(producerId);
-        if (mark == null) {
-            if (requestNumber != 1L) {
-                return Verdict.GAP;
-            }
-            marks.put(producerId, new long[] {epoch, requestNumber});
-            return Verdict.NEW;
-        }
-        if (epoch < mark[0]) {
+        if (mark == null || epoch != mark[0]) {
             return Verdict.STALE_EPOCH;
-        }
-        if (epoch > mark[0]) {
-            if (requestNumber != 1L) {
-                return Verdict.GAP;
-            }
-            mark[0] = epoch;
-            mark[1] = requestNumber;
-            return Verdict.NEW;
         }
         if (requestNumber <= mark[1]) {
             return Verdict.DUPLICATE;
@@ -65,6 +54,39 @@ final class ProducerMarks {
         }
         mark[1] = requestNumber;
         return Verdict.NEW;
+    }
+
+    /// T-0543: gives a producer a new epoch: the higher of its last epoch plus one and the log's
+    /// time in seconds. Its request mark starts again at 0. An epoch is at least 1, and each one
+    /// given to a producer is higher than every one given to it before, whatever the log's time
+    /// does.
+    ///
+    /// @param producerId the producer
+    /// @param logSeconds the log's time, in seconds since [ClusterProtocol#EPOCH_ORIGIN_SECONDS]
+    /// @return the epoch given
+    int open(final int producerId, final long logSeconds) {
+        long[] mark = marks.get(producerId);
+        long last = mark == null ? 0L : mark[0];
+        long given = Math.min(Integer.MAX_VALUE, Math.max(last + 1, logSeconds));
+        if (given <= last) {
+            throw new IllegalStateException("producer " + producerId + " has used every epoch up to " + last);
+        }
+        if (mark == null) {
+            marks.put(producerId, new long[] {given, 0L});
+        } else {
+            mark[0] = given;
+            mark[1] = 0L;
+        }
+        return (int) given;
+    }
+
+    /// Whether a producer can be given another epoch: not once it has the last one that an int holds.
+    ///
+    /// @param producerId the producer
+    /// @return whether [#open] gives an epoch
+    boolean canOpen(final int producerId) {
+        long[] mark = marks.get(producerId);
+        return mark == null || mark[0] < Integer.MAX_VALUE;
     }
 
     /// The highest request number applied for a producer in its current epoch.

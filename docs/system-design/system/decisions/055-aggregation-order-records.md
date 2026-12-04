@@ -11,6 +11,23 @@ the first half of that: **the process, its reading, the order records and the ch
 totals, the publications to gateways and the deciding replica are T-0522. Gateways reading their
 state back, and session marks, are T-0513.
 
+**T-0543 ([ADR 056](056-gateways-read-state-back.md), section 3) adds to what a replica keeps,**
+all of it from the logs and under this ADR's rule that two replicas at the same places hold
+checkpoints that are equal byte for byte:
+- **An order's record** has the block in force (an accepted replace's block becomes the record's,
+  which answers section 4's "what of a replace is kept"), its previous `ClOrdID` and its fills'
+  value; a bust takes a fill back; **a suspended order's end entry ends its record** (section 4
+  left it open for ever).
+- **Beside the records:** the used `ClOrdID`s of closed orders for a retention (section 9's
+  "an order that has closed"), each producer's highest order-id count and latest fence record,
+  each session's state in each shard, and each session's report tail.
+- **The checkpoint is version 2,** and holds all of it. The retention and the hold are in it, and
+  a replica does not start from a checkpoint that was made with other values.
+- **A replica answers gateways** at an endpoint of its own (section 10's readiness is one of the
+  answers). There are no session marks: ADR 056 dropped them.
+- The settings are in ADR 056 (`market.aggregation.gateway-endpoint`, `clordid-retention`,
+  `report-hold`).
+
 ## Context
 
 - **What exists** (ADR 041, "The output on disk" and "The client block in the log entry"): each

@@ -53,6 +53,10 @@ public final class ClusterCommandClient implements AutoCloseable {
 
     /// The most requests sent and not yet acknowledged.
     public static final int WINDOW = 1024;
+    /// T-0543: what a send answers once this producer is fenced: the request is not kept.
+    public static final long FENCED = -2L;
+    /// T-0543: how long a request for an epoch waits for its answer before it is made again.
+    private static final long OPEN_INTERVAL_NANOS = 500_000_000L;
 
     private static final Logger LOG = LoggerFactory.getLogger(ClusterCommandClient.class);
     private static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
@@ -79,7 +83,31 @@ public final class ClusterCommandClient implements AutoCloseable {
     private final Holder holder;
     private final Connector connector;
     private final int producerId;
-    private int epoch;
+    /// T-0543: the epoch that the shard gave this producer, 0 until it has given one.
+    private volatile int epoch;
+    /// T-0543: the last request acknowledged when the epoch was given: the requests after it are
+    /// numbered from 1 in the epoch.
+    private long epochBase;
+    private boolean openPending;
+    private long openToken;
+    private long lastOpenNanos;
+    /// T-0543: the number of the fence record of this producer's epoch, 0 until it is given.
+    private volatile long fenceRecord;
+    /// T-0543: the highest epoch in a fence record of this producer that was read while this
+    /// client's own was not known yet; judged once it is.
+    private int fenceEpochSeen;
+    private volatile boolean fenced;
+    private FenceListener fenceListener = reason -> { };
+    private ReplayRefusalListener replayRefusalListener = (from, oldest) -> { };
+    /// T-0543: the incarnation that this client first learnt of the shard's log; another one later
+    /// is a log restored under it.
+    private volatile long logIncarnation;
+    /// T-0543: the incarnation that this client last asked the shard to fork its log to ([#sendFork]):
+    /// the shard's change to it is this client's own doing, not a log restored under it.
+    private long forkedTo;
+    private boolean stopAtRestore;
+    private long aliveIntervalNanos;
+    private long lastRequestNanos = System.nanoTime();
     private final int capacity;
     private final int mask;
     private final UnsafeBuffer outbox;
@@ -108,7 +136,6 @@ public final class ClusterCommandClient implements AutoCloseable {
     private boolean rewindPending;
     private long lastRewindNanos;
     private long resends;
-    private boolean staleLogged;
     private boolean closed;
     private long lastIngressNanos = System.nanoTime();
     private Runnable newLeaderListener = () -> { };
@@ -124,7 +151,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     private volatile boolean wrongVersion;
 
     private ClusterCommandClient(final AeronCluster clusterArg, final Holder holderArg, final Connector connectorArg,
-            final int producerIdArg, final int epochArg, final int capacityArg, final long resendAfterNanosArg,
+            final int producerIdArg, final int capacityArg, final long resendAfterNanosArg,
             final AckListener listenerArg) {
         if (Integer.bitCount(capacityArg) != 1) {
             throw new IllegalArgumentException("capacity must be a power of two: " + capacityArg);
@@ -133,7 +160,6 @@ public final class ClusterCommandClient implements AutoCloseable {
         this.holder = holderArg;
         this.connector = connectorArg;
         this.producerId = producerIdArg;
-        this.epoch = epochArg;
         this.capacity = capacityArg;
         this.mask = capacityArg - 1;
         this.outboxBytes = Math.max(capacityArg * OUTBOX_BYTES_PER_REQUEST, 2 * SLOT);
@@ -150,20 +176,19 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param ingressEndpoints the members' ingress endpoints (`id=host:port,...`)
     /// @param egressChannel where the leader replies (`aeron:udp?endpoint=host:0`)
     /// @param producerIdArg this producer's id
-    /// @param epochArg this producer's epoch; a replacement starts a higher one
     /// @param capacityArg how many unacknowledged requests the outbox holds; a power of two
     /// @param resendAfterNanosArg how long a request waits for its ack before it is resent
     /// @param listenerArg receives the outcomes
     /// @return the client
     public static ClusterCommandClient connect(final String aeronDirectoryName, final String ingressEndpoints,
-            final String egressChannel, final int producerIdArg, final int epochArg, final int capacityArg,
+            final String egressChannel, final int producerIdArg, final int capacityArg,
             final long resendAfterNanosArg, final AckListener listenerArg) {
         return connect(aeronDirectoryName, ingressEndpoints, egressChannel,
-                AeronCluster.Configuration.egressStreamId(), producerIdArg, epochArg, capacityArg,
+                AeronCluster.Configuration.egressStreamId(), producerIdArg, capacityArg,
                 resendAfterNanosArg, listenerArg);
     }
 
-    /// T-0539: as [#connect(String, String, String, int, int, int, long, AckListener)], with the
+    /// T-0539: as [#connect(String, String, String, int, int, long, AckListener)], with the
     /// stream on which the leader replies: a process that is a client of several clusters gives each
     /// its own, so that no client takes another cluster's replies.
     ///
@@ -172,13 +197,12 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param egressChannel where the leader replies (`aeron:udp?endpoint=host:0`)
     /// @param egressStreamId the stream of the replies
     /// @param producerIdArg this producer's id
-    /// @param epochArg this producer's epoch; a replacement starts a higher one
     /// @param capacityArg how many unacknowledged requests the outbox holds; a power of two
     /// @param resendAfterNanosArg how long a request waits for its ack before it is resent
     /// @param listenerArg receives the outcomes
     /// @return the client
     public static ClusterCommandClient connect(final String aeronDirectoryName, final String ingressEndpoints,
-            final String egressChannel, final int egressStreamId, final int producerIdArg, final int epochArg,
+            final String egressChannel, final int egressStreamId, final int producerIdArg,
             final int capacityArg, final long resendAfterNanosArg, final AckListener listenerArg) {
         Holder holder = new Holder();
         Connector connector = () -> {
@@ -203,7 +227,7 @@ public final class ClusterCommandClient implements AutoCloseable {
             }
         };
         ClusterCommandClient client = new ClusterCommandClient(connector.connect(), holder, connector, producerIdArg,
-                epochArg, capacityArg, resendAfterNanosArg, listenerArg);
+                capacityArg, resendAfterNanosArg, listenerArg);
         holder.client = client;
         return client;
     }
@@ -213,7 +237,17 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param command the command
     /// @return the request number, or -1 if the outbox is full
     public long send(final MatchingCommand command) {
-        header(encodeView, ClusterProtocol.COMMAND, requestNumber + 1);
+        return send(command, 0L);
+    }
+
+    /// T-0543: as [#send(MatchingCommand)], with the number of the client's message that the command
+    /// came from.
+    ///
+    /// @param command the command
+    /// @param clientSequence the client's sequence number, or 0 for a command that the producer made
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public long send(final MatchingCommand command, final long clientSequence) {
+        header(encodeView, ClusterProtocol.COMMAND, clientSequence);
         int length = ClusterProtocol.HEADER_LENGTH + codec.encode(command, encodeBuffer, ClusterProtocol.HEADER_LENGTH);
         return enqueue(encodeView, length);
     }
@@ -226,8 +260,21 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param blockLength the block's length, at most [ClusterProtocol#MAX_BLOCK_LENGTH]
     /// @return the request number, or -1 if the outbox is full
     public long send(final MatchingCommand command, final byte[] block, final int blockLength) {
+        return send(command, block, blockLength, 0L);
+    }
+
+    /// T-0543: as [#send(MatchingCommand, byte[], int)], with the number of the client's message that
+    /// the command came from. A replace's command has its block too (ADR 056, section 2).
+    ///
+    /// @param command the command
+    /// @param block the client block's bytes, from offset 0
+    /// @param blockLength the block's length, at most [ClusterProtocol#MAX_BLOCK_LENGTH]
+    /// @param clientSequence the client's sequence number, or 0
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public long send(final MatchingCommand command, final byte[] block, final int blockLength,
+            final long clientSequence) {
         checkBlock(blockLength);
-        header(encodeView, ClusterProtocol.COMMAND, requestNumber + 1);
+        header(encodeView, ClusterProtocol.COMMAND, clientSequence);
         int length = ClusterProtocol.HEADER_LENGTH + codec.encode(command, encodeBuffer, ClusterProtocol.HEADER_LENGTH);
         encodeView.putBytes(length, block, 0, blockLength);
         return enqueue(encodeView, length + blockLength);
@@ -240,10 +287,86 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param blockLength the block's length, at most [ClusterProtocol#MAX_BLOCK_LENGTH]
     /// @return the request number, or -1 if the outbox is full
     public long sendSuspended(final byte[] block, final int blockLength) {
+        return sendSuspended(block, blockLength, 0L);
+    }
+
+    /// T-0543: as [#sendSuspended(byte[], int)], with the number of the client's message.
+    ///
+    /// @param block the client block's bytes, from offset 0
+    /// @param blockLength the block's length, at most [ClusterProtocol#MAX_BLOCK_LENGTH]
+    /// @param clientSequence the client's sequence number, or 0
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public long sendSuspended(final byte[] block, final int blockLength, final long clientSequence) {
         checkBlock(blockLength);
-        header(encodeView, ClusterProtocol.SUSPENDED, requestNumber + 1);
+        header(encodeView, ClusterProtocol.SUSPENDED, clientSequence);
         encodeView.putBytes(ClusterProtocol.HEADER_LENGTH, block, 0, blockLength);
         return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + blockLength);
+    }
+
+    /// T-0543 (ADR 056, section 2): sends the end of a suspended order
+    /// ([ClusterProtocol#SUSPENDED_END]), kept in the outbox and acknowledged like a command.
+    ///
+    /// @param orderId the order
+    /// @param reason [ClusterProtocol#END_EXPIRED] or [ClusterProtocol#END_CANCELLED]
+    /// @param clOrdId the `ClOrdID` of the client's cancel, at most
+    ///        [ClusterProtocol#MAX_CLORDID_LENGTH] characters, or empty for an expiry; a character
+    ///        above 0xFF is sent as `?`
+    /// @param clientSequence the number of the client's cancel, or 0 for an expiry
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public long sendSuspendedEnd(final long orderId, final int reason, final CharSequence clOrdId,
+            final long clientSequence) {
+        int size = clOrdId.length();
+        if ((reason != ClusterProtocol.END_EXPIRED && reason != ClusterProtocol.END_CANCELLED)
+                || size > ClusterProtocol.MAX_CLORDID_LENGTH) {
+            throw new IllegalArgumentException("a suspended order's end with reason " + reason
+                    + " and a ClOrdID of " + size + " characters");
+        }
+        header(encodeView, ClusterProtocol.SUSPENDED_END, clientSequence);
+        encodeView.putLong(ClusterProtocol.HEADER_LENGTH, orderId);
+        encodeView.putInt(ClusterProtocol.HEADER_LENGTH + Long.BYTES, reason);
+        int at = ClusterProtocol.HEADER_LENGTH + Long.BYTES + Integer.BYTES;
+        encodeView.putShort(at, (short) size);
+        for (int i = 0; i < size; i++) {
+            char c = clOrdId.charAt(i);
+            encodeView.putByte(at + Short.BYTES + i, c <= 0xFF ? (byte) c : (byte) '?');
+        }
+        return enqueue(encodeView, at + Short.BYTES + size);
+    }
+
+    /// T-0543 (ADR 056, section 2): sends a session's logon ([ClusterProtocol#SESSION_LOGON]) or its
+    /// logoff ([ClusterProtocol#SESSION_LOGOFF]), kept in the outbox and acknowledged like a command.
+    ///
+    /// @param logon `true` for a logon, `false` for a logoff
+    /// @param sessionNumber the session's number in this producer's commands
+    /// @param senderCompId the session's `SenderCompID`, at most
+    ///        [ClusterProtocol#MAX_SENDER_LENGTH] characters; a character above 0xFF is sent as `?`
+    /// @param clientSequence the number of the client's Logon or Logout, or 0
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public long sendSession(final boolean logon, final int sessionNumber, final CharSequence senderCompId,
+            final long clientSequence) {
+        int size = senderCompId.length();
+        if (size > ClusterProtocol.MAX_SENDER_LENGTH) {
+            throw new IllegalArgumentException("a SenderCompID of " + size + " characters");
+        }
+        header(encodeView, logon ? ClusterProtocol.SESSION_LOGON : ClusterProtocol.SESSION_LOGOFF, clientSequence);
+        int at = ClusterProtocol.HEADER_LENGTH;
+        encodeView.putInt(at, sessionNumber);
+        encodeView.putShort(at + Integer.BYTES, (short) size);
+        at += Integer.BYTES + Short.BYTES;
+        for (int i = 0; i < size; i++) {
+            char c = senderCompId.charAt(i);
+            encodeView.putByte(at + i, c <= 0xFF ? (byte) c : (byte) '?');
+        }
+        return enqueue(encodeView, at + size);
+    }
+
+    /// T-0543 (ADR 056, section 2): sends an entry that says only that this producer is there
+    /// ([ClusterProtocol#ALIVE]). [#poll] sends one by itself when [#aliveEvery] is set.
+    ///
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public long sendAlive() {
+        header(encodeView, ClusterProtocol.ALIVE, 0L);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH);
     }
 
     private static void checkBlock(final int blockLength) {
@@ -260,35 +383,30 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param reference the ordinal of the collar reference
     /// @return the request number, or -1 if the outbox is full
     public long sendCollar(final int priceProtection, final int widthBps, final int reference) {
-        header(encodeView, ClusterProtocol.COLLAR, requestNumber + 1);
+        header(encodeView, ClusterProtocol.COLLAR, 0L);
         encodeView.putInt(ClusterProtocol.HEADER_LENGTH, priceProtection);
         encodeView.putInt(ClusterProtocol.HEADER_LENGTH + 4, widthBps);
         encodeView.putInt(ClusterProtocol.HEADER_LENGTH + 8, reference);
         return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + 12);
     }
 
-    /// T-0269: sends a request that changes nothing ([ClusterProtocol#FENCE]), kept in the outbox and
-    /// acknowledged like a command. A producer that takes over from another in a newer epoch sends
-    /// it first: once it is acknowledged, no request of the older epoch can be applied.
+    /// T-0511: sends a fork ([ClusterProtocol#FORK]): the shard starts a new incarnation in its log.
+    /// Sent by the operator's command line after a log was restored, never by a gateway.
     ///
-    /// @return the request number, or -1 if the outbox is full
-    public long sendFence() {
-        header(encodeView, ClusterProtocol.FENCE, requestNumber + 1);
-        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH);
-    }
-
-    /// T-0511: sends a fork ([ClusterProtocol#FORK]), kept in the outbox and acknowledged like a
-    /// command: the shard starts a new incarnation in its log. Sent by the operator's command line
-    /// after a log was restored, never by a gateway.
+    /// T-0543: a fork is not kept in the outbox, and its sender opens no epoch, so that nothing is
+    /// written between the restore's boundary and the fork's record. Its outcome is an
+    /// acknowledgement of request 0. A fork that is sent again to the incarnation that the log is
+    /// already in changes nothing, and is acknowledged [ClusterProtocol#DUPLICATE].
     ///
     /// @param newIncarnation the new incarnation, a random number, not 0
     /// @param boundary the restore boundary ([#restoreBoundary], read before anything else was sent)
-    /// @return the request number, or -1 if the outbox is full
+    /// @return 0, the request number that the acknowledgement carries, or -1 if it was not sent
     public long sendFork(final long newIncarnation, final long boundary) {
-        header(encodeView, ClusterProtocol.FORK, requestNumber + 1);
-        encodeView.putLong(ClusterProtocol.HEADER_LENGTH, newIncarnation);
-        encodeView.putLong(ClusterProtocol.HEADER_LENGTH + 8, boundary);
-        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + 16);
+        forkedTo = newIncarnation;
+        control(ClusterProtocol.FORK);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, newIncarnation);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH + 8, boundary);
+        return offerControl(ClusterProtocol.HEADER_LENGTH + 16) ? 0L : -1L;
     }
 
     /// T-0511: the shard's log incarnation, as the answer to this connection's proposal gave it. No
@@ -336,7 +454,7 @@ public final class ClusterCommandClient implements AutoCloseable {
         if (ClusterProtocol.HEADER_LENGTH + length > SLOT) {
             throw new IllegalArgumentException("migration request of " + length + " bytes");
         }
-        header(encodeView, kind, requestNumber + 1);
+        header(encodeView, kind, 0L);
         encodeView.putBytes(ClusterProtocol.HEADER_LENGTH, body, offset, length);
         return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + length);
     }
@@ -362,7 +480,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param toEventNumber the last event wanted ([Long#MAX_VALUE] for every event after the first)
     /// @return whether it was sent
     public boolean requestReplay(final long fromEventNumber, final long toEventNumber) {
-        header(controlBuffer, ClusterProtocol.REPLAY, 0L);
+        control(ClusterProtocol.REPLAY);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, fromEventNumber);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH + 8, toEventNumber);
         return offerControl(ClusterProtocol.HEADER_LENGTH + 16);
@@ -380,7 +498,7 @@ public final class ClusterCommandClient implements AutoCloseable {
             // wait for records that never come. The caller asks again once the incarnation is known.
             return false;
         }
-        header(controlBuffer, ClusterProtocol.BOOK_REFRESH, 0L);
+        control(ClusterProtocol.BOOK_REFRESH);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, token);
         return offerControl(ClusterProtocol.HEADER_LENGTH + 8);
     }
@@ -391,7 +509,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @param endpoint the consumer's endpoint (`aeron:udp?endpoint=host:port`)
     /// @return whether it was sent
     public boolean requestOutputDestination(final String endpoint) {
-        header(controlBuffer, ClusterProtocol.ADD_OUTPUT_DESTINATION, 0L);
+        control(ClusterProtocol.ADD_OUTPUT_DESTINATION);
         int length = controlBuffer.putStringAscii(ClusterProtocol.HEADER_LENGTH, endpoint);
         return offerControl(ClusterProtocol.HEADER_LENGTH + length);
     }
@@ -400,7 +518,7 @@ public final class ClusterCommandClient implements AutoCloseable {
     ///
     /// @return whether it was sent
     public boolean requestDigest() {
-        header(controlBuffer, MatchingClusteredService.DIGEST, 0L);
+        control(MatchingClusteredService.DIGEST);
         return offerControl(ClusterProtocol.HEADER_LENGTH);
     }
 
@@ -418,6 +536,15 @@ public final class ClusterCommandClient implements AutoCloseable {
             lastIngressNanos = now;
         }
         work += proposeIfDue(now);
+        work += openIfDue(now);
+        if (aliveIntervalNanos > 0L && epoch != 0 && now - lastRequestNanos > aliveIntervalNanos) {
+            // T-0543: nothing was sent to this shard for the interval. (Before the first epoch none
+            // is sent; while a new one is asked for after a restore it waits in the outbox; a fenced
+            // client's is not kept.)
+            lastRequestNanos = now;
+            sendAlive();
+            work++;
+        }
         if (ackedThrough < sentThrough) {
             boolean stalled = now - lastProgressNanos > resendAfterNanos;
             if ((rewindPending && now - lastRewindNanos > REWIND_INTERVAL_NANOS) || stalled) {
@@ -440,25 +567,123 @@ public final class ClusterCommandClient implements AutoCloseable {
         return requestNumber - ackedThrough;
     }
 
-    /// T-0269: starts this producer's epoch anew, before its first request: a spare that takes over
-    /// from the process it shares the producer with opens an epoch newer than the other's, whenever
-    /// it started.
+    /// T-0543 (ADR 056, section 1): asks the shard for an epoch. The shard gives one that its log has
+    /// never given this producer, and from that entry on refuses every request of an earlier one:
+    /// the grant is the fence. Nothing is sent until it is answered; an answer that is lost is asked
+    /// for again, which is one more grant, and only the answer to the latest request is used.
     ///
-    /// @param epochArg the new epoch
-    /// @throws IllegalStateException if a request has been sent
-    public void newEpoch(final int epochArg) {
-        if (requestNumber != 0L) {
-            throw new IllegalStateException("producer " + producerId + ": a new epoch only before the first request");
+    /// A client asks by itself before its first numbered request. A gateway may call this before it
+    /// has anything to send, so that it has its fence record. A client that sends no numbered
+    /// request (a market-data process, a replica) never asks, and is never fenced.
+    ///
+    /// **A client that holds an epoch, or has asked for one, asks for no other.** A second grant
+    /// would be a second fence record of the same producer, which logs off, in a replica, the
+    /// sessions that this process has logged on in its first epoch, and it would renumber requests
+    /// whose acknowledgements are still on their way. Only a restored log makes a client ask again.
+    public void openEpoch() {
+        if (fenced || epoch != 0 || openPending) {
+            return;
         }
-        LOG.info("Producer {}: epoch {} -> {}", producerId, epoch, epochArg);
-        this.epoch = epochArg;
+        requestEpoch();
     }
 
-    /// This producer's epoch.
+    private void requestEpoch() {
+        openPending = true;
+        lastOpenNanos = System.nanoTime() - OPEN_INTERVAL_NANOS;
+    }
+
+    /// This producer's epoch, as the shard gave it. May be read from any thread.
     ///
-    /// @return the epoch
+    /// @return the epoch, or 0 while none is given
     public int epoch() {
         return epoch;
+    }
+
+    /// T-0543: the number of the fence record of this producer's epoch in the shard's output: every
+    /// record of a request that an earlier process of the producer sent is before it. May be read
+    /// from any thread.
+    ///
+    /// @return the record number, or 0 while no epoch is given
+    public long fenceRecord() {
+        return fenceRecord;
+    }
+
+    /// T-0543: whether this producer is fenced: another process of the producer has opened a newer
+    /// epoch, or the shard's log was restored under a client that stops at a restore. A fenced
+    /// client sends nothing more, and its sends answer [#FENCED]. May be read from any thread.
+    ///
+    /// @return whether fenced
+    public boolean fenced() {
+        return fenced;
+    }
+
+    /// T-0543: sets what is told, once, that this producer is fenced. It runs on the thread that
+    /// polls the client.
+    ///
+    /// @param fenceListenerArg the listener
+    public void onFenced(final FenceListener fenceListenerArg) {
+        this.fenceListener = fenceListenerArg;
+    }
+
+    /// T-0543: sets what is told that the leader refused a replay request ([#requestReplay]) because
+    /// its ring no longer holds the first record asked for.
+    ///
+    /// @param replayRefusalListenerArg the listener
+    public void onReplayRefused(final ReplayRefusalListener replayRefusalListenerArg) {
+        this.replayRefusalListener = replayRefusalListenerArg;
+    }
+
+    /// T-0543 (ADR 056, section 1): a client that holds state made from the shard's output (a
+    /// gateway) stops when the shard's log is restored under it, as a fenced one does: an order that
+    /// it shows as open may not exist any more. Any other producer opens its epoch again in the
+    /// restored log, which is the default.
+    public void stopAtRestore() {
+        this.stopAtRestore = true;
+    }
+
+    /// T-0543 (ADR 056, section 2): makes [#poll] send an [ClusterProtocol#ALIVE] entry when this
+    /// producer has an epoch and has sent the shard no request for the interval.
+    ///
+    /// @param intervalNanos the interval, or 0 to send none
+    public void aliveEvery(final long intervalNanos) {
+        this.aliveIntervalNanos = intervalNanos;
+    }
+
+    /// T-0543: a fence record of the shard's output, as its reader delivers it. One of this
+    /// producer with a later epoch than this client's own says that another process holds the
+    /// epoch now. An epoch that the shard gives a producer is higher than every earlier one, so the
+    /// later epoch is the later record. While this client's own is not known, the record is kept
+    /// and judged when it is.
+    ///
+    /// @param producer the record's producer
+    /// @param recordEpoch the record's epoch
+    public void fenceRecordSeen(final int producer, final int recordEpoch) {
+        if (producer != producerId) {
+            return;
+        }
+        if (epoch == 0 || openPending) {
+            fenceEpochSeen = Math.max(fenceEpochSeen, recordEpoch);
+        } else if (recordEpoch > epoch) {
+            fence(Fenced.NEWER_EPOCH);
+        }
+    }
+
+    /// T-0543: the shard's output has the record of a fork from the incarnation that this client
+    /// knows to another: the log was restored ([OutputStreamReader#watchIncarnation]).
+    ///
+    /// @param found the fork's new incarnation
+    public void incarnationSeen(final long found) {
+        if (logIncarnation != 0L && found != 0L && found != logIncarnation && found != forkedTo) {
+            restored(found);
+        }
+    }
+
+    /// T-0543: the incarnation that this client first learnt of the shard's log, or the one it
+    /// opened its epoch again in. May be read from any thread.
+    ///
+    /// @return the incarnation, or 0 before the first answer
+    public long logIncarnation() {
+        return logIncarnation;
     }
 
     /// The last request acknowledged, with every one before it (T-0269).
@@ -500,6 +725,79 @@ public final class ClusterCommandClient implements AutoCloseable {
     public void close() {
         closed = true;
         cluster.close();
+    }
+
+    private void restored(final long found) {
+        LOG.error("Producer {}: the shard's log incarnation changed from {} to {}: the log was restored under "
+                + "this process", producerId, Long.toHexString(logIncarnation), Long.toHexString(found));
+        if (stopAtRestore) {
+            fence(Fenced.LOG_RESTORED);
+            return;
+        }
+        logIncarnation = found;
+        if (epoch != 0 || openPending) {
+            // The old epoch is kept until the new one is given: nothing is sent meanwhile, and an
+            // acknowledgement of a request that the restored log applied in the old epoch still
+            // counts, so that the request is not sent, and applied, again in the new one.
+            requestEpoch();
+        }
+    }
+
+    private void fence(final Fenced reason) {
+        if (fenced) {
+            return;
+        }
+        fenced = true;
+        LOG.error("Producer {} epoch {} is fenced ({}): it sends nothing more, and {} requests are not sent again",
+                producerId, epoch, reason, requestNumber - ackedThrough);
+        fenceListener.onFenced(reason);
+    }
+
+    /// T-0543: asks for an epoch, again after each interval while none is given.
+    private int openIfDue(final long now) {
+        if (!openPending || fenced || wrongVersion || incarnation == 0L || now - lastOpenNanos < OPEN_INTERVAL_NANOS) {
+            return 0;
+        }
+        lastOpenNanos = now;
+        long token = random.nextLong();
+        controlBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OPEN_EPOCH));
+        controlBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producerId);
+        controlBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, 0);
+        controlBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, 0L);
+        controlBuffer.putLong(ClusterProtocol.CLIENT_SEQUENCE_OFFSET, 0L);
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, token);
+        if (cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + Long.BYTES) <= 0) {
+            return 0;
+        }
+        openToken = token; // only the answer to this request is used
+        return 1;
+    }
+
+    /// T-0543: the shard's answer to [#openEpoch].
+    private void onGrant(final DirectBuffer buffer, final int offset) {
+        if (!openPending || buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET) != openToken
+                || buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET) != producerId) {
+            return; // the answer to an earlier request, which a later one has replaced
+        }
+        openPending = false;
+        int given = buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET);
+        // The requests not yet acknowledged are sent in the new epoch, numbered from 1.
+        epochBase = ackedThrough;
+        sentThrough = ackedThrough;
+        rewindPending = false;
+        lastProgressNanos = System.nanoTime();
+        lastRequestNanos = lastProgressNanos;
+        fenceRecord = buffer.getLong(offset + ClusterProtocol.GRANT_RECORD_OFFSET);
+        // The fence record is one that the leader has written, as an acknowledgement's is: if its
+        // offer on the output was lost on a quiet shard, the reader asks for it.
+        recordsListener.accept(fenceRecord);
+        epoch = given;
+        LOG.info("Producer {}: the shard gave epoch {} (fence record {}, incarnation {})", producerId, given,
+                fenceRecord, Long.toHexString(buffer.getLong(offset + ClusterProtocol.GRANT_INCARNATION_OFFSET)));
+        if (fenceEpochSeen > given) {
+            fence(Fenced.NEWER_EPOCH);
+        }
+        fenceEpochSeen = 0;
     }
 
     /// The cluster closed this client's session (it sent nothing within the session timeout, or the
@@ -556,16 +854,24 @@ public final class ClusterCommandClient implements AutoCloseable {
         while (!LogIncarnations.isValid(proposed)) {
             proposed = random.nextLong();
         }
-        header(controlBuffer, ClusterProtocol.INCARNATION, 0L);
+        control(ClusterProtocol.INCARNATION);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, proposed);
         return cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 8) > 0;
     }
 
-    private void header(final UnsafeBuffer buffer, final int kind, final long request) {
+    private void control(final int kind) {
+        header(controlBuffer, kind, 0L);
+    }
+
+    /// Writes a message's header. A numbered request's epoch and number are written when it is
+    /// offered ([#flush]): the epoch may not be given yet, and the number counts from the epoch's
+    /// first request.
+    private void header(final UnsafeBuffer buffer, final int kind, final long clientSequence) {
         buffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(kind));
         buffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producerId);
         buffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
-        buffer.putLong(ClusterProtocol.REQUEST_OFFSET, request);
+        buffer.putLong(ClusterProtocol.REQUEST_OFFSET, 0L);
+        buffer.putLong(ClusterProtocol.CLIENT_SEQUENCE_OFFSET, clientSequence);
     }
 
     /// Puts a request in the outbox and offers what the window allows.
@@ -573,6 +879,12 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// @return the request's number, or -1 if the outbox has no room for it: it holds as many
     ///         requests as it may, or its bytes are taken by requests not yet acknowledged
     private long enqueue(final DirectBuffer message, final int length) {
+        if (fenced) {
+            return FENCED;
+        }
+        if (epoch == 0 && !openPending) {
+            openEpoch(); // T-0543: this producer's first numbered request
+        }
         if (requestNumber - ackedThrough >= capacity) {
             return -1L;
         }
@@ -590,6 +902,7 @@ public final class ClusterCommandClient implements AutoCloseable {
         starts[slot] = start;
         lengths[slot] = length;
         outboxTail = start + length;
+        lastRequestNanos = System.nanoTime();
         if (ackedThrough == sentThrough) {
             lastProgressNanos = System.nanoTime(); // the wait for an ack starts now
         }
@@ -600,14 +913,19 @@ public final class ClusterCommandClient implements AutoCloseable {
     /// Offers the outbox from the first request not yet offered in this pass, in order, while the
     /// window allows and the cluster accepts.
     private int flush() {
-        if (incarnation == 0L || wrongVersion) {
-            return 0; // T-0511: nothing before the shard's incarnation is known, or after a version refusal
+        if (incarnation == 0L || wrongVersion || epoch == 0 || openPending || fenced) {
+            // T-0511: nothing before the shard's incarnation is known, or after a version refusal.
+            // T-0543: nothing before the shard has given the epoch, or once this producer is fenced.
+            return 0;
         }
         int sent = 0;
         while (sentThrough < requestNumber && sentThrough - ackedThrough < WINDOW) {
             long request = sentThrough + 1;
             int slot = (int) (request & mask);
-            long result = cluster.offer(outbox, (int) (starts[slot] % outboxBytes), lengths[slot]);
+            int at = (int) (starts[slot] % outboxBytes);
+            outbox.putInt(at + ClusterProtocol.EPOCH_OFFSET, epoch);
+            outbox.putLong(at + ClusterProtocol.REQUEST_OFFSET, request - epochBase);
+            long result = cluster.offer(outbox, at, lengths[slot]);
             if (result < 0) {
                 if (result != Publication.BACK_PRESSURED && result != Publication.ADMIN_ACTION) {
                     // NOT_CONNECTED during an election: the outbox waits for the new leader.
@@ -633,23 +951,52 @@ public final class ClusterCommandClient implements AutoCloseable {
             return;
         }
         int kind = ClusterProtocol.kindOf(kindField);
-        if (kind == ClusterProtocol.INCARNATION_REPLY) {
-            restoreBoundary = buffer.getLong(offset + ClusterProtocol.REPLY_BOUNDARY_OFFSET);
-            long answered = buffer.getLong(offset + ClusterProtocol.REPLY_INCARNATION_OFFSET);
-            if (answered != incarnation && answered != 0L) {
-                LOG.info("Producer {}: the shard's log incarnation is {}", producerId, Long.toHexString(answered));
+        switch (kind) {
+            case ClusterProtocol.INCARNATION_REPLY -> onIncarnationReply(buffer, offset);
+            case ClusterProtocol.EPOCH_GRANT -> onGrant(buffer, offset);
+            case ClusterProtocol.REPLAY_REFUSED -> replayRefusalListener.onReplayRefused(
+                    buffer.getLong(offset + ClusterProtocol.REFUSED_FROM_OFFSET),
+                    buffer.getLong(offset + ClusterProtocol.REFUSED_OLDEST_OFFSET));
+            case ClusterProtocol.ACK -> onAckMessage(buffer, offset);
+            default -> {
+                // A kind that this release does not know.
             }
-            incarnation = answered;
+        }
+    }
+
+    private void onIncarnationReply(final DirectBuffer buffer, final int offset) {
+        restoreBoundary = buffer.getLong(offset + ClusterProtocol.REPLY_BOUNDARY_OFFSET);
+        long answered = buffer.getLong(offset + ClusterProtocol.REPLY_INCARNATION_OFFSET);
+        if (answered != incarnation && answered != 0L) {
+            LOG.info("Producer {}: the shard's log incarnation is {}", producerId, Long.toHexString(answered));
+        }
+        incarnation = answered;
+        if (answered == 0L) {
             return;
         }
-        if (kind != ClusterProtocol.ACK) {
-            return;
+        if (logIncarnation == 0L || answered == forkedTo) {
+            logIncarnation = answered; // the first answer, or the incarnation of this client's own fork
+        } else if (answered != logIncarnation) {
+            restored(answered); // T-0543
         }
-        long request = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
+    }
+
+    private void onAckMessage(final DirectBuffer buffer, final int offset) {
         int outcome = buffer.getInt(offset + ClusterProtocol.ACK_OUTCOME_OFFSET);
+        long numbered = buffer.getLong(offset + ClusterProtocol.REQUEST_OFFSET);
         long command = buffer.getLong(offset + ClusterProtocol.ACK_COMMAND_OFFSET);
+        if (numbered == 0L && outcome != ClusterProtocol.WRONG_VERSION) {
+            // T-0543: the outcome of a request that is not numbered (a fork), whatever this client's
+            // epoch: it moves no mark, and goes to the listener as it is.
+            recordsListener.accept(buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET));
+            listener.onAck(0L, outcome, command);
+            return;
+        }
+        if (buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET) != epoch && outcome != ClusterProtocol.WRONG_VERSION) {
+            return; // T-0543: of a request sent in an epoch that this client has left
+        }
         recordsListener.accept(buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET));
-        onAck(request, outcome, command);
+        onAck(numbered + epochBase, outcome, command);
     }
 
     /// One acknowledgement: a gap rewinds the outbox; any other outcome but a stale epoch moves the
@@ -677,13 +1024,19 @@ public final class ClusterCommandClient implements AutoCloseable {
             listener.onAck(request, outcome, command);
             return;
         }
-        if (outcome == ClusterProtocol.STALE_EPOCH && !staleLogged) {
-            // A newer process of this producer (a replacement) has started; this one is fenced.
-            staleLogged = true;
-            LOG.warn("Producer {} epoch {}: request {} refused, a newer epoch of this producer is active; "
-                    + "this process is fenced", producerId, epoch, request);
+        if (outcome == ClusterProtocol.STALE_EPOCH && openPending) {
+            // T-0543: this client is asking for a new epoch (a restored log has not the old one):
+            // the request stays unacknowledged, and is sent in the new epoch.
+            return;
         }
-        if (request > ackedThrough && outcome != ClusterProtocol.STALE_EPOCH) {
+        if (outcome == ClusterProtocol.STALE_EPOCH) {
+            // T-0543: another process of this producer has opened a newer epoch. This one stops
+            // sending: its outbox is not sent again.
+            fence(Fenced.NEWER_EPOCH);
+            listener.onAck(request, outcome, command);
+            return;
+        }
+        if (request > ackedThrough) {
             // Requests are applied strictly in order, so an ack covers every request before it.
             ackedThrough = request;
             if (sentThrough < ackedThrough) {
@@ -699,6 +1052,33 @@ public final class ClusterCommandClient implements AutoCloseable {
                 requestNumber - ackedThrough);
         rewindPending = true;
         newLeaderListener.run();
+    }
+
+    /// T-0543: why a producer is fenced.
+    public enum Fenced {
+        /// Another process of the producer has opened a newer epoch in the shard.
+        NEWER_EPOCH,
+        /// The shard's log was restored under a client that holds state made from its output.
+        LOG_RESTORED
+    }
+
+    /// T-0543: is told that this producer is fenced.
+    @FunctionalInterface
+    public interface FenceListener {
+        /// The producer is fenced, and sends nothing more.
+        ///
+        /// @param reason why
+        void onFenced(Fenced reason);
+    }
+
+    /// T-0543: is told that the leader refused a replay request.
+    @FunctionalInterface
+    public interface ReplayRefusalListener {
+        /// The leader's ring no longer holds the first record of a replay request.
+        ///
+        /// @param from the first record that was asked for
+        /// @param oldest the oldest record that the ring holds
+        void onReplayRefused(long from, long oldest);
     }
 
     /// Opens a session with the cluster, waiting for a leader.

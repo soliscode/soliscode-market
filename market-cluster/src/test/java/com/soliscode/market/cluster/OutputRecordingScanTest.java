@@ -71,6 +71,49 @@ class OutputRecordingScanTest {
     }
 
     @Test
+    @DisplayName("T-0543: a fence, a session's, an alive and a suspended end's record are delivered with their places")
+    void theNewRecordsAreDeliveredWithTheirPlaces() {
+        OutputStream stream = stream(FIRST);
+        List<byte[]> recording = new ArrayList<>();
+        write(stream, recording, 1, 1);
+        stream.beginEntry(2L, 200L);
+        stream.fence(7, 42);
+        recording.add(copy(stream, 2L));
+        int[] kinds = {ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_ALIVE, ClusterProtocol.OUT_SUSPENDED_END,
+            ClusterProtocol.OUT_SESSION};
+        for (int i = 0; i < kinds.length; i++) {
+            long number = 3L + i;
+            stream.beginEntry(number, number * 100L);
+            stream.headerOnly(kinds[i]);
+            recording.add(copy(stream, number));
+        }
+        write(stream, recording, 7, 1);
+
+        List<Place> places = new ArrayList<>();
+        List<Integer> delivered = new ArrayList<>();
+        OutputRecordingScan scan = new OutputRecordingScan(FIRST, null, (place, buffer, offset, length) -> {
+            places.add(place);
+            delivered.add(ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)));
+        });
+        feed(scan, recording);
+
+        assertThat(delivered).containsExactly(ClusterProtocol.OUT_REFRESHED, ClusterProtocol.OUT_FENCE,
+                ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_ALIVE, ClusterProtocol.OUT_SUSPENDED_END,
+                ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_REFRESHED);
+        assertThat(places).extracting(Place::recordNumber).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L);
+        assertThat(places.get(1)).as("the fence record's place").isEqualTo(new Place(FIRST, FIRST, 0, 2L, 1, 2L, 200L));
+        assertThat(places.get(4)).as("the end's: the position of its entry, which says the rest")
+                .isEqualTo(new Place(FIRST, FIRST, 0, 5L, 1, 5L, 500L));
+
+        // A reader whose place is one of them goes on after it.
+        List<Long> after = new ArrayList<>();
+        OutputRecordingScan resumed = new OutputRecordingScan(FIRST, places.get(3), (place, b, o, l) ->
+                after.add(place.recordNumber()));
+        feed(resumed, recording);
+        assertThat(after).containsExactly(5L, 6L, 7L);
+    }
+
+    @Test
     @DisplayName("a reader at or before a fork's restore boundary reads through the fork")
     void aReaderBeforeTheBoundaryReadsThroughTheFork() {
         List<byte[]> recording = forkedRecording();
@@ -209,6 +252,12 @@ class OutputRecordingScanTest {
         OutputRecordingScan format = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { });
         feed(format, recording.subList(0, 2));
         assertStops(() -> feed(format, List.of(otherFormat)), Reason.BROKEN, "not an output record of format");
+        // T-0543: nor is a record of format 2, the release before.
+        byte[] formatBefore = recording.get(2).clone();
+        new UnsafeBuffer(formatBefore).putInt(ClusterProtocol.OUT_KIND_OFFSET, 2 << 24 | ClusterProtocol.OUT_REFRESHED);
+        OutputRecordingScan before = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { });
+        feed(before, recording.subList(0, 2));
+        assertStops(() -> feed(before, List.of(formatBefore)), Reason.BROKEN, "not an output record of format");
         assertStops(() -> feed(format, List.of(new byte[8])), Reason.BROKEN, "8 bytes");
     }
 

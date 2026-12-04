@@ -287,6 +287,32 @@ class CheckpointCopyTest {
                 .isEqualTo(CheckpointCopy.NONE);
     }
 
+    @Test
+    @DisplayName("a replica set to another ClOrdID retention than the checkpoint that it copies from a peer "
+            + "stops, and names both values")
+    void aCopiedCheckpointOfOtherValuesStopsTheReplica() {
+        String peer = peer("peer", state(3)); // made with the defaults: 10 minutes and 30 seconds
+        ReplicaSettings settings = new ReplicaSettings(dir.resolve("mine"), List.of(new ShardSource(
+                List.of("localhost"), 20_000)), Duration.ofMinutes(1), Duration.ofMillis(20), Duration.ofHours(24),
+                driver.aeronDirectoryName(), "localhost:" + freePort(), "localhost:0", "localhost:0", null,
+                List.of(peer), null, new ReplicaSettings.ReadBack(Duration.ofMinutes(5), Duration.ofSeconds(30),
+                        null));
+        Replica replica = new Replica(settings);
+        open.add(replica);
+
+        replica.start();
+
+        long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+        while (replica.stoppedBecause() == null && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(1_000_000L);
+        }
+        assertThat(replica.stoppedBecause())
+                .contains("a ClOrdID retention of 600000000000 ns and a report hold of 30000000000 ns")
+                .contains("set to 300000000000 ns and 30000000000 ns");
+        assertThat(replica.ready()).isFalse();
+        assertThat(replica.openRecords()).as("nothing of the refused checkpoint is held").isZero();
+    }
+
     /// Sends a server bytes that are no request, then one raw request, and gives its answer's type
     /// and first int.
     private int[] ask(final int version, final int what, final long wanted) {

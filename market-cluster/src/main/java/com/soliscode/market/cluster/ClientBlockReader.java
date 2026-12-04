@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.cluster;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.agrona.DirectBuffer;
@@ -54,9 +55,44 @@ public final class ClientBlockReader {
     /// @param commandType for a [ClusterProtocol#COMMAND], the matching command's type
     ///        (`CommandType`'s wire value); 0 for any other kind
     /// @param block the entry's client block, or `null` for an entry that has none by design: a
-    ///        cancel, a replace, an admin command, a move's entry
+    ///        cancel, an admin command, a move's entry
+    /// @param clientSequence the number of the client's message that the entry came from, or 0
+    ///        (T-0543)
+    /// @param session for a [ClusterProtocol#SESSION_LOGON] or [ClusterProtocol#SESSION_LOGOFF], the
+    ///        session; `null` for any other kind
+    /// @param end for a [ClusterProtocol#SUSPENDED_END], the order and the reason; `null` for any
+    ///        other kind
     public record Entry(int kind, int producerId, int producerEpoch, long timestamp, int commandType,
-            ClientBlock.@Nullable Order block) {
+            ClientBlock.@Nullable Order block, long clientSequence, @Nullable Session session,
+            @Nullable SuspendedEnd end) {
+
+        /// An entry with no client sequence number, session or end.
+        ///
+        /// @param kindArg the entry's kind
+        /// @param producerIdArg the producer that sent it
+        /// @param producerEpochArg the producer's epoch
+        /// @param timestampArg the entry's time in the log
+        /// @param commandTypeArg a command's type, or 0
+        /// @param blockArg the entry's client block, or `null`
+        public Entry(final int kindArg, final int producerIdArg, final int producerEpochArg,
+                final long timestampArg, final int commandTypeArg, final ClientBlock.@Nullable Order blockArg) {
+            this(kindArg, producerIdArg, producerEpochArg, timestampArg, commandTypeArg, blockArg, 0L, null, null);
+        }
+    }
+
+    /// T-0543: the session that a logon or logoff entry names.
+    ///
+    /// @param number the session's number in its producer's commands
+    /// @param senderCompId the session's `SenderCompID`
+    public record Session(int number, String senderCompId) {
+    }
+
+    /// T-0543: what a suspended order's end entry says.
+    ///
+    /// @param orderId the order
+    /// @param reason [ClusterProtocol#END_EXPIRED] or [ClusterProtocol#END_CANCELLED]
+    /// @param clOrdId the `ClOrdID` of the client's cancel, empty for an expiry
+    public record SuspendedEnd(long orderId, int reason, String clOrdId) {
     }
 
     /// Creates the reader.
@@ -174,9 +210,45 @@ public final class ClientBlockReader {
                 // T-0539: never read as "no block by design", which is a cancel's answer.
                 throw refused(Reason.NO_BLOCK, place, "a new order's entry with no client block");
             }
+            int body = offset + ClusterProtocol.HEADER_LENGTH;
+            int bodyLength = length - ClusterProtocol.HEADER_LENGTH;
             return new Entry(kind, buffer.getInt(offset + ClusterProtocol.PRODUCER_OFFSET),
                     buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET), timestamp, commandType,
-                    hasBlock ? block(place, buffer, offset + blockOffset, length - blockOffset) : null);
+                    hasBlock ? block(place, buffer, offset + blockOffset, length - blockOffset) : null,
+                    buffer.getLong(offset + ClusterProtocol.CLIENT_SEQUENCE_OFFSET),
+                    session(place, kind, buffer, body, bodyLength), end(place, kind, buffer, body, bodyLength));
+        }
+
+        private static @Nullable SuspendedEnd end(final Place place, final int kind, final DirectBuffer buffer,
+                final int body, final int bodyLength) {
+            if (kind != ClusterProtocol.SUSPENDED_END) {
+                return null;
+            }
+            int fixed = ClusterProtocol.shortestBody(kind);
+            int stated = bodyLength < fixed ? -1 : buffer.getShort(body + fixed - Short.BYTES) & 0xFFFF;
+            if (stated < 0 || stated > ClusterProtocol.MAX_CLORDID_LENGTH || bodyLength != fixed + stated) {
+                throw refused(Reason.BAD_LENGTH, place, "a suspended order's end with a body of " + bodyLength
+                        + " bytes");
+            }
+            byte[] clOrdId = new byte[stated];
+            buffer.getBytes(body + fixed, clOrdId);
+            return new SuspendedEnd(buffer.getLong(body), buffer.getInt(body + Long.BYTES),
+                    new String(clOrdId, StandardCharsets.ISO_8859_1));
+        }
+
+        private static @Nullable Session session(final Place place, final int kind, final DirectBuffer buffer,
+                final int body, final int bodyLength) {
+            if (kind != ClusterProtocol.SESSION_LOGON && kind != ClusterProtocol.SESSION_LOGOFF) {
+                return null;
+            }
+            int stated = bodyLength < Integer.BYTES + Short.BYTES ? -1 : buffer.getShort(body + Integer.BYTES) & 0xFFFF;
+            if (stated < 0 || bodyLength != Integer.BYTES + Short.BYTES + stated) {
+                throw refused(Reason.BAD_LENGTH, place, "a session entry whose SenderCompID says " + stated
+                        + " bytes in a body of " + bodyLength);
+            }
+            byte[] sender = new byte[stated];
+            buffer.getBytes(body + Integer.BYTES + Short.BYTES, sender);
+            return new Session(buffer.getInt(body), new String(sender, StandardCharsets.ISO_8859_1));
         }
 
         private static ClientBlock.Order block(final Place place, final DirectBuffer buffer, final int offset,

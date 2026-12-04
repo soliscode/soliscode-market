@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.transport.inprocess;
 
+import com.soliscode.market.api.ClOrdIdWriter;
 import com.soliscode.market.api.ExecInstFlagsWriter;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.ParticipantIdWriter;
@@ -14,7 +15,8 @@ import com.soliscode.market.api.ParticipantIdWriter;
 /// Supports `.reset()` for object reuse without allocation.
 ///
 /// Thread safety: NOT thread-safe. Single-threaded use assumed.
-public class MutableMatchingCommand implements MatchingCommand, ParticipantIdWriter, ExecInstFlagsWriter {
+public class MutableMatchingCommand implements MatchingCommand, ParticipantIdWriter, ExecInstFlagsWriter,
+        ClOrdIdWriter {
 
     private int commandType;
     private int sessionId;
@@ -156,6 +158,11 @@ public class MutableMatchingCommand implements MatchingCommand, ParticipantIdWri
     /// @param v the client order ID (null treated as empty)
     /// @return this instance for chaining
     public MutableMatchingCommand clOrdId(final String v)         { this.clOrdId = v != null ? v : ""; return this; }
+
+    @Override
+    public void setClOrdId(final String v) {
+        clOrdId(v);
+    }
     /// Sets the peg type wire value.
     /// @param v the peg type (0=NONE, 1=BID_PEG, 2=ASK_PEG, 3=MID_PEG, 4=MARKET_PEG)
     /// @return this instance for chaining

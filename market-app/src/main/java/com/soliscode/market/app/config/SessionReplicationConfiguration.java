@@ -116,7 +116,7 @@ public class SessionReplicationConfiguration {
             final ObjectProvider<MeterRegistry> meterRegistry) {
         boolean spare = "COLD_SPARE".equalsIgnoreCase(sessionMode);
         return new SessionReplication(archive, spare, library, acceptor, poller, store, cluster.shardTransports(),
-                cluster.settings().epoch(), routing instanceof FollowingRouting following ? following : null,
+                cluster.settings().startSeconds(), routing instanceof FollowingRouting following ? following : null,
                 gtdExpiryMonitor.getIfAvailable(), execIdGenerator, authentication,
                 meterRegistry.getIfAvailable());
     }

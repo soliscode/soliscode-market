@@ -63,7 +63,17 @@ class MatchingClusterLatencyBenchmark {
     private static final boolean FOLLOW_ALONE = Boolean.getBoolean("spike.followAlone");
     /// T-0520: the length of the client block that each new order carries on the cluster's path
     /// (`-Dspike.clientBlock`; 0 for none, the command alone as before T-0520).
-    private static final byte[] CLIENT_BLOCK = clientBlock(Integer.getInteger("spike.clientBlock", 0));
+    private static final byte[] CLIENT_BLOCK = clientBlock(ClientBlock.TYPE_ORDER,
+            Integer.getInteger("spike.clientBlock", 0));
+    /// T-0543: each order is replaced once (its quantity, from 10 to 9) before it is cancelled, and
+    /// every request carries a client sequence number that is not 0 (`-Dspike.replace=true`). On the
+    /// cluster's path the replace carries a client block of type [ClientBlock#TYPE_REPLACE], of the
+    /// length that `-Dspike.clientBlock` gives (none if that is 0). The measured hop stays the new
+    /// order's; the replace's send to its `Replaced` report is logged as a second series.
+    private static final boolean REPLACE = Boolean.getBoolean("spike.replace");
+    private static final byte[] NO_BLOCK = new byte[0];
+    private static final byte[] REPLACE_BLOCK = clientBlock(ClientBlock.TYPE_REPLACE,
+            Integer.getInteger("spike.clientBlock", 0));
 
     /// A path from the session side to the matching engine and back.
     private interface OrderPath extends AutoCloseable {
@@ -79,7 +89,7 @@ class MatchingClusterLatencyBenchmark {
 
     /// A client block of a length: an order whose `ClOrdID` fills what its numbers and other texts
     /// leave. The service reads none of it, so one block serves every order.
-    private static byte[] clientBlock(final int length) {
+    private static byte[] clientBlock(final int type, final int length) {
         if (length == 0) {
             return new byte[0];
         }
@@ -89,7 +99,7 @@ class MatchingClusterLatencyBenchmark {
         ClientBlock block = new ClientBlock();
         OrderContext order = new OrderContext(1L, "C".repeat(Math.max(0, clOrdId)), 1, 1, 0, 2, 0, 1_000L, 10L, 0L, 0L,
                 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
-        if (clOrdId < 0 || !block.encode(ClientBlock.TYPE_ORDER, order, account, sender, null)) {
+        if (clOrdId < 0 || !block.encode(type, order, account, sender, null)) {
             throw new IllegalArgumentException("-Dspike.clientBlock=" + length + ": a block is "
                     + (ClientBlock.MIN_LENGTH + account.length() + sender.length()) + " to " + ClientBlock.MAX_LENGTH);
         }
@@ -133,17 +143,19 @@ class MatchingClusterLatencyBenchmark {
             processes.startCluster();
             int leader = processes.awaitLeader(TIMEOUT, () -> { });
             Ack ack = new Ack();
-            ClusterCommandClient client = processes.client(1, 1, (request, outcome, command) -> { });
+            ClusterCommandClient client = processes.client(1, (request, outcome, command) -> { });
             OutputStreamReader reader = new OutputStreamReader(processes.clientAeron(), processes.outputChannel(),
                     SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> ack.onEvent(event),
                     client::requestReplay);
             client.onNewLeader(reader::onNewLeader);
+            long[] clientSequence = {0L};
             OrderPath path = new OrderPath() {
                 @Override public void send(final MatchingCommand command) {
-                    boolean blocked = CLIENT_BLOCK.length > 0
-                            && command.commandType() == CommandType.NEW_ORDER.wireValue();
-                    while ((blocked ? client.send(command, CLIENT_BLOCK, CLIENT_BLOCK.length)
-                            : client.send(command)) < 0) {
+                    byte[] block = blockOf(command);
+                    // T-0543: with replaces, every request has a client sequence number; without, 0.
+                    long sequence = REPLACE ? ++clientSequence[0] : 0L;
+                    while ((block.length > 0 ? client.send(command, block, block.length, sequence)
+                            : client.send(command, sequence)) < 0) {
                         poll();
                     }
                 }
@@ -179,6 +191,15 @@ class MatchingClusterLatencyBenchmark {
         }
         assertThat(cluster.of(Phase.FAST).received).as("every order acknowledged")
                 .isEqualTo(cluster.of(Phase.FAST).sent);
+    }
+
+    /// The client block that a command carries on the cluster's path: a new order's, a replace's
+    /// (T-0543), or none.
+    private static byte[] blockOf(final MatchingCommand command) {
+        if (command.commandType() == CommandType.NEW_ORDER.wireValue()) {
+            return CLIENT_BLOCK;
+        }
+        return command.commandType() == CommandType.CANCEL_REPLACE.wireValue() ? REPLACE_BLOCK : NO_BLOCK;
     }
 
     private enum Phase {
@@ -227,6 +248,7 @@ class MatchingClusterLatencyBenchmark {
                 path.send(command);
                 if (i >= 100) {
                     long old = orderId - 100;
+                    replace(path, ack, command, old, i - 100);
                     command.reset();
                     command.commandType(CommandType.CANCEL.wireValue()).sessionId(1)
                             .instrumentId(1 + (int) (old % 4)).orderId(old).clOrdId("");
@@ -255,6 +277,7 @@ class MatchingClusterLatencyBenchmark {
             stats.gcs = gcCount(processes) - gcBefore;
             stats.gcMillis = gcMillis(processes) - gcMillisBefore;
             LOG.info("{} {} ({} orders/s): {}", name, phase, phase.rate, stats);
+            logReplaces(name, phase, ack, orders);
             long lagSamples = processes.number(matching, "recordingLagSamples") - lagSamplesBefore;
             if (lagSamples > 0) {
                 // T-0533: the recorder's lag on the member measured, sampled every millisecond.
@@ -272,6 +295,30 @@ class MatchingClusterLatencyBenchmark {
             nextOrderId += 10_000_000L;
         }
         return result;
+    }
+
+    /// T-0543: with `-Dspike.replace=true`, replaces an order (one less in quantity, at its price)
+    /// before it is cancelled, and notes when the replace was sent.
+    private static void replace(final OrderPath path, final Ack ack, final MutableMatchingCommand command,
+            final long orderId, final int index) {
+        if (!REPLACE) {
+            return;
+        }
+        int side = (int) (orderId & 1);
+        command.reset();
+        command.commandType(CommandType.CANCEL_REPLACE.wireValue()).sessionId(1)
+                .instrumentId(1 + (int) (orderId % 4)).orderId(orderId).side(side)
+                .orderType(OrderType.LIMIT.wireValue()).price(side == 0 ? 900 + (index % 90) : 1_010 + (index % 90))
+                .quantity(9).accountId(1).firmId(1).clOrdId("");
+        ack.replaceSent(index, System.nanoTime());
+        path.send(command);
+    }
+
+    private static void logReplaces(final String name, final Phase phase, final Ack ack, final int orders) {
+        if (REPLACE) {
+            LOG.info("{} {} ({} orders/s): replace sent to its Replaced report: {}", name, phase, phase.rate,
+                    ack.replaceStats(Math.max(0, orders - 100)));
+        }
     }
 
     private static long gcCount(final SpikeProcesses processes) {
@@ -429,6 +476,9 @@ class MatchingClusterLatencyBenchmark {
         private long base;
         private long[] scheduled = new long[0];
         private long[] latency = new long[0];
+        /// T-0543: when each order's replace was sent, and the latency of its `Replaced` report.
+        private long[] replaceSent = new long[0];
+        private long[] replaceLatency = new long[0];
         private volatile int received;
 
         void start(final long baseArg, final int orders) {
@@ -436,7 +486,14 @@ class MatchingClusterLatencyBenchmark {
             scheduled = new long[orders];
             latency = new long[orders];
             Arrays.fill(latency, -1L);
+            replaceSent = new long[orders];
+            replaceLatency = new long[orders];
+            Arrays.fill(replaceLatency, -1L);
             received = 0;
+        }
+
+        void replaceSent(final int index, final long at) {
+            replaceSent[index] = at;
         }
 
         void scheduled(final int index, final long at) {
@@ -449,11 +506,23 @@ class MatchingClusterLatencyBenchmark {
                     && latency[(int) index] < 0 && scheduled[(int) index] > 0) {
                 latency[(int) index] = System.nanoTime() - scheduled[(int) index];
                 received++;
+            } else if (event.execType() == ExecType.REPLACE.wireValue() && index >= 0 && index < latency.length
+                    && replaceLatency[(int) index] < 0 && replaceSent[(int) index] > 0) {
+                replaceLatency[(int) index] = System.nanoTime() - replaceSent[(int) index];
             }
         }
 
         Stats stats(final int sent) {
-            long[] values = Arrays.stream(latency).filter(v -> v >= 0).sorted().toArray();
+            return stats(latency, sent);
+        }
+
+        /// T-0543: the replaces' figures: from each one's send to its `Replaced` report.
+        Stats replaceStats(final int sent) {
+            return stats(replaceLatency, sent);
+        }
+
+        private static Stats stats(final long[] latencies, final int sent) {
+            long[] values = Arrays.stream(latencies).filter(v -> v >= 0).sorted().toArray();
             Stats stats = new Stats();
             stats.sent = sent;
             stats.received = values.length;

@@ -32,6 +32,8 @@ import com.soliscode.market.transport.codec.text.TextCodec;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 
 import io.aeron.driver.MediaDriver;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.MeterBinder;
 
 /// Role-gated source of the session-side matching-transport bean for
 /// session-only JVMs (T-0091 Phase B-3, session-side counterpart of
@@ -127,6 +129,20 @@ public class SessionTransportConfiguration {
         return MatchingChannelCluster.connect(environment, mediaDriver.getIfAvailable(), guard.getIfAvailable(),
                 "matching-cluster-" + environment.getProperty("spring.profiles.active", "session"),
                 shardRoute(instruments));
+    }
+
+    /// T-0543 (ADR 056, section 1): `matching.cluster.producer.fenced` is 1 once this process's
+    /// producer is fenced in a matching shard (another process of the producer opened a newer epoch,
+    /// or a shard's log was restored under a gateway). The process is then stopping.
+    ///
+    /// @param cluster the connection to the matching shards
+    /// @return the binder
+    @Bean
+    @ConditionalOnProperty(name = "market.transport.matching-channel.type", havingValue = "CLUSTER")
+    public MeterBinder matchingClusterProducerMeters(final MatchingChannelCluster cluster) {
+        return registry -> Gauge.builder("matching.cluster.producer.fenced", cluster, c -> c.fenced() ? 1 : 0)
+                .description("1 once this process's producer is fenced in a matching shard")
+                .register(registry);
     }
 
     /// ADR 041 (T-0092): follows the coordinator's instrument migrations, moving instruments between

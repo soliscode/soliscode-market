@@ -11,8 +11,6 @@ import org.agrona.BufferUtil;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
@@ -53,7 +51,6 @@ import io.aeron.Publication;
 /// Thread safety: the service thread only.
 final class OutputStream implements Transport<Object, Object>, MarketDataOutput {
 
-    private static final Logger LOG = LoggerFactory.getLogger(OutputStream.class);
     private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final int REPLAY_BATCH = 256;
     private static final int EVENT_CLORDID_OFFSET = MatchingEventEncoder.clOrdIdEncodingOffset();
@@ -399,6 +396,27 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         publish(ClusterProtocol.OUT_BODY_OFFSET);
     }
 
+    /// T-0543: writes a record that has no body, of a kind whose entry says the rest: the end of a
+    /// suspended order, a session's logon or logoff, a producer's alive entry.
+    ///
+    /// @param kind [ClusterProtocol#OUT_SUSPENDED_END], [ClusterProtocol#OUT_SESSION] or
+    ///        [ClusterProtocol#OUT_ALIVE]
+    void headerOnly(final int kind) {
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(kind));
+        publish(ClusterProtocol.OUT_BODY_OFFSET);
+    }
+
+    /// T-0543 (ADR 056, section 1): writes the fence record of an epoch's grant.
+    ///
+    /// @param producerId the producer that was given the epoch
+    /// @param epoch the epoch
+    void fence(final int producerId, final int epoch) {
+        encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_FENCE));
+        encodeView.putInt(ClusterProtocol.OUT_BODY_OFFSET, producerId);
+        encodeView.putInt(ClusterProtocol.OUT_BODY_OFFSET + Integer.BYTES, epoch);
+        publish(ClusterProtocol.OUT_BODY_OFFSET + ClusterProtocol.OUT_FENCE_BODY_LENGTH);
+    }
+
     /// T-0266: writes the end of a book refresh ([ClusterProtocol#OUT_REFRESHED]), with the token of
     /// the consumer that asked for it.
     ///
@@ -587,24 +605,30 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         return given;
     }
 
-    /// The leader will publish events `fromEventNumber` up to `toEventNumber` again, as far as its
-    /// ring holds them, from [#doWork]. A request overlapping one in progress widens it.
+    /// The leader will publish events `fromEventNumber` up to `toEventNumber` again from [#doWork],
+    /// if its ring holds the first of them. A request overlapping one in progress widens it.
+    ///
+    /// T-0543 (ADR 056, section 4): a request whose first event the ring no longer holds is refused
+    /// whole, and nothing is published for it: a reader that was given the ring's oldest records in
+    /// their place would have a hole that it can never fill, and would not know.
     ///
     /// @param fromEventNumber the first event wanted
     /// @param toEventNumber the last event wanted; beyond the last event means up to it
-    void replay(final long fromEventNumber, final long toEventNumber) {
+    /// @return 0 if the request is served or needs nothing; otherwise the oldest event that the ring
+    ///         holds, which is after the first one wanted
+    long replay(final long fromEventNumber, final long toEventNumber) {
         if (!leader || fromEventNumber > eventNumber) {
-            return;
+            return 0L;
         }
-        long oldest = Math.max(1L, eventNumber - capacity + 1);
+        // The ring of a member that started from a snapshot holds nothing before the snapshot.
+        long oldest = Math.max(ringFrom, eventNumber - capacity + 1);
         if (fromEventNumber < oldest) {
-            LOG.warn("Output replay from event {} asked; the ring holds {}..{} only", fromEventNumber, oldest,
-                    eventNumber);
+            return oldest;
         }
-        long from = Math.max(fromEventNumber, oldest);
+        long from = fromEventNumber;
         long to = Math.min(toEventNumber, eventNumber);
         if (from > to) {
-            return;
+            return 0L;
         }
         if (replaying) {
             replayNext = Math.min(replayNext, from);
@@ -614,6 +638,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
             replayNext = from;
             replayEnd = to;
         }
+        return 0L;
     }
 
     /// Publishes some of a replay in progress, without waiting.

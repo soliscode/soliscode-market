@@ -1424,32 +1424,37 @@ On a venue whose matching runs as a cluster, each member records its shard's out
 
 A reader whose place is past the end of a member's recording waits: that member's recording may be behind the one that the reader read before.
 
-#### A matching shard's log entry and the client block (T-0520, ADR 054 step 2)
+#### A matching shard's log entry and the client block (T-0520 and T-0543, ADR 054 steps 2 and 3)
 
 On a venue whose matching runs as a cluster, each request of a gateway is one entry in the shard's log. This is an interface between the venue's processes, not one for participants. The layouts are `ClusterProtocol`'s (market-cluster) and `ClientBlock`'s (market-api); ADR 041, "The client block in the log entry", has the reasons. All integers are little-endian.
 
-**An entry** is a 20-byte header and a body, at most 2,048 bytes together:
+**An entry** is a 28-byte header and a body, at most 2,048 bytes together (T-0543 made the header 28 bytes from 20, and the format version 3):
 
 | Offset | Field | |
 |---:|---|---|
-| 0 | kind | int: the format version (2) in its high byte, then the kind |
+| 0 | kind | int: the format version (3) in its high byte, then the kind |
 | 4 | producer id | int: the gateway or admin process that sent it |
-| 8 | producer epoch | int |
+| 8 | producer epoch | int: the epoch that the shard gave the producer (`OPEN_EPOCH`, below); 0 in an entry that is not numbered |
 | 12 | request number | long: for each producer and epoch, from 1, with no gaps |
-| 20 | body | by kind |
+| 20 | client sequence | long: the number of the client's message that the request came from (FIX `MsgSeqNum`, or FIXP's sequence number), or 0 for a request that the gateway made itself. No member reads it |
+| 28 | body | by kind |
 
 | Kind | Body |
 |---|---|
-| `COMMAND` (1) | The SBE `MatchingCommand`, 164 bytes with no SBE header. **For a new order, its client block follows.** Any other command has no block |
-| `SUSPENDED` (12) | A client block alone: an order that entered suspended (`ExecInst` S). The matching engine never sees it. The service writes one output record for it, of kind `OUT_SUSPENDED` (6), which is a record header with no body. 13 and record kind 7 are kept for the cancel of a suspended order (T-0496) |
-| others | As before: a collar change, a fence, a fork, a move's entries (ADR 041) |
+| `COMMAND` (1) | The SBE `MatchingCommand`, 164 bytes with no SBE header. **For a new order and for a gateway's replace, a client block follows.** Any other command has no block |
+| `SUSPENDED` (12) | A client block alone: an order that entered suspended (`ExecInst` S). The matching engine never sees it. The service writes one output record for it, of kind `OUT_SUSPENDED` (6), which is a record header with no body |
+| `SUSPENDED_END` (13) | The end of a suspended order (T-0543): its order id (long), the reason (int: 1 its expiry, 2 its client's cancel), and the `ClOrdID` of the client's cancel as a 16-bit length and that many bytes (at most 64; none for an expiry). One output record of kind `OUT_SUSPENDED_END` (7), a header alone |
+| `OPEN_EPOCH` (14) | A producer asks for its epoch (T-0543, ADR 056): a token (long). Not numbered. The shard gives the producer an epoch that its log has never given it (the higher of its last one plus one and the log's time in seconds since 2026-01-01), and from this entry on refuses every request of the producer in another epoch. One output record, **the fence record**, of kind `OUT_FENCE` (8): the producer id and the epoch (ints). The answer to the producer has the epoch, the token and the fence record's number |
+| `SESSION_LOGON` (15), `SESSION_LOGOFF` (16) | A session logged on or off at the gateway (T-0543): its number in the gateway's commands (int), then its `SenderCompID` as a 16-bit length and that many bytes (at most 64). One output record of kind `OUT_SESSION` (9), a header alone |
+| `ALIVE` (17) | A gateway that has sent the shard nothing for `market.session.alive-interval` says that it is there (T-0543): no body. One output record of kind `OUT_ALIVE` (10), a header alone |
+| others | As before: a collar change, a fork (not numbered since T-0543), a move's entries (ADR 041). The `FENCE` request (7) is gone: `OPEN_EPOCH` is the fence |
 
-**The client block** is the order as the gateway accepted it, at most 1,864 bytes. The service never reads it:
+**The client block** is the order as the gateway accepted it, at most 1,856 bytes (1,864 before T-0543, whose header is 8 bytes longer). The service never reads it:
 
 | Offset | Field | |
 |---:|---|---|
-| 0 | version | short: 1 |
-| 2 | type | short: 1 an order that has a command, 2 a suspended order. 3 is kept for the cancel of a suspended order |
+| 0 | version | short: 2 (T-0543: the counted value, and the replace's type) |
+| 2 | type | short: 1 an order that has a command, 2 a suspended order, 4 an order as it is after a replace, behind the replace's command. 3 is not used |
 | 4 | length | int: the whole block |
 | 8 | order id | long |
 | 16 | instrument, session, side, order type, time in force | five ints, as the venue holds them (`OrderContext`) |
@@ -1460,24 +1465,26 @@ On a venue whose matching runs as a cluster, each request of a gateway is one en
 | 104 | peg offset | int |
 | 108 | peg limit price | long |
 | 116 | `ExecInst` | int: the flags (`ExecInstFlags`) |
-| 120 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, and `ExecInst` as sent |
+| 120 | counted | long: the value that the gateway counted against the session's open exposure for the order, or 0 if no open-exposure limit applies (T-0543). The price behind it, for a market or pegged order, is not in the order |
+| 128 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, and `ExecInst` as sent |
 
 A text is a 16-bit length and that many bytes, one byte for each character as the order-entry decoder gave it, read back as ISO-8859-1. A byte of 0x80 or more that the decoder could not read as ASCII is `?` in the block. A text that the order does not have has the length 65,535 and no bytes. A text has no limit of its own, and a block is never cut.
 
 - **What a text can hold today:** the FIX 4.4 and SP2 decoders keep 64 characters of each of these fields and drop the rest without saying so, before the block is made (T-0508), and FIXP's fields are fixed (`ClOrdID` 20). The block holds what they pass.
-- **An order whose block would be longer than 1,864 bytes is rejected,** and nothing of it is stored or sent: `ExecutionReport` with `ExecType (150)` = `8`, `Text (58)` = `Order's text fields are too long together: with its other fields an order holds at most 1864 bytes`, and `OrdRejReason (103)` from the cause `ORDER_TOO_LONG` (99 unless `market.session.reject-codes` says otherwise; ADR 021). No order can reach the limit with today's decoders.
-- **Only a new order has a block.** A cancel's or a replace's entry is its command, with the command's 64-byte `ClOrdID`.
-- **Lengths:** the service reads no message that is shorter than a header, or whose body is shorter than its kind's fixed part (a new order's block, when there is one, is at least 130 bytes), or that is longer than 2,048 bytes, or whose block alone, in a `SUSPENDED` entry, is longer than 1,864 bytes. A numbered request of such a length is acknowledged `REFUSED` and changes nothing but its producer's mark and the command number; any other is dropped. The values inside an entry are not checked.
+- **An order whose block would be longer than 1,856 bytes is rejected,** and nothing of it is stored or sent: `ExecutionReport` with `ExecType (150)` = `8`, `Text (58)` = `Order's text fields are too long together: with its other fields an order holds at most 1856 bytes`, and `OrdRejReason (103)` from the cause `ORDER_TOO_LONG` (99 unless `market.session.reject-codes` says otherwise; ADR 021). No order can reach the limit with today's decoders.
+- **A new order and a gateway's replace have a block.** A cancel's entry is its command, with the command's 64-byte `ClOrdID`, which since T-0543 is the cancel's own `ClOrdID` for a client's cancel (it was empty) and empty for a cancel that the gateway makes itself (an expiry, cancel on disconnect, a mass cancel's legs).
+- **A replace's block (T-0543)** is the order as the gateway holds it after the replace, whole, with the replace's own `ClOrdID`: a replace that names no peg field keeps the order's peg values in it, the account is the replace's or else the order's, and `ExecInst` as sent is the replace's own text, only where a replace may change `ExecInst` (else the block has the applied flags and no text). **A replace whose block would be longer than 1,856 bytes is refused** before any check counts it: `OrderCancelReject` with `CxlRejReason (102)` = `99` and the same text as for an order.
+- **Lengths:** the service reads no message that is shorter than a header, or whose body is shorter than its kind's fixed part (a block, when there is one, is at least 138 bytes), or that is longer than 2,048 bytes, or whose block alone, in a `SUSPENDED` entry, is longer than 1,856 bytes, or, for an alive entry or a request for an epoch, of any other length than its own, or, for a suspended order's end, of another length than its `ClOrdID` says (T-0543). A numbered request of such a length is acknowledged `REFUSED` and changes nothing but its producer's mark and the command number; any other is dropped. The values inside an entry are not checked.
 
-**Reading a record's entry.** `OutputRecordingReader.openWithBlocks` reads a member's output recording as above and gives, with each record, what the member's log holds at the record's position: the entry's kind, its producer id and epoch, its time in the log, and its client block (none for an entry that has no block). It needs the id of the log's recording in the member's archive, which the cluster's recording log names.
+**Reading a record's entry.** `OutputRecordingReader.openWithBlocks` reads a member's output recording as above and gives, with each record, what the member's log holds at the record's position: the entry's kind, its producer id and epoch, its time in the log, the client's sequence number, a session entry's session, a suspended end's order and reason (T-0543), and its client block (none for an entry that has no block). It needs the id of the log's recording in the member's archive, which the cluster's recording log names.
 
 **The reader stops** (`ClientBlockException`, whose message names the shard, the log position and the record's identity) at:
 
 | Reason | When |
 |---|---|
-| Unknown version, unknown type | The block's version is not 1, or its type is not 1 or 2 |
+| Unknown version, unknown type | The block's version is not 2, or its type is not 1, 2 or 4 |
 | Other format | The entry is of another format version of the cluster's protocol |
-| Bad length | The block's length disagrees with its entry's, or its texts with its length |
+| Bad length | The block's length disagrees with its entry's, or its texts with its length; a session entry or a suspended order's end is not of its length |
 | Not an entry | No request of a client ends at the record's position |
 | Before the kept log | The record's position is before the start of the log that the member has kept |
 

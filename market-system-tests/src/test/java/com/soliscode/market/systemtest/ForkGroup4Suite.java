@@ -51,6 +51,7 @@ import org.junit.platform.suite.api.Suite;
         SessionFailoverSystemTest.class,
         FailoverRtoSystemTest.class,
         AggregationReplicaSystemTest.class,
+        FencedGatewaySystemTest.class,
         RollingDeploySystemTest.class,
         MigrationDuringTradingSystemTest.class,
         MarketDataLayerSystemTest.class,

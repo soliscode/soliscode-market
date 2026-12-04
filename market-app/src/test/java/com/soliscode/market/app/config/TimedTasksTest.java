@@ -21,6 +21,7 @@ import com.soliscode.market.session.SessionDispatcher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -48,7 +49,7 @@ class TimedTasksTest {
     void theExpiryMonitorIsATimedTaskDueAtItsEarliestExpiry() {
         @SuppressWarnings("unchecked")
         Transport<MatchingCommand, MatchingEvent> transport = mock(Transport.class);
-        when(transport.send(any())).thenReturn(true);
+        when(transport.send(any(), anyLong())).thenReturn(true); // T-0543: with the client's sequence number
         @SuppressWarnings("unchecked")
         Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {transport};
         GtdExpiryMonitor monitor = new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0}),

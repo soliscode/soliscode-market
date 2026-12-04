@@ -38,6 +38,8 @@ import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -587,6 +589,40 @@ class CancelReplyConformanceTest {
         assertThat(view.origClOrdId().toString()).isEqualTo("ORD-1");
     }
 
+    /// T-0543: a cancel's command now carries the cancel's own `ClOrdID`, and on a matching cluster
+    /// the events of that command's order carry it too. The report's ids are the order context's,
+    /// whatever the event carries.
+    @Test
+    @DisplayName("T-0543: the confirmation of a requested cancel reports the same ids whatever ClOrdID its event has")
+    void theConfirmationOfARequestedCancelReportsTheSameIdsWhateverItsEventCarries() {
+        for (final String carried : new String[] {"", "CXL-1", "ORD-1", "SOMETHING-ELSE"}) {
+            orderContextStore.remove(ORDER_ID);
+            MutableOrderContext order = seedOrder("ORD-1", 100);
+            translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null,
+                    callback());
+
+            MutableOeExecReportView view = new MutableOeExecReportView();
+            assertThat(builder.fill(event(ExecType.CANCELLED, carried), order, 0, view)).isTrue();
+
+            assertThat(view.clOrdId().toString()).as("ClOrdID, event carrying '%s'", carried).isEqualTo("CXL-1");
+            assertThat(view.hasOrigClOrdId()).isTrue();
+            assertThat(view.origClOrdId().toString()).isEqualTo("ORD-1");
+            assertThat(order.reportedClOrdId(event(ExecType.CANCELLED, carried))).isEqualTo("CXL-1");
+        }
+        assertThat(cancelRejects).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0543: a fill reported while a cancel is pending has the order's id whatever ClOrdID its event has")
+    void aFillWhileACancelIsPendingReportsTheOrdersIdWhateverItsEventCarries() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, "SENDER", null, callback());
+
+        assertThat(order.reportedClOrdId(event(ExecType.FILL, "CXL-1"))).isEqualTo("ORD-1");
+        assertThat(order.reportedClOrdId(event(ExecType.FILL, ""))).isEqualTo("ORD-1");
+        assertThat(order.lastAcceptedClOrdId()).isEqualTo("ORD-1");
+    }
+
     @Test
     @DisplayName("unsolicited cancel carries no orig cl ord id")
     void unsolicitedCancelCarriesNoOrigClOrdId() {
@@ -711,6 +747,13 @@ class CancelReplyConformanceTest {
                 .getBytes(StandardCharsets.US_ASCII);
         lastLength = bytes.length;
         return new UnsafeBuffer(bytes);
+    }
+
+    /// An event as [#event(ExecType)] makes it, carrying a `ClOrdID` as the matching side copied it.
+    private MatchingEvent event(final ExecType execType, final String clOrdId) {
+        MatchingEvent carrying = mock(MatchingEvent.class, delegatesTo(event(execType)));
+        doReturn(clOrdId).when(carrying).clOrdId();
+        return carrying;
     }
 
     private MatchingEvent event(final ExecType execType) {

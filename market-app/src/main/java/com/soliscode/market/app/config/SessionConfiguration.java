@@ -238,10 +238,11 @@ public class SessionConfiguration {
         // Topology A: in-memory counter starting at 1.
         // Topology B/C: ExecIdGenerator reads initial value from persistence (handled in
         // PersistenceConfiguration recovery flow).
-        // T-0269 (ADR 043): with the matching cluster, above every id an earlier producer epoch issued (a
-        // spare that takes over issues ids its predecessor did not), as the order ids are.
+        // T-0269 (ADR 043): with the matching cluster, above every id an earlier process of the producer
+        // issued (a spare that takes over issues ids its predecessor did not), as the order ids are.
+        // T-0543: from the process's start time, no longer from the producer's epoch.
         MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
-        return new ExecIdGenerator(cluster != null ? (long) cluster.settings().epoch() << 20 : 1L);
+        return new ExecIdGenerator(cluster != null ? (long) cluster.settings().startSeconds() << 20 : 1L);
     }
 
     /// Creates the duplicate event filter.
@@ -390,6 +391,15 @@ public class SessionConfiguration {
         return handler;
     }
 
+    /// T-0543 (ADR 056, section 2): the expiry monitor follows the translator's suspended orders: one
+    /// that is accepted is tracked to its expiry, and one that its client ends is dropped.
+    ///
+    /// @param translator the order-entry translator
+    /// @param monitor the expiry monitor
+    static void followSuspended(final ArtioFixTranslator translator, final GtdExpiryMonitor monitor) {
+        translator.blocks().suspendedExpiry(monitor::track, monitor::suspendedEnded);
+    }
+
     /// Creates the GTD order expiry monitor.
     ///
     /// After a session-layer restart `sessionContextRecoveryHook` registers the recovered
@@ -398,12 +408,14 @@ public class SessionConfiguration {
     /// @param sessionDispatcher session dispatcher
     /// @param venueClock the venue clock orders expire by (T-0218)
     /// @param tradingSessions the schedules and the calendar: when an instrument next opens
+    /// @param translator the order-entry translator, whose suspended orders the monitor follows
     /// @return GTD expiry monitor
     @Bean(initMethod = "start", destroyMethod = "stop")
     public GtdExpiryMonitor gtdExpiryMonitor(
             final SessionDispatcher sessionDispatcher,
             final VenueClock venueClock,
-            final TradingSessions tradingSessions) {
+            final TradingSessions tradingSessions,
+            final ObjectProvider<ArtioFixTranslator> translator) {
 
         // Per-order Cancel command factory: each expired GTD order produces a
         // single-target Cancel (commandType=2) addressed to that orderId.
@@ -416,6 +428,9 @@ public class SessionConfiguration {
                                 .orderId(orderId);
 
         GtdExpiryMonitor monitor = new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
+        // T-0543 (ADR 056, section 2): a suspended good-till-date order is followed to its expiry from
+        // its acceptance, and its expiry is the end entry of its record, not a cancel.
+        translator.ifAvailable(t -> followSuspended(t, monitor));
         // T-0242: when an instrument closes, its orders due before its next open expire.
         // T-0256: an instrument that trades continuously has no close: closed by an operator, none
         // of its orders is due "before the next open" (Long.MIN_VALUE: nothing is earlier).
@@ -748,9 +763,11 @@ public class SessionConfiguration {
                 oeOutboundSender);
         acceptor.setMassCancelUnknownInstrument(massCancelUnknownInstrument(massCancel));
         // ADR 041 (T-0092): with the matching cluster, a session process's order ids start above every
-        // id an earlier producer epoch issued (a cold spare on another host shares no watermark file
-        // with the process it replaces); the epoch, in seconds, leaves 2^20 ids per second between two.
-        matchingCluster.ifAvailable(cluster -> acceptor.raiseOrderIdFloor((long) cluster.settings().epoch() << 20));
+        // id an earlier process of the producer issued (a cold spare on another host shares no watermark
+        // file with the process it replaces); the start time, in seconds, leaves 2^20 ids per second
+        // between two. T-0543: from the start time, no longer from the producer's epoch (ADR 056).
+        matchingCluster.ifAvailable(
+                cluster -> acceptor.raiseOrderIdFloor((long) cluster.settings().startSeconds() << 20));
         return acceptor;
     }
 

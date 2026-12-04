@@ -66,7 +66,8 @@ public final class SessionReplication implements AutoCloseable {
     /// @param pollerArg the outbound event poller
     /// @param storeArg the order contexts
     /// @param shardsArg each shard's transport
-    /// @param epochArg this process's producer epoch
+    /// @param epochArg this process's start time in seconds since the venue's origin, above which its
+    ///        ids start; until T-0543 it was also the producer's epoch, which a shard now gives
     /// @param routingArg the poller's routing on a spare; `null` on the active
     /// @param gtdExpiryMonitorArg the good-till-date expiry monitor, if any
     /// @param execIdGeneratorArg issues the `ExecID`s of the reports the session layer makes itself

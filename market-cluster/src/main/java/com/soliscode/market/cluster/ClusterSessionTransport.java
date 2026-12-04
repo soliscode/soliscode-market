@@ -30,6 +30,10 @@ import io.aeron.Aeron;
 /// is valid until the [#RING]-th following one.
 public final class ClusterSessionTransport implements Transport<MatchingCommand, MatchingEvent> {
 
+    /// T-0543: the first of the streams on which a process's shards answer its clients: each shard's
+    /// client has its own, this plus the shard's index.
+    public static final int EGRESS_STREAM = 4260;
+
     /// Events delivered by the reader and not yet taken by the consumer, at most.
     public static final int RING = OutputStreamReader.HOLD * 2;
 
@@ -56,6 +60,23 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
                 (eventNumber, command, event) -> keep(eventNumber, event), this::requestReplay);
         client.onNewLeader(reader::onNewLeader);
         client.onRecords(reader::expect);
+        // T-0543: a fence record of this producer with a later epoch fences this process, and a
+        // record of an incarnation that the log did not have before is a log restored under it.
+        reader.onFence((number, producer, epoch) -> fenceRecordSeen(producer, epoch));
+        reader.watchIncarnation(client::logIncarnation, this::incarnationSeen);
+        client.onReplayRefused(reader::replayRefused);
+    }
+
+    private void fenceRecordSeen(final int producer, final int epoch) {
+        synchronized (lock) {
+            client.fenceRecordSeen(producer, epoch);
+        }
+    }
+
+    private void incarnationSeen(final long incarnation) {
+        synchronized (lock) {
+            client.incarnationSeen(incarnation);
+        }
     }
 
     /// Connects to a shard. Blocks until a leader accepts the session.
@@ -67,18 +88,19 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// @param outputChannel this process's endpoint of the output stream
     /// @param outputStreamId the output stream's id
     /// @param producerId this producer's id
-    /// @param epoch this producer's epoch
     /// @param resendAfterNanos how long a request waits for its ack before the outbox is resent
     /// @return the transport
     public static ClusterSessionTransport connect(final Aeron aeron, final String aeronDirectoryName,
             final String ingressEndpoints, final String egressChannel, final String outputChannel,
-            final int outputStreamId, final int producerId, final int epoch, final long resendAfterNanos) {
+            final int outputStreamId, final int producerId, final long resendAfterNanos) {
         return connect(aeron, aeronDirectoryName, ingressEndpoints, egressChannel, outputChannel, outputStreamId,
-                producerId, epoch, resendAfterNanos, 0);
+                producerId, resendAfterNanos, 0);
     }
 
-    /// As [#connect(Aeron, String, String, String, String, int, int, int, long)], for one shard of
-    /// several: the shard tags each event's [MatchingEvent#streamEventId] (T-0269).
+    /// As [#connect(Aeron, String, String, String, String, int, int, long)], for one shard of
+    /// several: the shard tags each event's [MatchingEvent#streamEventId] (T-0269). T-0543: each
+    /// shard's client has an answer stream of its own ([#EGRESS_STREAM] plus the shard's index), so
+    /// that no client of the process takes another shard's answers.
     ///
     /// @param aeron the process's Aeron client (its media driver serves the client too)
     /// @param aeronDirectoryName that media driver's directory
@@ -87,32 +109,37 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// @param outputChannel this process's endpoint of the output stream
     /// @param outputStreamId the output stream's id
     /// @param producerId this producer's id
-    /// @param epoch this producer's epoch
     /// @param resendAfterNanos how long a request waits for its ack before the outbox is resent
     /// @param shard the shard's index
     /// @return the transport
     public static ClusterSessionTransport connect(final Aeron aeron, final String aeronDirectoryName,
             final String ingressEndpoints, final String egressChannel, final String outputChannel,
-            final int outputStreamId, final int producerId, final int epoch, final long resendAfterNanos,
+            final int outputStreamId, final int producerId, final long resendAfterNanos,
             final int shard) {
         ClusterCommandClient client = ClusterCommandClient.connect(aeronDirectoryName, ingressEndpoints,
-                egressChannel, producerId, epoch, 1 << 16, resendAfterNanos, (request, outcome, command) -> { });
+                egressChannel, EGRESS_STREAM + shard, producerId, 1 << 16, resendAfterNanos,
+                (request, outcome, command) -> { });
         return new ClusterSessionTransport(client, aeron, outputChannel, outputStreamId, shard);
     }
 
     @Override
     public boolean send(final MatchingCommand command) {
+        return send(command, 0L);
+    }
+
+    @Override
+    public boolean send(final MatchingCommand command, final long clientSequence) {
         synchronized (lock) {
-            if (closed) {
-                return false;
-            }
-            while (client.send(command) < 0) {
+            long request;
+            while (!closed && (request = client.send(command, clientSequence)) < 0) {
+                if (request == ClusterCommandClient.FENCED) {
+                    return false;
+                }
                 // The outbox is full: wait for acknowledgements.
                 client.poll();
                 Thread.onSpinWait();
             }
-            client.poll();
-            return true;
+            return polled();
         }
     }
 
@@ -120,7 +147,12 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// before this returns.
     @Override
     public boolean send(final MatchingCommand command, final ClientBlock block) {
-        return send(command, block.bytes(), block.length());
+        return send(command, block.bytes(), block.length(), 0L);
+    }
+
+    @Override
+    public boolean send(final MatchingCommand command, final ClientBlock block, final long clientSequence) {
+        return send(command, block.bytes(), block.length(), clientSequence);
     }
 
     /// Sends a command with a client block's bytes behind it; with no bytes, the command alone.
@@ -128,47 +160,99 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// @param command the command
     /// @param block the block's bytes, from offset 0
     /// @param blockLength the block's length, 0 for none
-    /// @return whether it was sent: `false` if the transport is closed
-    boolean send(final MatchingCommand command, final byte[] block, final int blockLength) {
+    /// @param clientSequence the client's sequence number, or 0
+    /// @return whether it was sent: `false` if the transport is closed or its producer is fenced
+    boolean send(final MatchingCommand command, final byte[] block, final int blockLength,
+            final long clientSequence) {
         if (blockLength == 0) {
-            return send(command);
+            return send(command, clientSequence);
         }
         synchronized (lock) {
-            if (closed) {
-                return false;
-            }
-            while (client.send(command, block, blockLength) < 0) {
+            long request;
+            while (!closed && (request = client.send(command, block, blockLength, clientSequence)) < 0) {
+                if (request == ClusterCommandClient.FENCED) {
+                    return false;
+                }
                 client.poll();
                 Thread.onSpinWait();
             }
-            client.poll();
-            return true;
+            return polled();
         }
     }
 
     /// T-0520: an order that entered suspended is a log entry of its own, with its block alone.
     @Override
     public boolean sendSuspended(final int instrumentId, final ClientBlock block) {
-        return sendSuspended(block.bytes(), block.length());
+        return sendSuspended(block.bytes(), block.length(), 0L);
+    }
+
+    @Override
+    public boolean sendSuspended(final int instrumentId, final ClientBlock block, final long clientSequence) {
+        return sendSuspended(block.bytes(), block.length(), clientSequence);
     }
 
     /// Sends a suspended order's block.
     ///
     /// @param block the block's bytes, from offset 0
     /// @param blockLength the block's length
-    /// @return whether it was sent: `false` if the transport is closed
-    boolean sendSuspended(final byte[] block, final int blockLength) {
+    /// @param clientSequence the client's sequence number, or 0
+    /// @return whether it was sent: `false` if the transport is closed or its producer is fenced
+    boolean sendSuspended(final byte[] block, final int blockLength, final long clientSequence) {
         synchronized (lock) {
-            if (closed) {
-                return false;
-            }
-            while (client.sendSuspended(block, blockLength) < 0) {
+            long request;
+            while (!closed && (request = client.sendSuspended(block, blockLength, clientSequence)) < 0) {
+                if (request == ClusterCommandClient.FENCED) {
+                    return false;
+                }
                 client.poll();
                 Thread.onSpinWait();
             }
-            client.poll();
-            return true;
+            return polled();
         }
+    }
+
+    /// T-0543: the end of a suspended order is a log entry of its own.
+    @Override
+    public boolean sendSuspendedEnd(final int instrumentId, final long orderId, final int reason,
+            final CharSequence clOrdId, final long clientSequence) {
+        synchronized (lock) {
+            long request;
+            while (!closed && (request = client.sendSuspendedEnd(orderId, reason, clOrdId, clientSequence)) < 0) {
+                if (request == ClusterCommandClient.FENCED) {
+                    return false;
+                }
+                client.poll();
+                Thread.onSpinWait();
+            }
+            return polled();
+        }
+    }
+
+    /// T-0543: a session's logon or logoff is a log entry of this shard.
+    @Override
+    public boolean sendSession(final boolean logon, final int sessionNumber, final CharSequence senderCompId,
+            final long clientSequence) {
+        synchronized (lock) {
+            long request;
+            while (!closed
+                    && (request = client.sendSession(logon, sessionNumber, senderCompId, clientSequence)) < 0) {
+                if (request == ClusterCommandClient.FENCED) {
+                    return false;
+                }
+                client.poll();
+                Thread.onSpinWait();
+            }
+            return polled();
+        }
+    }
+
+    /// After a send, under the lock: `false` if the transport was closed, else polls the client.
+    private boolean polled() {
+        if (closed) {
+            return false;
+        }
+        client.poll();
+        return true;
     }
 
     @Override
@@ -252,32 +336,92 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
         return read == written && reader.lastEventNumber() >= recordNumber;
     }
 
-    /// T-0269: starts the producer's epoch anew, before its first request
-    /// ([ClusterCommandClient#newEpoch]).
+    /// T-0543 (ADR 056, section 1): asks the shard for this producer's epoch and waits for it. The
+    /// grant fences every earlier process of the producer in this shard. A gateway calls this at
+    /// its start and at a takeover; any other producer's first request asks by itself.
     ///
-    /// @param epoch the new epoch
-    public void newEpoch(final int epoch) {
+    /// @param timeoutNanos how long to wait for the shard's answer
+    /// @return the epoch given
+    /// @throws IllegalStateException if the shard has not answered in time, or the producer is fenced
+    public int openEpoch(final long timeoutNanos) {
+        long deadline = System.nanoTime() + timeoutNanos;
         synchronized (lock) {
-            client.newEpoch(epoch);
+            client.openEpoch();
+        }
+        while (true) {
+            synchronized (lock) {
+                client.poll();
+                if (client.fenced()) {
+                    throw new IllegalStateException("the producer is fenced: no epoch is opened");
+                }
+                int given = client.epoch();
+                if (given != 0) {
+                    return given;
+                }
+            }
+            if (System.nanoTime() - deadline > 0 || closed) {
+                throw new IllegalStateException("the shard gave no epoch within "
+                        + timeoutNanos / 1_000_000L + " ms");
+            }
+            Thread.onSpinWait();
         }
     }
 
-    /// T-0269: sends a [ClusterProtocol#FENCE], in order with the commands.
+    /// T-0543: this producer's epoch in the shard.
     ///
-    /// @return its request number, or -1 if the transport is closed
-    public long sendFence() {
+    /// @return the epoch, or 0 while none is given
+    public int epoch() {
+        return client.epoch();
+    }
+
+    /// T-0543: the number of this producer's fence record in the shard's output.
+    ///
+    /// @return the record number, or 0 while no epoch is given
+    public long fenceRecord() {
+        return client.fenceRecord();
+    }
+
+    /// T-0543: whether this producer is fenced in the shard.
+    ///
+    /// @return whether fenced
+    public boolean fenced() {
+        return client.fenced();
+    }
+
+    /// T-0543: sets what is told, once, that this producer is fenced in the shard. It runs on a
+    /// thread that polls or sends, under the transport's lock: it must not block.
+    ///
+    /// @param listener the listener
+    public void onFenced(final ClusterCommandClient.FenceListener listener) {
         synchronized (lock) {
-            if (closed) {
-                return -1L;
-            }
-            long request;
-            while ((request = client.sendFence()) < 0) {
-                client.poll();
-                Thread.onSpinWait();
-            }
-            client.poll();
-            return request;
+            client.onFenced(listener);
         }
+    }
+
+    /// T-0543: this transport's producer holds state made from the shard's output: it stops when
+    /// the shard's log is restored under it ([ClusterCommandClient#stopAtRestore]).
+    public void stopAtRestore() {
+        synchronized (lock) {
+            client.stopAtRestore();
+        }
+    }
+
+    /// T-0543: makes the producer send the shard an alive entry when it has sent it nothing for
+    /// the interval ([ClusterCommandClient#aliveEvery]).
+    ///
+    /// @param intervalNanos the interval, or 0 for none
+    public void aliveEvery(final long intervalNanos) {
+        synchronized (lock) {
+            client.aliveEvery(intervalNanos);
+        }
+    }
+
+    /// T-0543: the first record of a hole in the output that the leader refused to fill
+    /// ([OutputStreamReader#refusedFrom]). Consumer thread.
+    ///
+    /// @return the record number, or 0
+    public long refusedFrom() {
+        return reader.refusedFrom();
     }
 
     /// The last request acknowledged, with every one before it (T-0269).

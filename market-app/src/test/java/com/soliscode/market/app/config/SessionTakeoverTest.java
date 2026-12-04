@@ -36,7 +36,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -85,13 +84,11 @@ class SessionTakeoverTest {
         Reply<SessionReplyStatus> unknown = reply(SessionReplyStatus.UNKNOWN_SESSION);
         when(library.requestSession(eq(11L), anyInt(), anyInt(), anyLong())).thenReturn(ok);
         when(library.requestSession(eq(12L), anyInt(), anyInt(), anyLong())).thenReturn(unknown);
-        doThrow(new IllegalStateException("not the leader")).when(refusingShard).newEpoch(anyInt());
-        when(shard.sendFence()).thenReturn(3L);
-        when(shard.acknowledgedThrough()).thenReturn(3L);
-        when(shard.announced()).thenReturn(7L);
-        when(refusingShard.sendFence()).thenReturn(1L);
-        when(refusingShard.acknowledgedThrough()).thenReturn(1L);
-        when(refusingShard.announced()).thenReturn(2L);
+        // T-0543: each shard gives the epoch, and the grant is the fence; its record is the target.
+        when(shard.openEpoch(anyLong())).thenReturn(BOOT_EPOCH + 40);
+        when(shard.fenceRecord()).thenReturn(7L);
+        when(refusingShard.openEpoch(anyLong())).thenReturn(BOOT_EPOCH + 3);
+        when(refusingShard.fenceRecord()).thenReturn(2L);
         when(routing.drained()).thenReturn(true);
         when(routing.shardCount()).thenReturn(2);
         when(routing.reportedThrough(0)).thenReturn(5L);
@@ -102,12 +99,14 @@ class SessionTakeoverTest {
         takeover.run();
 
         assertThat(takeover.takenOver()).isTrue();
-        ArgumentCaptor<Integer> epoch = ArgumentCaptor.forClass(Integer.class);
-        verify(shard).newEpoch(epoch.capture());
-        assertThat(epoch.getValue()).isGreaterThan(BOOT_EPOCH);
-        long floor = (long) epoch.getValue() << 20;
-        verify(acceptor).raiseOrderIdFloor(floor);
-        verify(execIds).raiseFloor(floor);
+        verify(shard).openEpoch(anyLong());
+        verify(refusingShard).openEpoch(anyLong());
+        // The ids start above the time now, later than the process's start: not from the epoch.
+        ArgumentCaptor<Long> floor = ArgumentCaptor.forClass(Long.class);
+        verify(acceptor).raiseOrderIdFloor(floor.capture());
+        assertThat(floor.getValue() >> 20).isGreaterThan(BOOT_EPOCH);
+        assertThat(floor.getValue() & ((1L << 20) - 1)).isZero();
+        verify(execIds).raiseFloor(floor.getValue());
         verify(acceptor).setOrphanOrders(any());
         verify(library, times(2)).requestSession(anyLong(), eq(FixLibrary.NO_MESSAGE_REPLAY),
                 eq(FixLibrary.NO_MESSAGE_REPLAY), anyLong());
