@@ -4,6 +4,10 @@
  */
 package com.soliscode.market.app.config;
 
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +36,8 @@ import com.soliscode.market.session.SessionColdSpareController;
 @ConditionalOnProperty(name = "market.session.mode", havingValue = "COLD_SPARE")
 public class SessionColdSpareConfiguration {
 
+    private static final Logger LOG = LoggerFactory.getLogger(SessionColdSpareConfiguration.class);
+
     /// Creates the configuration.
     public SessionColdSpareConfiguration() {
     }
@@ -51,40 +57,53 @@ public class SessionColdSpareConfiguration {
     }
 
     /// The controller: binds the order-entry acceptor when this host is named active. It closes
-    /// the binding source. T-0269 (ADR 043): with the session replication, the spare takes the
-    /// active's sessions over first.
+    /// the binding source.
     ///
     /// @param hostId this process's host
     /// @param source the region's active binding
     /// @param oeBinder the order-entry engine's binder (left unbound at start in this mode)
-    /// @param replication the session replication, where it is enabled
     /// @param fixpBinder T-0439 (Feature 042 decision 16): the binary order-entry acceptor's binder, where
     ///        it is enabled, bound in the same step as the FIX order-entry acceptor
+    /// @param readBack the gateway's read-back, on a matching cluster (T-0513)
+    /// @param guard stops the process when a takeover's read-back fails, on a matching cluster
     /// @return the controller
     @Bean(initMethod = "start", destroyMethod = "close")
     public SessionColdSpareController sessionColdSpareController(
             final @Value("${market.session.cold-spare.host-id}") String hostId,
             final SessionBindingSource source,
             final @Qualifier("artioOeEngineBinder") SessionArtioLibraryConfiguration.EngineBinder oeBinder,
-            final ObjectProvider<SessionReplication> replication,
-            final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder) {
-        return new SessionColdSpareController(hostId, source, takeOver(replication, oeBinder, fixpBinder));
+            final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder,
+            final ObjectProvider<GatewayReadBack> readBack,
+            final ObjectProvider<AeronClientTerminationGuard> guard) {
+        return new SessionColdSpareController(hostId, source,
+                takeOver(() -> readBack.ifAvailable(GatewayReadBack::run), oeBinder, fixpBinder,
+                        cause -> guard.ifAvailable(stop -> stop.stopFenced(cause))));
     }
 
-    /// What a cold spare does when named active: takes the active's sessions over (with the session
-    /// replication), binds the FIX order-entry acceptor, then the binary one (T-0439).
+    /// What a cold spare does when named active: on a matching cluster it reads its state back,
+    /// which fences the gateway before it in each shard (T-0513, ADR 056 section 4); then it binds the
+    /// FIX order-entry acceptor, then the binary one (T-0439).
     ///
-    /// @param replication the session replication, where it is enabled
+    /// @param readBack reads the gateway's state back, where the process is on a matching cluster
     /// @param oeBinder the order-entry engine's binder
+    /// A read-back that fails stops the process (T-0513): the spare has opened its epochs by then,
+    /// which fenced the gateway before it, so a spare that stayed up without binding would leave
+    /// order entry with no gateway. Its next start reads back again.
+    ///
     /// @param fixpBinder the binary order-entry acceptor's binder, where it is enabled
+    /// @param stop stops the process, with a cause for the log
     /// @return the action
-    static Runnable takeOver(final ObjectProvider<SessionReplication> replication,
+    static Runnable takeOver(final Runnable readBack,
             final SessionArtioLibraryConfiguration.EngineBinder oeBinder,
-            final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder) {
+            final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder, final Consumer<String> stop) {
         return () -> {
-            SessionReplication r = replication.getIfAvailable();
-            if (r != null) {
-                r.takeOver();
+            try {
+                readBack.run();
+            } catch (final RuntimeException e) {
+                LOG.error("The read-back of this spare's takeover failed: the process stops, and reads back "
+                        + "again at its next start", e);
+                stop.accept("the read-back of a takeover failed: " + e.getMessage());
+                return;
             }
             oeBinder.bindWhenLibraryConnected();
             FixpConfiguration.FixpBinder fixp = fixpBinder.getIfAvailable();

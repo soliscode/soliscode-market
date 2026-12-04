@@ -313,6 +313,53 @@ class GtdExpiryMonitorTest {
     }
 
     @Test
+    @DisplayName("T-0513: forgetting drops every registered order and the logon hold: a state read back again "
+            + "registers its own orders")
+    void forgettingDropsEveryOrderAndTheHold() {
+        GtdExpiryMonitor recovering = onAClockAt(10_000L);
+        recovering.track(order(64L, 6, 4_000L));
+        recovering.track(order(65L, 6, 20_000L));
+        recovering.expireOverdue();
+        assertThat(recovering.overdueExpiryPending()).isTrue();
+        assertThat(recovering.pendingCount()).isEqualTo(1);
+
+        recovering.forget();
+
+        assertThat(recovering.overdueExpiryPending()).isFalse();
+        assertThat(recovering.pendingCount()).isZero();
+        assertThat(recovering.expireOverdue()).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0513: an expiry that was taken before the orders were forgotten is not queued again when "
+            + "it is not sent, for a cancel and for a suspended order's end; and one taken before is not sent")
+    void anExpiryTakenBeforeTheOrdersWereForgottenIsNotQueuedAgain() {
+        NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
+        shard.closed = true;
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {shard};
+        GtdExpiryMonitor[] made = new GtdExpiryMonitor[1];
+        GtdExpiryMonitor forgetting = new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0, 0}),
+                (sid, iid, oid) -> {
+                    made[0].forget(); // the read-back starts again while this expiry is on its way
+                    return new RecordingCommand(sid, iid, oid);
+                }, () -> 10_000L);
+        made[0] = forgetting;
+        forgetting.track(order(66L, 6, 4_000L));
+
+        assertThat(forgetting.expireOverdue()).isEqualTo(1);
+
+        assertThat(forgetting.pendingCount()).as("not sent, and not queued again: its state was dropped").isZero();
+
+        // Without a forget in between, an expiry that is not sent is queued again.
+        GtdExpiryMonitor keeping = onAClockAt(10_000L, shard);
+        keeping.track(order(67L, 6, 4_000L));
+        keeping.track(suspendedOrder(68L, 4_000L));
+        assertThat(keeping.expireOverdue()).isEqualTo(2);
+        assertThat(keeping.pendingCount()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("a refused recovery expiry releases the logon hold")
     void aRefusedRecoveryExpiryReleasesTheLogonHold() {
         GtdExpiryMonitor recovering = onAClockAt(10_000L);

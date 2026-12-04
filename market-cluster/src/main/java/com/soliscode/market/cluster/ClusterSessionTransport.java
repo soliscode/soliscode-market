@@ -38,6 +38,8 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     public static final int RING = OutputStreamReader.HOLD * 2;
 
     private static final Logger LOG = LoggerFactory.getLogger(ClusterSessionTransport.class);
+    private static final long NOTHING = -1L;
+    private static final long HOLD_AT_NEXT = -2L;
 
     private final ClusterCommandClient client;
     private final OutputStreamReader reader;
@@ -48,6 +50,26 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     private long written;
     private long read;
     private volatile boolean closed;
+    /// T-0513: the events kept while the consumer reads its state back; `null` for a consumer that
+    /// never holds its output. Consumer thread.
+    private @Nullable KeptEvents kept;
+    /// T-0513: whether the events that the reader delivers are kept and none is given to the consumer.
+    private volatile boolean holding;
+    /// T-0513: what was kept while holding is not whole: more events arrived than may be kept, or
+    /// the leader could not fill a hole. What was kept is dropped.
+    private volatile boolean overflowed;
+    /// T-0513: what is told, once, that a consumer that was released has a hole in its output that
+    /// the leader cannot fill; on the consumer thread.
+    private volatile Runnable lostListener = () -> { };
+    private boolean lostTold;
+    /// T-0513: what the consumer's owner asked for, taken by the consumer thread at its next poll:
+    /// [#NOTHING], [#HOLD_AT_NEXT], or a record number to hold from.
+    private volatile long holdRequest = NOTHING;
+    /// T-0513: the record up to which the kept events are dropped when they are released, or [#NOTHING].
+    private volatile long releaseRequest = NOTHING;
+    /// T-0513: the place that the consumer's state was built as of: an event at or before it is
+    /// in that state already, and is never given to the consumer. Consumer thread.
+    private long releasedThrough;
 
     private ClusterSessionTransport(final ClusterCommandClient clientArg, final Aeron aeron,
             final String outputChannel, final int outputStreamId, final int shard) {
@@ -261,15 +283,170 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
             return null;
         }
         if (read == written) {
+            applyHoldRequests();
             synchronized (lock) {
                 client.poll();
             }
-            reader.poll(16);
+            final KeptEvents queue = kept;
+            if (queue != null && !holding && !queue.isEmpty()) {
+                // T-0513: what was kept during the read-back goes first, in the output's order, and
+                // the stream is not read meanwhile: reading it would add to the kept events faster
+                // than the consumer takes them, on a busy shard.
+                queue.take(ring[(int) (written % RING)], shardTag);
+                written++;
+            } else {
+                reader.poll(16);
+            }
+            if (queue != null && reader.refusedFrom() != 0L) {
+                outputHole(queue);
+            }
         }
         if (read == written) {
             return null;
         }
         return ring[(int) (read++ % RING)];
+    }
+
+    /// T-0513 (ADR 056, section 4): this consumer holds its output until it has read its state
+    /// back. It reads nothing until [#holdFrom] says from which record, then keeps every event,
+    /// unapplied, until [#release]. Call before the first [#poll].
+    ///
+    /// @param limit the most events that are kept (`market.session.read-back.kept-records`)
+    public void holdOutput(final long limit) {
+        this.kept = new KeptEvents(limit);
+        this.holding = true;
+        reader.waitForStart();
+    }
+
+    /// T-0513: keeps every event after a record, dropping what was kept before. The gateway calls
+    /// this with its fence record once the shard has given its epoch. Any thread; the consumer
+    /// thread makes the change at its next poll.
+    ///
+    /// @param afterRecord the record after which every event is kept
+    public void holdFrom(final long afterRecord) {
+        requireHolding();
+        holdRequest = afterRecord;
+    }
+
+    /// T-0513: keeps every event from the next record that arrives, dropping what was kept before:
+    /// for a read-back that starts again, after more events arrived than may be kept or the leader
+    /// could not fill a hole. Any thread; the consumer thread makes the change at its next poll.
+    public void holdFromNextRecord() {
+        requireHolding();
+        holdRequest = HOLD_AT_NEXT;
+    }
+
+    /// T-0513: the record after which every event is kept, since the last [#holdFrom] or
+    /// [#holdFromNextRecord]. Any thread.
+    ///
+    /// @return the record number, or -1 while it is not known (the hold that was asked for is not
+    ///         made yet, or no record has arrived since)
+    public long heldAfter() {
+        return holdRequest != NOTHING ? NOTHING : reader.startedAfter();
+    }
+
+    /// T-0513: whether what was kept while holding is no longer whole: more events arrived than
+    /// may be kept, or the leader could not fill a hole in the output. What was kept is then
+    /// dropped, nothing more is kept, and a [#release] is not made, until the hold starts again
+    /// ([#holdFromNextRecord]).
+    ///
+    /// @return whether the kept events were lost
+    public boolean heldOverflowed() {
+        return overflowed;
+    }
+
+    /// T-0513 (ADR 056, section 4, step 5): sets what is told, once, on the consumer thread, that
+    /// this consumer, after its release, has a hole in its output that the leader cannot fill. Its
+    /// state can then no longer follow the shard: a gateway stops, and reads back at its next start.
+    ///
+    /// @param listener the listener; it must not block
+    public void onOutputLost(final Runnable listener) {
+        this.lostListener = listener;
+    }
+
+    /// T-0513: the consumer has built its state as of `place`: the kept events up to that record
+    /// are dropped, those after it are given to the consumer in order, and then the stream goes on.
+    /// The place must be at or after [#heldAfter]. Any thread; the consumer thread makes the change
+    /// at its next poll, after which [#holding] is `false`. If what was kept is lost by then
+    /// ([#heldOverflowed]), the release is not made and the transport holds on.
+    ///
+    /// @param place the last record that the consumer's state already holds
+    public void release(final long place) {
+        requireHolding();
+        if (place < 0) {
+            throw new IllegalArgumentException("place " + place);
+        }
+        releaseRequest = place;
+    }
+
+    /// T-0513: whether this consumer still holds its output.
+    ///
+    /// @return whether holding
+    public boolean holding() {
+        return holding;
+    }
+
+    /// T-0513: the leader cannot fill a hole in the output. While holding, what was kept is lost;
+    /// after the release, the consumer's owner is told, once.
+    private void outputHole(final KeptEvents queue) {
+        if (holding) {
+            if (!overflowed) {
+                LOG.warn("The leader cannot fill a hole in the output during the read-back: the kept events are "
+                        + "dropped");
+                queue.clear();
+                overflowed = true;
+            }
+        } else if (!lostTold) {
+            lostTold = true;
+            lostListener.run();
+        }
+    }
+
+    private void requireHolding() {
+        if (kept == null || !holding) {
+            throw new IllegalStateException("this transport does not hold its output");
+        }
+    }
+
+    /// Makes the hold or the release that was asked for, on the consumer thread.
+    private void applyHoldRequests() {
+        final KeptEvents queue = kept;
+        if (queue == null) {
+            return;
+        }
+        long hold = holdRequest;
+        if (hold != NOTHING) {
+            queue.clear();
+            overflowed = false;
+            if (hold == HOLD_AT_NEXT) {
+                reader.startAtNextRecord();
+            } else {
+                reader.startAfter(hold);
+            }
+            // A release that was asked for the hold before this one is not made: the consumer's
+            // owner asks again once it has built its state for this hold.
+            releaseRequest = NOTHING;
+            holdRequest = NOTHING;
+            return;
+        }
+        long place = releaseRequest;
+        if (place != NOTHING) {
+            releaseRequest = NOTHING;
+            if (overflowed || reader.refusedFrom() != 0L) {
+                queue.clear();
+                overflowed = true;
+                return;
+            }
+            long dropped = 0;
+            while (!queue.isEmpty() && queue.headNumber() <= place) {
+                queue.drop();
+                dropped++;
+            }
+            LOG.info("Output released after record {}: {} kept events dropped as already in the state, {} to apply",
+                    place, dropped, queue.size());
+            releasedThrough = place;
+            holding = false;
+        }
     }
 
     @Override
@@ -333,7 +510,9 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// @param recordNumber a record number of the stream
     /// @return whether the consumer has seen everything up to it
     public boolean drainedThrough(final long recordNumber) {
-        return read == written && reader.lastEventNumber() >= recordNumber;
+        final KeptEvents queue = kept;
+        return read == written && (queue == null || queue.isEmpty()) && !holding
+                && reader.lastEventNumber() >= recordNumber;
     }
 
     /// T-0543 (ADR 056, section 1): asks the shard for this producer's epoch and waits for it. The
@@ -379,6 +558,14 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// @return the record number, or 0 while no epoch is given
     public long fenceRecord() {
         return client.fenceRecord();
+    }
+
+    /// T-0513: the log incarnation of this producer's fence record, which with its number is the
+    /// record's identity.
+    ///
+    /// @return the incarnation, or 0 while no epoch is given
+    public long fenceIncarnation() {
+        return client.fenceIncarnation();
     }
 
     /// T-0543: whether this producer is fenced in the shard.
@@ -478,6 +665,24 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
         reader.close();
     }
 
+    /// T-0513: an event that arrives during the read-back, or behind kept events that the consumer
+    /// has not taken yet, waits in the queue.
+    private void keepForLater(final KeptEvents queue, final long eventNumber, final MatchingEvent event) {
+        if (overflowed) {
+            return; // dropped until the hold starts again
+        }
+        if (queue.add(eventNumber, reader.recordIncarnation(), event)) {
+            return;
+        }
+        if (!holding) {
+            throw new IllegalStateException("Cluster session transport: " + queue.size()
+                    + " kept events not taken");
+        }
+        LOG.warn("More than {} events arrived during the read-back: the kept events are dropped", queue.size());
+        queue.clear();
+        overflowed = true;
+    }
+
     private boolean requestReplay(final long from, final long to) {
         synchronized (lock) {
             return client.requestReplay(from, to);
@@ -485,6 +690,16 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     }
 
     private void keep(final long eventNumber, final MatchingEvent event) {
+        final KeptEvents queue = kept;
+        if (queue != null && !holding && eventNumber <= releasedThrough) {
+            // T-0513: the reader was behind the state's place when the output was released (a hole
+            // that was filled since): the state holds this event already.
+            return;
+        }
+        if (queue != null && (holding || !queue.isEmpty())) {
+            keepForLater(queue, eventNumber, event);
+            return;
+        }
         if (written == 0) {
             LOG.info("First event from the cluster's output stream: event {}", eventNumber);
         }

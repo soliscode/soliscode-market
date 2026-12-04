@@ -303,6 +303,15 @@ public final class ManifestValidator {
 }
 ```
 
+**The gateways' read-back (T-0513, ADR 056, section 4).** With the matching cluster:
+
+- `ManifestValidator` refuses a manifest that has a session process (`session-active` or `session-cold-spare`) and no `aggregation-replica` role: a session process reads its state back from an aggregation replica at every start.
+- `DeployDriver` orders a deploy's steps: the matching members first, then the aggregation replicas, then every other process. A replica declares no readiness, so the order is of the starts only; a session process waits by itself for a ready replica.
+- `ManifestHostResolver` gives both session roles `--market.session.read-back.replicas=` with every replica's endpoint for gateways, in the manifest's order. The `--market.session.replication.*` arguments of T-0269 and the ports `aeronBasePort + 3000` to `+ 3003` are gone.
+- The takeover as one request (ADR 056, section 6) is T-0547. The binding is still one record with the active host's name.
+
+Tests: `ManifestValidatorTest`, `ManifestHostResolverAggregationTest`, `DeployDriverTest`.
+
 ### CLI
 
 ```java
@@ -456,6 +465,8 @@ Multi-process tests using the orchestrator itself:
 - `TopologyBSystemTest` — spawn the full Topology B process set; run the orchestrator end-to-end.
 - `TopologyCSystemTest` — two-host topology (simulated on a single host with distinct port ranges per "host").
 - `TopologyDSystemTest` — three-host topology, exercise the cold-spare session bind path.
+- `GatewayReadBackSystemTest` (T-0513, `ForkGroup4Suite`) — Topology D with two aggregation replicas, over the FIX wire: a gateway that is killed and started again, and a takeover by the spare after host-1 is lost, each read their state back; the reset at Logon and the reports sent again. It replaces `SessionFailoverSystemTest` and `ResumingOrderFlow`, which went with session replication, as did the nightly chaos test `theSessionsHostIsLostTheSpareResumesItsSessions`.
+- The system-test deployments on the matching cluster have aggregation replicas, which the manifest check now requires: `topology-c.yaml`, `topology-c-two-shards.yaml` and `topology-c-market-data-layer.yaml` one (on host-3), `topology-d.yaml` two (on host-2 and host-3).
 - `RollingDeploySystemTest` — start a rolling deploy of matching; assert zero rejected orders.
 - `FailoverRtoSystemTest` — measure failover RTO; tied to T-0076.
 - `MigrationDuringTradingSystemTest` — migrate an instrument while a driver submits at 200/s.

@@ -271,4 +271,48 @@ class ClientBlockTest {
         block.encode(ClientBlock.TYPE_ORDER, order("C", null), null, null, null);
         return copy(block);
     }
+
+    private static String text(final int... chars) {
+        StringBuilder text = new StringBuilder();
+        for (final int c : chars) {
+            text.append((char) c);
+        }
+        return text.toString();
+    }
+
+    @Test
+    @DisplayName("T-0513: a text of characters up to U+00FF is given back as the same String")
+    void aTextOfOneByteCharactersIsGivenBackAsItIs() {
+        String sent = text('C', 'L', '-', 0x00E9, 0x00FF, '-', '1');
+
+        assertThat(ClientBlock.asRead(sent)).isSameAs(sent);
+        assertThat(ClientBlock.asRead("")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0513: a lost byte (U+FFFD) and a character above U+00FF are read as '?', the rest unchanged")
+    void aTextWithALostByteIsReadWithAQuestionMark() {
+        assertThat(ClientBlock.asRead(text('A', 0xFFFD, 'B'))).isEqualTo("A?B");
+        assertThat(ClientBlock.asRead(text(0x00E9, 0x0100, 'x', 0x20AC, 0xFF7F)))
+                .isEqualTo(text(0x00E9, '?', 'x', '?', '?'));
+    }
+
+    @Test
+    @DisplayName("T-0513: a sign-extended byte (U+FF80 to U+FFFC) is read as its low byte's character")
+    void aSignExtendedByteIsReadAsItsLowByte() {
+        assertThat(ClientBlock.asRead(text(0xFF80, 0xFFE9, 0xFFFC))).isEqualTo(text(0x0080, 0x00E9, 0x00FC));
+    }
+
+    @Test
+    @DisplayName("T-0513: asRead gives what a decoder reads of the block that an encoder made of the text")
+    void asReadIsWhatTheBlockGivesBack() {
+        String clOrdId = text('A', 0xFFFD, 0x00E9, 0xFFE9, 0x0100, '?');
+        ClientBlock block = new ClientBlock();
+        block.encode(ClientBlock.TYPE_ORDER, order(clOrdId, null), null, null, null);
+        byte[] bytes = copy(block);
+
+        assertThat(ClientBlock.decode(bytes, 0, bytes.length).order().clOrdId())
+                .isEqualTo(ClientBlock.asRead(clOrdId))
+                .isEqualTo(text('A', '?', 0x00E9, 0x00E9, '?', '?'));
+    }
 }

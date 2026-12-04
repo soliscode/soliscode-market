@@ -62,7 +62,7 @@ scopes:
   - prefix: market.artio.client-liveness-timeout-seconds
     applies: "Every topology, in the main venue process and the market-data relay process; read only when market.artio.enabled=true and market.artio.external-driver=false."
   - prefix: market.artio.aeron-directory
-    applies: "Every topology; read by the market-data FIX engine when market.artio.enabled=true, by the session-active role's order-entry and drop-copy engines and session replication, and by the SBE market-data feed when market.md-sbe.enabled=true."
+    applies: "Every topology; read by the market-data FIX engine when market.artio.enabled=true, by the session-active role's order-entry and drop-copy engines, and by the SBE market-data feed when market.md-sbe.enabled=true."
   - prefix: market.artio.driver-timeout-seconds
     applies: "Every topology and process role, including the market-data relay process (the guard of every Aeron client the process starts)."
   - prefix: market.artio.termination-shutdown-timeout-seconds
@@ -260,7 +260,7 @@ scopes:
   - prefix: market.order-entry
     applies: "Every topology's session-active role, and the readiness report of every main venue process."
   - prefix: market.order-entry.fixp
-    applies: "Every topology's session-active role (the binary order-entry acceptor, T-0439); read only when market.order-entry.fixp.enabled=true. Its stores are in memory in Topology A and mapped under market.persistence.session-path in Topology B and C."
+    applies: "Every topology's session-active role (the binary order-entry acceptor, T-0439); read only when market.order-entry.fixp.enabled=true. Its stores are in memory in Topology A and, in any topology, in a gateway on a matching cluster (new at every start, ADR 056; the limit there is retention.memory-max-bytes); otherwise they are mapped under market.persistence.session-path in Topology B and C."
   - prefix: market.order-entry.fixp.enabled
     applies: "Every topology's session-active role; checked at start-up in every process role with the sessions' protocol."
   - prefix: market.persistence
@@ -268,7 +268,7 @@ scopes:
   - prefix: market.persistence.enabled
     applies: "Every topology of the main venue process: start-up refuses true in Topology A and false in Topology B and C; true switches persistence on in the session-active, sequencer, matching and audit roles."
   - prefix: market.persistence.session-path
-    applies: "Every topology's session-active role; not read when market.session.replication.enabled=true."
+    applies: "Every topology's session-active role; not used on a matching cluster (market.transport.matching-channel.type=CLUSTER), where a gateway keeps its sessions in working files."
   - prefix: market.pre-trade
     applies: "Every topology's session-active role."
   - prefix: market.pre-trade.price-band
@@ -337,6 +337,10 @@ scopes:
     applies: "Bound in every main venue process, but no component reads it."
   - prefix: market.session.cold-spare
     applies: "Every topology's session-active role; read only when market.session.mode=COLD_SPARE."
+  - prefix: market.session.read-back
+    applies: "The session-active role on a matching cluster (market.transport.matching-channel.type=CLUSTER): a gateway reads its state back from an aggregation replica at every start and at a takeover (ADR 056)."
+  - prefix: market.session.after-gateway-loss
+    applies: "The session-active role on a matching cluster (market.transport.matching-channel.type=CLUSTER)."
   - prefix: market.sessions
     applies: "Bound in every venue process, but no component reads it."
   - prefix: market.sessions.list

@@ -7,15 +7,18 @@ package com.soliscode.market.session;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
-import java.util.function.LongPredicate;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -76,6 +79,9 @@ import uk.co.real_logic.artio.session.Session;
 ///     where slice-4c functional tests live.
 public final class ArtioOutboundEventPoller implements Runnable {
 
+    /// The reports that are sent to a session in one turn between two events.
+    static final int WAITING_BATCH = 256;
+
     private static final Logger LOG = LoggerFactory.getLogger(ArtioOutboundEventPoller.class);
     /// T-0271: how often the closed-order retention is applied.
     private static final long EXPIRY_INTERVAL_MILLIS = 100L;
@@ -123,20 +129,16 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// Reusable cancel-reject view (T-0219); owned by the poll thread.
     private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
 
+    /// T-0513 (ADR 056, section 5): on a matching cluster, what each session is owed; `null` elsewhere.
+    private volatile @Nullable WaitingReports waiting;
+    /// T-0513: work for this thread between two events (a session's waiting reports).
+    private final Queue<Runnable> betweenEvents = new ConcurrentLinkedQueue<>();
+    /// T-0513: told of a session that did not take a report; see [#setSendFailureListener].
+    private volatile Consumer<String> sendFailureListener = compId -> { };
+
     private volatile boolean running = true;
     private volatile boolean paused;
     private @Nullable Thread thread;
-    /// T-0269 (ADR 043): this process's part in the session replication.
-    private volatile ReplicaRouting routing = ReplicaRouting.ACTIVE;
-    /// T-0269: records the events reported, for the spare.
-    private volatile SessionJournal journal = SessionJournal.NONE;
-    /// T-0269: a spare that took over keeps here the events of its predecessor's orders it has no
-    /// context for; `null` elsewhere.
-    private volatile @Nullable OrphanOrders orphans;
-    /// T-0269: a predecessor's order, by its order id; consulted with [#orphans].
-    private volatile LongPredicate predecessorOrder = orderId -> false;
-    /// An event [#routing] has not admitted yet; offered again before the transport is polled.
-    private @Nullable MatchingEvent held;
     /// ADR 045: opens the reader of matching's event journal, once [#journalReady] says the
     /// start-up rebuild is done; `null` to poll the transport instead (the cluster topology).
     private volatile @Nullable Supplier<EventLogTailer> journalOpener;
@@ -321,29 +323,272 @@ public final class ArtioOutboundEventPoller implements Runnable {
         return Math.max(0L, RealTime.millis() - caughtUpMillis);
     }
 
-    /// T-0269 (ADR 043): sets how events are routed: as the active, following it (a spare), or
-    /// taken over.
+    /// T-0513 (ADR 056, section 5): on a matching cluster, the gateway keeps no report for a
+    /// participant that is logged off. A report of a session that is not on is counted in
+    /// `waitingArg` and not sent, and the session's next Logon fetches it from a replica
+    /// ([#sendWaiting]). Set before [#start].
     ///
-    /// @param routingArg the routing
-    public void setRouting(final ReplicaRouting routingArg) {
-        this.routing = routingArg;
+    /// @param waitingArg what each session is owed
+    public void setWaitingReports(final WaitingReports waitingArg) {
+        this.waiting = waitingArg;
     }
 
-    /// T-0269: sets what records the events reported, for the spare.
+    /// T-0513: runs `task` on this poller's thread, between two events.
     ///
-    /// @param journalArg the record
-    public void setJournal(final SessionJournal journalArg) {
-        this.journal = journalArg;
+    /// @param task the work; it must not block
+    public void betweenEvents(final Runnable task) {
+        betweenEvents.add(task);
     }
 
-    /// T-0269: a spare that takes over keeps the events of its predecessor's orders it has no
-    /// context for in `orphansArg`, until the participant sends the order again.
+    void runBetweenEvents() {
+        // What is queued now, once: work that queues itself again (a session's waiting reports,
+        // sent a batch at a time) has its next turn after the next event.
+        Runnable task;
+        for (int left = betweenEvents.size(); left > 0 && (task = betweenEvents.poll()) != null; left--) {
+            try {
+                task.run();
+            } catch (final RuntimeException e) {
+                LOG.warn("Error in work between two events", e);
+            }
+        }
+    }
+
+    /// What follows the sending of a session's waiting reports.
+    public interface AfterWaiting {
+
+        /// The session is on: its reports are sent as they come from here on.
+        void on();
+
+        /// The session's Logon came to nothing: it is gone, its tail was not fetched, a report was
+        /// not taken, or more reports arrived for it than are held. It stays owed its reports, and
+        /// a session that is still connected is to be logged out.
+        ///
+        /// @param tooMany whether more reports arrived than are held
+        void off(boolean tooMany);
+    }
+
+    /// T-0513 (ADR 056, section 5): on this poller's thread, between two events, sends a session
+    /// what waits for it, in the output's order: the reports of its fetched tail that it lacks,
+    /// each as it was and with its original `ExecID`, those that the gateway before this one may
+    /// have sent marked `PossResend=Y`; then the reports that were held while the tail was
+    /// fetched, as they were made. Then the session is on.
     ///
-    /// @param orphansArg the kept orders
-    /// @param predecessorOrderArg whether an order id is one the predecessor issued
-    public void setOrphans(final OrphanOrders orphansArg, final LongPredicate predecessorOrderArg) {
-        this.predecessorOrder = predecessorOrderArg;
-        this.orphans = orphansArg;
+    /// They are sent [#WAITING_BATCH] at a time, with the other sessions' events routed between
+    /// two batches; the session stays pending meanwhile, so its own reports of those events are
+    /// held, and sent after. The work is that of one Logon (`attempt`): if the participant has
+    /// logged on again since, it does nothing.
+    ///
+    /// @param compId the participant's CompID
+    /// @param attempt the number of the Logon that was registered ([WaitingReports#attempt])
+    /// @param after what follows
+    void sendWaiting(final String compId, final long attempt, final AfterWaiting after) {
+        final WaitingReports w = waiting;
+        if (w == null) {
+            after.on();
+            return;
+        }
+        if (w.attempt(compId) != attempt) {
+            return; // a later Logon of the participant owns its reports now
+        }
+        if (w.isOn(compId)) {
+            // The participant's session was on already (its new connection took the first one's
+            // place): nothing waits, and nothing of its reports changes.
+            after.on();
+            return;
+        }
+        final OrderEntrySink sink = sinkByParticipant.apply(compId);
+        final WaitingReports.Waiting waits = sink == null ? null : w.take(compId);
+        if (sink == null || waits == null) {
+            boolean tooMany = sink != null && w.overflowed(compId);
+            w.off(compId);
+            after.off(tooMany);
+            return;
+        }
+        new Sending(w, compId, attempt, sink, waits, after).run();
+    }
+
+    /// The sending of one Logon's waiting reports, a batch at a time.
+    private final class Sending implements Runnable {
+        private final WaitingReports w;
+        private final String compId;
+        private final long attempt;
+        private final OrderEntrySink sink;
+        private final AfterWaiting after;
+        private final Iterator<WaitingReports.Report> tail;
+        private Iterator<WaitingReports.Held> held;
+
+        Sending(final WaitingReports wArg, final String compIdArg, final long attemptArg,
+                final OrderEntrySink sinkArg, final WaitingReports.Waiting waits, final AfterWaiting afterArg) {
+            this.w = wArg;
+            this.compId = compIdArg;
+            this.attempt = attemptArg;
+            this.sink = sinkArg;
+            this.after = afterArg;
+            this.tail = waits.tail().iterator();
+            this.held = waits.held().iterator();
+        }
+
+        @Override
+        public void run() {
+            if (w.attempt(compId) != attempt) {
+                return; // a later Logon of the participant owns its reports now
+            }
+            if (!w.pending(compId, attempt)) {
+                after.off(false); // the session ended, or did not take a report, between two batches
+                return;
+            }
+            for (int left = WAITING_BATCH; left > 0 && (tail.hasNext() || held.hasNext()); left--) {
+                if (!sendNext()) {
+                    after.off(false);
+                    return;
+                }
+            }
+            if (tail.hasNext() || held.hasNext()) {
+                betweenEvents(this);
+                return;
+            }
+            // What was held while the batches were sent goes next; with nothing more, the session is on.
+            final List<WaitingReports.Held> more = w.takeHeld(compId);
+            if (more == null) {
+                w.off(compId);
+                after.off(true);
+            } else if (!more.isEmpty()) {
+                held = more.iterator();
+                betweenEvents(this);
+            } else if (w.on(compId)) {
+                after.on();
+            } else {
+                after.off(false);
+            }
+        }
+
+        private boolean sendNext() {
+            if (tail.hasNext()) {
+                final WaitingReports.Report report = tail.next();
+                long pos = sendAgain(report, sink, w.possiblySent(report.shard(), report.recordNumber()));
+                return taken(w, compId, report.shard(), report.recordNumber(), pos, sink);
+            }
+            final WaitingReports.Held report = held.next();
+            return taken(w, compId, report.shard(), report.recordNumber(), sendHeld(report, sink), sink);
+        }
+    }
+
+    /// A report that was held, sent as it was made; a cancel's report then confirms its mass cancel.
+    private long sendHeld(final WaitingReports.Held held, final OrderEntrySink sink) {
+        final MutableOeCancelRejectView reject = held.reject();
+        if (reject != null) {
+            return sink.cancelReject(reject, held.shard(), held.recordNumber());
+        }
+        final MutableOeExecReportView report = held.report();
+        if (report == null) {
+            return 0L;
+        }
+        long pos = sink.report(report, false, held.shard(), held.recordNumber());
+        if (held.cancelledOrder() != 0L) {
+            massCancelConfirmationSink.recordMassCancelConfirmation(held.cancelledOrder());
+        }
+        return pos;
+    }
+
+    /// Records whether a session took a report. A report that the session's dialect cannot encode
+    /// is passed (it can never be sent, and the gateway says so). Any other report that a session
+    /// does not take turns the session off, owed its tail, and the session is told to end
+    /// ([#setSendFailureListener]): a session must not stay logged on while its reports wait.
+    ///
+    /// @return whether the session goes on being sent to
+    private boolean taken(final WaitingReports w, final @Nullable String compId, final int shard,
+            final long recordNumber, final long pos, final OrderEntrySink sink) {
+        if (pos >= 0L || pos == OeOutboundSender.ENCODE_FAILED) {
+            if (pos < 0L) {
+                LOG.error("The report of record {} of shard {} cannot be encoded for {}: it is passed", recordNumber,
+                        shard, sink);
+            }
+            w.sent(compId, shard, recordNumber, true);
+            return true;
+        }
+        LOG.warn("A report was not taken rc={} session={}: its reports wait for its next Logon", pos, sink);
+        w.sent(compId, shard, recordNumber, false);
+        if (compId != null) {
+            sendFailureListener.accept(compId);
+        }
+        return false;
+    }
+
+    /// T-0513: sets what is told, on this poller's thread, that a session did not take a report:
+    /// the session is then off for its reports, and is to be logged out.
+    ///
+    /// @param listener is given the participant's CompID; it must not block
+    public void setSendFailureListener(final Consumer<String> listener) {
+        this.sendFailureListener = listener;
+    }
+
+    /// T-0513: [#sendWaiting], as work for this poller's thread.
+    ///
+    /// @param compId the participant's CompID
+    /// @param attempt the number of the Logon that was registered ([WaitingReports#attempt])
+    /// @param after what follows
+    public void sendWaitingBetweenEvents(final String compId, final long attempt, final AfterWaiting after) {
+        betweenEvents(() -> sendWaiting(compId, attempt, after));
+    }
+
+    /// T-0513 (ADR 056, section 5): as work for this poller's thread, gives a session that keeps its
+    /// own reports (a FIXP session) the reports of its tail, in order, before the gateway's first
+    /// event: its store then holds what the gateway before this one may not have delivered.
+    ///
+    /// @param compId the participant's CompID
+    /// @param reports the tail's reports
+    /// @param done run on this poller's thread at the end, always: with `true` if the session took
+    ///        every report that it lacked; with `false` if it has no sink, did not take one, or
+    ///        the giving failed
+    public void giveTailBetweenEvents(final String compId, final List<WaitingReports.Report> reports,
+            final Consumer<Boolean> done) {
+        betweenEvents(() -> {
+            boolean given = false;
+            try {
+                final WaitingReports w = waiting;
+                final OrderEntrySink sink = sinkByParticipant.apply(compId);
+                if (w != null && sink != null) {
+                    boolean all = true;
+                    final long dropped = sink.droppedUnsent();
+                    // What the session was given before (a read-back that started again) is left out.
+                    for (final WaitingReports.Report report : w.lacking(compId, reports)) {
+                        long pos = sendAgain(report, sink, w.possiblySent(report.shard(), report.recordNumber()));
+                        w.sent(compId, report.shard(), report.recordNumber(), pos >= 0L);
+                        all &= pos >= 0L;
+                    }
+                    // A store that is full drops its oldest report to take a new one: then it does
+                    // not hold the whole tail, though each report was taken.
+                    given = all && sink.droppedUnsent() == dropped; // not reached when the giving throws
+                }
+            } finally {
+                done.accept(given);
+            }
+        });
+    }
+
+    /// One report of a tail: the engine's refusal of a client's cancel or replace as an
+    /// `OrderCancelReject`, anything else as an `ExecutionReport`.
+    private long sendAgain(final WaitingReports.Report report, final OrderEntrySink sink, final boolean possiblySent) {
+        final MatchingEvent event = report.event();
+        final MutableOrderContext order = report.after();
+        if (order == null) {
+            LOG.error("A waiting report of record {} of shard {} has no order: not sent", report.recordNumber(),
+                    report.shard());
+            return 0L;
+        }
+        if (event.isRequestRefusal()) {
+            if (event.clOrdId() == null || event.clOrdId().isEmpty()) {
+                return 0L; // a cancel that the venue made itself: the participant asked for nothing
+            }
+            final RefusalReason reason = RefusalReason.fromWire(event.refusalReason());
+            CancelRejects.fill(cancelRejectView, event.refusedCommandType() == CommandType.CANCEL_REPLACE.wireValue(),
+                    CancelRejects.cxlRejReasonFor(reason), order, event.clOrdId(), order.clOrdId(),
+                    CancelRejects.textFor(reason));
+            return possiblySent ? sink.cancelRejectAgain(cancelRejectView, report.shard(), report.recordNumber())
+                    : sink.cancelReject(cancelRejectView, report.shard(), report.recordNumber());
+        }
+        execReportBuilder.fillAgain(event, order, reportView);
+        return sink.report(reportView, possiblySent, report.shard(), report.recordNumber());
     }
 
     /// Pauses event processing — the poll thread spins idle until [#resume]
@@ -369,40 +614,25 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 if (now >= nextExpiry) {
                     nextExpiry = now + EXPIRY_INTERVAL_MILLIS;
                     orderContextStore.expire(now);
-                    final OrphanOrders kept = orphans;
-                    if (kept != null && kept.expire(now)) {
-                        orphans = null;
-                    }
                 }
                 skipIfRequested();
                 if (paused) {
                     idler.idle(0);
                     continue;
                 }
-                final ReplicaRouting r = routing;
-                MatchingEvent event = held != null ? held : nextEvent();
+                final WaitingReports w = waiting;
+                if (w != null) {
+                    w.ownedBy(Thread.currentThread()); // T-0513: this thread alone changes that state
+                }
+                runBetweenEvents();
+                MatchingEvent event = nextEvent();
                 if (event != null) {
-                    if (!r.admit(event)) {
-                        // T-0269: a spare holds what its active has not reported yet.
-                        held = event;
-                        r.onPolled();
-                        idler.idle(0);
-                        continue;
-                    }
-                    held = null;
                     journalOrigin(event, journalReader);
                     route(event);
                     reported();
-                    final long streamEventId = event.streamEventId();
-                    if (streamEventId != 0L) {
-                        journal.onRouted(streamEventId);
-                    }
-                    r.onPolled();
                     idler.idle(1);
                 } else {
                     caughtUpMillis = RealTime.millis();
-                    routeReleasedOrphans();
-                    r.onPolled();
                     idler.idle(0);
                 }
             } catch (final RuntimeException e) {
@@ -487,28 +717,6 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
     }
 
-    /// T-0269: reports the events of the predecessor's orders whose resends have arrived.
-    private void routeReleasedOrphans() {
-        final OrphanOrders kept = orphans;
-        if (kept == null) {
-            return;
-        }
-        // Kept since an earlier position: not the reader's now, so routed with none. Called at the
-        // start of each route while orphans are kept, so the event being routed gets its own back.
-        final int shard = routedShard;
-        final long position = routedPosition;
-        routedShard = OrderEntrySink.NO_SHARD;
-        routedPosition = OrderEntrySink.NO_POSITION;
-        try {
-            for (final MatchingEvent event : kept.takeReleased()) {
-                route(event);
-            }
-        } finally {
-            routedShard = shard;
-            routedPosition = position;
-        }
-    }
-
     /// Feature 042 (design §3.6): records where an event comes from in matching's event journal:
     /// its journal identity names the shard and the record (the cluster's streams, and the event
     /// log's reader in Topology B, as shard 0); an event from a reader that stamps none, as shard 0
@@ -529,6 +737,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
             routedShard = OrderEntrySink.NO_SHARD;
             routedPosition = OrderEntrySink.NO_POSITION;
         }
+        final WaitingReports w = waiting;
+        if (w != null && routedShard != OrderEntrySink.NO_SHARD) {
+            // T-0513: the gateway's place, before the event is routed.
+            w.applied(routedShard, routedPosition, event.logIncarnation());
+        }
     }
 
     /// Package-private for direct unit-test access without spinning the
@@ -540,20 +753,16 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
         int sessionId = (int) (event.orderId() >>> 48);
         MutableOrderContext ctx = orderContextStore.get(event.orderId());
-        final boolean following = routing.following();
-        if (!following && keptAsOrphan(event, ctx)) {
-            return;
-        }
         if (event.isRequestRefusal()) {
             // T-0219: a refused cancel or cancel/replace. Nothing happened to the order.
             routeRefusal(event, ctx, sessionId);
             return;
         }
         if (ctx == null) {
-            routeWithoutContext(event, sessionId, following);
+            routeWithoutContext(event, sessionId);
             return;
         }
-        routeOrderEvent(event, ctx, sessionId, following);
+        routeOrderEvent(event, ctx, sessionId);
     }
 
     /// The events that are not an order's: PHASE_CHANGE, BEST_PRICES and EOD_CUT.
@@ -568,7 +777,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
         if (event.eventType() == EventType.BEST_PRICES.wireValue()) {
             // T-0323: the instrument's best bid (fillPrice) and ask (fillQuantity), for the
-            // pre-trade checks. Applied by a spare that follows too, so it is current on takeover.
+            // pre-trade checks.
             final BestPriceCache cache = bestPrices;
             if (cache != null) {
                 cache.update((int) event.orderId(), event.fillPrice(), event.fillQuantity());
@@ -588,39 +797,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
         notifyExecution(event);
         // T-0237: the order-entry sessions' numbers start again for the next day.
         final Consumer<LocalDate> dayEnd = dayEndListener;
-        if (dayEnd != null && !routing.following()) {
+        if (dayEnd != null) {
             final long date = event.fillPrice();
             dayEnd.accept(LocalDate.of((int) (date / 10_000L), (int) (date / 100L % 100L), (int) (date % 100L)));
         }
     }
 
-    /// T-0269: on a spare that took over, the events of claimed orders go first, in their order;
-    /// then an order of the replaced process this spare has no context for is kept until the
-    /// participant sends it again ([OrphanOrders]).
-    ///
-    /// @return `true` when the event was kept
-    private boolean keptAsOrphan(final MatchingEvent event, final @Nullable MutableOrderContext ctx) {
-        final OrphanOrders kept = orphans;
-        if (kept == null) {
-            return false;
-        }
-        routeReleasedOrphans();
-        if (kept.offer(event, ctx != null, predecessorOrder.test(event.orderId()))) {
-            return true;
-        }
-        if (routing.uncertain(event)) {
-            kept.applied(event.clOrdId());
-        }
-        return false;
-    }
-
     /// An order's event when the session layer holds no context for the order.
-    private void routeWithoutContext(final MatchingEvent event, final int sessionId, final boolean following) {
-        if (following) {
-            // T-0269: a spare has the contexts of the orders its active reported; nothing else to do.
-            LOG.debug("Following: no context for orderId={}", event.orderId());
-            return;
-        }
+    private void routeWithoutContext(final MatchingEvent event, final int sessionId) {
         // T-0155: CANCELLED with no context is expected during mass-cancel
         // of disconnected sessions (context already removed) — keep DEBUG.
         // Anything else is a dropped client-visible event (ack/fill never
@@ -643,8 +827,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     }
 
     /// An order's event, applied to its context and reported to its session.
-    private void routeOrderEvent(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId,
-            final boolean following) {
+    private void routeOrderEvent(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId) {
         OrderEntrySink sink = routedSink(event, ctx, sessionId);
 
         // T-0230: the confirmation of the cancel the expiry monitor sent is the order's expiry.
@@ -655,14 +838,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // one the listener has been given.
         notifyExecution(event);
 
-        // T-0269: the event's changes to the order's context are made whether or not the participant
-        // is logged on (a spare following its active makes the same ones, with no session).
-        // T-0378: only the live route resolves a request; a spare takes their ends from its
-        // active's journal.
-        final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView, !following);
-        // T-0286: the terms a confirmed replace gave the order are recorded, for a restart and for
-        // the spare (which takes them from the record, not from a request it never saw).
-        if (reportable && !following && event.execType() == ExecType.REPLACE.wireValue()) {
+        // The event's changes to the order's context are made whether or not the participant is
+        // logged on.
+        final boolean reportable = execReportBuilder.fill(reported, ctx, 0, reportView, true);
+        // T-0286: the terms a confirmed replace gave the order are recorded, for a restart.
+        if (reportable && event.execType() == ExecType.REPLACE.wireValue()) {
             orderContextStore.replaced(ctx);
         }
         // T-0378: the request this event answered; its end is recorded once the report is sent
@@ -672,14 +852,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (event.execType() == ExecType.FILL.wireValue() || ctx.closedStatus() != 0) {
             orderContextStore.closed(ctx, RealTime.millis());
         }
-        if (following) {
-            return;
-        }
         try {
-            if (sink != null && sink.isLive()) {
-                reportLive(event, ctx, sink, reportable);
-            } else {
-                reportOffline(event, ctx, sessionId, reportable, sink);
+            if (!keptForLogon(event, ctx, sessionId, reportable)) {
+                if (sink != null && sink.isLive()) {
+                    reportLive(event, ctx, sink, reportable);
+                } else {
+                    reportOffline(event, ctx, sessionId, reportable, sink);
+                }
             }
         } finally {
             // T-0378: once the report is sent or held offline (also if it threw: the records then
@@ -736,9 +915,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
             final boolean reportable) {
         if (reportable) {
             // T-0152: all FIX sends serialize through SessionOutboundWriter (inside the sender).
-            long pos = sink.report(reportView, routing.uncertain(event), routedShard, routedPosition);
-            if (pos < 0L) {
-                reportToOfflineAfterFailure(event, ctx, sink, pos);
+            long pos = sink.report(reportView, false, routedShard, routedPosition);
+            final WaitingReports w = waiting;
+            if (w != null) {
+                // T-0513: a report that the session did not take waits for its next Logon.
+                taken(w, ctx.senderCompID(), routedShard, routedPosition, pos, sink);
+            } else if (pos < 0L) {
+                reportToOfflineAfterFailure(ctx, sink, pos);
             }
         }
         // T-0041 — after the per-order ER=4 is on the wire, record the
@@ -753,13 +936,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// ADR 045: a report not sent is not lost. A back-pressured send was already retried; a session
     /// that has just disconnected sends no more, and the report goes to its session held offline,
     /// for the participant's resend request.
-    private void reportToOfflineAfterFailure(final MatchingEvent event, final MutableOrderContext ctx,
-            final OrderEntrySink sink, final long pos) {
+    private void reportToOfflineAfterFailure(final MutableOrderContext ctx, final OrderEntrySink sink,
+            final long pos) {
         final OrderEntrySink away = offlineSinkOf(ctx.senderCompID());
         // The live and the offline session are told apart by identity: the same
         // Artio Session object is the same session.
         final long offline = away != null && !away.sameSessionAs(sink)
-                ? away.report(reportView, routing.uncertain(event), routedShard, routedPosition) : pos;
+                ? away.report(reportView, false, routedShard, routedPosition) : pos;
         if (offline < 0L) {
             LOG.warn("Execution report not sent rc={} session={}", pos, sink);
         }
@@ -770,13 +953,17 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// whose sink is not live keeps it itself.
     private void reportOffline(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId,
             final boolean reportable, final @Nullable OrderEntrySink notLive) {
+        final WaitingReports w = waiting;
         final OrderEntrySink away = !reportable ? null
-                : notLive != null ? notLive : offlineSinkOf(ctx.senderCompID());
+                : notLive != null ? notLive : w != null ? null : offlineSinkOf(ctx.senderCompID());
         if (away != null) {
-            long pos = away.report(reportView, routing.uncertain(event), routedShard, routedPosition);
+            long pos = away.report(reportView, false, routedShard, routedPosition);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on an offline ER rc={} session={}", pos, away);
             }
+        } else if (w != null && reportable) {
+            // T-0513: the session was on and has no connection any more: the report waits.
+            w.sent(ctx.senderCompID(), routedShard, routedPosition, false);
         }
         if (event.execType() == ExecType.CANCELLED.wireValue()) {
             // Session disconnected; if this is a CancelAll-driven cancel,
@@ -784,6 +971,43 @@ public final class ArtioOutboundEventPoller implements Runnable {
             // T-0148: prefer the restart-stable participant CompID — for
             // recovered orders the encoded sessionId predates the gate's
             // registration and would never match.
+            releaseCancelAllGate(ctx, sessionId);
+        }
+    }
+
+    /// T-0513 (ADR 056, section 5): on a matching cluster, a report of a session that is not on is
+    /// not sent now. A session that is off is owed it (its next Logon fetches it from a replica),
+    /// and a session whose Logon is on its way has it held, to be sent after its tail.
+    ///
+    /// @return whether the report was dealt with here
+    private boolean keptForLogon(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId,
+            final boolean reportable) {
+        final WaitingReports w = waiting;
+        final String compId = ctx.senderCompID();
+        if (w == null || !reportable || compId == null) {
+            return false;
+        }
+        final WaitingReports.Now now = w.now(compId);
+        if (now == WaitingReports.Now.NOT_SENT) {
+            notSent(event, ctx, sessionId);
+            return true;
+        }
+        if (now == WaitingReports.Now.HOLD) {
+            w.hold(compId, routedShard, routedPosition, reportView.copy(),
+                    event.execType() == ExecType.CANCELLED.wireValue() ? event.orderId() : 0L);
+            // A cancel of the participant's cancel on disconnect counts against its CancelAll gate
+            // now, held or not: the Logon that is on its way is refused at its registration while
+            // the gate is closed, and no later cancel would open it.
+            notSent(event, ctx, sessionId);
+            return true;
+        }
+        return false;
+    }
+
+    /// T-0513: a report that is not sent now. A cancel still counts against the participant's
+    /// CancelAll gate, as one of a logged-off participant's order does.
+    private void notSent(final MatchingEvent event, final MutableOrderContext ctx, final int sessionId) {
+        if (event.execType() == ExecType.CANCELLED.wireValue()) {
             releaseCancelAllGate(ctx, sessionId);
         }
     }
@@ -820,12 +1044,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
         executionListeners = next;
     }
 
-    /// The execution listeners, unless this poller follows another (a spare: T-0269), whose events
-    /// the active's listeners are given.
+    /// The execution listeners.
     private void notifyExecution(final MatchingEvent event) {
-        if (routing.following()) {
-            return;
-        }
         Consumer<MatchingEvent>[] listeners = executionListeners;
         for (int i = 0; i < listeners.length; i++) {
             listeners[i].accept(event);
@@ -910,12 +1130,6 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
         final boolean cancelReplace = event.refusedCommandType() == CommandType.CANCEL_REPLACE.wireValue();
         final RefusalReason reason = RefusalReason.fromWire(event.refusalReason());
-        if (routing.following()) {
-            // T-0378: a spare sends nothing and leaves its order's request to its active's records:
-            // the refused request's end, recorded before this event is admitted, has undone it, and
-            // the request pending now (if any) is a later one this refusal does not answer.
-            return;
-        }
         OrderEntrySink sink = sinkFor(ctx, sessionId);
         MutableOrderContext.PendingRequest request = ctx.pendingRequest();
         if (request != null && request.cancelReplace() == cancelReplace) {
@@ -935,11 +1149,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
     }
 
-    /// A refusal of an order the session layer holds no context for (a spare: nothing to do).
+    /// A refusal of an order the session layer holds no context for.
     private void refusalWithoutContext(final long orderId, final int sessionId) {
-        if (routing.following()) {
-            return;
-        }
         LOG.debug("No context for orderId={} — dropping refusal event", orderId);
         pendingCancelAllRegistry.decrementBySessionId(sessionId);
         if (gtdExpiryMonitor != null) {
@@ -962,18 +1173,37 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 cancelReplace ? "cancel/replace" : "cancel", orderId, reason);
         // T-0237: to the session held offline if the participant has logged off since.
         try {
-            final OrderEntrySink target = sink != null ? sink : offlineSinkOf(ctx.senderCompID());
-            if (target != null) {
-                CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
-                        request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
-                long pos = target.cancelReject(cancelRejectView, routedShard, routedPosition);
-                if (pos < 0L) {
-                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, target);
+            CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
+                    request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
+            final WaitingReports w = waiting;
+            if (w != null) {
+                rejectOnACluster(w, ctx.senderCompID(), sink);
+            } else {
+                final OrderEntrySink target = sink != null ? sink : offlineSinkOf(ctx.senderCompID());
+                if (target != null && target.cancelReject(cancelRejectView, routedShard, routedPosition) < 0L) {
+                    LOG.warn("Artio backpressure on cancel reject session={}", target);
                 }
             }
         } finally {
             // Also if the answer threw: the records then match the context, which has let it go.
             orderContextStore.requestEnded(orderId, request.requestClOrdId(), true);
+        }
+    }
+
+    /// T-0513 (ADR 056, section 5): the cancel reject that [#cancelRejectView] holds, on a matching
+    /// cluster: sent to a session that is on, held for one whose Logon is on its way, and left for
+    /// the next tail of one that is off.
+    private void rejectOnACluster(final WaitingReports w, final @Nullable String compId,
+            final @Nullable OrderEntrySink sink) {
+        final WaitingReports.Now now = w.now(compId);
+        if (now == WaitingReports.Now.HOLD && compId != null) {
+            w.holdReject(compId, routedShard, routedPosition, cancelRejectView.copy());
+        } else if (now == WaitingReports.Now.SEND && sink != null) {
+            taken(w, compId, routedShard, routedPosition,
+                    sink.cancelReject(cancelRejectView, routedShard, routedPosition), sink);
+        } else if (now == WaitingReports.Now.SEND) {
+            // The session was on and has no connection any more: the reject waits.
+            w.sent(compId, routedShard, routedPosition, false);
         }
     }
 
@@ -1025,8 +1255,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     }
 
     /// T-0237: sets the listener told, on this poller's thread, of the end of each business day
-    /// (each `EOD_CUT` marker, by its date): the daily sequence reset ([DailySequenceReset]). Not
-    /// told on a spare following its active. It must not block for long.
+    /// (each `EOD_CUT` marker, by its date): the daily sequence reset ([DailySequenceReset]). It
+    /// must not block for long.
     ///
     /// @param listener the listener, or `null` for none
     public void setDayEndListener(final @Nullable Consumer<LocalDate> listener) {
@@ -1080,9 +1310,6 @@ public final class ArtioOutboundEventPoller implements Runnable {
         // halted or suspended at the end of its trading day; it stays halted.
         boolean dayEnded = state == TradingState.CLOSED
                 || event.cumulativeQuantity() == MatchingEvent.PHASE_CHANGE_TRADING_DAY_ENDED;
-        if (routing.following()) {
-            return; // T-0269: a spare keeps the trading states; the day's end is its active's to act on
-        }
         final GtdExpiryMonitor gtd = gtdExpiryMonitor;
         if (gtd != null && dayEnded) {
             gtd.onInstrumentClosed(instrumentId);

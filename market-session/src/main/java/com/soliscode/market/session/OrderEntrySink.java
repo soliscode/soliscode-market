@@ -43,10 +43,19 @@ public interface OrderEntrySink {
     /// @return whether it is live
     boolean isLive();
 
+    /// How many reports this sink has dropped, since it was made, before any connection sent
+    /// them: a session that keeps its own reports drops its oldest when its store is full. A
+    /// session with no store of its own drops none.
+    ///
+    /// @return the count
+    default long droppedUnsent() {
+        return 0L;
+    }
+
     /// Sends an `ExecutionReport`.
     ///
     /// @param view the report
-    /// @param possResend whether it may have been sent before (a spare's takeover, ADR 043)
+    /// @param possResend whether a gateway before this one may have sent it (T-0513, ADR 056)
     /// @param shard the shard of the journal it comes from, or [#NO_SHARD]
     /// @param journalPosition its position in that journal, or [#NO_POSITION]
     /// @return a non-negative value once sent or stored; negative if it was not
@@ -59,6 +68,17 @@ public interface OrderEntrySink {
     /// @param journalPosition its position in that journal, or [#NO_POSITION]
     /// @return a non-negative value once sent or stored; negative if it was not
     long cancelReject(OeCancelRejectView view, int shard, long journalPosition);
+
+    /// T-0513 (ADR 056, section 5): sends an `OrderCancelReject` again, which a gateway before this
+    /// one may have sent: marked `PossResend=Y` where the session's protocol has the mark.
+    ///
+    /// @param view the reject
+    /// @param shard the shard of the journal it comes from
+    /// @param journalPosition its position in that journal
+    /// @return a non-negative value once sent or stored; negative if it was not
+    default long cancelRejectAgain(final OeCancelRejectView view, final int shard, final long journalPosition) {
+        return cancelReject(view, shard, journalPosition);
+    }
 
     /// Sends an `OrderMassCancelReport`.
     ///

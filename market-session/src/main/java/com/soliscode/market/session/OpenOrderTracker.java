@@ -46,6 +46,16 @@ public final class OpenOrderTracker {
         return true;
     }
 
+    /// T-0513 (ADR 056, section 4): tracks an order that a gateway reads back, at what was counted
+    /// for it when it was accepted. No limit applies: the order is open already.
+    ///
+    /// @param orderId the order identity
+    /// @param notional what was counted for it
+    public void installOrder(final long orderId, final long notional) {
+        Long before = orderNotionals.put(orderId, notional);
+        totalExposure = Notional.add(totalExposure, notional - (before != null ? before : 0L));
+    }
+
     /// Returns the notional tracked for an order (T-0219).
     ///
     /// @param orderId the order

@@ -20,13 +20,10 @@ import org.slf4j.LoggerFactory;
 import io.aeron.Publication;
 import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.builder.Encoder;
-import uk.co.real_logic.artio.builder.SessionHeaderEncoder;
 import uk.co.real_logic.artio.library.FixLibrary;
 import uk.co.real_logic.artio.library.SessionConfiguration;
 import uk.co.real_logic.artio.protocol.GatewayPublication;
 import uk.co.real_logic.artio.session.Session;
-import uk.co.real_logic.artio.session.SessionWriter;
-import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
 /// T-0152 — the single legal gateway for outbound `Session.trySend`.
 ///
@@ -164,12 +161,6 @@ public final class SessionOutboundWriter {
     /// ADR 045: sends retried because the publication was back-pressured.
     private static final AtomicLong RETRIED = new AtomicLong();
 
-    /// T-0269 (ADR 043): what records the sent messages for the process's spare.
-    private static volatile SessionJournal journal = SessionJournal.NONE;
-    /// The sending thread's copy of a message sent with an encoder, for the journal.
-    private static final ThreadLocal<MutableAsciiBuffer> JOURNAL_SCRATCH =
-            ThreadLocal.withInitial(() -> new MutableAsciiBuffer(new byte[64 * 1024]));
-
     static {
         try {
             MethodHandles.Lookup self = MethodHandles.lookup();
@@ -187,14 +178,6 @@ public final class SessionOutboundWriter {
 
     private SessionOutboundWriter() {
         // static utility
-    }
-
-    /// T-0269 (ADR 043): sets what records the messages sent on the process's order-entry sessions
-    /// for its spare.
-    ///
-    /// @param journalArg the record; [SessionJournal#NONE] for none
-    public static void journal(final SessionJournal journalArg) {
-        journal = journalArg;
     }
 
     /// Returns the object identifying `session`'s outbound
@@ -347,48 +330,6 @@ public final class SessionOutboundWriter {
         }
     }
 
-    /// T-0269: serialized `FixLibrary.followerSession`: the request is written through the
-    /// library's publication. The spare of an order-entry session process fills its engine's archive
-    /// through the writer it returns, with the messages the active process sent (ADR 043).
-    ///
-    /// @param library the Artio library
-    /// @param header the header that names the session (its SenderCompID and TargetCompID)
-    /// @param timeoutMs how long Artio waits for the engine
-    /// @return Artio's reply, eventually holding the writer
-    public static Reply<SessionWriter> followerSession(final FixLibrary library, final SessionHeaderEncoder header,
-            final long timeoutMs) {
-        ReentrantLock lock = lockFor(publicationLock(library));
-        lock.lock();
-        try {
-            return library.followerSession(header, timeoutMs);
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    /// T-0269: serialized `SessionWriter.send`: a message another engine sent, written to this
-    /// engine's archive under its own sequence number, not sent (ADR 043). The writer writes through
-    /// the library's publication, as every send does.
-    ///
-    /// @param library the Artio library the writer belongs to
-    /// @param writer the follower session's writer
-    /// @param buffer the message, framed
-    /// @param offset where it starts
-    /// @param length its length
-    /// @param seqNum its sequence number
-    /// @param messageType Artio packed message type
-    /// @return the Aeron position; negative on backpressure/failure
-    public static long followerSend(final FixLibrary library, final SessionWriter writer, final DirectBuffer buffer,
-            final int offset, final int length, final int seqNum, final long messageType) {
-        ReentrantLock lock = lockFor(publicationLock(library));
-        lock.lock();
-        try {
-            return writer.send(buffer, offset, length, seqNum, messageType);
-        } finally {
-            lock.unlock();
-        }
-    }
-
     private static PublicationLocks.PublicationLock lockFor(final Object publication) {
         return LOCKS.lockFor(publication);
     }
@@ -519,23 +460,13 @@ public final class SessionOutboundWriter {
             if (waitStart != NO_RECHECK && !open(lock, session, waitStart)) {
                 return GATED;
             }
-            long position;
             try {
-                position = session.trySend(encoder);
+                return session.trySend(encoder);
             } catch (final IndexOutOfBoundsException e) {
                 LOG.error("Message not sent, too large for the session buffer: session={} message={}",
                         session.id(), encoder.getClass().getSimpleName(), e);
                 return MESSAGE_TOO_LARGE;
             }
-            SessionJournal j = journal;
-            if (position > 0 && j.covers(session)) {
-                // The encoder holds the header the session gave it: encoded again, it is the message sent.
-                MutableAsciiBuffer copy = JOURNAL_SCRATCH.get();
-                long result = encoder.encode(copy, 0);
-                j.onSent(session, copy, Encoder.offset(result), Encoder.length(result), session.lastSentMsgSeqNum(),
-                        encoder.messageType());
-            }
-            return position;
         } finally {
             lock.unlock();
         }
@@ -612,12 +543,7 @@ public final class SessionOutboundWriter {
             }
             final int seqNum = session.lastSentMsgSeqNum() + 1;
             frame.frame(seqNum);
-            long position = session.trySend(frame.buffer(), frame.offset(), frame.length(), seqNum, messageType);
-            SessionJournal j = journal;
-            if (position > 0 && j.covers(session)) {
-                j.onSent(session, frame.buffer(), frame.offset(), frame.length(), seqNum, messageType);
-            }
-            return position;
+            return session.trySend(frame.buffer(), frame.offset(), frame.length(), seqNum, messageType);
         } finally {
             lock.unlock();
         }

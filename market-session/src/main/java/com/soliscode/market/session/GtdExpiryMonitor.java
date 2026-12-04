@@ -54,6 +54,8 @@ public final class GtdExpiryMonitor implements Runnable {
 
     /// Lock object used by session thread to notify the monitor after registration.
     private final Object lock = new Object();
+    /// T-0513: counts [#forget]; guarded by `lock`.
+    private long generation;
 
     /// T-0230: orders whose expiry cancel has been dispatched and not yet answered. The cancel's
     /// confirmation is reported to the participant as an expiry, not a cancellation.
@@ -207,6 +209,17 @@ public final class GtdExpiryMonitor implements Runnable {
                     due.size());
         }
         return due.size();
+    }
+
+    /// T-0513: forgets every registered order, and those whose expiry is on its way: a gateway
+    /// that reads its state back again registers the orders of the new state ([#recover]).
+    public void forget() {
+        synchronized (lock) {
+            expiryQueue.clear();
+            generation++; // what the monitor's thread has taken already is not sent, and not queued again
+        }
+        expiring.clear();
+        overdueAtRecovery.clear();
     }
 
     /// T-0242: sets how the monitor learns when an instrument next opens (the instruments'
@@ -420,8 +433,14 @@ public final class GtdExpiryMonitor implements Runnable {
 
             // Drain all expired entries
             long now = clock.getAsLong();
-            for (final GtdEntry expired : take(e -> e.expireAt() <= now)) {
-                dispatchExpiry(expired);
+            final List<GtdEntry> due;
+            final long taken;
+            synchronized (lock) {
+                due = take(e -> e.expireAt() <= now);
+                taken = generation;
+            }
+            for (final GtdEntry expired : due) {
+                dispatchExpiry(expired, taken);
             }
         }
     }
@@ -441,10 +460,26 @@ public final class GtdExpiryMonitor implements Runnable {
     // --- private helpers ---
 
     private void dispatchExpiry(final GtdEntry entry) {
+        final long now;
+        synchronized (lock) {
+            now = generation;
+        }
+        dispatchExpiry(entry, now);
+    }
+
+    /// Sends an order's expiry, unless the orders were forgotten ([#forget]) since the entry was
+    /// taken (`taken` is the generation then): an entry of a state that was dropped is not sent,
+    /// and is not queued again.
+    private void dispatchExpiry(final GtdEntry entry, final long taken) {
         try {
+            synchronized (lock) {
+                if (taken != generation) {
+                    return;
+                }
+            }
             lastDispatchMillis = clock.getAsLong();
             if (entry.suspended()) {
-                endSuspended(entry);
+                endSuspended(entry, taken);
                 return;
             }
             MatchingCommand cancelCmd = cancelCommandFactory.buildCancel(
@@ -458,7 +493,9 @@ public final class GtdExpiryMonitor implements Runnable {
                 LOG.error("GTD expiry dispatch FAILED (queue full): orderId={} — requeued",
                         entry.orderId());
                 synchronized (lock) {
-                    expiryQueue.add(entry);
+                    if (taken == generation) {
+                        expiryQueue.add(entry);
+                    }
                 }
                 return;
             }
@@ -473,13 +510,15 @@ public final class GtdExpiryMonitor implements Runnable {
 
     /// T-0543: a suspended order's expiry is the end entry of its record in the shard's log. The
     /// replies to its client, and the order's context, are T-0496's.
-    private void endSuspended(final GtdEntry entry) {
+    private void endSuspended(final GtdEntry entry, final long taken) {
         if (!sessionDispatcher.dispatchSuspendedEnd(entry.instrumentId(), entry.orderId(), Transport.END_EXPIRED,
                 "", 0L)) {
             lastDispatchOutcome = "failed: suspended order " + entry.orderId() + " requeued";
             LOG.error("The end of suspended order {} at its expiry was not sent; requeued", entry.orderId());
             synchronized (lock) {
-                expiryQueue.add(entry);
+                if (taken == generation) {
+                    expiryQueue.add(entry);
+                }
             }
             return;
         }

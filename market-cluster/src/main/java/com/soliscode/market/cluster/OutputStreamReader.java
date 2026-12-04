@@ -7,6 +7,7 @@ package com.soliscode.market.cluster;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 
@@ -127,6 +128,8 @@ public final class OutputStreamReader implements AutoCloseable {
         }
     }
     private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
+    private static final long NO_START = -1L;
+    private static final long START_AT_NEXT = -2L;
 
     private final Subscription subscription;
     private final EventHandler handler;
@@ -151,6 +154,14 @@ public final class OutputStreamReader implements AutoCloseable {
     private volatile long replayRefusals;
     /// T-0266: a consumer that starts from the stream's current record, not its first.
     private boolean startAtFirstRecord;
+    /// T-0513: a consumer that reads nothing until it is told where to start ([#waitForStart]).
+    private volatile boolean waiting;
+    /// T-0513: where the consumer asked to start, set by any thread and taken by [#poll]:
+    /// [#NO_START], a record number to start after, or [#START_AT_NEXT].
+    private volatile long startRequest = NO_START;
+    /// T-0513: the record after which this reader delivers everything, once it has started as it
+    /// was asked to; [#NO_START] until then.
+    private volatile long startedAfter = NO_START;
 
     private long lastEventNumber;
     /// The highest record number the leader has announced (in an acknowledgement); written by
@@ -262,21 +273,94 @@ public final class OutputStreamReader implements AutoCloseable {
         this.startAtFirstRecord = true;
     }
 
+    /// T-0513 (ADR 056, section 4): the consumer reads nothing until it says where to start
+    /// ([#startAfter], [#startAtNextRecord]). A gateway does this: it starts after its fence
+    /// record, which it knows only once the shard has given its epoch. Until then every record is
+    /// passed by, but a fork's record and a fence record are still looked at. Call before the first
+    /// [#poll].
+    public void waitForStart() {
+        this.waiting = true;
+    }
+
+    /// T-0513: starts, or starts again, after a record: every record up to it counts as delivered,
+    /// what is held out of order is dropped, and the leader is asked for what follows. May be called
+    /// from any thread; the thread that polls makes the change at its next [#poll].
+    ///
+    /// @param recordNumber the record to start after
+    public void startAfter(final long recordNumber) {
+        if (recordNumber < 0) {
+            throw new IllegalArgumentException("record number " + recordNumber);
+        }
+        startRequest = recordNumber;
+    }
+
+    /// T-0513: starts, or starts again, at the next record that arrives, whatever its number: what
+    /// came before is not asked for. May be called from any thread; the thread that polls makes the
+    /// change at its next [#poll].
+    public void startAtNextRecord() {
+        startRequest = START_AT_NEXT;
+    }
+
+    /// T-0513: whether the consumer still waits to be told where to start. The thread that polls.
+    ///
+    /// @return whether waiting
+    public boolean waitingForStart() {
+        return waiting || startRequest != NO_START;
+    }
+
+    /// Makes the start that was asked for, on the thread that polls.
+    private void startIfAsked() {
+        long request = startRequest;
+        if (request == NO_START) {
+            return;
+        }
+        // The start's own value before the request is taken away: a reader of startedAfter() sees
+        // "not started" until the new start is made, never the one before it.
+        startedAfter = NO_START;
+        startRequest = NO_START;
+        waiting = false;
+        Arrays.fill(heldNumbers, 0L);
+        highestSeen = 0L;
+        refusedFrom = 0L;
+        replayRequestedFrom = 0L;
+        if (request == START_AT_NEXT) {
+            // Nothing that the leader has announced so far is asked for: the next record is a new one.
+            lastEventNumber = Math.max(lastEventNumber, announced);
+            startAtFirstRecord = true;
+            return;
+        }
+        startAtFirstRecord = false;
+        lastEventNumber = request;
+        startedAfter = request;
+        requestReplay(Long.MAX_VALUE, true);
+    }
+
+    /// T-0513: the record after which this reader delivers every record, since its last
+    /// [#startAfter] or [#startAtNextRecord]. May be called from any thread.
+    ///
+    /// @return the record number, or -1 while the start that was asked for has not been made (no
+    ///         record has arrived yet, for a start at the next record)
+    public long startedAfter() {
+        return startRequest != NO_START ? NO_START : startedAfter;
+    }
+
     /// Polls the stream.
     ///
     /// @param limit the most fragments to read
     /// @return the fragments read
     public int poll(final int limit) {
+        startIfAsked();
         if (newImage) {
             newImage = false;
-            if (!startAtFirstRecord) {
+            if (!startAtFirstRecord && !waiting) {
                 requestReplay(Long.MAX_VALUE, true);
             }
         }
         int fragments = subscription.poll(fragmentHandler, limit);
         if (fragments > 0) {
             lastProgressNanos = System.nanoTime();
-        } else if (announced > lastEventNumber && System.nanoTime() - lastProgressNanos > REPLAY_INTERVAL_NANOS) {
+        } else if (!waiting && announced > lastEventNumber
+                && System.nanoTime() - lastProgressNanos > REPLAY_INTERVAL_NANOS) {
             // The leader has written records this consumer has not seen, and none is arriving: the
             // tail of the stream was lost (an offer the leader gave up on, before a quiet spell).
             requestReplay(announced, false);
@@ -302,7 +386,9 @@ public final class OutputStreamReader implements AutoCloseable {
     /// the leader before refused is asked of this one, whose ring may hold it.
     public void onNewLeader() {
         refusedFrom = 0L;
-        requestReplay(Long.MAX_VALUE, true);
+        if (!waiting) {
+            requestReplay(Long.MAX_VALUE, true);
+        }
     }
 
     /// The highest record number the leader has announced (T-0269). May be called from any thread.
@@ -365,9 +451,14 @@ public final class OutputStreamReader implements AutoCloseable {
         if (length >= ClusterProtocol.OUT_BODY_OFFSET + ClusterProtocol.OUT_INCARNATION_BODY_LENGTH) {
             lookForFork(buffer, offset);
         }
+        if (waiting) {
+            passByWhileWaiting(buffer, offset, length);
+            return;
+        }
         if (startAtFirstRecord) {
             startAtFirstRecord = false;
             lastEventNumber = number - 1;
+            startedAfter = lastEventNumber;
         }
         if (number <= lastEventNumber) {
             duplicates++;
@@ -380,8 +471,12 @@ public final class OutputStreamReader implements AutoCloseable {
             onOutOfOrder(number, buffer, offset, length);
             return;
         }
+        deliverWithHeld(number, buffer, offset, length);
+    }
+
+    /// Delivers the next record in order, then what was held behind it.
+    private void deliverWithHeld(final long number, final DirectBuffer buffer, final int offset, final int length) {
         deliver(number, buffer, offset, length);
-        // Deliver what was held behind it.
         while (true) {
             long next = lastEventNumber + 1;
             int slot = (int) (next & (HOLD - 1));
@@ -394,6 +489,20 @@ public final class OutputStreamReader implements AutoCloseable {
         if (highestSeen > lastEventNumber && replayRequestedFrom != lastEventNumber + 1) {
             // Still a hole further on: ask for it.
             requestReplay(holeEnd(), false);
+        }
+    }
+
+    /// T-0513: a record that arrives before the consumer has said where it starts is not delivered.
+    /// A fence record is still given to its handler: a gateway that waits for its own grant keeps
+    /// the fence records of its producer that it reads meanwhile, and judges them at the grant.
+    private void passByWhileWaiting(final DirectBuffer buffer, final int offset, final int length) {
+        int kindField = buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET);
+        if (ClusterProtocol.versionOf(kindField) == ClusterProtocol.FORMAT_VERSION
+                && ClusterProtocol.kindOf(kindField) == ClusterProtocol.OUT_FENCE
+                && length >= ClusterProtocol.OUT_BODY_OFFSET + 2 * Integer.BYTES) {
+            int body = offset + ClusterProtocol.OUT_BODY_OFFSET;
+            fenceHandler.onFence(buffer.getLong(offset + ClusterProtocol.OUT_EVENT_OFFSET), buffer.getInt(body),
+                    buffer.getInt(body + Integer.BYTES));
         }
     }
 

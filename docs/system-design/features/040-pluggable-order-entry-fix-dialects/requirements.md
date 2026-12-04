@@ -291,7 +291,7 @@ MUST NOT interpret it.
 ### T-0182 — FIX 5.0 SP2 / FIXT.1.1 order-entry dialect
 - [x] `fix.5.0sp2.oe.standard` plugin (FIXT.1.1, `applVerId=9`); full order
   lifecycle over FIXT.1.1; NEG-4 (per-message `ApplVerID`). As built: design §6.2. Outbound
-  messages have `1128=9`. Not with session replication until #491.
+  messages have `1128=9`. Until T-0513 not with session replication (#491); T-0513 removed session replication, so every process has it.
 
 ### T-0183 — FIX 4.2 order-entry dialect
 - [ ] `fix.4.2.oe.standard` plugin (`BeginString=FIX.4.2`); CAP-1/CAP-2 version

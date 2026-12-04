@@ -13,7 +13,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
@@ -301,11 +300,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private final InboundOrderContext inboundContext = new InboundOrderContext();
     /// Feature 042: the arriving message as the throttle sees it; library poll thread only.
     private final QueuedRequest inboundRequest = new QueuedRequest();
-    /// T-0269: a spare that took over: the replaced process's orders it has no context for.
-    private volatile @Nullable OrphanOrders orphans;
-    /// T-0269: sets a resumed session's sequence numbers when it is acquired, before its Logon is
-    /// answered (a spare's sessions continue the replaced process's numbers).
-    private volatile Consumer<Session> resumption = session -> { };
+    /// T-0513 (ADR 056, section 5): on a matching cluster, what is done with a session's reports at
+    /// its logon and logoff; `null` elsewhere.
+    private volatile @Nullable SessionReports sessionReports;
+    /// T-0513: the connection that each session was reported as logged on with.
+    private final Map<Session, Long> reportedConnections = new ConcurrentHashMap<>();
     /// T-0237: the sessions held offline, and the daily sequence resets; none until wired.
     private volatile @Nullable OfflineSessions offlineSessions;
     private volatile SequenceResets sequenceResets = new SequenceResets();
@@ -476,32 +475,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return session != null ? new ArtioSessionSink(session, oeSender) : null;
     }
 
-    /// T-0269 (ADR 043): a spare taking over: the replaced process's orders it has no context for,
-    /// taken from their participants' resends.
-    ///
-    /// @param orphansArg the kept orders
-    public void setOrphanOrders(final OrphanOrders orphansArg) {
-        this.orphans = orphansArg;
-    }
-
-    /// T-0269 (ADR 043): what sets the sequence numbers of each session acquired, before its Logon
-    /// is answered: a spare continues the numbers of the process it replaced.
-    ///
-    /// @param resumptionArg the hook
-    public void setSessionResumption(final Consumer<Session> resumptionArg) {
-        this.resumption = resumptionArg;
-    }
-
-    /// T-0269 (ADR 043): registers a session a spare takes over while its participant is not
-    /// connected (an offline Artio session): the participant's reports are routed to it, and Artio
-    /// keeps them for the participant's resend request. The logon gates do not apply: they are for
-    /// the participant's own logon, which re-registers the session.
-    ///
-    /// @param session the offline session
-    public void registerTakenOverSession(final Session session) {
-        registerSession(session, false);
-    }
-
     /// Sets the recovery-complete flag. Called by event-log catch-up
     /// in Topology B/C.
     public void setRecoveryComplete() {
@@ -536,7 +509,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param floor the lowest counter value already reserved
     public void raiseOrderIdFloor(final long floor) {
         orderIdSource.raiseFloor(floor);
-        LOG.info("orderId counter raised above {} (producer epoch)", floor);
+        LOG.info("orderId counter raised above {}", floor);
+    }
+
+    /// T-0513 (ADR 056, section 4): the sessions that log on from now are numbered above `floor`.
+    /// A gateway that has read its state back holds orders whose ids carry the session numbers of
+    /// the gateway before; no new session is given one of those.
+    ///
+    /// @param floor the highest session number already in use
+    public void raiseSessionIdFloor(final int floor) {
+        sessionIdCounter.accumulateAndGet(floor + 1, Math::max);
     }
 
     /// Enables / disables the quiescence gate that blocks new logons
@@ -673,13 +655,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         LOG.debug("onSessionAcquired: id={} {}", session.id(), binding.keyText(session));
         // T-0181: the session's dialect first, so nothing is sent to it in another one.
         final String mismatch = binding.onAcquired(session);
-        resumption.accept(session);
         if (mismatch != null) {
             binding.logout(session, mismatch);
             return this;
         }
-        // T-0237: a session held offline for its participant's reports is not a logon. A session a
-        // spare takes over offline (T-0269) is registered, as before: its logon finds it registered.
+        // T-0237: a session held offline for its participant's reports is not a logon.
         final OfflineSessions offline = offlineSessions;
         if (offline != null && offline.onAcquired(session)) {
             return this;
@@ -716,6 +696,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.offlineSessions = offlineArg;
     }
 
+    /// T-0513 (ADR 056, section 5): on a matching cluster, sets what is done with a session's
+    /// reports at its logon and logoff. No session is then held offline.
+    ///
+    /// @param reports the gateway's handling of the sessions' reports
+    public void setSessionReports(final SessionReports reports) {
+        this.sessionReports = reports;
+    }
+
     /// T-0303: the RFQ logon gate shared with the RFQ response poller (Feature 011 Rule DC-3).
     ///
     /// @param gate the gate
@@ -738,6 +726,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (offline == null) {
             return;
         }
+        if (sessionReports != null) {
+            // T-0513 (ADR 056, section 5): on a matching cluster no session is held offline. The
+            // reports made while a participant is away are fetched from a replica at its Logon.
+            offline.letGo(session);
+            return;
+        }
         offline.letGo(session); // T-0182: first, whatever the reason
         CompositeKey ck = session.compositeKey();
         SessionRegistry.SessionInfo info = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
@@ -752,10 +746,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// logon) and `onSessionStart` (sequence-reset while connected). Idempotent
     /// for the same composite key.
     private void registerSession(final Session session) {
-        registerSession(session, true);
-    }
-
-    private void registerSession(final Session session, final boolean gates) {
         String compositeKey = binding.keyText(session);
         CompositeKey ck = session.compositeKey();
         String senderCompId = ck.localCompId();
@@ -784,7 +774,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             reattach(session, compositeKey, targetCompId);
             return;
         }
-        if (gates && rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
+        if (rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
             if (offlineSessions != null && !sessionByParticipantCompId.containsKey(targetCompId)) {
                 offlineSessions.onRefused(session); // T-0182: until it disconnects, and is held again
             }
@@ -835,9 +825,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         Session registered = sessionByCompositeKey.get(compositeKey);
         Integer intId = intSessionIdByCompositeKey.get(compositeKey);
         Integer takenOverDealer = dealerCompIdToId.get(targetCompId);
-        // T-0543: its logon entry, once its participant is connected
-        orderEntrySessions.logon(session.state() != SessionState.DISCONNECTED, intId, targetCompId,
-                session.lastReceivedMsgSeqNum());
+        // T-0543: its logon entry, once its participant is connected. T-0513: on a matching cluster
+        // the entry is sent once the session's waiting reports are (registerOrderEntry).
+        if (sessionReports == null) {
+            orderEntrySessions.logon(session.state() != SessionState.DISCONNECTED, intId, targetCompId,
+                    session.lastReceivedMsgSeqNum());
+        }
         if (registered != null && registered != session && intId != null) {
             sessionByCompositeKey.put(compositeKey, session);
             sessionByIntId.put(intId, session);
@@ -894,8 +887,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
         registerDealer(session, info, compositeKey, targetCompId, intSessionId);
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
-        orderEntrySessions.logon(session.state() != SessionState.DISCONNECTED, intSessionId, targetCompId,
-                session.lastReceivedMsgSeqNum());
+        final boolean connected = session.state() != SessionState.DISCONNECTED;
+        final long logonNumber = session.lastReceivedMsgSeqNum();
+        final SessionReports reports = sessionReports;
+        if (reports != null && connected) {
+            // T-0513: the logon entry goes to the shards after the reports that wait are sent.
+            final long connectionId = session.connectionId();
+            reportedConnections.put(session, connectionId);
+            reports.loggedOn(targetCompId, connectionId,
+                    orderEntrySessions.logonLater(intSessionId, targetCompId, logonNumber));
+        } else {
+            orderEntrySessions.logon(connected, intSessionId, targetCompId, logonNumber);
+        }
     }
 
     /// Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
@@ -1001,7 +1004,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
         // T-0148: drop the participant lookup only if it still points at
         // THIS session — a displacement re-logon has already replaced it.
-        sessionByParticipantCompId.remove(ck.remoteCompId(), session);
+        final boolean last = sessionByParticipantCompId.remove(ck.remoteCompId(), session);
+        final SessionReports reports = sessionReports;
+        // T-0513: the connection that the session was registered with: a session that has ended
+        // may not say its connection any more.
+        final Long reportedConnection = reportedConnections.remove(session);
+        if (reports != null && last && reportedConnection != null) {
+            reports.loggedOff(ck.remoteCompId(), reportedConnection); // its reports are counted from here on
+        }
 
         if (reason == DisconnectReason.SLOW_CONSUMER) {
             // ADR 045: the engine disconnected a client that did not read its reports, alone. It
@@ -1341,8 +1351,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
         SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
         if ((inboundContext.possDup || inboundContext.replayedRepeat) && isOrderRequest(messageType)
-                && takenOverResend(messageType, buffer, offset, length, intSessionId, firmId, participantCompId,
-                        rejectCallback, compositeKey)) {
+                && alreadyTaken(compositeKey)) {
             return;
         }
         if (dispatchOrderRequest(buffer, offset, length, messageType, intSessionId, firmId, participantCompId,
@@ -1681,46 +1690,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 || messageType == MSG_TYPE_ORDER_CANCEL_REPLACE;
     }
 
-    /// T-0269 (ADR 043): an order request sent again (`PossDupFlag=Y`) that was already taken. A
-    /// session that resumed asks for what it holds no record of; the participant sends it again,
-    /// and a request this session layer has (its `ClOrdID` is known), or the matching cluster has
-    /// applied, is not taken twice. An order of the replaced process the spare has no context for
-    /// ([OrphanOrders]) is taken from its resend: its context is the resend, its id the one it had,
-    /// and it is not sent to the matching cluster again.
-    ///
-    /// T-0456: so is one the engine replays as it hands the session over, at or below the highest
-    /// message taken: the replay may start before requests already taken.
+    /// An order request sent again (`PossDupFlag=Y`) whose `ClOrdID` this session layer knows is not
+    /// taken twice. T-0456: so is one the engine replays as it hands the session over, at or below
+    /// the highest message taken: the replay may start before requests already taken.
     ///
     /// @return whether the request was dealt with (and must not be dispatched)
-    private boolean takenOverResend(final long messageType, final DirectBuffer buffer, final int offset,
-            final int length, final int intSessionId, final int firmId, final String participantCompId,
-            final ArtioFixTranslator.RejectionCallback rejectCallback, final String compositeKey) {
+    private boolean alreadyTaken(final String compositeKey) {
         final String clOrdId = inboundContext.clOrdId;
-        if (clOrdId == null) {
+        if (clOrdId == null || !orderContextStore.isClOrdIdUsed(clOrdId)) {
             return false;
         }
-        final OrphanOrders kept = orphans;
-        if (orderContextStore.isClOrdIdUsed(clOrdId) || (kept != null && kept.wasApplied(clOrdId))) {
-            LOG.info("Resent or replayed request ClOrdID={} on {} was already taken: not applied again", clOrdId,
-                    compositeKey);
-            return true;
-        }
-        if (kept == null || messageType != MSG_TYPE_NEW_ORDER_SINGLE) {
-            return false;
-        }
-        final long orderId = kept.find(participantCompId, clOrdId);
-        if (orderId < 0L) {
-            return false;
-        }
-        // T-0375: taking an order of the replaced process over from its resend is not order entry: the
-        // order is live in matching already, so it is not throttled, queued or counted for OTR.
-        MatchingCommand cmd = artioFixTranslator.translateNewOrder(buffer, offset, length, intSessionId, orderId,
-                firmId, participantCompId, /* restingOrderCount */ 0, null, rejectCallback);
-        if (cmd == null) {
-            LOG.error("Order {} ClOrdID={} of the replaced process could not be taken from its resend", orderId,
-                    clOrdId);
-        }
-        kept.claim(orderId);
+        LOG.info("Resent or replayed request ClOrdID={} on {} was already taken: not applied again", clOrdId,
+                compositeKey);
         return true;
     }
 

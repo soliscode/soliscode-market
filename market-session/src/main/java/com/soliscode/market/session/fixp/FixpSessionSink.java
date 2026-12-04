@@ -52,6 +52,11 @@ final class FixpSessionSink implements OrderEntrySink {
         return session;
     }
 
+    @Override
+    public long droppedUnsent() {
+        return session.evictedUnsent();
+    }
+
     /// Sets whether a connection is established.
     ///
     /// @param liveArg whether one is

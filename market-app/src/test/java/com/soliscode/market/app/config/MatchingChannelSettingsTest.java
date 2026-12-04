@@ -75,6 +75,53 @@ class MatchingChannelSettingsTest {
     }
 
     @Test
+    @DisplayName("T-0513: a gateway holds each shard's output, up to the kept-records setting, and stops through "
+            + "the guard when the leader can no longer fill a hole in it; another producer holds nothing")
+    void aGatewayHoldsItsOutputAndStopsWhenItIsLost() throws InterruptedException {
+        List<Integer> exits = new CopyOnWriteArrayList<>();
+        AeronClientTerminationGuard guard = new AeronClientTerminationGuard(60_000L, 60_000L, exits::add, code -> { });
+        ClusterSessionTransport first = mock(ClusterSessionTransport.class);
+        ClusterSessionTransport second = mock(ClusterSessionTransport.class);
+        StandardEnvironment gateway = new StandardEnvironment();
+        gateway.setActiveProfiles("session-active");
+        gateway.setConversionService(
+                (ConfigurableConversionService) ApplicationConversionService.getSharedInstance());
+
+        MatchingChannelCluster.watch(new ClusterSessionTransport[] {first}, gateway, guard, "session");
+        verify(first).holdOutput(1_000_000L);
+
+        gateway.getPropertySources().addFirst(new MapPropertySource("test",
+                Map.of("market.session.read-back.kept-records", "5000")));
+        MatchingChannelCluster.watch(new ClusterSessionTransport[] {first, second}, gateway, guard, "session");
+        verify(first).holdOutput(5_000L);
+        verify(second).holdOutput(5_000L);
+        ArgumentCaptor<Runnable> lost = ArgumentCaptor.forClass(Runnable.class);
+        verify(second).onOutputLost(lost.capture());
+        assertThat(exits).as("nothing stops while the output is whole").isEmpty();
+
+        lost.getValue().run();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (exits.isEmpty() && System.nanoTime() < deadline) {
+            TimeUnit.MILLISECONDS.sleep(5);
+        }
+        assertThat(exits).as("it stops as a fenced gateway does, and reads back at its next start")
+                .containsExactly(AeronClientTerminationGuard.FENCED_EXIT_CODE);
+
+        // With no guard the loss is only logged.
+        ClusterSessionTransport unguarded = mock(ClusterSessionTransport.class);
+        MatchingChannelCluster.watch(new ClusterSessionTransport[] {unguarded}, gateway, null, "session");
+        verify(unguarded).onOutputLost(lost.capture());
+        assertThatCode(() -> lost.getValue().run()).doesNotThrowAnyException();
+
+        // Any other producer (the admin process) builds no state from the output: it holds nothing.
+        ClusterSessionTransport admin = mock(ClusterSessionTransport.class);
+        MatchingChannelCluster.watch(new ClusterSessionTransport[] {admin}, new StandardEnvironment(), guard,
+                "admin");
+        verify(admin, never()).holdOutput(anyLong());
+        verify(admin, never()).onOutputLost(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     @DisplayName("T-0543: a process that is given the epoch setting does not start, and the message names it; "
             + "without it the settings are read, with the process's start time for its ids")
     void theEpochSettingStopsTheStart() {
@@ -87,8 +134,6 @@ class MatchingChannelSettingsTest {
 
         MatchingChannelCluster.Settings read = MatchingChannelCluster.Settings.of(environment);
         assertThat(read.producerId()).isEqualTo(1);
-        assertThat(read.startSeconds()).isCloseTo(MatchingChannelCluster.secondsNow(),
-                org.assertj.core.data.Offset.offset(5));
 
         settings.put("market.transport.matching-channel.cluster.epoch", "12345");
         assertThatThrownBy(() -> MatchingChannelCluster.Settings.of(environment))

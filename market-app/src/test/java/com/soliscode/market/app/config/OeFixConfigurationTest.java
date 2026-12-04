@@ -23,8 +23,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.support.BeanDefinitionBuilder;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
@@ -84,7 +82,7 @@ class OeFixConfigurationTest {
 
     private static final OeSessionSetup BY_VERSION =
             OeSessionSetup.byVersion(OeFixConfiguration.SESSION_BEGIN_STRING);
-    private static final OeSessionSetup REPLICATED =
+    private static final OeSessionSetup ONE_VERSION =
             OeSessionSetup.oneVersion(OeFixConfiguration.SESSION_BEGIN_STRING);
 
     private final OeFixConfiguration configuration = new OeFixConfiguration();
@@ -177,26 +175,26 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    @DisplayName("T-0182: with replication a FIXT.1.1 default stops the start-up, and its mapping's Logons are refused")
-    void withReplicationFixtIsNotSupported() {
+    @DisplayName("T-0182: with one version a FIXT.1.1 default stops the start-up, and its mapping's Logons are refused")
+    void withOneVersionFixtIsNotSupported() {
         OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(FIXT, "FIXT.1.1", "9"));
 
         assertThatThrownBy(() -> configuration.oeSessionDialects(registry,
-                bind(Map.of("market.oe-fix.default-dialect", FIXT)), features(true), REPLICATED))
+                bind(Map.of("market.oe-fix.default-dialect", FIXT)), features(true), ONE_VERSION))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("market.oe-fix.default-dialect: The default order-entry dialect '" + FIXT
                         + "' has BeginString FIXT.1.1, for which the order-entry engine has no session dictionary "
                         + "(it has [FIX.4.4]); it is not supported yet");
         OeSessionDialects mapped = configuration.oeSessionDialects(registry,
-                bind(Map.of("market.oe-fix.dialects.FIXTCLIENT", FIXT)), features(true), REPLICATED);
+                bind(Map.of("market.oe-fix.dialects.FIXTCLIENT", FIXT)), features(true), ONE_VERSION);
         assertThat(mapped.onLogon("FIXTCLIENT", "FIXT.1.1", null, 2L)).isEqualTo(new OeSessionDialects.LogonRefusal(
                 "UNSUPPORTED_DIALECT: FIXT.1.1 order entry (" + FIXT + ") is not supported"));
         assertThat(OeFixConfiguration.SESSION_BEGIN_STRING).isEqualTo("FIX.4.4");
     }
 
     @Test
-    @DisplayName("T-0182: without replication a FIXT.1.1 dialect needs ApplVerID 9, and FIX 4.2 has no dictionary")
-    void withoutReplicationOnlyApplVerId9IsSupported() {
+    @DisplayName("T-0182: by version a FIXT.1.1 dialect needs ApplVerID 9, and FIX 4.2 has no dictionary")
+    void byVersionOnlyApplVerId9IsSupported() {
         OeFixPluginRegistry registry = started(new Fix44OeStandardPlugin(), new Renamed(FIXT, "FIXT.1.1", "9"),
                 new Renamed("test.sp1", "FIXT.1.1", "8"), new Renamed("test.42", "FIX.4.2", null));
 
@@ -223,7 +221,7 @@ class OeFixConfigurationTest {
         assertThat(warnings(() -> configuration.oeSessionDialects(registry, properties, features(true), BY_VERSION)))
                 .containsExactly("market.oe-fix.dialects.SP1 = test.sp1 has ApplVerID 8, but FIXT.1.1 order entry "
                         + "supports only ApplVerID 9: its Logons are refused");
-        assertThat(warnings(() -> configuration.oeSessionDialects(registry, properties, features(true), REPLICATED)))
+        assertThat(warnings(() -> configuration.oeSessionDialects(registry, properties, features(true), ONE_VERSION)))
                 .containsExactlyInAnyOrder("market.oe-fix.dialects.SP1 = test.sp1 has BeginString FIXT.1.1, which "
                         + "order entry does not support yet: its Logons are refused",
                         "market.oe-fix.dialects.SP2 = " + FIXT + " has BeginString FIXT.1.1, which order entry does "
@@ -231,17 +229,9 @@ class OeFixConfigurationTest {
     }
 
     @Test
-    @DisplayName("T-0182: the setup is replication's where its archive is defined, which is not created to find out")
-    void theSetupIsReplicationsWhereItsArchiveIsDefined() {
-        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
-        assertThat(configuration.oeSessionSetup(beans).versions()).containsExactly("FIX.4.4", "FIXT.1.1");
-
-        beans.registerBeanDefinition("archive", BeanDefinitionBuilder.genericBeanDefinition(
-                SessionReplicationArchive.class, () -> {
-                    throw new IllegalStateException("created");
-                }).getBeanDefinition());
-        assertThat(configuration.oeSessionSetup(beans).versions()).containsExactly("FIX.4.4");
-        assertThat(beans.containsSingleton("archive")).isFalse();
+    @DisplayName("T-0182: the setup keys sessions by version, with FIXT.1.1 beside the engine's own version")
+    void theSetupIsByVersion() {
+        assertThat(configuration.oeSessionSetup().versions()).containsExactly("FIX.4.4", "FIXT.1.1");
     }
 
     @Test
@@ -279,7 +269,7 @@ class OeFixConfigurationTest {
         }
 
         OeFixPluginRegistry registry = configuration.oeFixPluginRegistry(mapped, CLASS_PATH);
-        assertThat(configuration.oeSessionDialects(registry, mapped, features(true), REPLICATED)
+        assertThat(configuration.oeSessionDialects(registry, mapped, features(true), ONE_VERSION)
                 .onLogon("SP2", "FIXT.1.1", "9", 4L)).isEqualTo(new OeSessionDialects.LogonRefusal(
                         "UNSUPPORTED_DIALECT: FIXT.1.1 order entry (" + sp2 + ") is not supported"));
         registry.stop();

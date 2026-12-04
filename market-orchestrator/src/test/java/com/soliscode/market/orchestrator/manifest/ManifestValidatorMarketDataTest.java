@@ -25,8 +25,9 @@ class ManifestValidatorMarketDataTest {
         return new DeploymentManifest(1, TopologyKind.C, "us-test", new ArtifactSpec("/a.jar", "/o.yml"),
             List.of(
                 new HostSpec("host-1", "10.0.0.1", host1),
+                // T-0513: the gateway on a cluster reads its state back from an aggregation replica.
                 new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA,
-                    RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD)),
+                    RoleSpec.AGGREGATION_REPLICA, RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD)),
                 new HostSpec("host-3", "10.0.0.3", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA,
                     RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ETCD))),
             new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 2,

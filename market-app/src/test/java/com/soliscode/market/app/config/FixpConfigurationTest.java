@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import com.soliscode.market.api.Principal;
@@ -119,9 +120,26 @@ class FixpConfigurationTest {
                 VenueClock.SYSTEM, new StandardEnvironment());
         assertThat(heap.list()).hasSize(2);
         heap.list().forEach(s -> s.close());
-        assertThatThrownBy(() -> FixpConfiguration.stores(enabled, MarketTopology.MULTI_MACHINE, " ", 1))
+        assertThatThrownBy(() -> FixpConfiguration.stores(enabled, MarketTopology.MULTI_MACHINE, " ", 1, false))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("market.persistence.session-path");
+
+        // T-0513: on a matching cluster a session's store is new at every start, whatever the path says.
+        Path unused = dir.resolve("on-a-cluster");
+        StandardEnvironment cluster = new StandardEnvironment();
+        cluster.getPropertySources().addFirst(new MapPropertySource("test",
+                Map.of("market.transport.matching-channel.type", "cluster")));
+        assertThat(FixpConfiguration.onCluster(cluster)).isTrue();
+        assertThat(FixpConfiguration.onCluster(new StandardEnvironment())).isFalse();
+        FixpConfiguration.FixpSessions fresh = configuration.fixpSessions(registry, enabled,
+                topology(MarketTopology.MULTI_MACHINE), unused.toString(), VenueClock.SYSTEM, cluster);
+        assertThat(fresh.list()).hasSize(2);
+        assertThat(Files.exists(unused)).as("nothing is kept under the session path").isFalse();
+        assertThat(fresh.list()).as("each has a store for the reports that the read-back gives it")
+                .allMatch(s -> s.isTaken(0L, 0L));
+        assertThat(heap.list()).as("off a cluster a session has no store before its Negotiate")
+                .noneMatch(s -> s.isTaken(0L, 0L));
+        fresh.list().forEach(s -> s.close());
     }
 
     @Test
@@ -140,7 +158,11 @@ class FixpConfigurationTest {
         assertThat(acceptor.session("FIX1")).isNull();
 
         BoundPorts ports = new BoundPorts();
-        FixpConfiguration.FixpBinder binder = configuration.fixpBinder(acceptor, enabled, ports, "ACTIVE");
+        GatewayReadBack gatewayReadBack = mock(GatewayReadBack.class);
+        FixpConfiguration.FixpBinder binder =
+                configuration.fixpBinder(acceptor, enabled, ports, "ACTIVE", readBack(gatewayReadBack));
+        verify(gatewayReadBack).run(); // T-0513: on a matching cluster the state is read back first,
+        assertThat(binder.isBound()).as("before the acceptor is bound").isFalse();
         binder.onApplicationEvent(new ContextRefreshedEvent(new GenericApplicationContext()));
         assertThat(binder.isBound()).isTrue();
         int port = ports.port(BoundPorts.FIXP).orElseThrow();
@@ -191,9 +213,12 @@ class FixpConfigurationTest {
         acceptor = configuration.fixpAcceptor(enabled, none, new PasswordAuthenticator(),
                 new AuthFailureThrottler(5, Duration.ofSeconds(60), Duration.ofSeconds(300)), fixAcceptor(),
                 VenueClock.SYSTEM, configuration.fixpOrderEntry(fixAcceptor(), none), new InMemoryMembershipService());
-        assertThatThrownBy(() -> configuration.fixpBinder(acceptor, enabled, new BoundPorts(), "COLD_SPARE"))
+        GatewayReadBack gatewayReadBack = mock(GatewayReadBack.class);
+        assertThatThrownBy(() -> configuration.fixpBinder(acceptor, enabled, new BoundPorts(), "COLD_SPARE",
+                readBack(gatewayReadBack)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(BoundPorts.FIXP + "=0 is not supported here");
+        verify(gatewayReadBack, never()).run(); // T-0513: a cold spare reads its state back when it takes over
 
         BoundPorts ports = new BoundPorts();
         FixpConfiguration.FixpBinder binder = new FixpConfiguration.FixpBinder(acceptor, "127.0.0.1", 0, ports,
@@ -304,5 +329,24 @@ class FixpConfigurationTest {
         assertThat(retention.maxMessagesOrDefault()).isEqualTo(1_000_000L);
         assertThat(retention.maxBytesOrDefault()).isEqualTo(256L * 1024 * 1024);
         assertThat(retention.memoryMaxBytesOrDefault()).isEqualTo(16L * 1024 * 1024);
+    }
+
+    /// A process on a matching cluster has a read-back.
+    @SuppressWarnings("unchecked")
+    private static org.springframework.beans.factory.ObjectProvider<GatewayReadBack> readBack(
+            final GatewayReadBack gatewayReadBack) {
+        org.springframework.beans.factory.ObjectProvider<GatewayReadBack> provider =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.mockito.Mockito.doAnswer(call -> {
+            ((java.util.function.Consumer<GatewayReadBack>) call.getArgument(0)).accept(gatewayReadBack);
+            return null;
+        }).when(provider).ifAvailable(org.mockito.ArgumentMatchers.any());
+        return provider;
+    }
+
+    /// A process that is not on a matching cluster has no read-back.
+    @SuppressWarnings("unchecked")
+    private static org.springframework.beans.factory.ObjectProvider<GatewayReadBack> noReadBack() {
+        return org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
     }
 }

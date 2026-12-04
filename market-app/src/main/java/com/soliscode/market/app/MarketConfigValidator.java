@@ -96,6 +96,12 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private static final Logger LOG = LoggerFactory.getLogger(MarketConfigValidator.class);
 
     /// Rule R-07's legacy toggles, each with the catalog value it stands for.
+    /// T-0513: the keys of `market.session.replication.*`, each of which now stops the start.
+    private static final List<String> RETIRED_SESSION_REPLICATION = List.of("enabled", "archive-dir",
+            "archive-control-endpoint", "peer-archive-control-endpoint", "replay-endpoint", "archive-id",
+            "journal-stream-id", "replay-stream-id", "local-control-stream-id", "outbound-margin",
+            "sequence-interval-ms");
+
     private static final List<LegacyAlias> LEGACY_ALIASES = List.of(
             new LegacyAlias("market.rfq.enabled", "market.features.quote-management", "RFQ"),
             new LegacyAlias("market.drop-copy.enabled", "market.features.auxiliary-channels", "DROP_COPY"),
@@ -287,6 +293,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateInstrumentGroups(errors);
         validateFeatureCatalog(errors);
         validateSettlementModes(errors);
+        validateRetiredSessionReplication(errors);
         detectLegacyAliasContradictions(errors);
         if (rfqSettings != null) {
             rfqSettings.validate(errors);
@@ -313,6 +320,24 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     // -------------------------------------------------------------------------
     // Validation methods
     // -------------------------------------------------------------------------
+
+    /// T-0513 (ADR 056, section 7): the order-entry session replication of ADR 043 is removed, and
+    /// its settings with it. A process that is given one of them does not start, and names it: it
+    /// opens no replication archive and reads no journal recording.
+    private void validateRetiredSessionReplication(final List<String> errors) {
+        if (environment == null) {
+            return;
+        }
+        for (final String key : RETIRED_SESSION_REPLICATION) {
+            String name = "market.session.replication." + key;
+            if (environment.containsProperty(name)) {
+                errors.add(name + " was removed by T-0513 (ADR 056): the session journal and the spare's replay "
+                        + "are gone, and a gateway on a matching cluster reads its state back from an aggregation "
+                        + "replica (market.session.read-back.replicas). Remove the setting; the directory that "
+                        + "market.session.replication.archive-dir named is no longer read and can be deleted");
+            }
+        }
+    }
 
     /// T-0253: settlement modes are `EOD_BATCH` or `CONTINUOUS`, and the continuous settlement
     /// scan's keys are retired. Checked whether or not settlement is configured.

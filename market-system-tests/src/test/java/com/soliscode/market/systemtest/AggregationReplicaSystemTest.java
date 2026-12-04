@@ -396,14 +396,12 @@ class AggregationReplicaSystemTest {
         String second = "        - target-comp-id: TESTOE2\n          heartbeat-interval: 30\n"
             + "          cancel-on-disconnect: false";
         assertThat(settings).contains(second).contains("    order-types: [LIMIT]").contains("    exec-inst: []")
-            .contains("    time-in-force: [DAY]").contains("  config: { source: YAML }");
+            .contains("    time-in-force: [DAY]");
         return settings
             .replace(second, second.replace("cancel-on-disconnect: false", "cancel-on-disconnect: true"))
             .replace("    order-types: [LIMIT]", "    order-types: [LIMIT, STOP, STOP_LIMIT, ICEBERG]")
             .replace("    time-in-force: [DAY]", "    time-in-force: [DAY, IOC, FOK]")
-            .replace("    exec-inst: []", "    exec-inst: [SUSPEND]")
-            .replace("  config: { source: YAML }", "  config: { source: YAML }\n  aggregation: { aeron-dir: "
-                + aeronDirectory + ", checkpoint-interval: 1s }");
+            .replace("    exec-inst: []", "    exec-inst: [SUSPEND]");
     }
 
     /// What a replica must hold, as lines: the open orders (all the first session's), the used

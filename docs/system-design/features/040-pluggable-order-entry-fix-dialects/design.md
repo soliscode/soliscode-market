@@ -187,6 +187,10 @@ for the spare would close that, and was weighed against the start-up read and no
 switch would let a spare's takeover, which has only the switch and the mapping to go by, bind a
 dialect other than the one the client negotiated, with nothing to catch it when the two share a
 `BeginString`.
+*(T-0513, ADR 056: on a matching cluster a spare no longer takes a session over offline, and keeps
+no report for a client that has not logged on. A session has a dialect only from its own Logon to
+the process that serves it, and the reports that it lacks are encoded then, in that dialect. So the
+case above of a fill encoded "in the dialect the spare resolves" is gone there.)*
 - Off, every order-entry session is bound to `market.oe-fix.default-dialect`. A Logon whose
   `BeginString` is not the default dialect's is refused silently, with Artio's plain reject. Today
   Artio's library disconnects such a Logon at its `BeginString` check, so the client sees the same
@@ -208,9 +212,11 @@ still apply to the market-data instance only.
 **Logon (NEG-1, NEG-2).** `OrderEntryLogonAuthenticationStrategy` (`market-app`) is the order-entry
 engine's strategy. The drop-copy engine kept the password strategy alone until T-0182, whose
 `DropCopyLogonAuthenticationStrategy` adds a check of the session's type (§6.2). One password-strategy
-instance serves both engines, and the spare sets its T-0269 Logon listener on it, so the listener is
-split from the checks: the password strategy gains `checkCredentials(logon)` (the checks, no listener)
-and `logonAccepted(logon)` (the listener). Its own `authenticate` is the two in turn, and the drop-copy
+instance serves both engines, and the spare set its T-0269 Logon listener on it, so the listener was
+split from the checks: the password strategy gained `checkCredentials(logon)` (the checks, no listener)
+and `logonAccepted(logon)` (the listener). *(T-0513 removed the listener and `logonAccepted` with the
+spare's replay. On a matching cluster the order-entry strategy's third step is now the gateway's own
+rule for a Logon, after the credentials and the dialect: ADR 056, section 5.)* Its own `authenticate` is the two in turn, and the drop-copy
 strategy calls the two with its check between them. The order-entry strategy calls `checkCredentials`, then the dialect, then
 `logonAccepted`. In `authenticateAsync`, on the engine's framer thread:
 1. The password strategy's checks run first and unchanged: a CompID configured for FIXP, a locked-out
@@ -264,7 +270,8 @@ check below already serve a FIXT.1.1 dialect, and are unit tested with one.
 dialect by Artio session id: the plugin, its `BeginString` and `ApplVerID` bytes for the framer, its
 capabilities, and the `Text` of its unsupported-message reject, precomputed.
 - **A Logon without a hand-over.** A Logon that reaches a session the library already holds (a
-  spare's session taken over offline, `SessionTakeover`) is not a second acquisition: Artio's library
+  session held offline; until T-0513 also a spare's session taken over offline, `SessionTakeover`,
+  which is removed) is not a second acquisition: Artio's library
   calls `onSessionStart` for it, on the poll thread, before any message after the Logon. There the
   acceptor takes the Logon record of `session.connectionId()` and binds it, first, as at an
   acquisition. Rule 3 bound the same dialect at the takeover, since the switch and the mapping are
@@ -404,6 +411,8 @@ session dictionary, above); T-0182 brings them under the FIXT.1.1 dialect or rej
 
 ### 6.2 FIX 5.0 SP2 order entry (T-0182)
 
+> **Session replication is removed (T-0513, [ADR 056](../../system/decisions/056-gateways-read-state-back.md), section 7), and with it this section's limit "Not with session replication, until #491".** There is no `market.session.replication.enabled` any more (a process that is given it does not start). Every order-entry process, a matching cluster's active and its cold spare too, has FIX 4.4 and FIXT.1.1, the venue's own session key with the version in it, and one session for each version. Wherever this section says "with replication" or "with session replication", it records the design of T-0182 for a case that no longer exists; what it says "without replication" is what holds for every process. On a matching cluster the session store is working files that are new at every start, so nothing of a session is kept there across a start (ADR 056, "Section 4 as built").
+
 Decisions marked *(user)* are the user's, recorded on #182. "SP2" is FIX 5.0 SP2 over FIXT.1.1. The
 independent reference is QuickFIX's `FIX50SP2.xml`, kept unchanged in the test support beside the
 FIX 4.4 one, with its source, licence and SHA-256. A name in the venue's FIX 4.4 dictionary is no
@@ -455,7 +464,8 @@ restart (below, approved by the user) and the session store's one start from emp
 **Logon.** The order-entry engine, and only it, registers Artio's FIXT.1.1 session dictionary beside
 its default. Artio picks a dictionary by the Logon's `BeginString`, so FIX 4.4 Logons are decoded as
 before, and the drop-copy engine refuses FIXT.1.1 as before.
-- **Not with session replication, until #491** *(user)*. In a process with it, the FIXT.1.1 dictionary is not
+- **Not with session replication, until #491** *(user)*. *(Removed by T-0513: see the note at the top
+  of this section.)* In a process with it, the FIXT.1.1 dictionary is not
   registered, so §6.1's rule for a dialect with no session dictionary applies, as it does today: as
   the default it stops start-up, and a mapping to it is warned of and refused at Logon
   (`UNSUPPORTED_DIALECT`). Every process of the active and spare pair sets it.
@@ -498,11 +508,12 @@ No message, number or resend of one can reach another. A program on a real engin
     sends (142, 143, 50 and 57 are not read).
   - `onInitiateLogon` never throws: with no version it gives a key that matches no session. If it threw,
     the lookup would never end. Every `lookupSessionId` gives the version as `localLocationId`.
-- **A process with session replication keeps Artio's own key,** on its engine and library. It has only one
+- *(Removed by T-0513: no process has session replication, and none keeps Artio's own key for order
+  entry.)* **A process with session replication keeps Artio's own key,** on its engine and library. It has only one
   version (above), so its journal, spare, follower sessions and takeover code do not change. Its lookups
   give no version, as today. #491 changes this.
 - **One order-entry setup object** holds the key strategy, the supported versions and how a session's version
-  is read. It is made once, from whether session replication is on, and given to the engine, the library,
+  is read. It is made once (since T-0513 always the same: both versions, the venue's key), and given to the engine, the library,
   `OeSessionDialects`, the awaiting entries and the lookups. None of them decides it separately.
 - **A session's version** is read through that object, by the library that has the session: from the
   key, or with Artio's own key, the one version the engine has. A missing part of a key is never a version. It is not
@@ -983,7 +994,7 @@ platform answers what the view's `problem()` says:
 unsupported types there are #453's, and FIX 4.4's one-sided cancel is #487's.
 
 **Switching it on.** Nothing uses the dialect until a `market.oe-fix.dialects` entry or the default
-names it. It needs `OE_DIALECT_NEGOTIATION` for a mapping, and session replication off (above). No
+names it. It needs `OE_DIALECT_NEGOTIATION` for a mapping (and, until T-0513, session replication off). No
 setting is added, and no default changes.
 
 **Tests.** Besides unit tests of each rule above:
@@ -1044,7 +1055,7 @@ setting is added, and no default changes.
 - **The daily reset** with sessions in two versions: logged on, held and neither. All start again at 1. A
   Logon in one version leaves the other's awaiting entry, across a restart. Moved, reset, moved back,
   then a fill made before the first Logon: a Logon at 1 gets it by resend, and one with `141=Y` does not.
-- **Session replication.** SP2 as the default stops start-up. A mapping to it is warned of, and the
+- **Session replication** *(these tests went with session replication, T-0513)*. SP2 as the default stops start-up. A mapping to it is warned of, and the
   Logon refused with `UNSUPPORTED_DIALECT`, with the FIXT.1.1 dictionary not registered. Both the active
   and the spare have Artio's own key strategy. The existing replication and takeover tests pass unchanged.
 - **Unsupported instructions.** The completeness test above. Each `ExecInst` value, alone and with
@@ -1097,7 +1108,7 @@ SP2 until #479); Feature 027's "Throttle Extension" (the interface's final names
 refusals; the `market-session`, `market-plugin-api` and standalone-venue
 documents; `CLAUDE.md`'s plugin API version; the settings document, where it describes
 `market.oe-fix`, `market.persistence.session-path` and `market.session.replication.enabled` (no SP2 with
-it until #491; turning it off uses the older numbers in `session-path` again, as today); the operator guide,
+it until #491; turning it off uses the older numbers in `session-path` again, as today; the setting is removed by T-0513); the operator guide,
 with the steps and limits above and when the port opens (also in `RELEASES.md`); and `RELEASES.md` Unreleased, with how to move a
 participant to another version (close its orders and collect its old session's reports first), what
 starting the session store empty loses, the limits on replication and short sales, and rebuilding

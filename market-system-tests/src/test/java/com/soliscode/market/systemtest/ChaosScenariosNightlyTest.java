@@ -78,12 +78,13 @@ class ChaosScenariosNightlyTest {
     private static final List<String> TOPOLOGY_C = TopologyCSystemTest.VENUE_PROCESSES;
     private static final List<String> TOPOLOGY_D = List.of("host-1:session-active", "host-1:admin-active",
         "host-1:matching-member", "host-2:matching-member", "host-2:session-cold-spare",
-        "host-3:matching-member", "host-3:market-data-primary", "host-3:market-data-standby");
+        "host-2:aggregation-replica", "host-3:matching-member", "host-3:market-data-primary",
+        "host-3:market-data-standby", "host-3:aggregation-replica");
 
     /// T-0266: the venue of the market-data layer scenario.
     private static final List<String> MARKET_DATA_LAYER = List.of("host-1:session-active", "host-1:admin-active",
         "host-1:matching-member", "host-2:matching-member", "host-3:matching-member", "host-1:market-data-0",
-        "host-2:market-data-1", "host-3:market-data-2", "host-1:market-data-3");
+        "host-2:market-data-1", "host-3:market-data-2", "host-1:market-data-3", "host-3:aggregation-replica");
 
     private final Path workDir = Path.of("/tmp/chaos-orchestrated");
     private final List<MediaDriver> drivers = new ArrayList<>();
@@ -239,32 +240,6 @@ class ChaosScenariosNightlyTest {
         LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
 
         assertUnharmed(flow, from, "the session's host lost, the cold spare bound");
-    }
-
-    /// T-0269 (ADR 043): the session's host is lost mid-flow (its agent and every process on it,
-    /// `kill -9`) and the cold spare, which followed the active's session journal, takes the sessions
-    /// over. The participants log on again without resetting their sequence numbers; every report
-    /// arrives, any repeat marked `PossDupFlag=Y` or `PossResend=Y` ([ResumingOrderFlow]).
-    @Test
-    @DisplayName("the sessions host is lost the spare resumes its sessions")
-    void theSessionsHostIsLostTheSpareResumesItsSessions() throws Exception {
-        for (int i = 1; i <= 3; i++) {
-            drivers.add(OrchestratedVenue.launchDriver("chaos-resume-host-" + i));
-        }
-        processes = SessionFailoverSystemTest.VENUE_PROCESSES;
-        orderEntryPort = SharedPortAllocator.allocate();
-        OrchestratorProcessFixture fixture = SessionFailoverSystemTest.deploy(workDir, orderEntryPort, drivers);
-        orchestrator = fixture;
-        pids = OrchestratedVenue.pids(fixture, processes);
-        try (ResumingOrderFlow trading = new ResumingOrderFlow("localhost", orderEntryPort, "AAPL",
-                FLOW_INTERVAL, FIX_LOGON_TIMEOUT)) {
-            LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
-            SessionFailoverSystemTest.loseHost1AndBindHost2(fixture, pids, orderEntryPort);
-            trading.reconnect(0, FIX_LOGON_TIMEOUT);
-            LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
-            trading.stop(SETTLE);
-            trading.assertUnharmed("chaos: the session's host lost, its sessions resumed on the spare");
-        }
     }
 
     @Test

@@ -23,7 +23,9 @@ session, matching and market-data layers scale independently), and the user set 
 3. **One hostname, an L4 balancer, a port per slot**; participants are assigned slots in reference
    data.
 4. **FIX market-data sessions survive a failover**, on the session layer's binding mechanism plus
-   recorded state (the order-entry counterpart is T-0269, #269).
+   recorded state (the order-entry counterpart was T-0269, #269, ADR 043, which T-0513 removed: on a
+   matching cluster an order-entry session now starts again at 1 after its gateway's loss,
+   [ADR 056](056-gateways-read-state-back.md). Market-data sessions are as decided here).
 5. **The SBE feed on lines A and B**, published by two of the actives, numbered from the stream.
 6. **Automatic promotion** on process loss; an operator can bind by hand.
 7. **The process counts in the manifest**, changed by a rolling apply; a scale-down that would
@@ -142,7 +144,7 @@ media driver, so each gets its own Artio library streams (`6000 + 4n` …) and S
 - A slot's participants lose their connection when its holder fails and reconnect through the
   balancer; the outage is the binder's tick plus the reconnect (seconds).
 - Sessions do not survive a failover for order entry; that is T-0269 (#269), which needs real
-  resends rather than gap fills.
+  resends rather than gap fills. *(T-0269 built that, and T-0513 removed it: ADR 056.)*
 - The output stream carries more records; session-side consumers skip the market-data ones. The
   members' default replay ring is 32768 records of up to 1024 bytes (its memory unchanged).
 - The coordinator binds slots while it holds the coordinator lease, or, as the orchestrator runs

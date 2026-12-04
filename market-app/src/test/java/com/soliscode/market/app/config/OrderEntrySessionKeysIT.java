@@ -456,7 +456,7 @@ class OrderEntrySessionKeysIT {
                     .monitoringFile(temp.newPath("engine-monitoring").toString());
             e.errorHandlerFactory(buffer -> error -> errors.add("engine: " + error));
             e.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
-            SessionArtioLibraryConfiguration.applyStores(e, credentials, store, null);
+            SessionArtioLibraryConfiguration.applyStores(e, credentials, store);
             SessionArtioLibraryConfiguration.applySetup(e, dialects.setup());
             engine = FixEngine.launch(e);
 

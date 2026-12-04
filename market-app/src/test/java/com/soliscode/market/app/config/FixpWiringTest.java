@@ -5,6 +5,8 @@
 package com.soliscode.market.app.config;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -114,29 +116,40 @@ class FixpWiringTest {
     }
 
     @Test
-    @DisplayName("decision 16: a cold spare named active takes over, binds the FIX order-entry acceptor, then FIXP")
+    @DisplayName("decision 16: a cold spare named active reads its state back (T-0513), then binds the FIX "
+            + "order-entry acceptor, then FIXP")
     @SuppressWarnings("unchecked")
     void coldSpareTakeOver() {
-        ObjectProvider<SessionReplication> replication = mock(ObjectProvider.class);
-        SessionReplication active = mock(SessionReplication.class);
-        when(replication.getIfAvailable()).thenReturn(active);
         SessionArtioLibraryConfiguration.EngineBinder oe = mock(SessionArtioLibraryConfiguration.EngineBinder.class);
         ObjectProvider<FixpConfiguration.FixpBinder> fixpProvider = mock(ObjectProvider.class);
         FixpConfiguration.FixpBinder fixp = mock(FixpConfiguration.FixpBinder.class);
         when(fixpProvider.getIfAvailable()).thenReturn(fixp);
 
-        SessionColdSpareConfiguration.takeOver(replication, oe, fixpProvider).run();
+        Runnable readBack = mock(Runnable.class);
 
-        InOrder order = inOrder(active, oe, fixp);
-        order.verify(active).takeOver();
+        List<String> stopped = new ArrayList<>();
+        SessionColdSpareConfiguration.takeOver(readBack, oe, fixpProvider, stopped::add).run();
+        assertThat(stopped).isEmpty();
+
+        InOrder order = inOrder(readBack, oe, fixp);
+        order.verify(readBack).run();
         order.verify(oe).bindWhenLibraryConnected();
         order.verify(fixp).bind();
 
-        ObjectProvider<SessionReplication> none = mock(ObjectProvider.class);
         ObjectProvider<FixpConfiguration.FixpBinder> noFixp = mock(ObjectProvider.class);
         SessionArtioLibraryConfiguration.EngineBinder oeOnly =
                 mock(SessionArtioLibraryConfiguration.EngineBinder.class);
-        SessionColdSpareConfiguration.takeOver(none, oeOnly, noFixp).run();
+        SessionColdSpareConfiguration.takeOver(() -> { }, oeOnly, noFixp, stopped::add).run();
         verify(oeOnly).bindWhenLibraryConnected();
+
+        // T-0513: a read-back that fails stops the process, and nothing is bound.
+        SessionArtioLibraryConfiguration.EngineBinder unbound =
+                mock(SessionArtioLibraryConfiguration.EngineBinder.class);
+        SessionColdSpareConfiguration.takeOver(() -> {
+            throw new IllegalStateException("no tail");
+        }, unbound, fixpProvider, stopped::add).run();
+        assertThat(stopped).containsExactly("the read-back of a takeover failed: no tail");
+        verify(unbound, never()).bindWhenLibraryConnected();
+        verify(fixp).bind(); // once, from the first takeover
     }
 }

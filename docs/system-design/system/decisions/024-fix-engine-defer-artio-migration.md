@@ -67,6 +67,13 @@ QFJ structurally precludes a clean warm-standby topology for three reasons:
    > engine logs them through follower sessions, and a failover no longer needs `ResetOnLogon=Y`:
    > participants log on without a reset, their numbers continue, and reports are recovered from the
    > cluster's output stream (`PossResend=Y`, the same `ExecID`).
+   >
+   > **Changed again 2026-12-03 by [ADR 056](056-gateways-read-state-back.md) (T-0513):** ADR 043's
+   > journal and the spare's replay are removed. On a matching cluster a session's numbers do not
+   > continue across the loss or restart of its gateway: its next Logon must ask for the reset
+   > (`ResetSeqNumFlag=Y`, `MsgSeqNum` 1), and the venue then sends again the reports that the
+   > session may lack, from an aggregation replica, with their original `ExecID` and
+   > `PossResend=Y`. So a reset is needed again, and no report is lost with it.
 
 Practical effect: today's "cold restart with log replay" pattern (`OrderContextLogWriter` replay + matching event-log catch-up, documented in Feature 014 SL-01..SL-15) is the best HA story QFJ supports. Hot-warm with QFJ is "shared NFS plus accept occasional corruption" or "accept `ResetOnLogon` on every failover" — neither ships to production.
 

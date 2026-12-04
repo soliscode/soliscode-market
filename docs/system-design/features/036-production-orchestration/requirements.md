@@ -90,6 +90,7 @@ On receiving a new manifest, the coordinator validates it against the topology s
 - All required roles are mapped to hosts.
 - ADR-025's "one active session per region" is preserved (no manifest places two `session-active` on the same region's host set).
 - ADR-026's "no container engine" is preserved (no role declares a Docker / Podman image).
+- With the matching cluster, a manifest with a session process (`session-active` or `session-cold-spare`) has at least one `aggregation-replica` (T-0513, [ADR 056](../../system/decisions/056-gateways-read-state-back.md)): a session process reads its state back from one at every start and takeover.
 
 Invalid manifests are rejected with a structured error and no host receives any action.
 

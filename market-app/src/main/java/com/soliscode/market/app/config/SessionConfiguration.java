@@ -101,7 +101,6 @@ import com.soliscode.market.session.RateLimitSettings;
 import com.soliscode.market.session.ReferencePriceStore;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
-import com.soliscode.market.session.ReplicaRouting;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.SessionAdminCommandHandler;
@@ -231,18 +230,15 @@ public class SessionConfiguration {
 
     /// Creates the execution ID generator.
     ///
-    /// @param matchingCluster the matching cluster channel, where there is one
     /// @return exec ID generator
     @Bean
-    public ExecIdGenerator execIdGenerator(final ObjectProvider<MatchingChannelCluster> matchingCluster) {
+    public ExecIdGenerator execIdGenerator() {
         // Topology A: in-memory counter starting at 1.
         // Topology B/C: ExecIdGenerator reads initial value from persistence (handled in
         // PersistenceConfiguration recovery flow).
-        // T-0269 (ADR 043): with the matching cluster, above every id an earlier process of the producer
-        // issued (a spare that takes over issues ids its predecessor did not), as the order ids are.
-        // T-0543: from the process's start time, no longer from the producer's epoch.
-        MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
-        return new ExecIdGenerator(cluster != null ? (long) cluster.settings().startSeconds() << 20 : 1L);
+        // T-0513 (ADR 056): with the matching cluster, the gateway's read-back puts the ids under
+        // the identity of its fence record before it serves (GatewayReadBack).
+        return new ExecIdGenerator(1L);
     }
 
     /// Creates the duplicate event filter.
@@ -762,12 +758,9 @@ public class SessionConfiguration {
                 participantIdAllocator,
                 oeOutboundSender);
         acceptor.setMassCancelUnknownInstrument(massCancelUnknownInstrument(massCancel));
-        // ADR 041 (T-0092): with the matching cluster, a session process's order ids start above every
-        // id an earlier process of the producer issued (a cold spare on another host shares no watermark
-        // file with the process it replaces); the start time, in seconds, leaves 2^20 ids per second
-        // between two. T-0543: from the start time, no longer from the producer's epoch (ADR 056).
-        matchingCluster.ifAvailable(
-                cluster -> acceptor.raiseOrderIdFloor((long) cluster.settings().startSeconds() << 20));
+        // T-0513 (ADR 056, section 1): with the matching cluster, the order ids' count starts above
+        // the highest count of this producer in the shards' logs, which the gateway's read-back gives
+        // (GatewayReadBack), and no longer above the start time.
         return acceptor;
     }
 
@@ -1023,7 +1016,6 @@ public class SessionConfiguration {
     /// @param sessionTradingStateCache trading-state cache
     /// @param oeOutboundSender order-entry dialect sender (F-040)
     /// @param gtdExpiryMonitor the good-till-date expiry monitor the poller keeps informed (T-0230)
-    /// @param replicaRouting a session spare's routing (T-0269), where there is one
     /// @param offlineSessions where a logged-off participant's reports go (T-0237)
     /// @param dailySequenceReset the sessions' numbers start again at each end of day (T-0237)
     /// @param bestPriceCache the best bid and ask the poller keeps from matching's events (T-0323)
@@ -1053,7 +1045,6 @@ public class SessionConfiguration {
             final SessionTradingStateCache sessionTradingStateCache,
             final OeOutboundSender oeOutboundSender,
             final GtdExpiryMonitor gtdExpiryMonitor,
-            final ObjectProvider<ReplicaRouting> replicaRouting,
             final OfflineSessions offlineSessions,
             final DailySequenceReset dailySequenceReset,
             final BestPriceCache bestPriceCache,
@@ -1084,8 +1075,6 @@ public class SessionConfiguration {
                 oeOutboundSender);
         // T-0230: the poller tells the monitor of each order's events and reports its expiries.
         poller.setGtdExpiryMonitor(gtdExpiryMonitor);
-        // T-0269 (ADR 043): a session spare's poller follows its active's journal from the start.
-        poller.setRouting(replicaRouting.getIfAvailable(() -> ReplicaRouting.ACTIVE));
         // T-0237 (the exchange model): a logged-off participant's reports are kept for its resend
         // request, and the sessions' numbers start again at each end of day.
         poller.setOfflineSessions(offlineSessions::sessionFor);

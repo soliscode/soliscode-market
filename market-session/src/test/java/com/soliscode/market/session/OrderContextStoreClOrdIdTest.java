@@ -30,6 +30,9 @@ import static org.mockito.Mockito.mock;
 @Tag("unit")
 class OrderContextStoreClOrdIdTest {
 
+    /// U+FFFD, the character that a FIX decoder gives for a byte that it could not read.
+    private static final char LOST = (char) 0xFFFD;
+
     @TempDir
     Path dir;
 
@@ -86,14 +89,14 @@ class OrderContextStoreClOrdIdTest {
         store.put(b);
         MutableOrderContext.PendingRequest pending = request(store, b, "Z");
         List<Boolean> taken = new ArrayList<>();
-        SessionJournal journal = mock(SessionJournal.class);
+        OrderContextLogWriter log = mock(OrderContextLogWriter.class);
         doAnswer(call -> { // inside the refusal, as another thread's request could be
             taken.add(store.isClOrdIdTaken("Z", 1, "A"));
             taken.add(store.isAnothers("Z", 1, "A"));
             taken.add(store.isClOrdIdTaken("X", 1, "A"));
             return null;
-        }).when(journal).onClOrdId(1L, "X");
-        store.setJournal(journal);
+        }).when(log).appendUpdateClOrdId(1L, "X");
+        store.setLogWriter(log);
         assertThat(store.isClOrdIdTaken("Z", 1, "A")).as("before").isTrue();
 
         store.restoreAfterRefusal(1L, pending);
@@ -191,38 +194,30 @@ class OrderContextStoreClOrdIdTest {
     }
 
     @Test
-    @DisplayName("a restart and a spare reserve a pending request's earlier ClOrdID, and let it go at its end")
-    void aRestartAndASpareReserveIt() {
+    @DisplayName("a restart reserves a pending request's earlier ClOrdID, and lets it go at its end")
+    void aRestartReservesIt() {
         for (final boolean refused : new boolean[] {true, false}) {
             try (OrderContextLogWriter log = new OrderContextLogWriter(dir.resolve("log" + refused).toString())) {
                 OrderContextStore active = new OrderContextStore();
                 active.setLogWriter(log);
-                OrderContextStore spare = new OrderContextStore();
                 active.put(order(1L, "X", "B"));
-                spare.putReplica(order(1L, "X", "B"));
                 MutableOrderContext b = Objects.requireNonNull(active.get(1L));
                 MutableOrderContext.PendingRequest pending = request(active, b, "Z");
-                spare.requestReplica(1L, Objects.requireNonNull(b.recordedRequest()));
-                spare.clOrdIdReplica(1L, "Z");
-                for (final OrderContextStore copy : List.of(replayed(log), spare)) {
-                    assertThat(copy.getOrderIdByClOrdId("Z", 1, "B")).isEqualTo(1L);
-                    assertThat(copy.isClOrdIdTaken("X", 1, "A")).as("another's D or G").isTrue();
-                    assertThat(copy.isAnothers("X", 1, "A")).as("another's F").isTrue();
-                    assertThat(copy.isClOrdIdTaken("X", 1, "B")).as("its own").isFalse();
-                }
+                OrderContextStore pendingCopy = replayed(log);
+                assertThat(pendingCopy.getOrderIdByClOrdId("Z", 1, "B")).isEqualTo(1L);
+                assertThat(pendingCopy.isClOrdIdTaken("X", 1, "A")).as("another's D or G").isTrue();
+                assertThat(pendingCopy.isAnothers("X", 1, "A")).as("another's F").isTrue();
+                assertThat(pendingCopy.isClOrdIdTaken("X", 1, "B")).as("its own").isFalse();
 
                 if (refused) {
                     active.restoreAfterRefusal(1L, pending);
-                    spare.clOrdIdReplica(1L, "X");
                 } else {
                     b.clearPendingRequest();
                     active.requestEnded(1L, "Z", false);
                 }
-                spare.requestEndedReplica(1L, "Z", refused);
-                for (final OrderContextStore copy : List.of(replayed(log), spare)) {
-                    assertThat(copy.getOrderIdByClOrdId("X", 1, "B")).isEqualTo(refused ? 1L : -1L);
-                    assertThat(copy.isClOrdIdTaken("X", 1, "A")).as("refused=%s", refused).isEqualTo(refused);
-                }
+                OrderContextStore endedCopy = replayed(log);
+                assertThat(endedCopy.getOrderIdByClOrdId("X", 1, "B")).isEqualTo(refused ? 1L : -1L);
+                assertThat(endedCopy.isClOrdIdTaken("X", 1, "A")).as("refused=%s", refused).isEqualTo(refused);
             }
         }
     }
@@ -294,6 +289,51 @@ class OrderContextStoreClOrdIdTest {
     }
 
     /// A cancel of the order, accepted and not answered yet, as the translator makes it.
+    @Test
+    @DisplayName("T-0513: a ClOrdID with a byte that the FIX decoder lost (U+FFFD) is found by the text that its "
+            + "client block holds ('?' for the byte), and that text by the ClOrdID as decoded")
+    void aClOrdIdWithALostByteIsKeyedAsItsBlockHoldsIt() {
+        String decoded = "A" + LOST + "B";
+        store.put(order(1L, decoded, "B"));
+
+        assertThat(store.isClOrdIdUsed("A?B")).as("as a gateway that read its state back has it").isTrue();
+        assertThat(store.lookupByClOrdId("A?B")).isEqualTo(1L);
+        assertThat(store.getOrderIdByClOrdId("A?B")).isEqualTo(1L);
+        assertThat(store.isClOrdIdUsed(decoded)).as("as the decoder gives it again").isTrue();
+        assertThat(store.lookupByClOrdId(decoded)).isEqualTo(1L);
+        assertThat(store.getOrderIdByClOrdId(decoded)).isEqualTo(1L);
+        assertThat(store.isClOrdIdUsed("AxB")).as("only the lost byte is '?'").isFalse();
+        assertThat(store.lookupByClOrdId("AxB")).isNull();
+        assertThat(store.getOrderIdByClOrdId("AxB")).isEqualTo(-1L);
+
+        // An order read back from its block has '?': the decoder's form of the same ClOrdID finds it.
+        store.put(order(2L, "C?D", "B"));
+        assertThat(store.isClOrdIdUsed("C" + LOST + "D")).isTrue();
+        assertThat(store.lookupByClOrdId("C" + LOST + "D")).isEqualTo(2L);
+
+        // A rename moves the key in the same form.
+        store.updateClOrdId(1L, "N" + LOST);
+        assertThat(store.lookupByClOrdId("N?")).isEqualTo(1L);
+        assertThat(store.getOrderIdByClOrdId("N" + LOST)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("T-0513: a used ClOrdID that is read back is found in either form, and one installed as decoded "
+            + "is found by its block's text")
+    void aUsedClOrdIdThatIsReadBackIsFoundInEitherForm() {
+        store.installUsedClOrdId("U?1", 7L, 50_000L);
+        store.installUsedClOrdId("V" + LOST + "2", 8L, 50_000L);
+
+        assertThat(store.isClOrdIdUsed("U" + LOST + "1")).isTrue();
+        assertThat(store.lookupByClOrdId("U" + LOST + "1")).isEqualTo(7L);
+        assertThat(store.isClOrdIdUsed("V?2")).isTrue();
+        assertThat(store.getOrderIdByClOrdId("V?2")).isEqualTo(8L);
+
+        store.installUsedClOrdId("U" + LOST + "1", 9L, 60_000L);
+        assertThat(store.lookupByClOrdId("U?1")).as("the same ClOrdID in its other form takes no second order")
+                .isEqualTo(7L);
+    }
+
     private static MutableOrderContext.PendingRequest request(final OrderContextStore orders,
             final MutableOrderContext order, final String clOrdId) {
         order.beginRequest(false, clOrdId);

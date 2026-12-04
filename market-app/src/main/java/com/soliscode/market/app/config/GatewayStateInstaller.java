@@ -1,0 +1,172 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package com.soliscode.market.app.config;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.aggregation.ReadBackProtocol;
+import com.soliscode.market.aggregation.ReadBackProtocol.RecordId;
+import com.soliscode.market.aggregation.ReadBackProtocol.State;
+import com.soliscode.market.aggregation.ReadBackState;
+import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.RealTime;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueIds;
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.ExecIdGenerator;
+import com.soliscode.market.session.GtdExpiryMonitor;
+import com.soliscode.market.session.OpenOrderTrackers;
+import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.ReadBackInstaller;
+import com.soliscode.market.session.RestingOrderCounts;
+import com.soliscode.market.session.WaitingReports;
+
+/// T-0513 (ADR 056, section 4, step 4, and section 1) — builds a gateway's state from a replica's
+/// answer ([ReadBackInstaller]) and sets the ids that the gateway makes:
+///
+/// - **an order id's count** starts above the producer's highest count in any shard's log, which
+///   the answer has;
+/// - **a session's number** is above every session number in the orders read back, so that no new
+///   session shares one with an order of the gateway before;
+/// - **the gateway's own `ExecID`s** are made from the identity of its fence record in its first
+///   shard and a count beside it ([ExecIdGenerator#under]).
+///
+/// It also starts the count of what each session is owed ([WaitingReports]), and, before the
+/// shards' output is released, lets the sessions that keep their own reports be given their tails
+/// (`beforeRelease`).
+///
+/// The good-till-date orders are given to the expiry monitor once the shards' output is released:
+/// those already due are expired then, before the acceptor is bound.
+///
+/// Thread safety: the read-back's thread, before the gateway serves.
+final class GatewayStateInstaller implements GatewayReadBack.Installer {
+
+    private static final Logger LOG = LoggerFactory.getLogger(GatewayStateInstaller.class);
+
+    private final OrderContextStore store;
+    private final @Nullable OpenOrderTrackers exposure;
+    private final @Nullable RestingOrderCounts resting;
+    private final IntFunction<@Nullable String> symbolOf;
+    private final ArtioMarketAcceptor acceptor;
+    private final ExecIdGenerator execIds;
+    private final @Nullable GtdExpiryMonitor expiries;
+    private final @Nullable TradingSessions tradingSessions;
+    private final VenueClock clock;
+    private final WaitingReports waiting;
+    private final Consumer<List<RecordId>> beforeRelease;
+    private @Nullable ReadBackInstaller built;
+
+    GatewayStateInstaller(final OrderContextStore storeArg, final @Nullable OpenOrderTrackers exposureArg,
+            final @Nullable RestingOrderCounts restingArg, final IntFunction<@Nullable String> symbolOfArg,
+            final ArtioMarketAcceptor acceptorArg, final ExecIdGenerator execIdsArg,
+            final @Nullable GtdExpiryMonitor expiriesArg, final @Nullable TradingSessions tradingSessionsArg,
+            final VenueClock clockArg, final WaitingReports waitingArg,
+            final Consumer<List<RecordId>> beforeReleaseArg) {
+        this.store = storeArg;
+        this.exposure = exposureArg;
+        this.resting = restingArg;
+        this.symbolOf = symbolOfArg;
+        this.acceptor = acceptorArg;
+        this.execIds = execIdsArg;
+        this.expiries = expiriesArg;
+        this.tradingSessions = tradingSessionsArg;
+        this.clock = clockArg;
+        this.waiting = waitingArg;
+        this.beforeRelease = beforeReleaseArg;
+    }
+
+    @Override
+    public void reset() {
+        store.reset();
+        if (exposure != null) {
+            exposure.reset();
+        }
+        if (resting != null) {
+            resting.reset();
+        }
+        built = null;
+        final GtdExpiryMonitor monitor = expiries;
+        if (monitor != null) {
+            monitor.forget(); // the orders of the state before are registered no more
+        }
+    }
+
+    @Override
+    public void install(final State state, final List<RecordId> fences) {
+        ReadBackInstaller installer = new ReadBackInstaller(store, exposure, resting, symbolOf);
+        for (final ReadBackProtocol.Order order : state.orders()) {
+            ReadBackState.After now = order.now();
+            byte[] block = now.block();
+            installer.order(ClientBlock.decode(block, 0, block.length), order.suspended(), now.openQuantity(),
+                    now.doneQuantity(), now.fillValue(), now.clOrdId(), now.previousClOrdId());
+        }
+        // The time that the outbound poller releases closed orders' ClOrdIDs by.
+        long nowMillis = RealTime.millis();
+        for (final ReadBackProtocol.UsedClOrdId used : state.used()) {
+            installer.usedClOrdId(used.clOrdId(), used.orderId(), nowMillis);
+        }
+        acceptor.raiseOrderIdFloor(state.highestCount());
+        acceptor.raiseSessionIdFloor(installer.highestSession());
+        RecordId fence = fences.get(0);
+        execIds.under(VenueIds.execId(fence.incarnation(), 0, fence.recordNumber()));
+        // Section 5: the gateway's place in each shard is the state's, and a report at or before
+        // its fence record may have been sent by the gateway before it.
+        List<RecordId> statePlaces = state.heading().places();
+        List<WaitingReports.Place> places = new ArrayList<>();
+        long[] fenceRecords = new long[fences.size()];
+        for (int shard = 0; shard < fences.size(); shard++) {
+            places.add(new WaitingReports.Place(statePlaces.get(shard).incarnation(),
+                    statePlaces.get(shard).recordNumber()));
+            fenceRecords[shard] = fences.get(shard).recordNumber();
+        }
+        waiting.start(places, fenceRecords);
+        beforeRelease.accept(statePlaces);
+        built = installer;
+        registerExpiries(installer);
+        LOG.info("Read-back: {} open orders built ({} suspended, {} good-till-date), {} used ClOrdIDs kept, "
+                + "{} ClOrdID clashes; order ids count from above {}, session numbers from above {}",
+                installer.orders(), installer.suspended(), installer.goodTillDate().size(),
+                installer.usedClOrdIds(), installer.clashes(), state.highestCount(), installer.highestSession());
+    }
+
+    @Override
+    public void done() {
+        final ReadBackInstaller installer = built;
+        if (installer != null) {
+            LOG.info("Read-back: the gateway's state is built and the shards' output is released: {} open orders",
+                    installer.orders());
+        }
+    }
+
+    /// The good-till-date orders are registered for expiry, and those already due, or whose last
+    /// close has passed, are expired, as after a restart (T-0236, T-0242): before the shards'
+    /// output is released, so that an order's end that arrives after it finds the order
+    /// registered and takes its expiry away. (Registered only after the release, an order that had
+    /// ended meanwhile would have been registered from the state, and expired later though closed:
+    /// Codex's finding.) Before any Logon.
+    private void registerExpiries(final ReadBackInstaller installer) {
+        final GtdExpiryMonitor monitor = expiries;
+        if (monitor == null) {
+            return;
+        }
+        acceptor.setOverdueExpiryHold(monitor::overdueExpiryPending);
+        final TradingSessions sessions = tradingSessions;
+        final Instant now = Instant.ofEpochMilli(clock.millis());
+        int expired = monitor.recover(installer.goodTillDate(), instrumentId -> sessions != null
+                && sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED);
+        if (expired > 0) {
+            LOG.info("Read-back: {} good-till-date orders were due, and are expired", expired);
+        }
+    }
+}

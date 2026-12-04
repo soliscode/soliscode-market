@@ -18,13 +18,13 @@ import org.springframework.core.env.Profiles;
 
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.cluster.ClusterProtocol;
 import com.soliscode.market.cluster.ClusterSessionTransport;
 import com.soliscode.market.cluster.ShardedClusterTransport;
 
+import io.aeron.Aeron;
 import io.aeron.driver.MediaDriver;
 
 /// ADR 041 (T-0092) — the session side of the matching channel's `CLUSTER` mode
@@ -62,6 +62,9 @@ public final class MatchingChannelCluster implements AutoCloseable {
     private static final String PREFIX = "market.transport.matching-channel.cluster.";
     /// T-0543: how long a gateway sends a shard nothing before it sends it an alive entry.
     private static final String ALIVE_INTERVAL = "market.session.alive-interval";
+    /// T-0513: the most events of a shard's output that a gateway keeps while it reads its state back.
+    private static final String KEPT_RECORDS = "market.session.read-back.kept-records";
+    private static final long DEFAULT_KEPT_RECORDS = 1_000_000L;
 
     private final VenueAeronClient client;
     private final Transport<MatchingCommand, MatchingEvent> transport;
@@ -107,7 +110,9 @@ public final class MatchingChannelCluster implements AutoCloseable {
     /// T-0543 (ADR 056, sections 1 and 2): a fenced producer of any kind stops its process. A gateway
     /// (the `session-active` profile) holds state made from the shards' output, so it also stops when
     /// a shard's log is restored under it, and it says that it is there when it has sent a shard
-    /// nothing for `market.session.alive-interval`.
+    /// nothing for `market.session.alive-interval`. T-0513 (section 4): a gateway holds each shard's
+    /// output until it has read its state back ([GatewayReadBack]), and stops if, after that, the
+    /// leader cannot fill a hole in it.
     ///
     /// @param transports each shard's transport
     /// @param environment the venue's configuration
@@ -124,6 +129,8 @@ public final class MatchingChannelCluster implements AutoCloseable {
             if (gateway) {
                 transport.stopAtRestore();
                 transport.aliveEvery(aliveNanos);
+                transport.holdOutput(environment.getProperty(KEPT_RECORDS, Long.class, DEFAULT_KEPT_RECORDS));
+                transport.onOutputLost(() -> outputLost(guard, name));
             }
         }
     }
@@ -172,6 +179,18 @@ public final class MatchingChannelCluster implements AutoCloseable {
                 : "another process of this producer has opened a newer epoch"));
     }
 
+    /// T-0513 (ADR 056, section 4, step 5): a gateway that has fallen so far behind a shard's output
+    /// that the leader no longer holds what it lacks cannot follow the shard any more. It stops, as
+    /// one whose shard's log was restored does, and reads its state back at its next start. Called on
+    /// the thread that polls the transport: the exit runs on a thread of its own.
+    private static void outputLost(final @Nullable AeronClientTerminationGuard guard, final String name) {
+        if (guard == null) {
+            LOG.error("Matching channel ({}): the leader no longer holds the output that this gateway lacks", name);
+            return;
+        }
+        guard.stopFenced(name + ": the leader no longer holds the output that this gateway lacks");
+    }
+
     /// Whether this process's producer is fenced in a shard (T-0543): it then serves nothing more,
     /// and is stopping.
     ///
@@ -183,16 +202,6 @@ public final class MatchingChannelCluster implements AutoCloseable {
             }
         }
         return false;
-    }
-
-    /// The time now in seconds since the venue's origin (2026-01-01). Until a gateway reads its
-    /// state back (T-0513), the order ids and the `ExecID`s that it makes itself start above this
-    /// value shifted by 20 bits, as they did when it was also the producer's epoch. T-0543: the
-    /// shard gives the epoch, and the ids no longer come from it.
-    ///
-    /// @return the seconds
-    public static int secondsNow() {
-        return (int) (RealTime.millis() / 1_000L - ClusterProtocol.EPOCH_ORIGIN_SECONDS);
     }
 
     /// The channel's settings (the producer and its epoch).
@@ -209,12 +218,20 @@ public final class MatchingChannelCluster implements AutoCloseable {
         return transport;
     }
 
-    /// Each shard's transport, by shard index (T-0269: a session spare fences each before it takes
-    /// over).
+    /// Each shard's transport, by shard index (T-0513: a gateway opens its epoch in each, and holds
+    /// each one's output, while it reads its state back).
     ///
     /// @return the transports
     public List<ClusterSessionTransport> shardTransports() {
         return shardTransports;
+    }
+
+    /// The process's Aeron client, on which the cluster's streams run (T-0513: a gateway asks a
+    /// replica on it).
+    ///
+    /// @return the Aeron client
+    public Aeron aeron() {
+        return client.aeron();
     }
 
     /// The transport to every shard, with more than one: the migration agent moves instruments on it.
@@ -243,11 +260,9 @@ public final class MatchingChannelCluster implements AutoCloseable {
     /// @param outputStreamId the output stream's id
     /// @param egressChannel where the leader acknowledges
     /// @param producerId this producer
-    /// @param startSeconds when this process read its settings, in seconds since the venue's origin:
-    ///        the ids that a gateway makes start above it shifted by 20 bits ([#secondsNow])
     /// @param resendAfterMillis how long a request waits for its acknowledgement
     public record Settings(List<Shard> shards, int outputStreamId, String egressChannel, int producerId,
-            int startSeconds, long resendAfterMillis) {
+            long resendAfterMillis) {
 
         /// Reads them from the configuration.
         ///
@@ -272,7 +287,6 @@ public final class MatchingChannelCluster implements AutoCloseable {
                             ClusterProtocol.OUTPUT_STREAM_ID),
                     environment.getProperty(PREFIX + "egress-channel", "aeron:udp?endpoint=localhost:0"),
                     Integer.parseInt(required(environment, "producer-id")),
-                    secondsNow(),
                     environment.getProperty(PREFIX + "resend-after-ms", Long.class, 2_000L));
         }
 

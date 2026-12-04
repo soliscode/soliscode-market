@@ -17,11 +17,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelReportView;
 import com.soliscode.market.session.dialect.DialectIdentity;
 import com.soliscode.market.session.dialect.SessionDialectResolver;
+import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixoe.OeSessionSetup;
@@ -111,6 +113,30 @@ class OeOutboundSenderDialectTest {
         assertThat(frame.get()).startsWith("8=FIX.4.4|");
         assertThat(OeOutboundSender.SESSION_REFUSED).isNegative().isNotEqualTo(OeOutboundSender.ENCODE_FAILED)
                 .isNotEqualTo(OrderEntrySink.NOT_STORED);
+    }
+
+    @Test
+    @DisplayName("T-0513: a cancel reject or a report sent again is marked PossResend=Y, and the message after "
+            + "it is not")
+    void aMessageSentAgainIsMarkedPossResend() {
+        AtomicReference<String> frame = new AtomicReference<>();
+        Session fix44 = session(2L, "ANYONE", frame);
+        MutableOeCancelRejectView cancelReject = new MutableOeCancelRejectView();
+        CancelRejects.fill(cancelReject, false, OeCodes.CXL_REJ_TOO_LATE, null, "CXL-1", "ORD-1", "too late");
+
+        assertThat(sender.sendOrderCancelReject(fix44, cancelReject, true)).isPositive();
+        assertThat(frame.get()).contains("|35=9|").contains("|97=Y|").contains("|11=CXL-1|");
+
+        assertThat(sender.sendOrderCancelReject(fix44, cancelReject)).isPositive();
+        assertThat(frame.get()).contains("|35=9|").doesNotContain("|97=");
+
+        assertThat(sender.sendOrderCancelReject(fix44, cancelReject, false)).isPositive();
+        assertThat(frame.get()).doesNotContain("|97=");
+
+        assertThat(sender.sendOrderCancelReject(fix44, cancelReject, true)).isPositive();
+        assertThat(sender.sendBusinessReject(fix44, reject())).isPositive();
+        assertThat(frame.get()).as("the mark does not stay for the next message").contains("|35=j|")
+                .doesNotContain("|97=");
     }
 
     private static MutableOeRejectView reject() {

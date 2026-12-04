@@ -50,7 +50,6 @@ public final class DropCopyLogonAuthenticationStrategy implements Authentication
             LOG.warn("Rejecting drop-copy Logon from {}: the session is not configured for drop copy", compId);
             return false;
         }
-        credentials.logonAccepted(logon);
         return true;
     }
 }

@@ -1,6 +1,6 @@
 # ADR 041 — The matching layer runs as an Aeron Cluster service: one replicated, sequenced command log per shard
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output: its identity with a log incarnation is built (step 1, T-0511: "The output's identity and the log incarnation", below), and so is its recording on disk (T-0533: "The output on disk", below). It also changes the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Until each merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the output: its identity with a log incarnation is built (step 1, T-0511: "The output's identity and the log incarnation", below), and so is its recording on disk (T-0533: "The output on disk", below). It also changes the live move, which is replaced by a move at rest (step 8, T-0525), and snapshots outside trading hours, which a venue that runs 24/7 does not have (T-0521). Since T-0513 ([ADR 056](056-gateways-read-state-back.md)) a gateway on the cluster reads its state back from an aggregation replica, and the session journal and the spare's replay of ADR 043 are gone: the notes marked *T-0513* below say where that changes this ADR. Until each of the other steps merges, this ADR describes the venue as it is.
 
 **Status:** Accepted (2026-10-17), by the user, after the spike (see "Spike results"): every
 functional criterion passed; the latency criterion failed as measured on a laptop that is not the
@@ -156,7 +156,10 @@ member.
    *As built:* the leader's archive never recorded the stream. Since T-0533 every member records
    every output record in its own archive, off the matching thread ("The output on disk", below).
    The live stream, the ring and the replays that consumers ask the leader for are as described
-   here, and consumers still read the live stream; they move to the recording in T-0513 and T-0524.
+   here, and consumers still read the live stream. *(T-0513: a gateway did not move to the recording.
+   It reads the live stream from its own fence record on, and what was before it from an aggregation
+   replica, which is the one reader of the members' recordings: ADR 056, section 4. Market data's
+   move is T-0524's.)*
 
    Market data's primary and standby both read the output stream, so their depth caches are the
    same; the one that holds an etcd lease (as the matching lease of T-0092 does, in place of
@@ -183,6 +186,10 @@ member.
    the order-context log does not record pending commands, so the outbox is new. After a leader
    change or a restart the client resends what the outbox holds unacknowledged. This also closes the
    acknowledgement gap of a planned handoff.
+   *(T-0513: a session process that starts, or a cold spare that takes over, opens a new epoch and
+   reads its state back. It sends nothing again from the process before it: every request of that
+   process that reached a log is in the state read back, and one that reached no log does not
+   exist. ADR 056, section 4.)*
 5. **Snapshots and recovery come from the cluster.** `onTakeSnapshot` writes the state that
    `VenueSnapshots` already serialises (books, order state, stops, pegs, auctions, the fill index),
    framed for a publication with a version, and the service restores it in `onStart` from the
@@ -374,7 +381,9 @@ Consequences:
   moves an instrument's route at the cut-over. The order-id floor (`epoch << 20`) is per producer, not
   per shard, so order ids stay unique across shards. *(T-0543: the floor is the process's start
   time in seconds shifted by 20 bits, as before, and no longer the epoch, which each shard gives;
-  ADR 056 has the ids counted from the logs, with T-0513.)*
+  ADR 056 has the ids counted from the logs. T-0513 built that: an order id's count starts above the
+  producer's highest count in the state that the gateway reads back, and no longer above the start
+  time.)*
 - **A deployment has a shard id per matching member** in the manifest; members of different shards
   have their own ports and directories.
 - The orchestrator's `SeqNumFencedHandoff` (T-0081, a primary and standby) does not take part: the
@@ -483,7 +492,8 @@ disk, filling gaps and readers by identity are T-0533. The user's decisions are 
 - **The restore procedure:** stop every gateway and consumer of the shard, put the saved
   directories in place on every member, start the members, send the fork, and only then start the
   gateways, with new stores of their own (record numbers go on from the restore point, and a
-  gateway's saved positions would be ahead of them, until T-0513 removes those stores).
+  gateway's saved positions would be ahead of them; since T-0513 a gateway on a cluster keeps no
+  such store, and every start reads its state back).
   **What this does not close:** a request that reaches the restored log before the fork is applied
   under the old incarnation, and can repeat an identity of the lost end of the log. The service
   cannot refuse it: a member cannot know from the log that it was restored, and anything that it
@@ -664,7 +674,8 @@ and record numbers. Those are asserted by themselves.
   "Request refused: the matching shard takes no more requests (command range used up)".
 - **An `ExecID`'s record number is 48 bits today,** in a field of 56: the session layer still takes
   it from the stream id of ADR 043, which holds 48 (2^48 records are about nine years at a million a
-  second). The field is filled whole when the session journal goes (T-0513).
+  second). *(T-0513 removed the session journal and left this as it is: the record number in an
+  `ExecID` is still 48 bits.)*
 - **Measured** on the development laptop, against `master` run in turn with it
   ([`performance-targets.md`](../performance-targets.md), "The output's identity and the log
   incarnation"): 2 to 3 µs more at p50 at 5,000 orders a second on the matching hop, no cost shown
@@ -718,7 +729,8 @@ differs, "As built" at the end of the section says how. The user's decisions are
 - **On the service thread this adds,** for each record: one comparison and one offer while it
   records; one read of a shared field while it does not. No allocation.
 - The leader's output publication, its ring and its replays are as they were. The session
-  processes and market data read as today; they move to the recording in T-0513 and T-0524.
+  processes and market data read as today. *(T-0513: a gateway still reads the live stream, and an
+  aggregation replica reads the recordings for it. Market data's move is T-0524's.)*
 
 ### The recorder: a thread of the member, outside the service
 
@@ -888,8 +900,8 @@ publication to the service.
 ### Reading by identity
 
 - **A reader** connects to one member's archive, finds the output recording by its stream and
-  alias, and replays it. It is a class of `market-cluster`. No consumer of the venue uses it yet
-  (T-0513, T-0524).
+  alias, and replays it. It is a class of `market-cluster`. The aggregation replicas use it
+  (T-0539). A gateway does not: it asks a replica (T-0513). Market data is T-0524's.
 - **A reader's place is a record's identity:** the incarnation, the shard, the command number and
   the count, with the record's number and the log position of its entry, all from the record's
   header, and the log's first incarnation, from the recording's alias. A place of a log with
@@ -946,7 +958,7 @@ publication to the service.
   member's recording during a restore, against the procedure, can get the end of a lost log; it
   is then in R4's case, as a reader that read those records before the restore is, and its next
   start says so. A reader cannot tell by itself: such records are numbered and formed as any.
-  When consumers move to the recording (T-0513, T-0524), a reader should find a member's
+  When more consumers move to the recording (T-0524), a reader should find a member's
   recording only once the member's check has passed; that is designed there.
 - **"The member stops" means that this shard's member is closed: its
   service, consensus module, archive and driver. The process goes on, since it can hold a member
@@ -1049,7 +1061,8 @@ publication to the service.
 - **The archive's threads are not changed** *(user, 2026-12-02: "Record it, decide with the
   readers")*. No consumer reads the recording yet. T-0513 and T-0524, which add the first readers,
   settle whether readers read from followers only, and whether the archive gets threads of its own
-  or a limit on replays.
+  or a limit on replays. *(As it went: the first readers are the aggregation replicas, which read
+  one follower, ADR 055. T-0513 added no reader of a recording.)*
 
 ## The client block in the log entry (T-0520, ADR 054 step 2, first half)
 
@@ -1064,7 +1077,8 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
 - **A new order's entry holds only the matching command** (`ClusterProtocol#COMMAND`: a 20-byte
   header and the 164-byte SBE command, 184 bytes). The rest of the order as the client sent it
   (the account's text, the expiry date, the `ExecInst` flags, the sender) is only in the session
-  process: in its order-context store, its Chronicle log and its journal to the spare.
+  process: in its order-context store, its Chronicle log and its journal to the spare. *(This is
+  the state before T-0520. The journal to the spare was removed by T-0513.)*
 - **Those stores lose or cut it.** The context log reads every order back with `ExecInst` 0
   (`OrderContextLogWriter.readPutFields`, T-0347). The journal's codec cuts each text to 255
   characters without saying so (`OrderContextCodec.putString`). The command's `ClOrdID` is 64
@@ -1125,7 +1139,8 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
   64 characters); the check is for the decoders that T-0508 changes.
 - **Only a new order has a block.** A cancel's or a replace's entry is the command alone, as
   today, with the command's 64-byte `ClOrdID`. What a reader needs of a replace beyond its
-  command is decided with the first reader that needs it (T-0513).
+  command is decided with the first reader that needs it (T-0513). *(Decided in ADR 056, section 2,
+  and built in T-0543: a gateway's replace carries a block, the order as it is after the replace.)*
 
 ### The entry
 
@@ -1207,7 +1222,9 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
   for acknowledgements, as a full outbox does today.
 - **The session process still keeps its own stores.** The order-context store, its log and its
   journal stay until T-0513 makes the gateway read its state back. Until then the block is
-  written and nothing in the venue depends on reading it.
+  written and nothing in the venue depends on reading it. *(T-0513 is built: the journal is gone,
+  and a gateway on a cluster builds its order-context store, in memory, from the blocks that a
+  replica holds. The order-context log stays for Topologies B and C until T-0526.)*
 - **A suspended order is accepted when its record is in the output,** not when the gateway has
   sent its entry. A send returns once the entry is in the gateway's outbox, which is memory: a
   gateway that dies then has stored a context for an order that the log does not have. This is
@@ -1217,7 +1234,8 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
   status and mass status answer from the session's store, and can show such an order, as they
   can an ordinary order today, until T-0513. T-0496 also has to handle the cancel of a suspended
   order that has no record. Nothing is reconciled in the session's own stores here: they go in
-  T-0513.
+  T-0513. *(Built: after a start a gateway's state is what a replica made from the logs, so a
+  context for an order that no log has does not outlive the gateway that stored it.)*
 - **A suspended order:** the gateway stores its context as today and then sends the `SUSPENDED`
   entry. If the send is refused (the transport is closed), the order is rejected and its context
   removed, as for a command that cannot be dispatched. The reports to the client are T-0496.
@@ -1331,7 +1349,8 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
 
 - **ADR 001 and the constitution's "minimal matching payload":** the matching command stays
   minimal, and the engine decodes nothing else. The order as the client sent it rides beside the
-  command in the log entry. The session layer still keeps its own context until T-0513. The
+  command in the log entry. The session layer still keeps its own context until T-0513 (since
+  then, on a cluster, a context in memory that is built from the block at each start). The
   constitution's wording is the user's decision, asked before the documents are written, and so
   is the matching line of `CLAUDE.md` ("Session context stays in `OrderContextStore`").
 - **`api-contracts.md`** gets the entry's layout and the client block's, which today are only in
@@ -1399,12 +1418,15 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
 
 - **T-0347's fault in the session's own stores.** After this task the gateway still restores
   from its context log, which reads `ExecInst` back as 0, and its journal still cuts at 255
-  characters, until T-0513 removes both. Only a reader of the block is free of it.
+  characters, until T-0513 removes both. Only a reader of the block is free of it. *(T-0513: the
+  journal is gone, and a gateway on a cluster restores from the blocks, so neither fault is left
+  there. The context log, with T-0347's fault, stays in Topologies B and C.)*
 
 - The aggregation cluster and its order records, and the scope of `ClOrdID` uniqueness (T-0539).
 - The reports of a suspended order and of its cancel, and the close (T-0496). The limits of the
   decoders' text fields (T-0508). The side as sent (T-0527).
-- Gateways reading their state back, and the end of the order-context stores (T-0513).
+- Gateways reading their state back (built in T-0513, ADR 056), and the end of the order-context
+  log in Topologies B and C (T-0526).
 - Reading from followers only, and the archive's threads: with the first readers (T-0539, T-0513,
   T-0524).
 

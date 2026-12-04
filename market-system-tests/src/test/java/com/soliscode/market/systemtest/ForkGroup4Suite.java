@@ -48,7 +48,7 @@ import org.junit.platform.suite.api.Suite;
         TopologyBMultiProcessSystemTest.class,
         TopologyCSystemTest.class,
         TopologyDSystemTest.class,
-        SessionFailoverSystemTest.class,
+        GatewayReadBackSystemTest.class,
         FailoverRtoSystemTest.class,
         AggregationReplicaSystemTest.class,
         FencedGatewaySystemTest.class,

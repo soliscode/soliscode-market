@@ -809,40 +809,28 @@ class ArtioMarketAcceptorBranchesTest {
     // ------------------------------------------------------------ resent orders
 
     @Test
-    @DisplayName("an order request sent again is not taken twice, and an orphan order is taken from its resend")
+    @DisplayName("an order request sent again whose ClOrdID is known is not taken twice, and any other is taken")
     void anOrderRequestSentAgainIsNotTakenTwice() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
-        OrphanOrders orphans = mock(OrphanOrders.class);
-        acceptor.setOrphanOrders(orphans);
         Session s = session(TARGET, 190L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
         seed(1L, "C1", 1, "AAPL");
-        when(orphans.wasApplied("C2")).thenReturn(true);
-        when(orphans.find(TARGET, "C3")).thenReturn(42L);
-        when(orphans.find(TARGET, "C4")).thenReturn(-1L);
 
         deliver(acceptor, s, "35=D|43=Y|11=C1|", 'D');
-        deliver(acceptor, s, "35=D|43=Y|11=C2|", 'D');
         verify(translator, never()).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
                 any(), anyInt(), any(), any());
-
-        deliver(acceptor, s, "35=D|43=Y|11=C3|", 'D');
-        verify(translator).translateNewOrder(any(), anyInt(), anyInt(), eq(1), eq(42L), eq(7), eq(TARGET), eq(0),
-                isNull(), any());
-        verify(orphans).claim(42L);
-        verify(dispatcher, never()).dispatch(any(), anyLong());
 
         deliver(acceptor, s, "35=D|43=Y|11=C4|", 'D');
         deliver(acceptor, s, "35=F|43=Y|11=C5|41=C4|", 'F');
         deliver(acceptor, s, "35=D|43=Y|", 'D');
-        verify(translator, times(3)).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
+        verify(translator, times(2)).translateNewOrder(any(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt(),
                 any(), anyInt(), any(), any());
         verify(translator).translateCancel(any(), anyInt(), anyInt(), eq(1), any(), any(), any());
     }
 
     @Test
-    @DisplayName("a resent order request with no orphan record is taken as new")
-    void aResentOrderRequestWithNoOrphanRecordIsTakenAsNew() {
+    @DisplayName("a resent order request whose ClOrdID is not known is taken as new")
+    void aResentOrderRequestWithAnUnknownClOrdIdIsTakenAsNew() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         Session s = session(TARGET, 191L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
@@ -1365,13 +1353,13 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
-    @DisplayName("T-0543: a session taken over offline has no logon entry until its participant logs on: then one, "
+    @DisplayName("T-0543: a session acquired offline has no logon entry until its participant logs on: then one, "
             + "with its Logon's sequence number, and none at the sequence-reset re-fire")
-    void aSessionTakenOverOfflineHasItsLogonEntryAtItsParticipantsLogon() {
+    void aSessionAcquiredOfflineHasItsLogonEntryAtItsParticipantsLogon() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         Session away = session(TARGET, 360L, SessionState.DISCONNECTED);
 
-        acceptor.registerTakenOverSession(away);
+        acceptor.onSessionAcquired(away, mock(SessionAcquiredInfo.class));
 
         assertThat(acceptor.sessionFor(KEY)).as("registered").isSameAs(away);
         verify(dispatcher, never()).dispatchSession(anyBoolean(), anyInt(), any(), anyLong());
@@ -1396,12 +1384,12 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
-    @DisplayName("T-0543: a session taken over offline whose participant never logged on sends no logoff entry at its "
+    @DisplayName("T-0543: a session acquired offline whose participant never logged on sends no logoff entry at its "
             + "disconnect, and its cancel on disconnect still runs")
     void aSessionThatNeverLoggedOnSendsNoLogoffEntry() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         Session away = session(TARGET, 370L, SessionState.DISCONNECTED);
-        acceptor.registerTakenOverSession(away);
+        acceptor.onSessionAcquired(away, mock(SessionAcquiredInfo.class));
         acceptor.onSessionStart(away); // the re-fire while its participant is still away
 
         acceptor.onDisconnect(1, away, DisconnectReason.REMOTE_DISCONNECT);

@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.features.ExecInstFlags;
 
 /// Thread-safe map of orderId to `MutableOrderContext`, with a
@@ -102,7 +103,6 @@ public final class OrderContextStore {
     private final Object cinbLock = new Object();
 
     private @Nullable OrderContextLogWriter logWriter;
-    private volatile SessionJournal journal = SessionJournal.NONE;
 
     /// T-0271: closed orders whose contexts are kept, oldest first.
     private final ClosedRing closing = new ClosedRing();
@@ -116,6 +116,14 @@ public final class OrderContextStore {
 
     /// Creates an empty order context store.
     public OrderContextStore() {}
+
+    /// T-0513 (ADR 056, section 4): the index's key for a `ClOrdID` is the text as an order's client
+    /// block holds it ([ClientBlock#asRead]): a byte that the FIX decoder lost is `?`. A gateway
+    /// that has read its state back has its orders' `ClOrdID`s from their blocks, so a running
+    /// gateway keys them the same way, and Rule D-1 finds a `ClOrdID` again after a gateway loss.
+    private static String key(final String clOrdId) {
+        return ClientBlock.asRead(clOrdId);
+    }
 
     /// Attaches a Chronicle Queue-backed log writer for Topology B/C
     /// persistence. When set, every `put()`, `remove()`, and
@@ -218,7 +226,7 @@ public final class OrderContextStore {
                 long orderId = retired.oldestOrderId();
                 retired.removeOldest();
                 if (clOrdId != null) {
-                    clOrdIdIndex.remove(clOrdId, orderId);
+                    clOrdIdIndex.remove(key(clOrdId), orderId);
                 }
             }
         }
@@ -241,14 +249,6 @@ public final class OrderContextStore {
         synchronized (closing) {
             return retired.size();
         }
-    }
-
-    /// T-0269 (ADR 043): records every `put()`, `remove()` and `updateClOrdId()` for the session
-    /// process's spare.
-    ///
-    /// @param journalArg the record
-    public void setJournal(final SessionJournal journalArg) {
-        this.journal = journalArg;
     }
 
     /// Rebuilds in-memory state by replaying all records in the
@@ -291,13 +291,31 @@ public final class OrderContextStore {
     public void put(final MutableOrderContext ctx) {
         byOrderId.put(ctx.orderId(), ctx);
         if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
-            clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
+            clOrdIdIndex.put(key(ctx.clOrdId()), ctx.orderId());
         }
         indexCinb(ctx);
         if (logWriter != null) {
             logWriter.appendPut(ctx);
         }
-        journal.onPut(ctx);
+    }
+
+    /// T-0513 (ADR 056, section 4): a `ClOrdID` that a gateway reads back as used, and that is not
+    /// the current one of an open order: the `ClOrdID` of an order that has closed, or one that an
+    /// open order had before a replace. It is kept for the `ClOrdID` retention from now, as a closed
+    /// order's is ([#retention]): until then Rule D-1 refuses a new order with it.
+    ///
+    /// @param clOrdId the used `ClOrdID`
+    /// @param orderId the order that used it
+    /// @param nowMillis the time
+    public void installUsedClOrdId(final String clOrdId, final long orderId, final long nowMillis) {
+        if (clOrdId.isEmpty()) {
+            return;
+        }
+        synchronized (closing) {
+            if (clOrdIdIndex.putIfAbsent(key(clOrdId), orderId) == null) {
+                retired.add(orderId, clOrdId, nowMillis);
+            }
+        }
     }
 
     /// Returns the `MutableOrderContext` for the given orderId, or
@@ -358,7 +376,7 @@ public final class OrderContextStore {
     /// @param clOrdId the client order identifier
     /// @return the orderId, or `null`
     public @Nullable Long lookupByClOrdId(final String clOrdId) {
-        return clOrdIdIndex.get(clOrdId);
+        return clOrdIdIndex.get(key(clOrdId));
     }
 
     /// Returns the orderId for the given clOrdId, or `-1` if not found, whoever's order it is. No request
@@ -367,7 +385,7 @@ public final class OrderContextStore {
     /// @param clOrdId the client order identifier
     /// @return the orderId, or `-1`
     long getOrderIdByClOrdId(final String clOrdId) {
-        Long id = clOrdIdIndex.get(clOrdId);
+        Long id = clOrdIdIndex.get(key(clOrdId));
         return id != null ? id : -1L;
     }
 
@@ -471,11 +489,11 @@ public final class OrderContextStore {
     private void rename(final MutableOrderContext ctx, final @Nullable String clOrdId, final boolean keepEarlier) {
         String earlier = ctx.clOrdId();
         if (earlier != null && !keepEarlier) {
-            clOrdIdIndex.remove(earlier, ctx.orderId());
+            clOrdIdIndex.remove(key(earlier), ctx.orderId());
         }
         ctx.updateClOrdId(clOrdId);
         if (clOrdId != null && !clOrdId.isEmpty()) {
-            clOrdIdIndex.compute(clOrdId, (id, holder) ->
+            clOrdIdIndex.compute(key(clOrdId), (id, holder) ->
                     holder != null && isAnotherParticipants(holder, ctx) ? holder : Long.valueOf(ctx.orderId()));
         }
     }
@@ -491,7 +509,7 @@ public final class OrderContextStore {
     /// @param clOrdId the client order identifier to check
     /// @return `true` if the clOrdId was previously used
     public boolean isClOrdIdUsed(final String clOrdId) {
-        return clOrdIdIndex.containsKey(clOrdId);
+        return clOrdIdIndex.containsKey(key(clOrdId));
     }
 
     /// Removes the order context for the given orderId.
@@ -500,7 +518,7 @@ public final class OrderContextStore {
     public void remove(final long orderId) {
         MutableOrderContext ctx = byOrderId.remove(orderId);
         if (ctx != null && ctx.clOrdId() != null) {
-            clOrdIdIndex.remove(ctx.clOrdId(), orderId);
+            clOrdIdIndex.remove(key(ctx.clOrdId()), orderId);
         }
         release(orderId);
         forgetRefused(ctx);
@@ -508,7 +526,6 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendRemove(orderId);
         }
-        journal.onRemove(orderId);
     }
 
     /// Updates the clOrdId index when a cancel/replace assigns a new
@@ -528,7 +545,6 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendUpdateClOrdId(ctx.orderId(), newClOrdId);
         }
-        journal.onClOrdId(ctx.orderId(), newClOrdId);
     }
 
     /// T-0219 — Undoes a refused cancel or cancel/replace request on the order's context: the
@@ -572,12 +588,12 @@ public final class OrderContextStore {
             // T-0182: the request's own stays in the index all through, where it is this order's: let go
             // and put back, another participant's request could take it in between.
             boolean kept = !refused.equals(request.priorClOrdId())
-                    && Long.valueOf(orderId).equals(clOrdIdIndex.get(refused));
+                    && Long.valueOf(orderId).equals(clOrdIdIndex.get(key(refused)));
             updateClOrdId(existing, request.priorClOrdId(), kept);
-            if (kept || (!refused.isEmpty() && clOrdIdIndex.putIfAbsent(refused, orderId) == null)) {
+            if (kept || (!refused.isEmpty() && clOrdIdIndex.putIfAbsent(key(refused), orderId) == null)) {
                 String earlier = existing.refused(refused);
                 if (earlier != null) {
-                    clOrdIdIndex.remove(earlier, orderId);
+                    clOrdIdIndex.remove(key(earlier), orderId);
                 }
             }
         }
@@ -587,10 +603,9 @@ public final class OrderContextStore {
     }
 
     /// T-0378 — Records that a cancel or cancel/replace request was accepted for an order, in
-    /// the context log (for a restart) and the session journal (for the spare), so a report or a
-    /// refusal routed after either finds it. Call once the request is applied (its peg and
-    /// `ExecInst` changes made: see [MutableOrderContext#recordedRequest()]) and before its rename
-    /// ([#updateClOrdId]).
+    /// the context log (for a restart), so a report or a refusal routed after it finds it. Call
+    /// once the request is applied (its peg and `ExecInst` changes made: see
+    /// [MutableOrderContext#recordedRequest()]) and before its rename ([#updateClOrdId]).
     ///
     /// @param ctx the order's context, its request just begun and applied
     public void requestBegun(final MutableOrderContext ctx) {
@@ -602,13 +617,12 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendRequest(ctx.orderId(), request);
         }
-        journal.onRequest(ctx.orderId(), request);
     }
 
     /// T-0378 — Records that an order's request, named by its `ClOrdID`, was resolved: its
     /// confirmation routed, its refusal undone and answered, or its dispatch failed. The context
-    /// has already forgotten it. A refused request's end tells a replay and the spare to put back
-    /// what the request changed.
+    /// has already forgotten it. A refused request's end tells a replay to put back what the
+    /// request changed.
     ///
     /// @param orderId the order
     /// @param requestClOrdId the request's `ClOrdID`
@@ -618,24 +632,6 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendRequestEnd(orderId, requestClOrdId, refused);
         }
-        journal.onRequestEnded(orderId, requestClOrdId, refused);
-    }
-
-    /// T-0378: a spare gives an order the request its active accepted, without recording it again.
-    ///
-    /// @param orderId the order
-    /// @param request the request
-    public void requestReplica(final long orderId, final MutableOrderContext.PendingRequest request) {
-        requestDirect(orderId, request);
-    }
-
-    /// T-0378: a spare ends an order's request as its active did, without recording it again.
-    ///
-    /// @param orderId the order
-    /// @param requestClOrdId the ended request's `ClOrdID`
-    /// @param refused whether the request was undone
-    public void requestEndedReplica(final long orderId, final String requestClOrdId, final boolean refused) {
-        requestEndedDirect(orderId, requestClOrdId, refused);
     }
 
     /// Returns the count of non-terminal (active) order entries for the
@@ -791,47 +787,14 @@ public final class OrderContextStore {
         }
     }
 
-    /// T-0269 (ADR 043): gives every stored context to `consumer` (a spare that takes over records
-    /// them for a spare of its own).
-    ///
-    /// @param consumer receives each context
-    public void forEach(final Consumer<MutableOrderContext> consumer) {
-        for (final MutableOrderContext ctx : byOrderId.values()) {
-            consumer.accept(ctx);
-        }
-    }
-
-    /// T-0269 (ADR 043): a spare stores a context its active stored, without recording it again.
-    ///
-    /// @param ctx the context
-    public void putReplica(final MutableOrderContext ctx) {
-        putDirect(ctx);
-    }
-
-    /// T-0269: a spare removes a context its active removed, without recording it again.
-    ///
-    /// @param orderId the order
-    public void removeReplica(final long orderId) {
-        removeDirect(orderId);
-    }
-
-    /// T-0269: a spare gives an order the `ClOrdID` its active gave it, without recording it again.
-    ///
-    /// @param orderId the order
-    /// @param clOrdId the `ClOrdID`
-    public synchronized void clOrdIdReplica(final long orderId, final String clOrdId) {
-        updateClOrdIdDirect(orderId, clOrdId);
-    }
-
     /// T-0286 — Records that an order took a confirmed replace's terms (the context has already
-    /// taken them): in the context log, for a restart, and in the session journal, for the spare.
+    /// taken them), in the context log, for a restart.
     ///
     /// @param ctx the order's context
     public void replaced(final MutableOrderContext ctx) {
         if (logWriter != null) {
             logWriter.appendReplace(ctx);
         }
-        journal.onReplaced(ctx);
     }
 
     /// T-0389 — Records in the context log the order's fill state as the start-up rebuild left it,
@@ -846,12 +809,13 @@ public final class OrderContextStore {
         ctx.fillStateRecorded(asOf);
     }
 
-    /// T-0286: a spare gives its copy of an order the terms its active's confirmed replace gave
-    /// it, without recording them again.
+    /// Gives every stored context to `consumer` (the start-up checks of the orders recovered).
     ///
-    /// @param replica a context carrying the order's new terms
-    public void replacedReplica(final MutableOrderContext replica) {
-        replacedDirect(replica);
+    /// @param consumer receives each context
+    public void forEach(final Consumer<MutableOrderContext> consumer) {
+        for (final MutableOrderContext ctx : byOrderId.values()) {
+            consumer.accept(ctx);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -862,7 +826,7 @@ public final class OrderContextStore {
     void putDirect(final MutableOrderContext ctx) {
         byOrderId.put(ctx.orderId(), ctx);
         if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
-            clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
+            clOrdIdIndex.put(key(ctx.clOrdId()), ctx.orderId());
         }
         indexCinb(ctx);
     }
@@ -908,7 +872,7 @@ public final class OrderContextStore {
     void removeDirect(final long orderId) {
         MutableOrderContext ctx = byOrderId.remove(orderId);
         if (ctx != null && ctx.clOrdId() != null) {
-            clOrdIdIndex.remove(ctx.clOrdId(), orderId);
+            clOrdIdIndex.remove(key(ctx.clOrdId()), orderId);
         }
         release(orderId);
         forgetRefused(ctx);
@@ -968,7 +932,7 @@ public final class OrderContextStore {
         }
         String refused = ctx.refusedClOrdId();
         if (refused != null) {
-            clOrdIdIndex.remove(refused, ctx.orderId());
+            clOrdIdIndex.remove(key(refused), ctx.orderId());
         }
     }
 

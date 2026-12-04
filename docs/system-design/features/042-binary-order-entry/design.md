@@ -504,6 +504,14 @@ Keys and defaults are in the tech design.
 - **Scaling.** One binary acceptor per session host, as one FIX library per session host. A session
   host that the venue scales out (ADR 042, ADR 043) has its own binary port. Taking FIXP sessions
   over on a session host's loss (ADR 043 for FIX) is not part of this feature (§12, question 3).
+- **A gateway's start on a matching cluster (T-0513, ADR 056, section 5).** ADR 043's mechanism is
+  removed, for FIX too. At a gateway's start or takeover a FIXP session's store is not continued:
+  the client negotiates again (a new session id, both directions from 1). At the read-back, before
+  the shards' output is released, each configured FIXP session is given its report tail from an
+  aggregation replica, so its store holds the reports that the gateway before may not have
+  delivered, and they are the new session's first messages. On a running gateway a FIXP session
+  keeps its store as §3 has it. Exact continuity of the numbers across a gateway's loss is a later
+  task. Not tested over the wire.
 
 ## 8. Allocation
 
@@ -662,6 +670,9 @@ All four were decided by the user on 2026-11-17, at T-0409's design review.
 3. **Session-host failover.** FIX sessions survive the session host's loss through the session
    journal (ADR 043). The binary store is local to its host; taking FIXP sessions over on a spare
    needs the store replicated as the session journal is. **Decided:** not in F-042; filed as T-0435.
+   *(Since T-0513 the session journal is removed and no session, FIX or FIXP, survives its
+   gateway's loss on a matching cluster: each starts again, and the reports that it may lack come
+   from a replica's tail. §7, "A gateway's start on a matching cluster"; ADR 056, section 5.)*
 4. **The order-entry session's other services** (§1 Scope). A FIXP client learns of a halt only from
    its orders' rejects, not from SecurityStatus. **Decided:** SecurityStatus over SBE filed as
    T-0436.

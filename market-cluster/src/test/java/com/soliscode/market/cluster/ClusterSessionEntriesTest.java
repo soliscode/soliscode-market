@@ -15,11 +15,13 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0543 (ADR 056, sections 2 and 4) — on real clusters: a producer that has sent a shard nothing
 /// for a while says that it is alive; a session's logon and logoff reach every shard, and a
@@ -147,6 +149,320 @@ class ClusterSessionEntriesTest {
                 assertThat(kindOf(cluster.service(leader), cluster.service(leader).eventNumber()))
                         .isEqualTo(ClusterProtocol.OUT_ALIVE);
             }
+        }
+    }
+
+    @Test
+    @DisplayName("T-0513: a gateway that holds its output reads from its fence record, keeps what follows, "
+            + "and takes it after its place when it is released")
+    void aGatewayHoldsItsOutputFromItsFenceUntilItIsReleased() {
+        // A ring of 16 records: the output is past its first record after a handful of orders, so
+        // a consumer that asked for it from record 1 would be refused.
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("entries-hold-release"), 3,
+                new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 4)) {
+            int leader = cluster.awaitLeader(TIMEOUT);
+            MatchingClusteredService service = cluster.service(leader);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
+            for (int i = 1; i <= 60; i++) {
+                assertThat(client.send(order(i))).isEqualTo(i);
+            }
+            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, client::poll, "the orders");
+
+            try (ClusterSessionTransport gateway = transport(cluster, 3, 0)) {
+                gateway.holdOutput(1_000L);
+                List<Long> delivered = new ArrayList<>();
+                Runnable work = () -> {
+                    client.poll();
+                    MatchingEvent event;
+                    while ((event = gateway.poll()) != null) {
+                        delivered.add(event.streamEventId() & 0xFFFF_FFFF_FFFFL);
+                    }
+                };
+                // Before it knows where to start it asks the leader for nothing.
+                long until = System.nanoTime() + Duration.ofMillis(300).toNanos();
+                while (System.nanoTime() < until) {
+                    work.run();
+                }
+                assertThat(service.replayRefusals()).as("it asked for no record before its start").isZero();
+                assertThat(gateway.heldAfter()).isEqualTo(-1L);
+                assertThat(gateway.holding()).isTrue();
+
+                gateway.openEpoch(TIMEOUT.toNanos());
+                long fence = gateway.fenceRecord();
+                assertThat(fence).isEqualTo(service.eventNumber());
+                assertThat(gateway.fenceIncarnation()).as("the fence record's identity").isNotZero()
+                        .isEqualTo(service.incarnation());
+                gateway.holdFrom(fence);
+                SpikeCluster.await(() -> gateway.heldAfter() == fence, TIMEOUT, work, "the hold");
+
+                // Two orders that the gateway's state will already hold, then three that it will not.
+                client.send(order(61));
+                client.send(order(62));
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "two orders");
+                long place = service.eventNumber();
+                client.send(order(63));
+                client.send(order(64));
+                client.send(order(65));
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "three more");
+                long last = service.eventNumber();
+                until = System.nanoTime() + Duration.ofMillis(300).toNanos();
+                while (System.nanoTime() < until) {
+                    work.run();
+                }
+                assertThat(delivered).as("nothing is given to the consumer while it holds").isEmpty();
+                assertThat(gateway.drainedThrough(fence)).as("held events are not drained").isFalse();
+                assertThat(gateway.heldOverflowed()).isFalse();
+                assertThat(service.replayRefusals()).isZero();
+
+                gateway.release(place);
+                SpikeCluster.await(() -> gateway.drainedThrough(last), TIMEOUT, work, "the kept events");
+                assertThat(gateway.holding()).isFalse();
+                assertThat(delivered).as("only the events after the place, in order").isNotEmpty().isSorted()
+                        .allMatch(number -> number > place && number <= last);
+                int kept = delivered.size();
+
+                // Then the stream goes on.
+                client.send(order(66));
+                SpikeCluster.await(() -> delivered.size() > kept, TIMEOUT, work, "a live event");
+                assertThat(delivered.get(kept)).isGreaterThan(last);
+                assertThatThrownBy(() -> gateway.holdFrom(1L)).as("a released transport holds no more")
+                        .isInstanceOf(IllegalStateException.class);
+            }
+            client.close();
+        }
+    }
+
+    @Test
+    @DisplayName("T-0513: an event at or before the place of a release that the reader delivers only after the "
+            + "release is never given to the consumer; the events after the place are")
+    void anEventAtOrBeforeThePlaceThatArrivesAfterTheReleaseIsDropped() {
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("entries-release-ahead"), 3,
+                new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 10)) {
+            int leader = cluster.awaitLeader(TIMEOUT);
+            MatchingClusteredService service = cluster.service(leader);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
+            try (ClusterSessionTransport gateway = transport(cluster, 3, 0)) {
+                gateway.holdOutput(1_000L);
+                List<Long> delivered = new ArrayList<>();
+                Runnable work = () -> {
+                    client.poll();
+                    MatchingEvent event;
+                    while ((event = gateway.poll()) != null) {
+                        delivered.add(event.streamEventId() & 0xFFFF_FFFF_FFFFL);
+                    }
+                };
+                gateway.openEpoch(TIMEOUT.toNanos());
+                long fence = gateway.fenceRecord();
+                gateway.holdFrom(fence);
+                SpikeCluster.await(() -> gateway.heldAfter() == fence, TIMEOUT, work, "the hold");
+
+                // From here the gateway's transport is not polled: its reader stays behind the shard.
+                client.send(order(1));
+                client.send(order(2));
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, client::poll, "two orders");
+                long place = service.eventNumber();
+                assertThat(place).as("the two orders made events after the fence").isGreaterThan(fence);
+                client.send(order(3));
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, client::poll, "a third order");
+                long last = service.eventNumber();
+                assertThat(last).isGreaterThan(place);
+
+                // The state was built as of a place that the reader has not reached: the release is made at
+                // the next poll, with nothing kept, and the events up to the place arrive after it.
+                gateway.release(place);
+                SpikeCluster.await(() -> gateway.drainedThrough(last), TIMEOUT, work, "the events");
+
+                assertThat(gateway.holding()).isFalse();
+                assertThat(delivered).as("the state holds the events up to the place already: only those after "
+                        + "it are given").isNotEmpty().isSorted().allMatch(number -> number > place && number <= last);
+                int given = delivered.size();
+                client.send(order(4));
+                SpikeCluster.await(() -> delivered.size() > given, TIMEOUT, work, "a live event");
+                assertThat(delivered.get(given)).as("then the stream goes on").isGreaterThan(last);
+            }
+            client.close();
+        }
+    }
+
+    @Test
+    @DisplayName("T-0513: a release that was asked for the hold before is not made for a hold that starts again, "
+            + "and what was kept is taken before more of the stream is read")
+    void aReleaseOfTheHoldBeforeIsNotMadeAndTheKeptEventsGoFirst() {
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("entries-hold-stale-release"), 3,
+                new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 10)) {
+            int leader = cluster.awaitLeader(TIMEOUT);
+            MatchingClusteredService service = cluster.service(leader);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
+            try (AutoCloseable closing = client::close; ClusterSessionTransport gateway = transport(cluster, 3, 0)) {
+                gateway.holdOutput(1_000L);
+                List<Long> delivered = new ArrayList<>();
+                Runnable work = () -> {
+                    client.poll();
+                    MatchingEvent event;
+                    while ((event = gateway.poll()) != null) {
+                        delivered.add(event.streamEventId() & 0xFFFF_FFFF_FFFFL);
+                    }
+                };
+                gateway.openEpoch(TIMEOUT.toNanos());
+                long fence = gateway.fenceRecord();
+                gateway.holdFrom(fence);
+                SpikeCluster.await(() -> gateway.heldAfter() == fence, TIMEOUT, work, "the hold");
+
+                // A release is asked, and before the consumer thread makes it the hold starts again.
+                gateway.release(fence);
+                gateway.holdFromNextRecord();
+                // Orders go on until a record arrives: one that the leader published before this
+                // consumer's image was connected never arrives, and a hold that starts at the next
+                // record does not ask for it.
+                int sent = 0;
+                long startBy = System.nanoTime() + TIMEOUT.toNanos();
+                while (!(gateway.heldAfter() >= 0 && client.unacknowledged() == 0)) {
+                    assertThat(System.nanoTime()).as("the hold that started again: held after %s, unacknowledged %s",
+                            gateway.heldAfter(), client.unacknowledged()).isLessThan(startBy);
+                    if (client.unacknowledged() == 0 && gateway.heldAfter() < 0) {
+                        client.send(order(++sent));
+                    }
+                    work.run();
+                }
+                long until = System.nanoTime() + Duration.ofMillis(300).toNanos();
+                while (System.nanoTime() < until) {
+                    work.run();
+                }
+                assertThat(gateway.holding()).as("the release of the hold before is not made").isTrue();
+                assertThat(delivered).isEmpty();
+
+                // Many events are kept; once released they are all taken, in order, while more arrive.
+                for (int i = sent + 1; i <= sent + 200; i++) {
+                    client.send(order(i));
+                }
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the orders");
+                long after = gateway.heldAfter();
+                gateway.release(after);
+                for (int i = sent + 201; i <= sent + 400; i++) {
+                    client.send(order(i));
+                    work.run();
+                }
+                SpikeCluster.await(() -> client.unacknowledged() == 0
+                        && gateway.drainedThrough(service.eventNumber()), TIMEOUT, work, "every event");
+                assertThat(delivered).as("every event after the hold's start, once and in order").isSorted()
+                        .doesNotHaveDuplicates().allMatch(number -> number > after);
+                assertThat(delivered.size()).as("an event for each order").isGreaterThanOrEqualTo(400);
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("T-0513: more events than may be kept are dropped, and the hold starts again at the next record")
+    void aHoldThatOverflowsStartsAgainAtTheNextRecord() {
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("entries-hold-overflow"), 3,
+                new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 10)) {
+            cluster.awaitLeader(TIMEOUT);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
+            try (ClusterSessionTransport gateway = transport(cluster, 3, 0)) {
+                gateway.holdOutput(2L);
+                List<Long> delivered = new ArrayList<>();
+                Runnable work = () -> {
+                    client.poll();
+                    MatchingEvent event;
+                    while ((event = gateway.poll()) != null) {
+                        delivered.add(event.streamEventId() & 0xFFFF_FFFF_FFFFL);
+                    }
+                };
+                gateway.openEpoch(TIMEOUT.toNanos());
+                gateway.holdFrom(gateway.fenceRecord());
+                for (int i = 1; i <= 5; i++) {
+                    client.send(order(i));
+                }
+                SpikeCluster.await(gateway::heldOverflowed, TIMEOUT, work, "the overflow");
+                assertThatThrownBy(() -> gateway.release(-1L)).isInstanceOf(IllegalArgumentException.class);
+                // Every one of those events has arrived, and was dropped, before the hold starts again.
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "the orders");
+                long settle = System.nanoTime() + Duration.ofMillis(500).toNanos();
+                while (System.nanoTime() < settle) {
+                    work.run();
+                }
+
+                gateway.holdFromNextRecord();
+                SpikeCluster.await(() -> !gateway.heldOverflowed(), TIMEOUT, work, "the new hold");
+                client.send(order(6));
+                SpikeCluster.await(() -> gateway.heldAfter() >= 0, TIMEOUT, work, "the next record");
+                long after = gateway.heldAfter();
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "one order");
+
+                gateway.release(after);
+                SpikeCluster.await(() -> !delivered.isEmpty(), TIMEOUT, work, "the kept event");
+                assertThat(delivered).as("the events from the new start on").allMatch(number -> number > after);
+            }
+            client.close();
+        }
+    }
+
+    @Test
+    @DisplayName("T-0513: a hold from a record that the leader's ring no longer holds loses what was kept, is not "
+            + "released, and starts again at the next record")
+    void aHoldBehindTheLeadersRingIsLostAndStartsAgain() {
+        // A ring of 16 records: the output is past its second record after a handful of orders.
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("entries-hold-refused"), 3,
+                new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 4)) {
+            int leader = cluster.awaitLeader(TIMEOUT);
+            MatchingClusteredService service = cluster.service(leader);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
+            for (int i = 1; i <= 60; i++) {
+                assertThat(client.send(order(i))).isEqualTo(i);
+            }
+            SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, client::poll, "the orders");
+
+            try (ClusterSessionTransport gateway = transport(cluster, 3, 0)) {
+                gateway.holdOutput(1_000L);
+                int[] lost = {0};
+                gateway.onOutputLost(() -> lost[0]++);
+                List<Long> delivered = new ArrayList<>();
+                Runnable work = () -> {
+                    client.poll();
+                    MatchingEvent event;
+                    while ((event = gateway.poll()) != null) {
+                        delivered.add(event.streamEventId() & 0xFFFF_FFFF_FFFFL);
+                    }
+                };
+                gateway.openEpoch(TIMEOUT.toNanos());
+                long fence = gateway.fenceRecord();
+
+                // The gateway asks for the output after record 1, which the leader refuses.
+                gateway.holdFrom(1L);
+                SpikeCluster.await(gateway::heldOverflowed, TIMEOUT, work, "the hold's loss");
+                assertThat(service.replayRefusals()).as("the leader refused the hold's first record").isPositive();
+                assertThat(gateway.holding()).isTrue();
+
+                // What was kept is not whole: a release is not made, and the transport holds on.
+                gateway.release(fence);
+                long until = System.nanoTime() + Duration.ofMillis(300).toNanos();
+                while (System.nanoTime() < until) {
+                    work.run();
+                }
+                assertThat(gateway.holding()).as("a lost hold is not released").isTrue();
+                assertThat(gateway.heldOverflowed()).isTrue();
+                assertThat(delivered).as("nothing is given to the consumer of a lost hold").isEmpty();
+                assertThat(lost[0]).as("a hole during the hold is the hold's loss, not the consumer's").isZero();
+
+                // The read-back starts again: the hold is whole from the next record on.
+                gateway.holdFromNextRecord();
+                SpikeCluster.await(() -> !gateway.heldOverflowed(), TIMEOUT, work, "the new hold");
+                client.send(order(61));
+                SpikeCluster.await(() -> gateway.heldAfter() >= 0, TIMEOUT, work, "the next record");
+                long after = gateway.heldAfter();
+                assertThat(after).as("the new hold starts after the fence, not at record 1")
+                        .isGreaterThanOrEqualTo(fence);
+                SpikeCluster.await(() -> client.unacknowledged() == 0, TIMEOUT, work, "one order");
+
+                gateway.release(after);
+                SpikeCluster.await(() -> !delivered.isEmpty(), TIMEOUT, work, "the kept event");
+                assertThat(gateway.holding()).isFalse();
+                assertThat(delivered).as("the events from the new start on").allMatch(number -> number > after);
+                assertThat(lost[0]).isZero();
+            }
+            client.close();
         }
     }
 

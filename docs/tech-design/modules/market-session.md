@@ -261,6 +261,12 @@ refunded on venue-busy (token consumption IS the backpressure).
   OR-match overloads; `PendingCancelAllRegistry.decrementByParticipant`).
 - Inbound cancel-by-ClOrdID across restart resolves via
   `findByCompIdAndClOrdId` after `OrderContextStore.replay()`.
+- **On a matching cluster (T-0513, ADR 056)** none of the above
+  restores the state: the gateway reads it back from an aggregation
+  replica before it binds ("A gateway reads its state back", at the
+  end of this page). The order id's count starts above the producer's
+  highest count in the answer, and a new session's number above every
+  session number in the orders read back.
 
 ## 5. Class Inventory
 
@@ -357,7 +363,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `MassCancelUnknownInstrument` | `REJECT` or `ACCEPT`: `market.session.mass-cancel.unknown-instrument` (T-0487), set with `ArtioMarketAcceptor.setMassCancelUnknownInstrument` |
 | `ThrottledMassCancel` (package-private) | T-0487: the answer to a throttled FIX mass cancel, from what its session's dialect reads and not from the acceptor's scan |
 | `fixoe.plugins.FieldWalk`, `MassCancelDecoder`, `RefusedFields` | T-0487: shared by the FIX dialects. The walk reads a message to its end, with each version's data fields, and reports malformed fields. The decoder is a mass cancel's. The refused fields come from each version's resource file (`fix44-refused-fields.txt`, `fix50sp2-refused-fields.txt`) |
-| `PendingRequestCodec` | T-0378 — an order's pending request and a request's end as the session journal carries them to the spare (`SessionJournalRecords.REQUEST`, `REQUEST_END`), `OrderContextCodec`'s conventions; a recovered request has no exposure to undo. |
+| `PendingRequestCodec` | T-0378 — an order's pending cancel or cancel/replace request as the context log's records carry it (Topologies B and C): the request's `ClOrdID` and the order's before it, the overrides a refusal puts back, a replace's terms. Little-endian, strings as a length (short) and ASCII bytes. A recovered request has no exposure to undo. (Until T-0513 it was also the session journal's record of a request for the spare; the journal, `SessionJournalRecords` and `OrderContextCodec` are removed.) |
 | `PositionFillHandler` | Updates `PositionStore` and `DailyVolumeStore` on every fill; T-0307 `onRfqTrade` for each RFQ leg, on the leg's account |
 | `PositionRecord` | Tracks cumulative filled quantity for a single |
 | `PositionStore` | Tracks cumulative filled quantity per (accountId, instrumentId) pair across all trading sessions. T-0307: two writer threads; copy-on-write map as `DailyVolumeStore`. |
@@ -402,7 +408,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `dialect/SessionDialectResolver` | Resolves an inbound FIX session's bound plugin at Logon time. T-0181: checks a [`DialectIdentity`] (format id, `BeginString`, `ApplVerID`), so the market-data and the order-entry paths each have an instance over their own registry. |
 | `dialect/DialectIdentity` | T-0181: what the resolver checks a Logon against, built from either manifest type. |
 | `fixoe/OeSessionDialects` | T-0181 (Feature 040 Rules NEG-1, NEG-3, NEG-5, design §6.1): each order-entry session's dialect. At Logon (engine framer thread) it decides the dialect, refuses one that cannot be bound (no session dictionary for its `BeginString`, or FIXT.1.1 with an ApplVerID other than 9), and records it by connection id; at a hand-over (library poll thread) it binds the Artio session id to the connection's record, else keeps the binding it holds, else gives it the participant's current dialect (`currentDialect`: the mapped one if it can be bound, else the default). T-0182: a session whose version is not its dialect's is refused, and `forSession` returns `null` for it, so nothing is decoded or sent on it until a Logon of its version. `dropCopyDialect` is drop copy's own FIX 4.4 dialect. Copy-on-write table, read by the sending threads with no lock or allocation; the default dialect is held as no entry, and each binding to another is logged at INFO; the switch is fixed at start-up. |
-| `fixoe/OeSessionSetup` | T-0182 (ADR 052): made once, and shared by the engine, the library, the dialects, the lookups and the daily reset: the FIX versions order entry accepts, the session keys, and how a session's version is read. `byVersion` without session replication, `oneVersion` with it. |
+| `fixoe/OeSessionSetup` | T-0182 (ADR 052): made once, and shared by the engine, the library, the dialects, the lookups and the daily reset: the FIX versions order entry accepts, the session keys, and how a session's version is read. Every process uses `byVersion` (FIX 4.4 and FIXT.1.1, the venue's key): `oneVersion` was for a process with session replication, which T-0513 removed. |
 | `fixoe/VersionedSessionIdStrategy` | T-0182 (ADR 052): the order-entry session key with the `BeginString`, kept as the key's local location id and never sent. |
 | `FixtEncodedMessage` | T-0182: `OeOutboundSender.sendEncoded` on a FIXT.1.1 session: a generated FIX 4.4 encoder's body, adapted to SP2 (`y`, `d`) and framed with `1128=9`. Every encoder sent on an order-entry session goes through `sendEncoded`, and a test fails on a direct send. |
 | `RelatedSymbolsParser` | T-0182: reads `R` and `AG` entry by entry: with the FIX 4.4 groups, or by tag on a FIXT.1.1 session, where an SP2-only field would end an entry. |
@@ -520,6 +526,37 @@ The design is ADR 056, section 2, with "As built". On a transport that is not a 
 | `PreTradeValidator` | `lastSessionCounted`: what the last `validate` counted against the session's open exposure |
 | `GtdExpiryMonitor` | A suspended good-till-date order is followed from its acceptance, and its expiry is an end entry, not a cancel; it holds no logon at recovery |
 | `ArtioOrderEntrySessions`, `ArtioMarketAcceptor` | A session's logon entry at its registration and its logoff entry at its disconnect, before the cancel on disconnect, for FIX and FIXP. The acceptor gives the core each message's `MsgSeqNum`; `FixpOrderRequests` gives FIXP's sequence number |
-| `OrphanOrders` | An order kept for its resend never takes its `ClOrdID` from a cancel's confirmation or a refusal, which now carry the cancel's |
+| ~~`OrphanOrders`~~ | Removed by T-0513, with the handling of requests sent again after a takeover (below) |
 
 `ArtioFixTranslator` and `ArtioMarketAcceptor` are at the file-length limit (2,000 lines): what this task adds to them is in `NewOrderBlocks` and `ArtioOrderEntrySessions`.
+
+## A gateway reads its state back, and a participant logs on (T-0513)
+
+On a matching cluster the session layer keeps nothing across a start that is not made from a shard's log. The design is ADR 056, sections 4, 5 and 7, with "As built: sections 4, 5 and 7". The steps of the read-back are driven from `market-app` (`GatewayReadBack`); this module builds the state from a replica's answer and handles each session's reports. Topologies A, B and C use none of it.
+
+**Removed with ADR 043's session replication:** `SessionJournal`, `ReplicaRouting`, `OrphanOrders`, `OrderContextCodec`; the journal hooks of `OrderContextStore`, `SessionOutboundWriter` and `OeOutboundSender` (the follower-session writes among them); the Logon listener of `OrderEntryAuthenticationStrategy` (`setLogonListener`, `logonAccepted`); `ExecIdGenerator.raiseFloor`; and their tests (`SessionReplicationPiecesTest`, `OrphanOrdersClOrdIdTest`).
+
+| Class | Responsibility |
+|---|---|
+| `ReadBackInstaller` (new) | Builds a gateway's state from a replica's answer: a context for each open order from its client block (terms, account, sender, peg values, the applied `ExecInst` flags, both `ClOrdID`s, quantities, the fills' value, whether it is suspended); the `ClOrdID` index with the used ones; each session's open exposure and resting-order counts from what was counted for each order; the good-till-date orders for the expiry monitor. No request is pending and every session is logged off. An open order whose instrument is not known stops the read-back. One thread, before the acceptor is bound |
+| `WaitingReports` (new) | What the gateway knows of each session, in memory only: whether it has logged on since the start, the last record of each shard that the gateway itself sent it, and how many reports of its orders were read since and not sent. A session is off (its reports are counted, not sent), pending (its tail is being fetched and sent) or on. It goes from pending to on only on the routing thread, between two events, and only if nothing was counted since the tail's place |
+| `SessionReports` (new) | What the acceptor does with a session's reports at its logon and logoff on a matching cluster: the waiting reports are fetched and sent, and only then is the session's logon entry sent to the shards. No session is held offline |
+| `ArtioOutboundEventPoller` | With `WaitingReports` set, a report of a session that is not on is counted and not sent. `sendWaiting` sends a session its fetched tail on the poller's thread, in the output's order, each report as it was and with its record's `ExecID`, those at or before the gateway's fence record marked `PossResend=Y`; a FIXP session, which keeps its own reports, is given its tail before the gateway's first event. `ReplicaRouting`, the takeover's replay and the floors are gone |
+| `ArtioMarketAcceptor` | `SessionReports` at a session's logon and logoff; sessions that log on after a read-back are numbered above a floor (the highest session number in the orders read back) |
+| `ArtioExecutionReportBuilder` | Fills a report that is sent again from a context that is the order right after the event (the replica's tail has it); nothing is applied to the gateway's own context |
+| `OeOutboundSender`, `SessionOutboundWriter`, `OrderEntrySink`, `ArtioSessionSink` | An `ExecutionReport` and an `OrderCancelReject` can be marked `PossResend=Y` (a report that the gateway before may have sent); a sink sends a cancel reject again |
+| `ExecIdGenerator` | `under(identity)`: a gateway's own `ExecID`s are the identity of its fence record in shard 0, a full stop and a count from 1 (`<20 characters>.<n>`). An output record's `ExecID` has no full stop |
+| `OrderContextStore` | A used `ClOrdID` that is read back and is not an open order's current one (a closed order's, or one before a replace) is kept for the `ClOrdID` retention from the read-back on. The spare's `put`/`remove`/rename without recording are gone |
+| `MutableOrderContext`, `OpenOrderTracker`, `OpenOrderTrackers`, `RestingOrderCounts` | Setters for an order that is read back: its current and previous `ClOrdID`, and its exposure and resting counts at what was counted when it was accepted, with no limit applied |
+| `OrderEntryAuthenticationStrategy` | The credential checks alone; the order-entry engine's strategy in `market-app` adds the dialect and, on a cluster, the gateway's Logon rule |
+
+**One owner thread.** `WaitingReports` has no lock: the outbound poller's thread reads and writes all of it, and every other thread hands its work to that thread with `ArtioOutboundEventPoller.betweenEvents`. Once the poller's loop has named itself the owner (`ownedBy`), the calls that change a session's state throw on any other thread; `start` alone is called by the read-back's thread, before the first event, and is published by a volatile field. `SessionReports.loggedOn` and `loggedOff` carry the session's connection, so that work for one connection never acts on the participant's next one.
+
+**The Logon path on a matching cluster** (ADR 056, section 5; `GatewayLogons` in `market-app` drives it):
+
+1. The Logon is authenticated (password, then dialect). If it is the session's first Logon since the gateway started and its `MsgSeqNum` is not 1, it is refused there with a Logout that has a text, so the FIX engine compares no number and asks for no resend.
+2. The Logon is held while a thread of `GatewayLogons` asks a replica for the session's tail as of the gateway's place in each shard: always at a first Logon, at a later one only if `WaitingReports` counted something. No answer within 5 seconds refuses the Logon with a text.
+3. The Logon is accepted, and once the session is registered the poller's thread sends the tail's reports that are after the last record the gateway itself sent. If reports of the session were counted meanwhile, another tail is fetched and sent, up to five times; then the session is logged out.
+4. The session goes on, and its logon entry is sent to every shard.
+
+**Tests:** `ReadBackInstallerTest`, `WaitingReportsTest`, `DerivedExecIdTest`, `CancelRefusalRoutingTest`, `ArtioOutboundEventPollerRoutingTest`/`LoopTest`/`SinkTest`, `ArtioMarketAcceptorBranchesTest`, `ArtioSessionSinkTest`, `OeOutboundSenderDialectTest`; over the FIX wire, `GatewayReadBackSystemTest` (`market-system-tests`, `ForkGroup4Suite`).

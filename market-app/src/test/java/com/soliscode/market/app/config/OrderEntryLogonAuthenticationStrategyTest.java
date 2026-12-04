@@ -41,7 +41,7 @@ import static org.mockito.Mockito.when;
 
 /// T-0181 (Feature 040 Rules NEG-1, NEG-2, design §6.1): the order-entry engine's Logon
 /// authentication: the credentials first and silently refused, then the dialect, refused with a
-/// `Logout` in the Logon's own `BeginString`, and the listener only for a Logon that passes both.
+/// `Logout` in the Logon's own `BeginString`.
 @Tag("unit")
 class OrderEntryLogonAuthenticationStrategyTest {
 
@@ -74,11 +74,10 @@ class OrderEntryLogonAuthenticationStrategyTest {
 
         verify(proxy).reject();
         verify(proxy, never()).reject(any(), anyLong());
-        verify(credentials, never()).logonAccepted(any());
     }
 
     @Test
-    @DisplayName("a Logon that passes both is accepted, its listener told, and its dialect recorded")
+    @DisplayName("a Logon that passes both is accepted, and its dialect recorded")
     void aLogonThatPassesBothIsAccepted() {
         AbstractLogonDecoder logon = logon("FIX.4.4", "CLIENT1");
         when(credentials.checkCredentials(logon)).thenReturn(true);
@@ -87,13 +86,12 @@ class OrderEntryLogonAuthenticationStrategyTest {
         strategy.authenticateAsync(logon, proxy);
 
         verify(proxy).accept();
-        verify(credentials).logonAccepted(logon);
         dialects.onAcquired(1L, "CLIENT1", 5L, "FIX.4.4");
         assertThat(dialects.forSession(1L).formatId()).isEqualTo(STANDARD);
     }
 
     @Test
-    @DisplayName("a FIXT.1.1 Logon to a FIX 4.4 dialect gets a FIXT.1.1 Logout with the reason, and no listener")
+    @DisplayName("a FIXT.1.1 Logon to a FIX 4.4 dialect gets a FIXT.1.1 Logout with the reason")
     void aFixtLogonToAFix44DialectGetsAFixtLogoutWithTheReason() {
         AbstractLogonDecoder logon = fixtLogon("CLIENT1", "9");
         when(credentials.checkCredentials(logon)).thenReturn(true);
@@ -105,7 +103,6 @@ class OrderEntryLogonAuthenticationStrategyTest {
         assertThat(logout.getValue()).isInstanceOf(uk.co.real_logic.artio.fixt.builder.LogoutEncoder.class);
         assertThat(((uk.co.real_logic.artio.fixt.builder.LogoutEncoder) logout.getValue()).textAsString())
                 .isEqualTo("BEGINSTRING_MISMATCH: expected=FIX.4.4 received=FIXT.1.1");
-        verify(credentials, never()).logonAccepted(any());
         verify(proxy, never()).accept();
     }
 
@@ -151,7 +148,6 @@ class OrderEntryLogonAuthenticationStrategyTest {
         off.authenticateAsync(logon, proxy);
 
         verify(proxy).reject();
-        verify(credentials, never()).logonAccepted(any());
     }
 
     @Test
@@ -171,7 +167,6 @@ class OrderEntryLogonAuthenticationStrategyTest {
             verify(refused, never()).reject(any(), anyLong());
             verify(refused, never()).accept();
         }
-        verify(credentials, never()).logonAccepted(any());
     }
 
     @Test
@@ -207,6 +202,53 @@ class OrderEntryLogonAuthenticationStrategyTest {
 
         dialects.onLogonWithoutAcquisition(2L, "CLIENT1", 6L, "FIX.4.4");
         assertThat(dialects.forSession(2L)).as("no record bound").isSameAs(dialects.defaultDialect());
+    }
+
+    @Test
+    @DisplayName("T-0513: on a matching cluster a Logon that passes both is handed to the gateway's handling, "
+            + "which accepts it or refuses it with a Logout that has its text")
+    void aLogonIsHandedToTheGatewaysHandling() {
+        GatewayLogons logons = mock(GatewayLogons.class);
+        strategy.setGatewayLogons(logons);
+        AbstractLogonDecoder logon = logon("FIX.4.4", "CLIENT1");
+        when(logon.header().msgSeqNum()).thenReturn(57);
+        when(credentials.checkCredentials(logon)).thenReturn(true);
+        when(proxy.connectionId()).thenReturn(5L);
+
+        strategy.authenticateAsync(logon, proxy);
+
+        ArgumentCaptor<GatewayLogons.Answer> answer = ArgumentCaptor.forClass(GatewayLogons.Answer.class);
+        verify(logons).onLogon(eq("CLIENT1"), eq(57), eq(5L), answer.capture());
+        verify(proxy, never()).accept();
+        verify(proxy, never()).reject();
+
+        answer.getValue().accept();
+        verify(proxy).accept();
+
+        answer.getValue().refuse(GatewayLogons.RESET_TEXT);
+        ArgumentCaptor<Encoder> logout = ArgumentCaptor.forClass(Encoder.class);
+        verify(proxy).reject(logout.capture(), eq(OrderEntryLogonAuthenticationStrategy.LOGOUT_LINGER_MS));
+        assertThat(logout.getValue()).isInstanceOf(uk.co.real_logic.artio.builder.LogoutEncoder.class);
+        assertThat(((uk.co.real_logic.artio.builder.LogoutEncoder) logout.getValue()).textAsString())
+                .isEqualTo(GatewayLogons.RESET_TEXT);
+    }
+
+    @Test
+    @DisplayName("T-0513: a Logon that fails its credentials or its dialect never reaches the gateway's handling, "
+            + "and a connection's end is told to it")
+    void theGatewaysHandlingIsToldOnlyOfLogonsThatPass() {
+        GatewayLogons logons = mock(GatewayLogons.class);
+        strategy.setGatewayLogons(logons);
+        AbstractLogonDecoder bad = logon("FIX.4.4", "CLIENT1");
+        when(credentials.checkCredentials(bad)).thenReturn(false);
+        strategy.authenticateAsync(bad, proxy);
+        AbstractLogonDecoder otherDialect = logon("FIX.4.2", "CLIENT1");
+        when(credentials.checkCredentials(otherDialect)).thenReturn(true);
+        strategy.authenticateAsync(otherDialect, proxy);
+        verify(logons, never()).onLogon(any(), org.mockito.ArgumentMatchers.anyInt(), anyLong(), any());
+
+        strategy.onDisconnect(1L, 6L, DisconnectReason.REMOTE_DISCONNECT);
+        verify(logons).connectionClosed(6L);
     }
 
     @Test

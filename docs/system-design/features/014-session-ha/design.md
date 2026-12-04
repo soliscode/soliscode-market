@@ -2,6 +2,8 @@
 
 ## Summary
 
+> **On a matching cluster (T-0513, [ADR 056](../../system/decisions/056-gateways-read-state-back.md), 2026-12-03)** a session process recovers in another way: it replays no order-context log and catches up from no event log. It reads its state back from an aggregation replica at every start and at a takeover, its sessions start again at 1, and the reports that a session may lack are sent again at its Logon. See Rule 1 in [requirements.md](requirements.md), "On a matching cluster". This document describes Topologies B and C, which are unchanged.
+
 The session layer does not use a warm standby. FIX clients always experience a TCP disconnect on session process restart — the inbound-connection model makes pre-accepted standbys impossible. HA is achieved through fast, complete restart: `OrderContextStore` replay, event log catch-up, and QFJ session state reload together ensure that no fill is silently lost and FIX sequence number continuity is restored via the standard `ResendRequest` / `SequenceReset` exchange. For planned updates, a quiescence-gated shutdown minimises in-flight activity at restart time.
 
 ## Scope
@@ -35,7 +37,7 @@ The session layer does not use a warm standby. FIX clients always experience a T
 
 ### Crash Recovery Sequence
 
-The following sequence executes on every session layer process startup (Topology B/C). Steps run in order; each must complete before the next begins.
+The following sequence executes on every session layer process startup (Topology B/C). On a matching cluster the read-back of ADR 056, section 4, takes its place. Steps run in order; each must complete before the next begins.
 
 1. **Reference price load.** If `market.session.reference-price.store-type` is `FILE` or `JDBC`, `ReferencePriceStore.load()` populates `LastTradePriceCache` from durable storage. This must run before event log catch-up so that price band checks during recovery use the correct reference prices.
 

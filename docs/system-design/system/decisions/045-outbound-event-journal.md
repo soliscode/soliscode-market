@@ -56,6 +56,9 @@ What the venue already has (T-0278's survey of the code):
   (ADR 043, T-0237).
 - **The cluster topology** (ADR 041, 043): each shard's output is a numbered stream with replay,
   read by the session layer through `ClusterSessionTransport`. It is already a journal.
+  *(T-0513, ADR 056: a gateway on a cluster now reads that stream from its own fence record on, and
+  what a session lacks from before it comes from an aggregation replica at the session's Logon.
+  ADR 043's session journal, which is another thing than this ADR's event journal, is removed.)*
 
 ## Decision
 
@@ -120,7 +123,7 @@ says so.
 
 *As changed by T-0182 (2026-11-30):* the rebuild below is made by `OrderContextRecovery`, before the order-entry
 port opens. It keeps the fills' last-trade updates back. `EventLogCatchUpReader.complete()` applies
-them after RFQ's catch-up, and only then may the poller read (ADR 052 §3). Without session replication, each
+them after RFQ's catch-up, and only then may the poller read (ADR 052 §3). Each
 FIX version of a participant has a session of its own, and the session store has a format marker
 (ADR 052 §1, §2).
 

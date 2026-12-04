@@ -83,7 +83,8 @@ final class OrchestratedVenue {
             "market.artio.aeron-directory", dir,
             "market.transport.matching-channel.aeron.directory", dir,
             "market.transport.matching-channel.cluster.directory", dir,
-            "market.admin.broadcast-channel.aeron.directory", dir);
+            "market.admin.broadcast-channel.aeron.directory", dir,
+            "market.aggregation.aeron-dir", dir);
     }
 
     /// The Aeron channels' ports: below the port allocator's ranges, one block per test fork.
@@ -281,6 +282,9 @@ final class OrchestratedVenue {
         List<String> lines = new ArrayList<>(List.of(
             "market:",
             "  config: { source: YAML }",
+            // T-0513: every cluster deployment has an aggregation replica, on its host's media driver.
+            "  aggregation: { checkpoint-interval: 1s" + (aeronDirectory != null ? ", aeron-dir: " + aeronDirectory
+                : "") + " }",
             "  transport:",
             "    type: IN_PROCESS",
             "    inbound-queue-capacity: 4096",

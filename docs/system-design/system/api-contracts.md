@@ -1379,7 +1379,7 @@ A cancel or cancel/replace request that carries no `ClOrdID` or no `OrigClOrdID`
 
 The internal `orderId` (a signed 64-bit integer with session and counter bits) is transmitted on the FIX wire only as a decimal string — never as a raw binary integer. The FIX wire `OrderID` (tag 37) is the decimal string representation of the internal `orderId`. `ExecutionReportBuilder` converts the internal `orderId` to its decimal string form when constructing each `ExecutionReport` and `OrderCancelReject`. This value is stable across the lifetime of an order — cancel/replace operations retain the same `OrderID`.
 
-`ExecID` (tag 17) is generated as a monotonically increasing decimal string by the session layer, unique across all sessions and restarts. The counter is persisted to ensure uniqueness across restarts.
+`ExecID` (tag 17) is generated as a monotonically increasing decimal string by the session layer, unique across all sessions and restarts. The counter is persisted to ensure uniqueness across restarts. On a venue whose matching runs as a cluster the forms are those of "ExecID and trade ids", below.
 
 #### ExecID and trade ids (T-0511, ADR 054 step 1)
 
@@ -1393,7 +1393,9 @@ A participant must treat both as opaque text and compare them as text. Neither i
 | A book trade's id | The trade's log incarnation and its 64-bit number (the fill id). In FIX, one text of 22 characters in the same alphabet: 11 for the incarnation, 11 for the number, each unsigned and most significant first. Equal only if both parts are. The same text for one trade on every interface | `TradeReportID (571)` on a FIX 4.4 `ExecutionReport`; `TrdMatchID (880)` on a FIX 5.0 SP2 `ExecutionReport` and on the drop copy's `TradeCaptureReport`; `MDEntryID (278)` on a trade print |
 | A book trade's id, binary | The number as before, and the incarnation in a field of its own beside it | FIXP `ExecutionReport`: `tradeReportId` and `tradeIncarnation` (`uint64`, null with no trade or no incarnation; schema version 2). SBE market data `TradeReport`: `tradeId` and `tradeIncarnation` (`uint64`, 0 for none; schema version 4) |
 
-**Elsewhere** (Topology A, and Topologies B and C until ADR 054's step 9), and for the reports that the session layer makes itself (an order status, a suspended order's report), the ids are as before: an `ExecID` is a decimal number of at most 19 digits, so it never equals a 20-character one, and a trade id is the fill id's decimal. A reject's `ExecID` is `0`. RFQ's ids are not changed (ADR 048; they change with ADR 054's step 7). `ExecRefID (19)` on a bust or a correction is not changed (T-0537). The drop copy's `TradeReportID (571)` is its own counter, as before.
+**The reports that a gateway on a cluster makes itself** (a pre-trade rejection, an order status), which are in no log, have an `ExecID` of the form `<20 characters>.<n>` (T-0513, ADR 056): the 20 characters are the identity of the gateway's fence record in its first shard, written as a matching event's `ExecID` is, and `<n>` is a decimal count that starts at 1 at each start of the gateway. A fence record's identity never repeats, so these never repeat, and the full stop sets them apart from a matching event's `ExecID`, which has none.
+
+**Elsewhere** (Topology A, and Topologies B and C until ADR 054's step 9), the ids are as before: an `ExecID` is a decimal number of at most 19 digits, so it never equals a 20-character one, and a trade id is the fill id's decimal. A reject's `ExecID` is `0`. RFQ's ids are not changed (ADR 048; they change with ADR 054's step 7). `ExecRefID (19)` on a bust or a correction is not changed (T-0537). The drop copy's `TradeReportID (571)` is its own counter, as before.
 
 **When a matching shard has used up its command numbers** (2^39 − 1 commands, which a fill id holds; T-0535 widens it), it takes no more orders: a new order is rejected with `Text (58)` = `Order rejected: the matching shard takes no more orders (command range used up)`, and a cancel or a replace is answered with an `OrderCancelReject` whose text is `Request refused: the matching shard takes no more requests (command range used up)` (`CxlRejReason` = other).
 
@@ -1763,6 +1765,75 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 
 **Heartbeat timeout:** Session-level heartbeat miss threshold and disconnection threshold are governed by QuickFIX/J default behaviour: after `HeartBtInt + tolerance` seconds (default tolerance: 10% or 10s, whichever is larger) without a message, the session sends a `TestRequest`; if no `Heartbeat` response arrives within the same window, the session is disconnected. These thresholds are not overridden by application config in v1.
 
+**Order entry on a matching cluster: after a gateway is lost or restarted (T-0513, ADR 056).** On a
+venue whose matching runs as a cluster (ADR 041), the order-entry process (the gateway) keeps no FIX
+session state across its own start. This holds after a crash, after a takeover by the spare, and
+after a planned restart (until T-0531 hands sessions over). Topologies A, B and C are not changed:
+a session there keeps its numbers, its offline session and its resend.
+
+- **The client must ask for a sequence reset.** A session's first Logon to a gateway since that
+  gateway started must be at `MsgSeqNum (34)` = 1, which a Logon with `ResetSeqNumFlag (141)=Y`
+  has. Any other Logon (one with the flag and another number than 1 too) is answered with a
+  `Logout (35=5)` and the connection is closed. A client whose engine or operator does not send
+  the reset stays out until one does. The venue never starts a reset itself here.
+
+  | `Text (58)` of the Logout | When |
+  |---|---|
+  | `This gateway has started since your last session: log on with ResetSeqNumFlag(141)=Y and MsgSeqNum(34)=1` | the session's first Logon since the gateway started is not at `MsgSeqNum` 1 |
+  | `The reports that wait for this session cannot be fetched now: log on again shortly` | the reports that wait for the session could not be fetched within 5 seconds of the Logon (no aggregation replica answered). Nothing of the session has changed: log on again, the same way |
+  | `A report could not be sent on this session: log on again to receive your reports` | a logged-on session did not take a report (ten seconds of back-pressure on its connection, for one). The session is logged out, and its reports are sent at its next Logon |
+  | `The reports that wait for this session were not all sent: log on again` | the session was logged on, and the reports that waited for it could not all be sent to it (it came in on a second connection while its first Logon was held, or it ended while they were sent). They are sent at its next Logon |
+  | `More reports arrived for this session during its Logon than are held: log on again` | more than 100,000 reports of the session's orders arrived while its Logon was under way |
+
+- **The session's reports arrive again after the Logon.** After a first Logon the venue sends every
+  report of the session's orders from at least 30 seconds before the gateway was lost
+  (`market.aggregation.report-hold`), however long the gateway was away, in their original order,
+  each with its original `ExecID (17)`. Those that the gateway before may already have sent are
+  marked `PossResend (97)=Y`; those made after it was lost are not marked. They are new messages
+  with new sequence numbers, not a resend: `PossDupFlag (43)` is not set. A client drops a repeat
+  by its `ExecID`.
+  - A report sent again is the report as it was: its quantities, average price, terms and
+    `OrigClOrdID (41)` are those right after its event. The `Text (58)` of a cancel that the venue
+    made (cancel on disconnect, an expiry) is not sent again.
+  - The engine's refusal of a client's cancel or replace is sent again as an
+    `OrderCancelReject (35=9)`, marked `PossResend=Y`. It has no `ExecID`: a client knows the
+    repeat by the request's `ClOrdID (11)`. Its `OrigClOrdID` is the order's `ClOrdID` at that
+    time, which differs from the first one's only when the request named the `ClOrdID` of a
+    replace that the engine had refused.
+  - **Not sent again:** a report that had not arrived and is older than the 30 seconds; an answer
+    that the gateway made itself and that had not arrived (a pre-trade rejection, an answer to an
+    `OrderStatusRequest`): the client asks again; the engine's refusal of a cancel or a replace
+    that reached matching after its order had closed, and a bust of a fill of an order that had
+    closed (T-0545).
+- **The venue sends no `ResendRequest (35=2)`** for the client's requests after a gateway loss, and
+  never asks the client to send a request again. A client that got no answer for a request sends
+  it again by itself:
+  - a `ClOrdID` that the venue knows (an open order's, one that an order had before a replace, a
+    cancel's own, or a closed order's for `market.aggregation.clordid-retention`, 10 minutes) is
+    refused as a duplicate (Rule D-1, Feature 005), and is not sent to matching
+    again;
+  - a `ClOrdID` that is in no log is a new request: the first one reached no log and does not
+    exist. So is one whose order closed more than the retention before, and one with a byte above
+    0x7F (the decoder's side of that is T-0508).
+- **While logged off from a running gateway,** a participant's reports are not kept in an offline
+  FIX session on a cluster. They are sent at its next Logon as new messages, in order, not marked
+  (not `PossResend`, not `PossDupFlag`), and not as the answer to a `ResendRequest`. A later Logon
+  to the same running gateway continues the session's numbers without a reset, and that
+  gateway's store answers the client's own resend requests. A shard's day end drops the reports
+  that a logged-off participant had not collected, as the daily reset does elsewhere.
+- **An `ExecID` that the gateway makes itself** (a pre-trade rejection, an order status) is
+  `<20 characters>.<n>`: the identity of the gateway's fence record, a full stop, and a count from
+  1. It has a full stop, which the `ExecID` of a matching event's report never has, so the two
+  never meet ("ExecID and trade ids").
+- **Also to know:** after a matching shard's log is restored, its gateways stop and their sessions
+  reset in the same way. An `OrderID` that the old gateway showed only in a refusal of its own,
+  for a request that reached no log, can be given to another order by its successor. A mass
+  cancel that the gateway had only partly sent to the shards stays partial: the client sees the
+  orders that are still open, and sends a new one.
+- **FIXP sessions** follow the same rule at a gateway's start: the session's store is not
+  continued, the client negotiates again, and the session's store then holds the reports that the
+  gateway before may not have delivered.
+
 **Order-entry dialect at Logon (T-0181, Feature 040):** with `OE_DIALECT_NEGOTIATION` in
 `market.features.session-layer`, each order-entry Logon is resolved to its dialect
 (`market.oe-fix.dialects.<SenderCompID>`, else `market.oe-fix.default-dialect`), and the session's
@@ -1774,7 +1845,7 @@ the Logon's for any other), whose `Text (58)` says why, and the connection is cl
 | `Text (58)` | When |
 |-------------|------|
 | `BEGINSTRING_MISMATCH: expected=<dialect's> received=<Logon's>` | the Logon's `BeginString` is not its dialect's |
-| `UNSUPPORTED_DIALECT: <BeginString> order entry (<formatId>) is not supported` | its dialect's `BeginString` has no session dictionary on the order-entry engine (FIX.4.2 until T-0183, and FIXT.1.1 with session replication until #491), or it is FIXT.1.1 with an ApplVerID other than 9. This comes before `APPLVERID_MISMATCH` |
+| `UNSUPPORTED_DIALECT: <BeginString> order entry (<formatId>) is not supported` | its dialect's `BeginString` has no session dictionary on the order-entry engine (FIX.4.2 until T-0183; until T-0513 also FIXT.1.1 on a process with session replication, which is removed), or it is FIXT.1.1 with an ApplVerID other than 9. This comes before `APPLVERID_MISMATCH` |
 | `APPLVERID_MISMATCH: expected=9 received=<Logon's, or <absent>>` | a FIXT.1.1 Logon's `DefaultApplVerID (1137)` is not its dialect's |
 | `SESSION_VERSION_MISMATCH: session uses <BeginString>` | a session that is already logged on does not use its dialect's version; its application messages are dropped |
 | `DIALECT_NOT_LOADED: <formatId>` | its dialect names no loaded plugin |

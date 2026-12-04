@@ -12,7 +12,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
-import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.orchestrator.agent.SupervisedProcess;
 import com.soliscode.market.orchestrator.deploy.DeployDriver;
@@ -113,11 +112,10 @@ import com.soliscode.market.orchestrator.manifest.TopologyKind;
 /// once every shard's books have arrived. Process `n`'s Aeron endpoints are in a block of its own,
 /// from `aeronBasePort + 2000 + 20 n`: shard `s`'s output at `+ s`, the admin broadcast at `+ 16`.
 ///
-/// **Session replication** (T-0269, ADR 043): with the matching cluster, a manifest with both a
-/// `session-active` and a `session-cold-spare` has them replicate the order-entry sessions
-/// (`--market.session.replication.*`): each has an Aeron Archive of its own, its control endpoint at
-/// `aeronBasePort + 3000` (the active) or `+ 3002` (the spare), with its replay endpoint one above,
-/// and each is told the other's.
+/// **The gateways' read-back** (T-0513, ADR 056): with the matching cluster, each session process
+/// (`session-active` and `session-cold-spare`) is given every aggregation replica's endpoint for
+/// gateways (`--market.session.read-back.replicas`), from which it reads its state back at each
+/// start and at a takeover.
 public final class ManifestHostResolver implements DeployDriver.HostResolver {
 
     /// The first port of the Aeron channels unless the coordinator configures another.
@@ -190,9 +188,6 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final int MARKET_DATA_LIBRARY_STREAMS = 6_000;
     /// T-0266: the admin broadcast's port in a market-data process's block.
     private static final int MARKET_DATA_BROADCAST = 16;
-    /// T-0269: the session replication's ports, from `aeronBasePort + 3000`: the active's archive
-    /// control and replay endpoints at `+ 0` and `+ 1`, the cold spare's at `+ 2` and `+ 3`.
-    private static final int SESSION_REPLICATION_OFFSET = 3_000;
 
     private final Supplier<Optional<DeploymentManifest>> manifestRead;
     private final String transportRoot;
@@ -351,7 +346,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("--market.topology=ROLE_DRIVEN");
         if (isCluster(m)) {
             addClusterArgs(cmd, m, host, role);
-            addSessionReplicationArgs(cmd, m, host, role);
+            addReadBackArgs(cmd, m, role);
             addAggregationArgs(cmd, m, host, role);
         }
         addAuditArgs(cmd, m, role);
@@ -581,29 +576,20 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         return host.address() + ":" + (aeronBasePort + AGGREGATION_OFFSET + AGGREGATION_PORTS * index + offset);
     }
 
-    /// T-0269 (ADR 043): the session process and its cold spare replicate the order-entry sessions,
-    /// each through an archive of its own: the active writes the session journal, the spare replays
-    /// it from the active's archive. Each gets its own archive's endpoints and the other's.
-    private void addSessionReplicationArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
-            final RoleSpec role) {
+    /// T-0513 (ADR 056, section 4): a session process reads its state back from an aggregation
+    /// replica, so it is given the endpoint of each one, in the manifest's order.
+    private void addReadBackArgs(final List<String> cmd, final DeploymentManifest m, final RoleSpec role) {
         if (role != RoleSpec.SESSION_ACTIVE && role != RoleSpec.SESSION_COLD_SPARE) {
             return;
         }
-        RoleSpec peerRole = role == RoleSpec.SESSION_ACTIVE ? RoleSpec.SESSION_COLD_SPARE : RoleSpec.SESSION_ACTIVE;
-        @Nullable HostSpec peer = m.hosts().stream().filter(h -> h.hasRole(peerRole)).findFirst().orElse(null);
-        if (peer == null) {
-            return; // no spare: nothing to replicate to
+        List<HostRole> replicas = processes(m, EnumSet.of(RoleSpec.AGGREGATION_REPLICA));
+        List<String> endpoints = new ArrayList<>();
+        for (int index = 0; index < replicas.size(); index++) {
+            endpoints.add(aggregationEndpoint(replicas.get(index).host(), index, 2));
         }
-        String prefix = "--market.session.replication.";
-        cmd.add(prefix + "enabled=true");
-        cmd.add(prefix + "archive-dir=" + transportRoot + "/session-archive/" + host.id() + "-" + role.wire());
-        cmd.add(prefix + "archive-control-endpoint=" + host.address() + ":" + replicationPort(role, 0));
-        cmd.add(prefix + "replay-endpoint=" + host.address() + ":" + replicationPort(role, 1));
-        cmd.add(prefix + "peer-archive-control-endpoint=" + peer.address() + ":" + replicationPort(peerRole, 0));
-    }
-
-    private int replicationPort(final RoleSpec role, final int offset) {
-        return aeronBasePort + SESSION_REPLICATION_OFFSET + (role == RoleSpec.SESSION_ACTIVE ? 0 : 2) + offset;
+        if (!endpoints.isEmpty()) {
+            cmd.add("--market.session.read-back.replicas=" + String.join(",", endpoints));
+        }
     }
 
     /// The first port of a shard's cluster: shard 0's at `aeronBasePort + 500`, each next one 100

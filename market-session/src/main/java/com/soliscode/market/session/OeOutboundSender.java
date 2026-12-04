@@ -102,8 +102,8 @@ public final class OeOutboundSender {
         return sendExecutionReport(session, view, false);
     }
 
-    /// Encodes and sends an `ExecutionReport`, marked `PossResend=Y` if asked (T-0269: a report of
-    /// an event the replaced session process may already have reported, ADR 043).
+    /// Encodes and sends an `ExecutionReport`, marked `PossResend=Y` if asked (T-0513, ADR 056
+    /// section 5: a report that the gateway before this one may have sent).
     ///
     /// @param session the Artio session
     /// @param view the report's content
@@ -133,14 +133,32 @@ public final class OeOutboundSender {
     /// @return the Aeron position; negative on backpressure/failure; [#ENCODE_FAILED] if the
     ///         plugin could not encode it; [#SESSION_REFUSED] if the session is refused
     public long sendOrderCancelReject(final Session session, final OeCancelRejectView view) {
+        return sendOrderCancelReject(session, view, false);
+    }
+
+    /// Encodes and sends an `OrderCancelReject`, marked `PossResend=Y` if asked (T-0513, ADR 056
+    /// section 5: a reject that the gateway before this one may have sent).
+    ///
+    /// @param session the Artio session
+    /// @param view the reject's content
+    /// @param possResend whether to mark the reject `PossResend=Y`
+    /// @return the Aeron position; negative on backpressure/failure; [#ENCODE_FAILED] if the
+    ///         plugin could not encode it; [#SESSION_REFUSED] if the session is refused
+    public long sendOrderCancelReject(final Session session, final OeCancelRejectView view,
+            final boolean possResend) {
         Dialect bound = dialects.forSession(session.id());
         if (bound == null) {
             return refused(session, MSG_TYPE_ORDER_CANCEL_REJECT);
         }
         SendState s = state.get();
         Dialect d = s.use(bound);
-        return send(session, s, d.plugin().encodeOrderCancelRejectBody(view, s.body, 0),
-                MSG_TYPE_ORDER_CANCEL_REJECT);
+        s.framer.possResend(possResend);
+        try {
+            return send(session, s, d.plugin().encodeOrderCancelRejectBody(view, s.body, 0),
+                    MSG_TYPE_ORDER_CANCEL_REJECT);
+        } finally {
+            s.framer.possResend(false);
+        }
     }
 
     /// Encodes and sends a `BusinessMessageReject`.

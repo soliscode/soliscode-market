@@ -266,6 +266,29 @@ public final class ClientBlock {
         return '?';
     }
 
+    /// T-0513: a text as a block gives it back: what a decoder of a block reads for a text that an
+    /// encoder was given. A character that the block holds as its byte is that byte's character,
+    /// and one that the block does not hold (a byte that a FIX decoder lost) is `?`. A text of
+    /// characters up to U+00FF is returned as it is.
+    ///
+    /// @param text the text as a FIX decoder gave it
+    /// @return the text as its block holds it
+    public static String asRead(final String text) {
+        int length = text.length();
+        int at = 0;
+        while (at < length && text.charAt(at) <= 0xFF) {
+            at++;
+        }
+        if (at == length) {
+            return text;
+        }
+        char[] chars = text.toCharArray();
+        for (int i = at; i < length; i++) {
+            chars[i] = (char) (oneByte(chars[i]) & 0xFF);
+        }
+        return new String(chars);
+    }
+
     /// The block's bytes, from offset 0. A transport copies them before its send returns.
     ///
     /// @return the bytes, [#length] of which are the block

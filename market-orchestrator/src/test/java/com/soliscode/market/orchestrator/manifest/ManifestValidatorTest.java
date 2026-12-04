@@ -16,6 +16,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// from ADR-027 + Rule TOP-1 in F-036 requirements.
 class ManifestValidatorTest {
 
+    /// T-0513: what a cluster with a session process and no aggregation replica is told.
+    private static final String READ_BACK_NEEDS_A_REPLICA = "a session process on a matching cluster reads its "
+        + "state back from an aggregation replica at every start (ADR 056): the manifest needs at least one "
+        + "aggregation-replica role, and two for a venue that must not stop for one";
+
     private final ManifestValidator validator = new ManifestValidator();
 
     @Test
@@ -113,20 +118,90 @@ class ManifestValidatorTest {
     @DisplayName("an aggregation replica needs a matching cluster, and is allowed beside one (T-0539)")
     void anAggregationReplicaNeedsAMatchingCluster() {
         DeploymentManifest m = canonicalTopologyD();
-        DeploymentManifest beside = new DeploymentManifest(m.version(), m.topology(), m.region(), m.artifact(),
-            List.of(m.hosts().get(0), toggled(m.hosts().get(1), RoleSpec.AGGREGATION_REPLICA), m.hosts().get(2)),
-            m.secrets(), m.observability());
-        assertThat(validator.validate(beside).errors()).noneMatch(e -> e.contains("aggregation-replica"));
+        // The canonical layout has a replica beside the members on host-2 and host-3.
+        assertThat(m.hosts().get(1).roles()).contains(RoleSpec.MATCHING_MEMBER, RoleSpec.AGGREGATION_REPLICA);
+        assertThat(validator.validate(m).errors()).noneMatch(e -> e.contains("aggregation-replica"));
 
         DeploymentManifest without = new DeploymentManifest(m.version(), m.topology(), m.region(), m.artifact(),
             List.of(toggled(m.hosts().get(0), RoleSpec.MATCHING_MEMBER),
-                toggled(m.hosts().get(1), RoleSpec.MATCHING_MEMBER, RoleSpec.AGGREGATION_REPLICA),
+                toggled(m.hosts().get(1), RoleSpec.MATCHING_MEMBER),
                 toggled(m.hosts().get(2), RoleSpec.MATCHING_MEMBER)),
             m.secrets(), m.observability());
         ManifestValidator.ValidationResult result = validator.validate(without);
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("aggregation-replica reads a matching cluster's "
             + "recordings"));
+    }
+
+    /// T-0513 (ADR 056, section 4): a gateway on a matching cluster reads its state back from an
+    /// aggregation replica at every start, so a cluster with a session process needs one.
+    @Test
+    @DisplayName("a cluster with an active session and no aggregation replica is refused (ADR 056)")
+    void aClusterWithAnActiveSessionAndNoReplicaIsRefused() {
+        DeploymentManifest m = withoutReplicas(canonicalTopologyD());
+
+        ManifestValidator.ValidationResult result = validator.validate(m);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).containsExactly(READ_BACK_NEEDS_A_REPLICA);
+    }
+
+    @Test
+    @DisplayName("a cluster with only a cold-spare session and no aggregation replica is refused (ADR 056)")
+    void aClusterWithOnlyAColdSpareAndNoReplicaIsRefused() {
+        DeploymentManifest d = withoutReplicas(canonicalTopologyD());
+        DeploymentManifest spareOnly = new DeploymentManifest(d.version(), d.topology(), d.region(), d.artifact(),
+            List.of(toggled(d.hosts().get(0), RoleSpec.SESSION_ACTIVE), d.hosts().get(1), d.hosts().get(2)),
+            d.secrets(), d.observability());
+
+        assertThat(validator.validate(spareOnly).errors()).contains(READ_BACK_NEEDS_A_REPLICA);
+
+        // And with no session process at all, the cluster needs no replica.
+        DeploymentManifest noSession = new DeploymentManifest(d.version(), d.topology(), d.region(), d.artifact(),
+            List.of(toggled(d.hosts().get(0), RoleSpec.SESSION_ACTIVE),
+                toggled(d.hosts().get(1), RoleSpec.SESSION_COLD_SPARE), d.hosts().get(2)),
+            d.secrets(), d.observability());
+        assertThat(validator.validate(noSession).errors()).doesNotContain(READ_BACK_NEEDS_A_REPLICA);
+    }
+
+    @Test
+    @DisplayName("a cluster with a session process and one aggregation replica validates")
+    void aClusterWithASessionProcessAndOneReplicaValidates() {
+        DeploymentManifest d = withoutReplicas(canonicalTopologyD());
+        DeploymentManifest one = new DeploymentManifest(d.version(), d.topology(), d.region(), d.artifact(),
+            List.of(d.hosts().get(0), d.hosts().get(1), toggled(d.hosts().get(2), RoleSpec.AGGREGATION_REPLICA)),
+            d.secrets(), d.observability());
+
+        ManifestValidator.ValidationResult result = validator.validate(one);
+
+        assertThat(result.valid()).as("errors: %s", result.errors()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a manifest with no cluster and no aggregation replica is not asked for one")
+    void aManifestWithNoClusterAndNoReplicaIsUnaffected() {
+        DeploymentManifest b = new DeploymentManifest(1, TopologyKind.B, "us-east-test",
+            new ArtifactSpec("/a.jar", "/o.yml"),
+            List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.SEQUENCER_ACTIVE,
+                RoleSpec.SEQUENCER_STANDBY, RoleSpec.MATCHING_PRIMARY, RoleSpec.MATCHING_STANDBY,
+                RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.MARKET_DATA_STANDBY, RoleSpec.ORCHESTRATOR_AGENT,
+                RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE, RoleSpec.ETCD))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null));
+
+        ManifestValidator.ValidationResult result = validator.validate(b);
+
+        assertThat(result.valid()).as("errors: %s", result.errors()).isTrue();
+    }
+
+    /// The manifest with the aggregation-replica role taken off every host.
+    private static DeploymentManifest withoutReplicas(final DeploymentManifest m) {
+        List<HostSpec> hosts = new ArrayList<>();
+        for (final HostSpec host : m.hosts()) {
+            hosts.add(host.roles().contains(RoleSpec.AGGREGATION_REPLICA)
+                ? toggled(host, RoleSpec.AGGREGATION_REPLICA) : host);
+        }
+        return new DeploymentManifest(m.version(), m.topology(), m.region(), m.artifact(), hosts, m.secrets(),
+            m.observability());
     }
 
     @Test
@@ -224,6 +299,8 @@ class ManifestValidatorTest {
         assertThat(validator.validate(valid).valid()).isTrue();
     }
 
+    /// Topology D as ADR 027 and ADR 041 have it, with an aggregation replica on each host that does
+    /// not hold the active session (T-0513, ADR 056): the gateways read their state back from one.
     private static DeploymentManifest canonicalTopologyD() {
         return new DeploymentManifest(
             1,
@@ -244,6 +321,7 @@ class ManifestValidatorTest {
                 new HostSpec("host-2", "10.1.0.11", List.of(
                     RoleSpec.SESSION_COLD_SPARE,
                     RoleSpec.MATCHING_MEMBER,
+                    RoleSpec.AGGREGATION_REPLICA,
                     RoleSpec.MARKET_DATA_STANDBY,
                     RoleSpec.RFQ_STANDBY,
                     RoleSpec.AUDIT,
@@ -253,6 +331,7 @@ class ManifestValidatorTest {
                     RoleSpec.ETCD)),
                 new HostSpec("host-3", "10.1.0.12", List.of(
                     RoleSpec.MATCHING_MEMBER,
+                    RoleSpec.AGGREGATION_REPLICA,
                     RoleSpec.ORCHESTRATOR_AGENT,
                     RoleSpec.ETCD))),
             new SecretsSpec(SecretsSpec.Source.FILE, "/etc/market/secrets/"),

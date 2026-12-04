@@ -8,6 +8,8 @@
 #     cluster log is the sequencer)
 #   - at least 1 each of market-data-primary, market-data-standby; 3 etcd
 #   - 0 session-cold-spare, 0 orchestrator-coordinator-standby
+#   - at least 1 aggregation-replica (T-0513, ADR 056): the gateway reads its state back from it
+#     at every start. One here, on host-3, away from the session's host.
 #
 # All three hosts are this machine in the tests: each has its own orchestrator agent, and each role
 # its own block of Aeron ports (ManifestHostResolver), so their channels do not meet.
@@ -46,6 +48,7 @@ hosts:
     address: 127.0.0.1
     roles:
       - MATCHING_MEMBER
+      - AGGREGATION_REPLICA
       - ORCHESTRATOR_AGENT
       - ETCD
 

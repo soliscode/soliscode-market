@@ -93,6 +93,8 @@ public final class ClusterCommandClient implements AutoCloseable {
     private long lastOpenNanos;
     /// T-0543: the number of the fence record of this producer's epoch, 0 until it is given.
     private volatile long fenceRecord;
+    /// T-0513: the log incarnation of that fence record, which with its number is its identity.
+    private volatile long fenceIncarnation;
     /// T-0543: the highest epoch in a fence record of this producer that was read while this
     /// client's own was not known yet; judged once it is.
     private int fenceEpochSeen;
@@ -608,6 +610,14 @@ public final class ClusterCommandClient implements AutoCloseable {
         return fenceRecord;
     }
 
+    /// T-0513 (ADR 056, section 4): the log incarnation of this producer's fence record. A gateway
+    /// names its fence record to a replica by its incarnation and number.
+    ///
+    /// @return the incarnation, or 0 while no epoch is given
+    public long fenceIncarnation() {
+        return fenceIncarnation;
+    }
+
     /// T-0543: whether this producer is fenced: another process of the producer has opened a newer
     /// epoch, or the shard's log was restored under a client that stops at a restore. A fenced
     /// client sends nothing more, and its sends answer [#FENCED]. May be read from any thread.
@@ -787,13 +797,14 @@ public final class ClusterCommandClient implements AutoCloseable {
         rewindPending = false;
         lastProgressNanos = System.nanoTime();
         lastRequestNanos = lastProgressNanos;
+        fenceIncarnation = buffer.getLong(offset + ClusterProtocol.GRANT_INCARNATION_OFFSET);
         fenceRecord = buffer.getLong(offset + ClusterProtocol.GRANT_RECORD_OFFSET);
         // The fence record is one that the leader has written, as an acknowledgement's is: if its
         // offer on the output was lost on a quiet shard, the reader asks for it.
         recordsListener.accept(fenceRecord);
         epoch = given;
         LOG.info("Producer {}: the shard gave epoch {} (fence record {}, incarnation {})", producerId, given,
-                fenceRecord, Long.toHexString(buffer.getLong(offset + ClusterProtocol.GRANT_INCARNATION_OFFSET)));
+                fenceRecord, Long.toHexString(fenceIncarnation));
         if (fenceEpochSeen > given) {
             fence(Fenced.NEWER_EPOCH);
         }

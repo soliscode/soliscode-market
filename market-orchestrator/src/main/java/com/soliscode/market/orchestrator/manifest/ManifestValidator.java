@@ -234,9 +234,17 @@ public final class ManifestValidator {
     }
 
     /// What only a matching cluster can serve: several shards (ADR 041), and an aggregation replica,
-    /// which reads the members' recordings (ADR 055, T-0539).
+    /// which reads the members' recordings (ADR 055, T-0539). And what a matching cluster needs
+    /// (T-0513, ADR 056 section 4): a gateway on one reads its state back from an aggregation
+    /// replica at every start, so a cluster with a session process has at least one replica.
     private static void validateNeedsCluster(final DeploymentManifest m, final List<String> errors) {
         if (countRole(m, RoleSpec.MATCHING_MEMBER) != 0) {
+            if (countRole(m, RoleSpec.SESSION_ACTIVE) + countRole(m, RoleSpec.SESSION_COLD_SPARE) > 0
+                    && countRole(m, RoleSpec.AGGREGATION_REPLICA) == 0) {
+                errors.add("a session process on a matching cluster reads its state back from an aggregation "
+                    + "replica at every start (ADR 056): the manifest needs at least one aggregation-replica "
+                    + "role, and two for a venue that must not stop for one");
+            }
             return;
         }
         if (countRole(m, RoleSpec.AGGREGATION_REPLICA) > 0) {

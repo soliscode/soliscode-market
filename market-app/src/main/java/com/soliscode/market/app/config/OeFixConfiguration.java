@@ -12,7 +12,6 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -113,17 +112,13 @@ public class OeFixConfiguration {
         return registry.pluginByFormatId(properties.defaultDialect());
     }
 
-    /// T-0182: the order-entry sessions' setup, made once. A process with session replication has one
-    /// version and Artio's own key (until #491); any other has FIXT.1.1 too, and a session for each version.
-    /// It asks whether the replication's archive is defined, and does not create it.
+    /// T-0182: the order-entry sessions' setup, made once: FIX 4.4 and FIXT.1.1, and a session for
+    /// each version.
     ///
-    /// @param beans the process's beans
     /// @return the setup
     @Bean
-    public OeSessionSetup oeSessionSetup(final ListableBeanFactory beans) {
-        boolean replication = beans.getBeanNamesForType(SessionReplicationArchive.class, true, false).length > 0;
-        return replication ? OeSessionSetup.oneVersion(SESSION_BEGIN_STRING)
-                : OeSessionSetup.byVersion(SESSION_BEGIN_STRING);
+    public OeSessionSetup oeSessionSetup() {
+        return OeSessionSetup.byVersion(SESSION_BEGIN_STRING);
     }
 
     /// T-0181: each order-entry session's dialect, over the loaded plugins, with negotiation as the

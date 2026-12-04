@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.session;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -36,6 +37,11 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
     private @Nullable SessionDispatcher entries;
     /// T-0543: the sessions that have a logon entry and no logoff entry yet.
     private final Set<Integer> entered = ConcurrentHashMap.newKeySet();
+    /// T-0513: the logon entries that wait for their session's reports (on a matching cluster), by
+    /// the session's number, each with the number of its registration. A session's end takes its
+    /// entry away. Guarded by this object's lock.
+    private final Map<Integer, Long> awaited = new HashMap<>();
+    private long awaitedNumber;
     private final Set<Integer> otherProtocolIds;
     private final SessionRegistry sessionRegistry;
     private final @Nullable ParticipantIdAllocator participantIdAllocator;
@@ -118,8 +124,11 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
     /// @param sessionId the session's number
     /// @param participantCompId the participant's CompID, as its orders' client blocks have it
     /// @param clientSequence the number of the client's Logon, or 0
-    void entry(final boolean logon, final int sessionId, final String participantCompId,
+    synchronized void entry(final boolean logon, final int sessionId, final String participantCompId,
             final long clientSequence) {
+        if (!logon) {
+            awaited.remove(sessionId); // T-0513: a logon entry that still waits is not sent after this
+        }
         // One logon entry for a session, and a logoff only for a session that has one.
         if (logon ? !entered.add(sessionId) : !entered.remove(sessionId)) {
             return;
@@ -136,6 +145,29 @@ final class ArtioOrderEntrySessions implements OrderEntrySessions {
             // disconnect, from its cancel on disconnect.
             LOG.error("The {} entry of session {} ({}) failed", logon ? "logon" : "logoff", sessionId,
                     participantCompId, e);
+        }
+    }
+
+    /// T-0513 (ADR 056, section 5): a session's logon entry that is sent later, once the reports
+    /// that wait for the session are sent. The work that is returned sends it, unless the session
+    /// has ended since ([#entry] with a logoff) or has been registered again: a logon entry after
+    /// the session's end would say that a session is on which is gone, with no logoff to follow.
+    ///
+    /// @param sessionId the session's number
+    /// @param participantCompId the participant's CompID
+    /// @param clientSequence the number of the client's Logon
+    /// @return the work that sends the entry
+    synchronized Runnable logonLater(final int sessionId, final String participantCompId,
+            final long clientSequence) {
+        final long number = ++awaitedNumber;
+        awaited.put(sessionId, number);
+        return () -> later(sessionId, number, participantCompId, clientSequence);
+    }
+
+    private synchronized void later(final int sessionId, final long number, final String participantCompId,
+            final long clientSequence) {
+        if (awaited.remove(sessionId, number)) {
+            entry(true, sessionId, participantCompId, clientSequence);
         }
     }
 

@@ -52,10 +52,15 @@ public final class DeployDriver {
 
     /// The order the steps of a deploy advance in: by process id, except that the matching cluster's
     /// members go first (ADR 041), since a session-side process connects to the cluster at start
-    /// and needs a leader, which needs a majority of the members.
+    /// and needs a leader, which needs a majority of the members; and the aggregation replicas go
+    /// next (T-0513, ADR 056 section 4), since a gateway reads its state back from one before it
+    /// binds.
     private static final String MATCHING_MEMBER = "matching-member";
+    private static final String AGGREGATION_REPLICA = "aggregation-replica";
+    /// A process's place: the members, then the replicas, then every other process.
     private static final Comparator<DeployStepRecord> DEPLOY_ORDER = Comparator
-        .comparing((DeployStepRecord step) -> !step.processId().endsWith(":" + MATCHING_MEMBER))
+        .comparingInt((DeployStepRecord step) -> step.processId().endsWith(":" + MATCHING_MEMBER) ? 0
+            : step.processId().endsWith(":" + AGGREGATION_REPLICA) ? 1 : 2)
         .thenComparing(DeployStepRecord::processId);
 
     private static final Logger LOG = LoggerFactory.getLogger(DeployDriver.class);

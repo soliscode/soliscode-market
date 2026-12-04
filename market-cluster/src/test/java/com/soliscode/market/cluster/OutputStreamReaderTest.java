@@ -26,6 +26,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0543 (ADR 056, sections 1, 2 and 4) — what a reader of a shard's output does with the records
 /// and answers that this task adds: it passes a session's, an alive entry's and a suspended end's
@@ -300,6 +301,88 @@ class OutputStreamReaderTest {
         publish(restored, 6, 6);
         await(() -> reader.lastEventNumber() == 6L);
         assertThat(restores).containsExactly(RESTORED);
+    }
+
+    @Test
+    @DisplayName("T-0513: a reader that waits for its start delivers nothing and asks for nothing, but hears a fence")
+    void aReaderThatWaitsForItsStartDeliversNothing() {
+        List<String> fences = new ArrayList<>();
+        reader.onFence((number, producer, epoch) -> fences.add(number + ":" + producer + ":" + epoch));
+        reader.waitForStart();
+        OutputStream stream = stream(FIRST, 0L);
+        write(stream, 1, 3);
+        stream.beginEntry(4L, 400L);
+        stream.fence(7, 42);
+        write(stream, 5, 4);
+
+        publish(stream, 1, 5);
+        reader.expect(5L);
+        quiet();
+
+        assertThat(reader.waitingForStart()).isTrue();
+        assertThat(reader.startedAfter()).as("no start is made yet").isEqualTo(-1L);
+        assertThat(events).as("nothing is delivered before the start").isEmpty();
+        assertThat(requests).as("and nothing is asked for").isEmpty();
+        assertThat(fences).as("a fence record is still given to its handler").containsExactly("4:7:42");
+
+        // It starts after record 4, its fence: the leader is asked for what follows, and nothing
+        // at or before the fence is delivered, though it arrives again.
+        reader.startAfter(4L);
+        reader.poll(16);
+        assertThat(reader.waitingForStart()).isFalse();
+        assertThat(reader.startedAfter()).isEqualTo(4L);
+        assertThat(asked(5L)).as("the records after the fence are asked for").isEqualTo(1);
+        publish(stream, 3, 8);
+        await(() -> reader.lastEventNumber() == 8L);
+
+        assertThat(events).containsExactly(5L, 6L, 7L, 8L);
+    }
+
+    @Test
+    @DisplayName("T-0513: a reader that starts again at the next record takes that one first, whatever its number")
+    void aReaderStartsAgainAtTheNextRecord() {
+        OutputStream stream = stream(FIRST, 0L);
+        write(stream, 1, 12);
+        publish(stream, 1, 2);
+        await(() -> reader.lastEventNumber() == 2L);
+        reader.expect(6L);
+
+        reader.startAtNextRecord();
+        assertThat(reader.startedAfter()).as("not known until a record arrives").isEqualTo(-1L);
+        requests.clear();
+        quiet();
+        assertThat(requests).as("what the leader announced before is not asked for").isEmpty();
+
+        publish(stream, 9, 10);
+        await(() -> reader.lastEventNumber() == 10L);
+
+        assertThat(reader.startedAfter()).as("everything after record 8 is delivered").isEqualTo(8L);
+        assertThat(events).containsExactly(1L, 2L, 9L, 10L);
+        assertThat(reader.gaps()).as("the records between are not a gap").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0513: a start after a record drops what was held out of order before it")
+    void aStartDropsWhatWasHeld() {
+        OutputStream stream = stream(FIRST, 0L);
+        write(stream, 1, 12);
+        publish(stream, 1, 1);
+        await(() -> reader.lastEventNumber() == 1L);
+        publish(stream, 4, 5);
+        await(() -> asked(2L) >= 1);
+
+        reader.startAfter(9L);
+        publish(stream, 10, 11);
+        await(() -> reader.lastEventNumber() == 11L);
+
+        assertThat(events).as("records 4 and 5, held behind the hole, are not delivered").containsExactly(1L, 10L, 11L);
+        assertThat(reader.startedAfter()).isEqualTo(9L);
+    }
+
+    @Test
+    @DisplayName("T-0513: a start after a negative record is refused")
+    void aStartAfterANegativeRecordIsRefused() {
+        assertThatThrownBy(() -> reader.startAfter(-1L)).isInstanceOf(IllegalArgumentException.class);
     }
 
     /// Writes a fork's record, as the stream's next one: the stream is of the new incarnation.

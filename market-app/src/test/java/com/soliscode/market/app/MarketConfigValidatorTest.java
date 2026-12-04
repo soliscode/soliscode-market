@@ -246,6 +246,35 @@ class MarketConfigValidatorTest {
         assertValidates(cut);
     }
 
+    /// T-0513 (ADR 056, section 7): the session replication of ADR 043 is removed; a process that is
+    /// given one of its settings does not start, and the message names the setting.
+    @Test
+    @DisplayName("each retired session replication key is refused, and named")
+    void theRetiredSessionReplicationKeysAreRefused() {
+        List<String> keys = List.of("enabled", "archive-dir", "archive-control-endpoint",
+                "peer-archive-control-endpoint", "replay-endpoint", "archive-id", "journal-stream-id",
+                "replay-stream-id", "local-control-stream-id", "outbound-margin", "sequence-interval-ms");
+        assertThat(keys).hasSize(11);
+        for (final String key : keys) {
+            Cfg cfg = new Cfg();
+            cfg.environment = environment("market.session.replication." + key, "1");
+            assertFails(cfg, "market.session.replication." + key + " was removed by T-0513 (ADR 056)");
+        }
+
+        Cfg both = new Cfg();
+        both.environment = environment(java.util.Map.of("market.session.replication.enabled", "false",
+                "market.session.replication.archive-id", "7"));
+        assertThatThrownBy(both.validator()::afterSingletonsInstantiated).as("every key that is set is named")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("market.session.replication.enabled was removed")
+                .hasMessageContaining("market.session.replication.archive-id was removed")
+                .hasMessageContaining("market.session.read-back.replicas");
+
+        Cfg readBack = new Cfg();
+        readBack.environment = environment("market.session.read-back.replicas", "hostA:9101");
+        assertValidates(readBack);
+    }
+
     /// T-0304: Spring wires the RFQ settings' checks into start-up: a context holding the
     /// validator, with a retired RFQ key set, does not start.
     @Test

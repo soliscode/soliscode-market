@@ -40,8 +40,11 @@ import uk.co.real_logic.artio.session.Session;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -292,24 +295,17 @@ class CancelRefusalRoutingTest {
         assertThat(body(sent.get(0))).contains("|11=RPL-1|41=ORD-1|").contains("|150=5|");
     }
 
-    /// Records each request end with the number of messages sent before it.
+    /// Records each request end the order context log is given, with the number of messages sent
+    /// before it.
     private List<String> recordEnds() {
         List<String> ends = new ArrayList<>();
-        store.setJournal(new SessionJournal() {
-            @Override public boolean covers(final Session session) { return false; }
-            @Override public void onSent(final Session session, final DirectBuffer b, final int offset,
-                    final int length, final int seqNum, final long messageType) { }
-            @Override public void onPut(final MutableOrderContext ctx) { }
-            @Override public void onRemove(final long orderId) { }
-            @Override public void onClOrdId(final long orderId, final String clOrdId) { }
-            @Override public void onReplaced(final MutableOrderContext ctx) { }
-            @Override public void onRouted(final long streamEventId) { }
-            @Override public void onRequest(final long orderId, final MutableOrderContext.PendingRequest r) { }
-            @Override public void onRequestEnded(final long orderId, final String requestClOrdId,
-                    final boolean refused) {
-                ends.add(requestClOrdId + (refused ? " refused" : " answered") + " after " + sent.size() + " sent");
-            }
-        });
+        OrderContextLogWriter log = mock(OrderContextLogWriter.class);
+        doAnswer(call -> {
+            boolean refused = call.getArgument(2);
+            ends.add(call.getArgument(1) + (refused ? " refused" : " answered") + " after " + sent.size() + " sent");
+            return null;
+        }).when(log).appendRequestEnd(anyLong(), anyString(), anyBoolean());
+        store.setLogWriter(log);
         return ends;
     }
 
@@ -373,29 +369,6 @@ class CancelRefusalRoutingTest {
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(ends).containsExactly("RPL-1 answered after 0 sent");
-    }
-
-    /// A spare follows its active: the refusal's request was undone by the active's record of its
-    /// end before the refusal was admitted, and the request pending now is a later one.
-    @Test
-    @DisplayName("a following spare leaves a later request pending when it routes an earlier one's refusal")
-    void aFollowingSpareLeavesALaterRequestPending() {
-        List<String> ends = recordEnds();
-        poller.setRouting(new ReplicaRouting() {
-            @Override public boolean admit(final MatchingEvent event) { return true; }
-            @Override public boolean following() { return true; }
-            @Override public boolean uncertain(final MatchingEvent event) { return false; }
-        });
-        MutableOrderContext order = order("ORD-1");
-        acceptCancel(order, "CXL-2");
-
-        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
-
-        assertThat(sent).isEmpty();
-        assertThat(ends).isEmpty();
-        assertThat(Objects.requireNonNull(order.pendingRequest()).requestClOrdId()).isEqualTo("CXL-2");
-        assertThat(order.clOrdId()).isEqualTo("CXL-2");
-        assertThat(order.isCancelRequested()).isTrue();
     }
 
     @Test

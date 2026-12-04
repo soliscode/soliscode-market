@@ -1,6 +1,6 @@
 # Decision 027 — Canonical multi-machine deployment topologies
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the topologies, from step 2 on: the aggregation cluster's replicas (step 2, T-0520), several gateways in place of the cold session spare (steps 3 and 4, T-0513 and T-0522), RFQ's cluster (step 7, T-0310), and the cluster log in every persistent deployment (step 9, T-0526). Until each merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the topologies, from step 2 on: the aggregation cluster's replicas (step 2, T-0520), several gateways in place of the cold session spare (step 4, T-0522; step 3 is built except the takeover request, T-0547: a session process on a matching cluster reads its state back from an aggregation replica at every start and takeover, [ADR 056](056-gateways-read-state-back.md), so a cluster deployment with a session process needs a replica, and the cold spare stays as a process that waits to be named), RFQ's cluster (step 7, T-0310), and the cluster log in every persistent deployment (step 9, T-0526). Until each merges, this ADR describes the venue as it is.
 
 ## Decision
 

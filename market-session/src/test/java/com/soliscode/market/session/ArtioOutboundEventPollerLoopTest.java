@@ -30,8 +30,8 @@ import static org.mockito.Mockito.when;
 
 /// T-0425: the outbound-event poller's poll loop: events from the transport or, once its reader
 /// may be opened, from the event journal; a pause and the test reset's skip to the journal's tail;
-/// an event the routing holds back; an event that throws; and the warning of a lag behind the
-/// journal's tail. Each event is a BEST_PRICES marker, whose routing is seen in the best-price cache.
+/// an event that throws; and the warning of a lag behind the journal's tail. Each event is a
+/// BEST_PRICES marker, whose routing is seen in the best-price cache.
 @Tag("unit")
 class ArtioOutboundEventPollerLoopTest {
 
@@ -107,38 +107,6 @@ class ArtioOutboundEventPollerLoopTest {
     void theSkipWithNoReaderOnlyClearsTheRequest() {
         start(newPoller());
         assertThat(poller().skipJournalToTail(Duration.ofMillis(WAIT_MILLIS))).isTrue();
-    }
-
-    @Test
-    @DisplayName("an event the routing holds back is routed once admitted")
-    void anEventTheRoutingHoldsBackIsRoutedOnceAdmitted() {
-        AtomicBoolean admit = new AtomicBoolean();
-        ArtioOutboundEventPoller p = newPoller();
-        p.setRouting(new ReplicaRouting() {
-            @Override
-            public boolean admit(final MatchingEvent event) {
-                return admit.get();
-            }
-
-            @Override
-            public boolean following() {
-                return true;
-            }
-
-            @Override
-            public boolean uncertain(final MatchingEvent event) {
-                return false;
-            }
-        });
-        synchronized (fromTransport) {
-            fromTransport.add(bestPrices(4, 404L));
-        }
-        start(p);
-
-        sleep(50L);
-        assertThat(prices.getBestBid(4)).as("held").isNotEqualTo(404L);
-        admit.set(true);
-        awaitBid(4, 404L);
     }
 
     @Test

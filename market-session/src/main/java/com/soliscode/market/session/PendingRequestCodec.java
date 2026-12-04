@@ -4,20 +4,21 @@
  */
 package com.soliscode.market.session;
 
+import java.nio.charset.StandardCharsets;
+
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.OrderContext;
 
-/// T-0378 — an order's pending cancel or cancel/replace request as the session journal carries it
-/// to the spare (the context log writes the same fields in its own records): what a report routed
-/// after a takeover needs, the request's `ClOrdID` and the order's before it, the overrides a
-/// refusal puts back, and a replace's terms. Little-endian, the strings as a length (short) and
-/// ASCII bytes, as [OrderContextCodec].
+/// T-0378 — an order's pending cancel or cancel/replace request as the context log's records
+/// carry it: what a report routed after a restart needs, the request's `ClOrdID` and the order's
+/// before it, the overrides a refusal puts back, and a replace's terms. Little-endian, the strings
+/// as a length (short) and ASCII bytes.
 ///
-/// The exposure the request changed is not carried: the trackers are not rebuilt after a restart
-/// or a takeover (ADR 043), so a recovered request has none to undo.
+/// The exposure the request changed is not carried: the trackers are not rebuilt from the context
+/// log after a restart, so a recovered request has none to undo.
 public final class PendingRequestCodec {
 
     /// The longest encoded terms: the fixed fields and two strings of up to 255 bytes.
@@ -62,9 +63,9 @@ public final class PendingRequestCodec {
         buffer.putByte(at++, (byte) (request.priorExecInstOverridden() ? 1 : 0));
         buffer.putInt(at, request.priorExecInst());
         at += 4;
-        at = OrderContextCodec.putString(buffer, at, request.requestClOrdId());
-        at = OrderContextCodec.putString(buffer, at, request.priorClOrdId());
-        at = OrderContextCodec.putString(buffer, at, request.priorPrevClOrdId());
+        at = putString(buffer, at, request.requestClOrdId());
+        at = putString(buffer, at, request.priorClOrdId());
+        at = putString(buffer, at, request.priorPrevClOrdId());
         OrderContext terms = request.replacement();
         buffer.putByte(at++, (byte) (terms != null ? 1 : 0));
         if (terms != null) {
@@ -92,11 +93,11 @@ public final class PendingRequestCodec {
         boolean priorExecInstOverridden = buffer.getByte(at++) != 0;
         int priorExecInst = buffer.getInt(at);
         at += 4;
-        String requestClOrdId = OrderContextCodec.getString(buffer, at);
+        String requestClOrdId = getString(buffer, at);
         at += 2 + buffer.getShort(at);
-        String priorClOrdId = OrderContextCodec.getString(buffer, at);
+        String priorClOrdId = getString(buffer, at);
         at += 2 + buffer.getShort(at);
-        String priorPrevClOrdId = OrderContextCodec.getString(buffer, at);
+        String priorPrevClOrdId = getString(buffer, at);
         at += 2 + buffer.getShort(at);
         OrderContext terms = buffer.getByte(at++) != 0 ? decodeTerms(buffer, at) : null;
         return new Decoded(orderId, recovered(cancelReplace, requestClOrdId, priorClOrdId,
@@ -115,7 +116,7 @@ public final class PendingRequestCodec {
     public static int encodeEnd(final long orderId, final String requestClOrdId, final boolean refused,
                                 final MutableDirectBuffer buffer, final int offset) {
         buffer.putLong(offset, orderId);
-        int at = OrderContextCodec.putString(buffer, offset + 8, requestClOrdId);
+        int at = putString(buffer, offset + 8, requestClOrdId);
         buffer.putByte(at++, (byte) (refused ? 1 : 0));
         return at - offset;
     }
@@ -191,8 +192,8 @@ public final class PendingRequestCodec {
         at += 8;
         buffer.putInt(at, terms.execInst());
         at += 4;
-        at = OrderContextCodec.putString(buffer, at, terms.clOrdId());
-        return OrderContextCodec.putString(buffer, at, terms.expireDate());
+        at = putString(buffer, at, terms.clOrdId());
+        return putString(buffer, at, terms.expireDate());
     }
 
     private static OrderContext decodeTerms(final DirectBuffer buffer, final int offset) {
@@ -231,11 +232,39 @@ public final class PendingRequestCodec {
         at += 8;
         int execInst = buffer.getInt(at);
         at += 4;
-        String clOrdId = OrderContextCodec.getString(buffer, at);
+        String clOrdId = getString(buffer, at);
         at += 2 + buffer.getShort(at);
-        String expireDate = OrderContextCodec.getString(buffer, at);
+        String expireDate = getString(buffer, at);
         return new OrderContext(orderId, clOrdId, instrumentId, sessionId, side, orderType, timeInForce, price,
                 quantity, displayQuantity, minQuantity, accountId, firmId, gtdExpireAt, receiptTimestampNs,
                 expireDate.isEmpty() ? null : expireDate, stopPx, pegType, pegOffset, pegLimitPrice, execInst);
+    }
+
+    /// Writes a string as a length (short) and its ASCII bytes, at most 255 of them.
+    ///
+    /// @param buffer where to write it
+    /// @param offset where to start
+    /// @param value the string; `null` as empty
+    /// @return the offset after it
+    static int putString(final MutableDirectBuffer buffer, final int offset, final @Nullable String value) {
+        String text = value != null ? value : "";
+        int length = Math.min(text.length(), 255);
+        buffer.putShort(offset, (short) length);
+        for (int i = 0; i < length; i++) {
+            buffer.putByte(offset + 2 + i, (byte) text.charAt(i));
+        }
+        return offset + 2 + length;
+    }
+
+    /// Reads a string written by [#putString].
+    ///
+    /// @param buffer the buffer
+    /// @param offset where it starts
+    /// @return the string
+    static String getString(final DirectBuffer buffer, final int offset) {
+        int length = buffer.getShort(offset);
+        byte[] bytes = new byte[length];
+        buffer.getBytes(offset + 2, bytes);
+        return new String(bytes, StandardCharsets.US_ASCII);
     }
 }

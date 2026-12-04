@@ -336,6 +336,30 @@ class DeployDriverTest {
         assertThat(first.currentProcessId()).isEqualTo("host-1:matching-member");
     }
 
+    /// T-0513 (ADR 056, section 4): the aggregation replicas deploy after the members and before
+    /// every other process; a gateway reads its state back from a replica before it binds.
+    @Test
+    @DisplayName("the aggregation replicas deploy after the members and before every other process")
+    void theAggregationReplicasDeployAfterTheMembersAndBeforeTheRest() {
+        DeploymentManifest m = new DeploymentManifest(
+            1, TopologyKind.A, "test-region",
+            new ArtifactSpec("/tmp/test.jar", "/tmp/overlay.yml"),
+            List.of(new HostSpec("host-1", "127.0.0.1", List.of(RoleSpec.ADMIN_ACTIVE, RoleSpec.SESSION_ACTIVE,
+                    RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "127.0.0.1", List.of(RoleSpec.SESSION_COLD_SPARE, RoleSpec.AGGREGATION_REPLICA,
+                    RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-3", "127.0.0.1", List.of(RoleSpec.AGGREGATION_REPLICA, RoleSpec.MATCHING_MEMBER))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"),
+            new ObservabilitySpec(15, "http://localhost:3100"));
+
+        DeployHandle handle = driver.startDeploy(m, "alice");
+
+        assertThat(driver.status(handle.deployId()).steps()).extracting(DeployStepRecord::processId)
+            .containsExactly("host-1:matching-member", "host-2:matching-member", "host-3:matching-member",
+                "host-2:aggregation-replica", "host-3:aggregation-replica", "host-1:admin-active",
+                "host-1:session-active", "host-2:session-cold-spare");
+    }
+
     /// ADR 041: while the cluster forms, a member that cannot join yet (no other member is ready)
     /// does not hold the deploy; once another member is ready, a member's step waits for its own.
     @Test

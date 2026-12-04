@@ -7,6 +7,9 @@
 #   - exactly 3 matching-member, one per host (the matching layer is an Aeron Cluster; no matching
 #     primary/standby, no sequencer)
 #   - at least 1 each of market-data-primary, market-data-standby; at least 3 etcd
+#   - at least 1 aggregation-replica (T-0513, ADR 056): a gateway reads its state back from one at
+#     every start and at a takeover. Two here, on host-2 and host-3, so that both outlive the loss of
+#     the active session's host (host-1).
 #
 # Three hosts are simulated on one machine in TopologyDSystemTest: each has its own agent and
 # media driver, and each role its own block of Aeron ports.
@@ -38,6 +41,7 @@ hosts:
     roles:
       - SESSION_COLD_SPARE
       - MATCHING_MEMBER
+      - AGGREGATION_REPLICA
       - ORCHESTRATOR_AGENT
       - ORCHESTRATOR_COORDINATOR_STANDBY
       - ETCD
@@ -47,6 +51,7 @@ hosts:
       - MATCHING_MEMBER
       - MARKET_DATA_PRIMARY
       - MARKET_DATA_STANDBY
+      - AGGREGATION_REPLICA
       - ORCHESTRATOR_AGENT
       - ETCD
 

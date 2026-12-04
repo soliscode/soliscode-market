@@ -74,7 +74,7 @@ class MarketDataLayerSystemTest {
 
     private static final List<String> FIXED_PROCESSES = List.of(
         "host-1:session-active", "host-1:admin-active", "host-1:matching-member", "host-2:matching-member",
-        "host-3:matching-member");
+        "host-3:matching-member", "host-3:aggregation-replica");
     private static final List<String> MARKET_DATA_PROCESSES = List.of(
         "host-1:market-data-0", "host-2:market-data-1", "host-3:market-data-2", "host-1:market-data-3",
         "host-2:market-data-4");

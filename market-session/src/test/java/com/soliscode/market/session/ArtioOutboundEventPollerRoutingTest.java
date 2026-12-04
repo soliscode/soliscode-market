@@ -34,7 +34,6 @@ import static org.mockito.Answers.RETURNS_DEEP_STUBS;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -44,15 +43,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /// T-0425: the outbound-event poller's routing of the cases the other poller tests leave out: an
-/// order with no context (on the active and on a spare), the orphans a spare that took over keeps,
-/// a stale session id owned by someone else, a report the live session could not take, the
+/// order with no context, a stale session id owned by someone else, a report the live session could
+/// not take, the
 /// offline session's back-pressure and CancelAll gate, the refusals (with and without a context,
 /// a participant's and the venue's) and the phase changes it cannot read.
 @Tag("unit")
 class ArtioOutboundEventPollerRoutingTest {
 
     private static final long ORDER_ID = (1L << 48) | 9L;
-    private static final long PREDECESSOR_ORDER = (1L << 48) | 77L;
     private static final String OWNER = "CLIENT1";
 
     private final OrderContextStore store = new OrderContextStore();
@@ -68,7 +66,6 @@ class ArtioOutboundEventPollerRoutingTest {
     private final ArtioMarketAcceptor acceptor = mock(ArtioMarketAcceptor.class);
     private final GtdExpiryMonitor gtd = mock(GtdExpiryMonitor.class);
     private final SessionTradingStateCache states = new SessionTradingStateCache();
-    private final TestRouting routing = new TestRouting();
     @SuppressWarnings("NullAway")
     private ArtioOutboundEventPoller poller;
 
@@ -81,7 +78,6 @@ class ArtioOutboundEventPollerRoutingTest {
                 exposure, positions, states, acceptor, byParticipant::get, sender);
         poller.setOfflineSessions(held::get);
         poller.setGtdExpiryMonitor(gtd);
-        poller.setRouting(routing);
     }
 
     // ------------------------------------------------------------ no context
@@ -112,70 +108,6 @@ class ArtioOutboundEventPollerRoutingTest {
 
         verify(cancelAll, never()).decrementBySessionId(anyInt());
         verify(positions).onEvent(any());
-    }
-
-    @Test
-    @DisplayName("a spare drops the events of orders it has no context for, and passes nothing downstream")
-    void aSpareDropsTheEventsOfOrdersItHasNoContextFor() {
-        routing.following = true;
-        List<MatchingEvent> executions = new ArrayList<>();
-        poller.setExecutionListener(executions::add);
-
-        poller.route(event(ExecType.CANCELLED));
-
-        verify(cancelAll, never()).decrementBySessionId(anyInt());
-        verify(gtd, never()).onEvent(any(), any());
-        verify(positions, never()).onEvent(any());
-        assertThat(executions).isEmpty();
-    }
-
-    @Test
-    @DisplayName("a spare applies an order's event to its context and reports nothing")
-    void aSpareAppliesAnOrdersEventAndReportsNothing() {
-        seed(OWNER);
-        loggedOn.put(1, session(OWNER));
-        routing.following = true;
-
-        poller.route(event(ExecType.FILL));
-
-        verify(builder).fill(any(), any(), eq(0), any(), eq(false));
-        verify(sender, never()).sendExecutionReport(any(), any(OeExecReportView.class), anyBoolean());
-        verify(positions, never()).onEvent(any());
-    }
-
-    // --------------------------------------------------------------- orphans
-
-    @Test
-    @DisplayName("a spare that took over keeps the predecessor's orphan events and notes requests it applied")
-    void aSpareThatTookOverKeepsOrphanEvents() {
-        OrphanOrders orphans = new OrphanOrders(sessionId -> null);
-        poller.setOrphans(orphans, orderId -> orderId == PREDECESSOR_ORDER);
-        routing.uncertain = true;
-        seed(OWNER);
-        loggedOn.put(1, session(OWNER));
-
-        MatchingEvent orphan = event(ExecType.NEW);
-        when(orphan.orderId()).thenReturn(PREDECESSOR_ORDER);
-        when(orphan.clOrdId()).thenReturn("ORPHAN-1");
-        poller.route(orphan);
-        assertThat(orphans.contains(PREDECESSOR_ORDER)).isTrue();
-        verify(sender, never()).sendExecutionReport(any(), any(OeExecReportView.class), anyBoolean());
-
-        poller.route(event(ExecType.FILL));
-        assertThat(orphans.wasApplied("ORD-9")).as("an uncertain event of an order it holds").isTrue();
-        verify(sender).sendExecutionReport(any(), any(OeExecReportView.class), eq(true));
-    }
-
-    @Test
-    @DisplayName("an event the spare is sure was not reported does not mark its request applied")
-    void aCertainEventDoesNotMarkItsRequestApplied() {
-        OrphanOrders orphans = new OrphanOrders(sessionId -> null);
-        poller.setOrphans(orphans, orderId -> false);
-        seed(OWNER);
-
-        poller.route(event(ExecType.FILL));
-
-        assertThat(orphans.wasApplied("ORD-9")).isFalse();
     }
 
     // --------------------------------------------------------- live session
@@ -276,17 +208,6 @@ class ArtioOutboundEventPollerRoutingTest {
     }
 
     @Test
-    @DisplayName("a spare drops a refusal of an order it has no context for")
-    void aSpareDropsARefusalWithNoContext() {
-        routing.following = true;
-
-        poller.route(refusal(CommandType.CANCEL, RefusalReason.ORDER_NOT_OPEN));
-
-        verify(cancelAll, never()).decrementBySessionId(anyInt());
-        verify(gtd, never()).onRefusal(anyLong(), anyBoolean(), any());
-    }
-
-    @Test
     @DisplayName("a refused request is put back and answered, even when the answer cannot be sent")
     void aRefusedRequestIsPutBackAndAnswered() {
         MutableOrderContext ctx = seed(OWNER);
@@ -355,26 +276,19 @@ class ArtioOutboundEventPollerRoutingTest {
     }
 
     @Test
-    @DisplayName("a spare keeps the trading state of a close but leaves the day's end to its active")
-    void aSpareKeepsTheStateButLeavesTheDaysEnd() {
+    @DisplayName("a close sets the trading state and tells the day's end of the instrument")
+    void aCloseSetsTheStateAndTellsTheDaysEnd() {
         List<Integer> closed = new ArrayList<>();
         poller.setInstrumentClosedListener(closed::add);
-        routing.following = true;
 
         poller.route(phaseChange(5, TradingState.CLOSED.wireValue(), AuctionSubPhase.NONE.wireValue()));
-
         assertThat(states.getState(5)).isEqualTo(TradingState.CLOSED);
-        assertThat(closed).isEmpty();
-        verify(gtd, never()).onInstrumentClosed(anyInt());
-
-        routing.following = false;
-        poller.route(phaseChange(5, TradingState.CLOSED.wireValue(), AuctionSubPhase.NONE.wireValue()));
         assertThat(closed).containsExactly(5);
         verify(gtd).onInstrumentClosed(5);
     }
 
     @Test
-    @DisplayName("a poller without a trading state cache ignores phase changes, and a spare no day end")
+    @DisplayName("a poller without a trading state cache ignores phase changes and still tells the day's end")
     @SuppressWarnings("unchecked")
     void aPollerWithoutACacheIgnoresPhaseChanges() {
         ArtioOutboundEventPoller bare = new ArtioOutboundEventPoller(mock(Transport.class), store, builder,
@@ -382,14 +296,11 @@ class ArtioOutboundEventPollerRoutingTest {
         bare.route(phaseChange(5, TradingState.HALTED.wireValue(), AuctionSubPhase.NONE.wireValue()));
         List<java.time.LocalDate> ended = new ArrayList<>();
         bare.setDayEndListener(ended::add);
-        TestRouting spare = new TestRouting();
-        spare.following = true;
-        bare.setRouting(spare);
         MatchingEvent cut = mock(MatchingEvent.class);
         when(cut.eventType()).thenReturn(EventType.EOD_CUT.wireValue());
         when(cut.fillPrice()).thenReturn(20260105L);
         bare.route(cut);
-        assertThat(ended).isEmpty();
+        assertThat(ended).containsExactly(java.time.LocalDate.of(2026, 1, 5));
         assertThat(states.getState(5)).as("untouched").isEqualTo(TradingState.CLOSED);
     }
 
@@ -433,26 +344,5 @@ class ArtioOutboundEventPollerRoutingTest {
         when(event.execType()).thenReturn(state);
         when(event.fillPrice()).thenReturn((long) subPhase);
         return event;
-    }
-
-    /// Routing whose following and uncertain answers a test sets.
-    private static final class TestRouting implements ReplicaRouting {
-        private boolean following;
-        private boolean uncertain;
-
-        @Override
-        public boolean admit(final MatchingEvent event) {
-            return true;
-        }
-
-        @Override
-        public boolean following() {
-            return following;
-        }
-
-        @Override
-        public boolean uncertain(final MatchingEvent event) {
-            return uncertain;
-        }
     }
 }

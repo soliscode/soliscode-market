@@ -7,12 +7,16 @@ package com.soliscode.market.app.config;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
+import org.springframework.beans.factory.ObjectProvider;
 
+import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.fixoe.OeSessionSetup;
 import com.soliscode.market.session.fixoe.VersionedSessionIdStrategy;
@@ -30,9 +34,12 @@ import uk.co.real_logic.artio.validation.PersistenceLevel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -77,26 +84,23 @@ class SessionArtioLibraryConfigurationTest {
         AbstractLogonDecoder fresh = mock(AbstractLogonDecoder.class);
         AbstractLogonDecoder continuing = mock(AbstractLogonDecoder.class);
         when(auth.startsAfresh(fresh)).thenReturn(true);
-        SessionReplicationArchive replication = mock(SessionReplicationArchive.class);
         EngineConfiguration cfg = new EngineConfiguration();
 
-        OrderEntrySessionStore store = OrderEntrySessionStore.replicated("/dev/shm/aeron",
-                ArtioTempArtifacts.in(dir.toString()));
-        SessionArtioLibraryConfiguration.applyStores(cfg, auth, store, replication);
+        OrderEntrySessionStore store = mock(OrderEntrySessionStore.class);
+        SessionArtioLibraryConfiguration.applyStores(cfg, auth, store);
 
         assertThat(cfg.logInboundMessages()).isTrue();
         assertThat(cfg.logOutboundMessages()).isTrue();
-        assertThat(cfg.deleteLogFileDirOnStart()).as("the store's log directory is kept").isFalse();
         assertThat(cfg.sessionPersistenceStrategy().getPersistenceLevel(fresh))
                 .isEqualTo(PersistenceLevel.TRANSIENT_SEQUENCE_NUMBERS);
         assertThat(cfg.sessionPersistenceStrategy().getPersistenceLevel(continuing))
                 .isEqualTo(PersistenceLevel.PERSISTENT_SEQUENCE_NUMBERS);
-        verify(replication).configure(cfg);
+        verify(store).configure(cfg);
     }
 
     @Test
-    @DisplayName("T-0182: without replication the engine and library key sessions by version, and FIXT.1.1 is added")
-    void withoutReplicationSessionsAreKeyedByVersion() {
+    @DisplayName("T-0182: by version the engine and library key sessions by version, and FIXT.1.1 is added")
+    void byVersionSessionsAreKeyedByVersion() {
         OeSessionSetup setup = OeSessionSetup.byVersion("FIX.4.4");
         EngineConfiguration engineCfg = new EngineConfiguration();
         LibraryConfiguration libraryCfg = new LibraryConfiguration();
@@ -115,8 +119,8 @@ class SessionArtioLibraryConfigurationTest {
     }
 
     @Test
-    @DisplayName("T-0182: with replication the engine and library have Artio's own key, and drop copy has no setup")
-    void withReplicationSessionsHaveArtiosKey() {
+    @DisplayName("T-0182: with one version the engine and library have Artio's own key, and drop copy has no setup")
+    void withOneVersionSessionsHaveArtiosKey() {
         OeSessionSetup setup = OeSessionSetup.oneVersion("FIX.4.4");
         Class<?> artios = SessionIdStrategy.senderAndTarget().getClass();
         EngineConfiguration engineCfg = new EngineConfiguration();
@@ -136,10 +140,22 @@ class SessionArtioLibraryConfigurationTest {
     }
 
     @Test
-    @DisplayName("without a store or a replication the engine logs nothing")
+    @DisplayName("ADR 056: the configured session path is the store's, except on a matching cluster, where none is")
+    void theSessionPathIsNotUsedOnAMatchingCluster() {
+        assertThat(SessionArtioLibraryConfiguration.storePath(dir, true)).as("configured, on a cluster").isNull();
+        assertThat(SessionArtioLibraryConfiguration.storePath(dir, false)).as("configured, no cluster")
+                .isSameAs(dir);
+        assertThat(SessionArtioLibraryConfiguration.storePath(null, true)).as("not configured, on a cluster")
+                .isNull();
+        assertThat(SessionArtioLibraryConfiguration.storePath(null, false)).as("not configured, no cluster")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("without a store the engine logs nothing")
     void withoutAStoreTheEngineLogsNothing() {
         EngineConfiguration cfg = new EngineConfiguration().logInboundMessages(false).logOutboundMessages(false);
-        SessionArtioLibraryConfiguration.applyStores(cfg, mock(OrderEntryAuthenticationStrategy.class), null, null);
+        SessionArtioLibraryConfiguration.applyStores(cfg, mock(OrderEntryAuthenticationStrategy.class), null);
         assertThat(cfg.logInboundMessages()).isFalse();
         assertThat(cfg.logOutboundMessages()).isFalse();
     }
@@ -153,6 +169,41 @@ class SessionArtioLibraryConfigurationTest {
         SessionArtioLibraryConfiguration.requestSession(library, 6L, false, 3, 1);
         verify(library).requestSession(6L, FixLibrary.NO_MESSAGE_REPLAY, FixLibrary.NO_MESSAGE_REPLAY, 5_000L);
         verify(library, times(2)).requestSession(anyLong(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    @DisplayName("T-0513: an active process waits for its library, holds the known sessions, then reads its "
+            + "state back, all before its acceptor is bound; a cold spare does none of it at start")
+    @SuppressWarnings("unchecked")
+    void theBinderReadsTheStateBackBeforeTheBind() {
+        OfflineSessions offline = mock(OfflineSessions.class);
+        GatewayReadBack gatewayReadBack = mock(GatewayReadBack.class);
+        ObjectProvider<GatewayReadBack> readBack = mock(ObjectProvider.class);
+        doAnswer(call -> {
+            ((Consumer<GatewayReadBack>) call.getArgument(0)).accept(gatewayReadBack);
+            return null;
+        }).when(readBack).ifAvailable(any());
+        MdArtioLibraryConfiguration.LibraryPoller poller = mock(MdArtioLibraryConfiguration.LibraryPoller.class);
+        when(library.isConnected()).thenReturn(false, true);
+        SessionArtioLibraryConfiguration configuration = new SessionArtioLibraryConfiguration();
+
+        configuration.artioOeEngineBinder(engine, library, poller, "ACTIVE", offline, readBack);
+
+        InOrder order = inOrder(library, offline, gatewayReadBack);
+        order.verify(library, times(2)).isConnected();
+        order.verify(offline).holdKnown();
+        order.verify(gatewayReadBack).run();
+        verify(engine, never()).bind();
+
+        OfflineSessions spareOffline = mock(OfflineSessions.class);
+        ObjectProvider<GatewayReadBack> spareProvider = mock(ObjectProvider.class);
+        SessionArtioLibraryConfiguration.EngineBinder spare =
+                configuration.artioOeEngineBinder(engine, library, poller, "cold_spare", spareOffline, spareProvider);
+
+        verify(spareOffline, never()).holdKnown();
+        verify(spareProvider, never()).ifAvailable(any());
+        spare.bindAtStart();
+        verify(engine, never()).bind();
     }
 
     @Test

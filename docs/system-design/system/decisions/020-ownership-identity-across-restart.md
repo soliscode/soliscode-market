@@ -1,6 +1,6 @@
 # Decision 020 — Ownership Identity Across Restart
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes how a session process gets its orders back after a restart (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+> **Changed on a matching cluster by [ADR 056](056-gateways-read-state-back.md) (ADR 054 step 3; built in T-0513, 2026-12-03).** On a matching cluster a session process (a gateway) does not replay an order-context log and does not catch up from an event log: at every start, and at a takeover, it reads its open orders, their `ClOrdID`s and each session's exposure back from an aggregation replica, which made them from the shards' logs. The order-context log, its replay and the catch-up described here hold for **Topologies B and C**, unchanged, until ADR 054's step 9 (T-0526). The second face (a report is routed to the participant's live session by `senderCompID`) holds everywhere.
 
 ## Decision
 
@@ -194,8 +194,18 @@ order saved with no CompID.
 A cancel or replace also finds only its own participant's order, by the same rule, and another's is
 answered as unknown. A cancel may not take the `ClOrdID` of another participant's order as its own. Before,
 neither was checked. Once an order's context is released, its owner is not known. While a request is
-pending, the `ClOrdID` its order had before it is reserved for its participant, live, after a restart and
-on a spare, since a refusal gives it back.
+pending, the `ClOrdID` its order had before it is reserved for its participant, live and after a restart,
+since a refusal gives it back. (It was also reserved on a spare that followed its active, which T-0513
+removed. A gateway that has read its state back on a matching cluster has no pending request: ADR 056,
+section 4.)
+
+## As changed by T-0513 (2026-12-03)
+
+On a matching cluster, `OrderContextRecovery`'s replay and catch-up do not run. The gateway reads its
+state back from an aggregation replica before either acceptor is bound (ADR 056, sections 4 and 5), at its
+start and, for a cold spare, when the binding names its host. Its sessions start again at 1, and the
+reports that a session may lack are sent again at its Logon. Topologies B and C recover as this ADR
+describes.
 
 ## Cross-references
 

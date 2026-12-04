@@ -8,6 +8,9 @@
 # publish FIX market data and the SBE feed (sbe: true); the overlay leaves market data off for the
 # other processes.
 #
+# One aggregation replica, on host-3 (T-0513, ADR 056): the gateway reads its state back from it at
+# every start.
+#
 # Template tokens substituted by the test harness at load time:
 #   ${marketAppJar}   — absolute path to market-app-*-boot.jar
 #   ${configOverlay}  — absolute path to the test-generated overlay YAML
@@ -52,6 +55,7 @@ hosts:
     roles:
       - MATCHING_MEMBER
       - MARKET_DATA
+      - AGGREGATION_REPLICA
       - ORCHESTRATOR_AGENT
       - ETCD
 

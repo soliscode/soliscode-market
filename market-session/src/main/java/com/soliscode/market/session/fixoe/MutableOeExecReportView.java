@@ -611,4 +611,63 @@ public final class MutableOeExecReportView implements OeExecReportView {
     public CharSequence massStatusReqId() {
         return massStatusReqId;
     }
+
+    /// T-0513 (ADR 056, section 5): a copy of this view that holds its own texts, for a report
+    /// that is kept until its session's waiting reports are sent.
+    ///
+    /// @return the copy
+    public MutableOeExecReportView copy() {
+        MutableOeExecReportView copy = new MutableOeExecReportView();
+        copy.orderId = orderId;
+        copy.execId = execId.toString();
+        copy.execType = execType;
+        copy.ordStatus = ordStatus;
+        copy.hasClOrdId = hasClOrdId;
+        copy.clOrdId = clOrdId.toString();
+        copy.hasOrigClOrdId = hasOrigClOrdId;
+        copy.origClOrdId = origClOrdId.toString();
+        copy.hasExecRefId = hasExecRefId;
+        copy.execRefId = execRefId;
+        copy.hasSymbol = hasSymbol;
+        copy.symbol = symbol.toString();
+        copy.instrumentReference = instrumentReference;
+        copy.side = side;
+        copy.rawSide = rawSide;
+        copy.hasOrderDetails = hasOrderDetails;
+        copy.transactTimeMillis = transactTimeMillis;
+        copy.orderType = orderType;
+        copy.orderQty = orderQty;
+        copy.hasPrice = hasPrice;
+        copy.price = price;
+        copy.timeInForce = timeInForce;
+        copy.hasStopPx = hasStopPx;
+        copy.stopPx = stopPx;
+        copy.expireDate = expireDate.toString();
+        copy.cumQty = cumQty;
+        copy.leavesQty = leavesQty;
+        copy.avgPx = avgPx;
+        copy.hasFill = hasFill;
+        copy.lastPx = lastPx;
+        copy.lastQty = lastQty;
+        copy.hasTradeReportId = hasTradeReportId;
+        copy.tradeReportId = tradeReportId;
+        copy.tradeIncarnation = tradeIncarnation;
+        copy.hasAccount = hasAccount;
+        copy.account = account.toString();
+        copy.execInstFlags = execInstFlags;
+        copy.pegType = pegType;
+        copy.pegOffset = pegOffset;
+        copy.pegLimitPrice = pegLimitPrice;
+        copy.hasText = hasText;
+        copy.text = text.toString();
+        copy.hasOrdRejReason = hasOrdRejReason;
+        copy.ordRejReason = ordRejReason;
+        copy.hasThrottleStatus = hasThrottleStatus;
+        copy.throttleStatus = throttleStatus;
+        copy.hasThrottleInst = hasThrottleInst;
+        copy.throttleInst = throttleInst;
+        copy.hasMassStatusReqId = hasMassStatusReqId;
+        copy.massStatusReqId = massStatusReqId.toString();
+        return copy;
+    }
 }

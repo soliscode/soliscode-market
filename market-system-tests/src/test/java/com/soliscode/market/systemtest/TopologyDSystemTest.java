@@ -55,8 +55,9 @@ class TopologyDSystemTest {
 
     private static final List<String> VENUE_PROCESSES = List.of(
         "host-1:session-active", "host-1:admin-active", "host-1:matching-member",
-        "host-2:session-cold-spare", "host-2:matching-member",
-        "host-3:matching-member", "host-3:market-data-primary", "host-3:market-data-standby");
+        "host-2:session-cold-spare", "host-2:matching-member", "host-2:aggregation-replica",
+        "host-3:matching-member", "host-3:market-data-primary", "host-3:market-data-standby",
+        "host-3:aggregation-replica");
 
     private final Path workDir = Path.of("/tmp/topology-d-orchestrated");
     private final List<MediaDriver> drivers = new ArrayList<>();

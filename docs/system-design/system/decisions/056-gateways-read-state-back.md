@@ -2,8 +2,11 @@
 
 **Status:** Accepted by the user (2026-12-03; step 3 of [ADR 054](054-shard-log-only-truth.md)).
 **Sections 1 to 3, and what a replica answers (section 4, step 3), are built** (T-0543, #543: "As
-built", near the end). **Sections 4 to 7 are not built** (T-0513, #513): no gateway reads its
-state back yet, and a gateway on a matching cluster still keeps ADR 043's journal.
+built: sections 1 to 3"). **Sections 4, 5 and 7 are built** (T-0513, #513: "As built: sections 4,
+5 and 7"): a gateway reads its state back, its sessions start again at 1, and ADR 043's journal
+and the spare's replay are gone. **Section 6 is not built** (T-0547, #547, split off by the user
+on 2026-12-03): a takeover still goes through the binding as it was, one record with the active
+host's name.
 This is the second design. The first, with session marks, was withdrawn by the user on 2026-12-03
 ("History", at the end). The user's decisions are marked *(user)* and listed under "The choices,
 and who made them".
@@ -735,6 +738,252 @@ protocol with a replica is new (version 1). Each of the older ones is refused, n
 - Epochs past the int's range (the year 2094), beyond the refusal's unit test.
 - A replica's answers under load, and an answer larger than a few megabytes.
 - What the alive entries and the session entries cost a shard with many gateways.
+
+## As built: sections 4, 5 and 7 (T-0513)
+
+The user split the takeover request off before this build started ("Split off the takeover
+request"): section 6 is T-0547's. What follows is where the build differs from sections 4, 5 and 7
+above, or settles what they left open.
+
+### Section 4 as built: the read-back
+
+- **When.** Before either acceptor (FIX or binary) is bound: at a gateway's start, and, for a cold
+  spare, when the binding names its host. A spare opens no epoch and reads nothing before that.
+- **Choosing a replica** is as designed. A replica is asked for its heading with 2 seconds for the
+  answer, and the gateway asks every replica again every 200 ms, saying so in its log every
+  10 seconds. `market.session.read-back.replicas` is required: a gateway on a matching cluster that
+  is given none does not start.
+- **The reader of a shard's output reads nothing until it has the gateway's fence record,** and then
+  reads from the record after it. *(Before this, a consumer asked the leader for the output from
+  record 1, which a shard that has run for a while refuses: a restarted gateway read no further.)*
+  A fence record that arrives before that is still given to the client, which judges it at its
+  grant, and a fork's record is still looked at.
+- **The kept events** are kept in the gateway's transport of each shard, off the heap, 192 bytes
+  an event, in chunks of 4,096 that are made as they are needed, up to
+  `market.session.read-back.kept-records` (1,000,000: about 190 MB for a shard).
+- **The state is asked as of the fence, by its identity** (the grant now gives the client the fence
+  record's incarnation). The answer is taken only if its place in each shard is at or after the
+  record from which that shard's events are kept. A replica that answers "not at the fence" is
+  asked again every 200 ms, and after 10 seconds, or at once if it fails or does not answer,
+  another replica is chosen.
+- **After the release, the kept events are taken before the stream is read again,** so that they
+  drain on a busy shard, and **a release that was asked for a hold is not made for the hold that
+  starts again after it.** *(Codex's findings on the branch.)*
+- **An event at or before the state's place is never applied,** whenever it arrives: if the
+  gateway's reader was behind the replica's place when the output was released (a hole that is
+  filled later), what it then reads up to that place is dropped. *(The stand-in's finding.)*
+- **When a shard's kept events are lost** (more arrive than may be kept, or the leader cannot fill
+  a hole in them): what was built is dropped, that shard keeps again from its next record, and the
+  state is asked for again once a replica's place covers that record. The epoch is not opened
+  again. (On a shard that then goes quiet, the next record is at the latest the gateway's own
+  alive entry, 10 seconds on.) **With several shards, a loss in one shard that is found after another shard was released
+  stops the process** (its next start reads back): the state is one for all shards.
+- **A gateway that is already serving and has a hole in a shard's output that the leader cannot
+  fill stops,** with the fenced exit's status, and reads back at its next start. *Not as designed:*
+  section 4 has it start again from step 3. That is built for the read-back only. Rebuilding the
+  state under connected sessions and pending requests is not built: a gateway that is some 32,000
+  records behind a shard is stopped, as one whose shard's log was restored is.
+- **What is built from the answer:** a context for each open order from its block (terms, account,
+  sender, peg values, the applied `ExecInst` flags), both `ClOrdID`s, the quantities and the fills'
+  value, and whether it is suspended; the `ClOrdID` index; each session's open exposure, from the
+  blocks' counted values, and the resting-order counts (a suspended order is in neither, as when it
+  was taken); the good-till-date orders, which are given to the expiry monitor once the output is
+  released, so that those already due are expired before any Logon, as after a restart elsewhere.
+  - **A used `ClOrdID` that is not an open order's current one** (a closed order's, and one that an
+    open order had before a replace) is kept for the gateway's own `ClOrdID` retention from the
+    read-back on, not from its order's close: it can be refused as a duplicate for up to the
+    retention longer than on the gateway before.
+  - **An open order whose instrument the gateway does not know stops the read-back,** and so the
+    start: the gateway does not serve with an order missing.
+  - **The `ClOrdID` index is keyed as the block is,** in a running gateway too: a `ClOrdID` is
+    looked up, and kept, as its text reads from a client block (a byte that the FIX decoder lost
+    is `?`). So a `ClOrdID` with such a byte is found again after a gateway loss, and two texts
+    that are equal in their blocks are one `ClOrdID` to Rule D-1.
+  - **Two records under one `ClOrdID`** (from a gateway of an earlier build) are both built, the
+    index names the later one, and the gateway says so in its log. *Not built:* the refusal of a
+    request that names such a key.
+  - **Rule D-1 on a running gateway is as before this task:** a cancel or a replace takes the
+    order's `ClOrdID` over, and the one before it is free again there. After a gateway loss that
+    earlier `ClOrdID` is a used one from the replica, and is refused for the retention. The two
+    differ; the stricter one holds only after a loss.
+- **The ids.** An order id's count starts above the producer's highest count in the answer, and no
+  longer above the start time. **A new session's number is above every session number in the
+  orders read back** (new: so that no new session shares its number, and with it its exposure
+  count, with an order of the gateway before). A session's number has 16 bits, so with orders
+  that stay open across very many gateway starts the numbers wrap, and a new session can then
+  share one: not handled. **A gateway's own `ExecID`s are the identity of its
+  fence record in shard 0, a full stop, and a count from 1** (`<20 characters>.<n>`): an output
+  record's `ExecID` has no full stop.
+- **The FIX store.** A gateway on a matching cluster keeps its order-entry sessions in working
+  files, which are new at every start, whatever `market.persistence.session-path` says; it says so
+  in its log if the setting is given.
+- **The orchestrator** gives both session roles every replica's endpoint, refuses a cluster
+  manifest with a session process and no replica, and starts the replicas after the members and
+  before every other process. A replica declares no readiness, so "before" is the start only: the
+  gateway's own wait for a ready replica does the rest.
+- **Not read back,** as designed: a session's rate-limit state, the firm-wide trackers, positions
+  and daily volumes (T-0522). **Nor an instrument's shard after a move** (the gateway's route is its
+  configuration's until the migration agent changes it): not looked into here.
+
+### Section 5 as built: a participant logs on
+
+- **The numbers.** The session's first Logon since the gateway started must have `MsgSeqNum` 1,
+  which a Logon with `ResetSeqNumFlag=Y` has. Any other is refused with a Logout whose text is
+  "This gateway has started since your last session: log on with ResetSeqNumFlag(141)=Y and
+  MsgSeqNum(34)=1". The Logon is refused where it is authenticated, after its password and its
+  dialect, so the FIX engine compares no number and asks for no resend. A session counts as having
+  logged on only once its waiting reports are sent: a first Logon that came to nothing is followed
+  by another first Logon.
+- **What the gateway knows of a session,** in memory only: whether it has logged on since the
+  start, the last record of each shard that the gateway itself sent it, and whether a report of
+  its orders was read since and not sent (the session is then **owed** a tail). **A report of a
+  session that is logged off is not kept anywhere in the gateway.** No session is held offline on
+  a matching cluster.
+- **The reports that wait** are fetched from a replica when the Logon arrives, on threads of
+  their own (eight, so that no Logon waits behind another's replica), with the Logon held: at a
+  first Logon always, at a later one only if the session is owed. The tail is asked as of the
+  gateway's place in each shard, and asked again every 2 ms while the replica is behind that
+  place. **With no answer within 5 seconds of the Logon's arrival the Logon is refused** with a
+  Logout whose text is "The reports that wait for this session cannot be fetched now: log on again
+  shortly", also when its fetch has not had its turn yet (every thread waits for a replica).
+  **With more than one replica, one request gets half of the time that is left,** so that a
+  replica that is silent does not use up the Logon's time before the next one is asked, and the
+  Logons that come after ask that next one first. *(Codex's finding.)*
+- **A session stays owed until it is logged on with its reports sent.** A Logon that comes to
+  nothing (no replica, the connection ends, a logon gate refuses it, a report is not taken) leaves
+  it owed, and its next Logon fetches again. A tail is everything after the last record that the
+  gateway itself sent, so fetching again repeats nothing. *(The stand-in's blocker on the branch:
+  the first build counted the reports and reset the count at each Logon, so a failed Logon lost
+  them.)*
+- **Reports that are read while a Logon is on its way are held in the gateway,** as designed: from
+  the moment the tail's place is taken until the session's reports are sent, each report of the
+  session is kept as it was made (a copy of the report), up to 100,000 for a session. *(The first
+  build fetched another tail in their place, up to five times, which a busy session never got
+  through: the stand-in's finding.)* Past 100,000 the session is logged out with a text, and
+  stays owed.
+- **They are sent on the thread that routes the shards' events, between two events,** once the
+  session is registered, in the output's order: first the tail's reports after the last record
+  that the gateway itself sent, each made from the replica's snapshot of the order right after
+  the record, with the record's `ExecID`, those at or before the gateway's fence record marked
+  `PossResend=Y`; then the held reports that are after the tail's place, as they were made (all of the held ones,
+  when no tail was fetched: Codex's finding). The
+  engine's refusal of a client's cancel or replace is sent as an `OrderCancelReject`, marked the
+  same way on a FIX session. **The logon entry** then goes to the shards.
+- **They are sent 256 at a time,** with the other sessions' events routed between two batches, so
+  that one session's long tail does not hold up the others' reports for its whole length. The
+  session stays pending meanwhile: its own reports of those events are held, and sent after.
+  *(Codex's finding. A session that does not take a report still stops the thread for up to the
+  send's ten seconds, once, and is then logged out.)*
+- **The sending and the logon entry are those of one Logon.** If the participant's connection
+  ends and it logs on again before they are done, the work of the Logon before does nothing: it
+  sends nothing more, logs nobody out, and its logon entry is not sent. A logon entry that still
+  waits when its session ends is never sent, so that no entry says that a session is on which is
+  gone. A session that is registered only after its connection has ended (a library that lags)
+  is sent nothing, and takes nothing of the participant's next Logon. *(Codex's finding, and the
+  stand-in's on its fix.)*
+- **A tail belongs to one Logon.** A tail whose fetch was slow, and whose participant has logged
+  on again since, is dropped: it is as of an older place. A session that is registered without
+  the tail that its Logon needs (it came in on another connection than the one whose Logon is
+  held), or whose reports are not all sent, **is logged out** with the text "The reports that wait for this
+  session were not all sent: log on again", and stays owed: no session is logged on without its reports.
+- **A report that a logged-on session does not take** (ten seconds of back-pressure, a session
+  that the dialects refuse) **ends the session:** it is logged out with the text "A report could
+  not be sent on this session: log on again to receive your reports", and is owed from there on.
+  If the Logout is not taken either, the connection is ended without it.
+  A report that the session's dialect cannot encode is passed, with an error in the log: it can
+  never be sent.
+- **A Logon for a participant whose session is logged on** changes nothing of that session's
+  reports: the FIX engine refuses a second connection of a session, or lets it take the first
+  one's place, as before.
+- **Not kept: anything for a logged-off participant that is in no shard's log.** No session is
+  held offline on a matching cluster, so a message that the session layer makes itself for a
+  participant that is away (an RFQ message, where RFQ runs beside a cluster) is not delivered at
+  its next Logon. The orchestrated cluster deployments run without RFQ. *Not looked into further.*
+- **A tail's report whose order cannot be made** (its block is of another version, or its
+  instrument is not known to the gateway) is not sent, and is passed: the gateway says so in its
+  log.
+- **FIXP sessions** keep their own reports whether or not they are connected, in a store that is
+  not continued across a gateway's start. At the read-back, before the output is released, each
+  configured FIXP session is given its tail from the replica, once (a read-back that starts
+  again gives it only what it lacks), so its store holds what the gateway before may not have
+  delivered; its client negotiates again. **On a matching cluster a FIXP session's store is kept
+  in memory and is new at every start of the gateway,** whatever `market.persistence.session-path`
+  says, as the FIX sessions' store is: a store reopened from a start before would let a client
+  continue the old session. Each configured session is given an empty store at the start, under
+  the id of all zeroes (which no client can negotiate while it is there): the read-back puts the
+  tail into it, and the client's Negotiate carries it over to the store of its own id, as at any
+  supersession. *(The stand-in's finding: a session has no store before its first Negotiate, so
+  the first build gave the tail to nothing.)* The store's limit is
+  `market.order-entry.fixp.retention.memory-max-bytes` (and `retention.max-messages`): a tail
+  that does not fit, so that the store drops its oldest reports to take the newest, also stops
+  the start. *(Codex's finding.)* **A tail that no replica gives in three tries, that is not given, or
+  that the session's store does not take in full, stops the gateway's start:** the session's store is empty and a FIXP Logon
+  fetches nothing, so without the tail its client would never get those reports. *(Codex's
+  finding: the first build logged it and started.)* *Not tested over the wire.*
+- **The state's own heading decides whether it is installed:** a replica that was ready and
+  complete when it was chosen, and whose state says otherwise, is passed over for another
+  (unless an incomplete one is allowed). *(Codex's finding.)*
+- **The good-till-date orders are registered for expiry before the shards' output is released,**
+  and those already due are expired then: an order's end that arrives after the release finds
+  the order registered and takes its expiry away. A read-back that starts again forgets what the
+  state before registered, and an expiry that the monitor's thread had taken already is neither
+  sent nor queued again. *(Codex's finding: registered after the release, an order that had
+  ended meanwhile was registered from the state, and could be expired though closed.)*
+- **A read-back that fails stops the process,** at a gateway's start and at a spare's takeover
+  alike (exit status 71 there): the spare has opened its epochs by then, so one that stayed up
+  without binding would leave order entry with no gateway. Its next start reads back again.
+  *(The stand-in's finding.)*
+- **One thread owns what is known of a Logon and of what a session is owed:** the thread that
+  routes the shards' events. The FIX engine's thread (a Logon, a connection's end), the
+  library's (a session registered, a session's end), the fetch threads (a tail) and a Logon's
+  time-out only hand their work to it, and it does that work in the order given, between two
+  events. So **a report on its way to a session takes no lock**, and no two threads decide about
+  one session: a Logon of a participant is decided only after the send before it has returned,
+  so a report that is not taken ends the session that it was for, never the participant's next
+  connection. A Logout that the gateway sends names its connection, and is not sent to a
+  connection that took its place; a session's end counts only for the participant's registered
+  session. *(Reworked on the user's decision after the review found a new race in this place in
+  each of nine rounds: the first build shared this state among four threads under one monitor,
+  which every report also took. Codex's findings.)* **The cost:** a Logon is decided one turn of
+  that thread later, and while that thread waits on a session that does not take a report (up to
+  the send's ten seconds, once) no Logon is decided.
+- **Not built: a report sent again that is exactly the first.** The order's quantities, average
+  price, terms and `OrigClOrdID` are the replica's right after the record, as designed. The text
+  of a cancel that the gateway asked for is not sent again (the record has none), and an
+  `OrderCancelReject` sent again names the order's `ClOrdID` as its `OrigClOrdID`, as stated under
+  "What a client sees, and what is lost". **An expiry is sent again as a cancel:** the first
+  report of a good-till-date order's end has `ExecType=C` (Expired), which the gateway before
+  made of the confirmation of its own cancel; the record is a cancel's, and the report that is
+  sent again has `ExecType=4`, with the same `ExecID`.
+
+### Section 7 as built: what is removed
+
+- **Gone from the code:** the session journal, its publisher, follower and records, the
+  replication archive, the follower sessions, the routing that follows the active, the takeover's
+  drain and floors, the orphan orders, and their tests.
+- **`market.session.replication.*`:** a process that is given any of the eleven keys does not
+  start, and names the key. No process opens the replication archive's directory or reads a journal
+  recording; the directory can be deleted.
+- **The rule that replication allows one FIX version** is gone: every gateway has FIX 4.4 and
+  FIXT.1.1.
+- **Kept:** the cold spare, which waits to be named, and the binding in etcd (section 6, T-0547).
+  **The order-context log and T-0404's repair** stay for Topologies B and C until T-0526 *(user)*.
+- **Topologies A, B and C are not changed:** a session there keeps its numbers, its offline
+  session and its resend, as before.
+
+### The tests, by acceptance box of T-0513
+
+| Box | Tests |
+|---|---|
+| 1. A gateway with empty directories serves its open orders | `GatewayReadBackSystemTest` over the FIX wire on Topology D with two replicas: the gateway's process is killed and its agent starts it again; a cancel, a replace and a fill of the orders read back, with `OrigClOrdID`, account, expiry and filled quantity. Unit: `ReadBackInstallerTest`, `GatewayStateInstallerTest`, `GatewayReadBackTest` |
+| 2. The reset, and the reports again | The same system test: a Logon at another number than 1 is refused with the Logout's text and no resend request; with the reset every report of the session arrives again with its `ExecID`, marked, in order; a participant that was logged off gets its reports; a later Logon to the same gateway continues its numbers and its reports are not marked. Unit: `WaitingReportsTest`, `GatewayLogonsTest`, the poller's and the acceptor's tests |
+| 3. A known `ClOrdID` is not sent to matching again | The same system test: an open order's `ClOrdID`, a replaced one, a closed order's and a cancel's own are each refused as a duplicate, and an order sent again with `PossDupFlag=Y` whose `ClOrdID` is in the logs is neither applied nor answered, after the restart and after the takeover |
+| 4. A request in no log is processed once | The same system test: an order sent again with `PossDupFlag=Y`, and a new one, whose `ClOrdID`s are in no log are each acknowledged once |
+| 5. A suspended order | The same system test: a suspended good-till-date order is read back as suspended, and its cancel is its end (its record ends in both replicas). That its expiry sends matching no cancel is unit-tested (`GtdExpiryMonitorTest`, T-0543): no system test waits for an expiry |
+| 6. A failover after a real crash | The same system test's second case: host-1's agent and processes are killed with sessions connected, the binding names host-2, and the spare reads back and serves |
+| 7. The journal and the spare's replay are gone | The classes are gone. `MarketConfigValidatorTest`: each `market.session.replication.*` key stops the start |
+| 8. No wait on the path | `performance-targets.md`, the T-0513 section |
+| 9. The documents | This section, ADR 043, ADR 020, ADR 041, ADR 054, Feature 036, Feature 014, `api-contracts.md`, the settings catalog, the modules' documents, `RELEASES.md` |
 
 ## The choices, and who made them
 

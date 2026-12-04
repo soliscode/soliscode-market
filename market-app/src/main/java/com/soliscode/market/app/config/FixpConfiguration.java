@@ -15,6 +15,7 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -90,7 +91,7 @@ public class FixpConfiguration {
             final @Value("${market.persistence.session-path:}") String sessionPath,
             final VenueClock venueClock, final Environment environment) {
         FixpStores stores = stores(properties, topology.topology(), sessionPath,
-                EodConfiguration.matchingShards(environment));
+                EodConfiguration.matchingShards(environment), onCluster(environment));
         List<SessionInfo> configured = new ArrayList<>();
         for (final SessionInfo info : registry.sessions()) {
             if (info.protocol() == SessionProtocol.FIXP) {
@@ -99,11 +100,26 @@ public class FixpConfiguration {
         }
         refuseCaseCollisions(configured);
         List<FixpSession> sessions = new ArrayList<>();
+        boolean cluster = onCluster(environment);
         for (final SessionInfo info : configured) {
-            sessions.add(FixpSession.open(info, stores, venueClock));
+            FixpSession session = FixpSession.open(info, stores, venueClock);
+            if (cluster) {
+                // T-0513: the read-back puts the session's waiting reports into this store, and the
+                // client's Negotiate carries them over.
+                session.startStore();
+            }
+            sessions.add(session);
         }
         LOG.info("FIXP: {} configured session(s)", sessions.size());
         return new FixpSessions(List.copyOf(sessions));
+    }
+
+    /// Whether the process is a client of a matching cluster.
+    ///
+    /// @param environment the venue's configuration
+    /// @return whether `market.transport.matching-channel.type` is `CLUSTER`
+    static boolean onCluster(final Environment environment) {
+        return "CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type", ""));
     }
 
     /// SET-1: refuses two FIXP sessions whose CompIDs differ only in case before either is opened,
@@ -133,12 +149,20 @@ public class FixpConfiguration {
     /// @param topology the deployment topology, or `null` (Topology A)
     /// @param sessionPath `market.persistence.session-path`, or blank
     /// @param shards the matching shards
+    /// @param onCluster whether the process is a client of a matching cluster: a gateway there
+    ///        keeps nothing that is not made from a shard's log, each of its starts gives a FIXP
+    ///        session a new store, which the read-back fills, and a client negotiates again
+    ///        (T-0513, ADR 056 section 5)
     /// @return the stores
     /// @throws IllegalStateException if the stores are mapped and no session path is given
     static FixpStores stores(final FixpProperties properties, final @Nullable MarketTopology topology,
-            final String sessionPath, final int shards) {
+            final String sessionPath, final int shards, final boolean onCluster) {
         FixpProperties.Retention retention = properties.retentionOrDefault();
-        if (topology == null || topology == MarketTopology.SINGLE_PROCESS) {
+        if (onCluster && topology != null && topology != MarketTopology.SINGLE_PROCESS) {
+            LOG.warn("FIXP: on a matching cluster the sessions' stores are kept in memory, and are new at "
+                    + "every start of the gateway (ADR 056); market.persistence.session-path is not used for them");
+        }
+        if (onCluster || topology == null || topology == MarketTopology.SINGLE_PROCESS) {
             return FixpStores.inMemory(Geometry.of(retention.maxMessagesOrDefault(),
                     retention.memoryMaxBytesOrDefault(), shards), FixpEvictionListener.warning());
         }
@@ -222,12 +246,18 @@ public class FixpConfiguration {
     /// @param boundPorts the ports the process's other acceptors and servers listen on; the binary
     ///        port is recorded there once bound
     /// @param sessionMode `ACTIVE` (the default) or `COLD_SPARE`, which binds only when named active
+    /// @param readBack the gateway's read-back, on a matching cluster (T-0513)
     /// @return the binder
     @Bean
     @DependsOn("orderContextRecovery") // T-0182
     public FixpBinder fixpBinder(final FixpAcceptor acceptor, final FixpProperties properties,
-            final BoundPorts boundPorts, final @Value("${market.session.mode:ACTIVE}") String sessionMode) {
+            final BoundPorts boundPorts, final @Value("${market.session.mode:ACTIVE}") String sessionMode,
+            final ObjectProvider<GatewayReadBack> readBack) {
         boolean coldSpare = "COLD_SPARE".equalsIgnoreCase(sessionMode);
+        if (!coldSpare) {
+            // T-0513 (ADR 056, section 4): the state is read back before either acceptor is bound.
+            readBack.ifAvailable(GatewayReadBack::run);
+        }
         BoundPorts.requireReportable(BoundPorts.FIXP, properties.portOrDefault(), !coldSpare,
                 "a cold-spare session process binds its binary order-entry acceptor only when it takes over");
         return new FixpBinder(acceptor, properties.bindHostOrDefault(), properties.portOrDefault(), boundPorts,

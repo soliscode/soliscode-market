@@ -25,22 +25,25 @@ import com.soliscode.market.orchestrator.manifest.TopologyKind;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0539 (ADR 055) — the command line of an aggregation replica: where the shards' members are,
-/// two ports of its own by its place among the replicas, the other replicas as its peers, and no
-/// readiness file, so that a deploy does not wait for a replica that waits for its peers.
+/// three ports of its own by its place among the replicas (the third for gateways, T-0543), the other
+/// replicas as its peers, and no readiness file, so that a deploy does not wait for a replica that
+/// waits for its peers. And T-0513 (ADR 056, section 4): each session process is given every
+/// replica's endpoint for gateways, from which it reads its state back.
 class ManifestHostResolverAggregationTest {
 
     private static final String ROOT = "/tmp/test-transport";
 
     private static ManifestHostResolver resolver(final int replicas) {
         List<RoleSpec> member = List.of(RoleSpec.MATCHING_MEMBER);
-        List<RoleSpec> both = List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.AGGREGATION_REPLICA);
+        List<RoleSpec> both = List.of(RoleSpec.SESSION_COLD_SPARE, RoleSpec.MATCHING_MEMBER,
+            RoleSpec.AGGREGATION_REPLICA);
         List<RoleSpec> first = new ArrayList<>(List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ADMIN_ACTIVE,
             RoleSpec.MATCHING_MEMBER));
         DeploymentManifest manifest = new DeploymentManifest(1, TopologyKind.C, "us-test",
             new ArtifactSpec("/path/to/market-app-boot.jar", "/path/to/overlay.yml"),
             List.of(new HostSpec("host-1", "10.0.0.1", first),
                 new HostSpec("host-2", "10.0.0.2", replicas >= 1 ? both : member),
-                new HostSpec("host-3", "10.0.0.3", replicas >= 2 ? both : member)),
+                new HostSpec("host-3", "10.0.0.3", replicas >= 2 ? both.subList(1, 3) : member)),
             new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 2, null);
         return new ManifestHostResolver(() -> Optional.of(manifest), ROOT, 41000, "http://127.0.0.1:2379",
             "/market/orchestrator/session/", "/market/orchestrator/migrations/");
@@ -71,7 +74,7 @@ class ManifestHostResolverAggregationTest {
     }
 
     @Test
-    @DisplayName("each replica has two ports of its own, and its peers are the other replicas, never itself")
+    @DisplayName("each replica has three ports of its own, and its peers are the other replicas, never itself")
     void eachReplicaHasItsOwnPortsAndTheOthersAsPeers() {
         ManifestHostResolver resolver = resolver(2);
         Map<String, String> first = args(resolver, "host-2:aggregation-replica");
@@ -108,5 +111,61 @@ class ManifestHostResolverAggregationTest {
             .containsEntry("market.aggregation.replay-endpoint", "10.0.0.2:44500");
         assertThat(args(resolver, "host-1:session-active").keySet())
             .noneMatch(key -> key.startsWith("market.aggregation"));
+    }
+
+    /// T-0513 (ADR 056, section 4): the replica at place `i` answers gateways at
+    /// `aeronBasePort + 3500 + 3 i + 2`.
+    @Test
+    @DisplayName("both session roles are given every replica's gateway endpoint, in the manifest's order")
+    void bothSessionRolesAreGivenEveryReplicasGatewayEndpoint() {
+        ManifestHostResolver resolver = resolver(2);
+
+        assertThat(args(resolver, "host-1:session-active"))
+            .containsEntry("market.session.read-back.replicas", "10.0.0.2:44502,10.0.0.3:44505");
+        assertThat(args(resolver, "host-2:session-cold-spare"))
+            .containsEntry("market.session.read-back.replicas", "10.0.0.2:44502,10.0.0.3:44505")
+            .containsEntry("market.session.mode", "COLD_SPARE");
+        // What a session process is given is where each replica listens.
+        assertThat(args(resolver, "host-2:aggregation-replica"))
+            .containsEntry("market.aggregation.gateway-endpoint", "10.0.0.2:44502");
+        assertThat(args(resolver, "host-3:aggregation-replica"))
+            .containsEntry("market.aggregation.gateway-endpoint", "10.0.0.3:44505");
+    }
+
+    @Test
+    @DisplayName("with one replica a session process is given that one's gateway endpoint")
+    void withOneReplicaASessionProcessIsGivenThatOne() {
+        ManifestHostResolver resolver = resolver(1);
+
+        assertThat(args(resolver, "host-1:session-active"))
+            .containsEntry("market.session.read-back.replicas", "10.0.0.2:44502");
+        assertThat(args(resolver, "host-2:session-cold-spare"))
+            .containsEntry("market.session.read-back.replicas", "10.0.0.2:44502");
+    }
+
+    @Test
+    @DisplayName("no role but a session role is given the replicas to read back from")
+    void noOtherRoleIsGivenTheReplicasToReadBackFrom() {
+        ManifestHostResolver resolver = resolver(2);
+
+        for (final String processId : List.of("host-1:admin-active", "host-1:matching-member",
+                "host-2:matching-member", "host-2:aggregation-replica", "host-3:aggregation-replica")) {
+            assertThat(args(resolver, processId).keySet()).as(processId)
+                .noneMatch(key -> key.startsWith("market.session.read-back"));
+        }
+    }
+
+    /// T-0513: the session journal and its replication to the spare are gone, and their settings with them.
+    @Test
+    @DisplayName("no command line of a cluster manifest carries a session replication argument")
+    void noCommandLineOfAClusterCarriesASessionReplicationArgument() {
+        ManifestHostResolver resolver = resolver(2);
+
+        for (final String processId : List.of("host-1:session-active", "host-1:admin-active",
+                "host-1:matching-member", "host-2:session-cold-spare", "host-2:matching-member",
+                "host-2:aggregation-replica", "host-3:matching-member", "host-3:aggregation-replica")) {
+            assertThat(resolver.resolve(processId).command()).as(processId)
+                .noneMatch(token -> token.startsWith("--market.session.replication."));
+        }
     }
 }

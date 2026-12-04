@@ -111,6 +111,53 @@ class FixpSessionTest {
     }
 
     @Test
+    @DisplayName("T-0513: a session that is given a store before any Negotiate takes messages into it, no client "
+            + "can negotiate its id, and the first Negotiate carries the messages over")
+    void aStoreBeforeAnyNegotiate() {
+        try (FixpSession session = FixpSession.open(FixpFixture.info(COMP_ID),
+                FixpStores.inMemory(FixpFixture.GEOMETRY, FixpEvictionListener.warning()), CLOCK)) {
+            assertThat(append(session, 9, 0, 100)).as("no store yet").isEqualTo(FixpSession.NOT_APPENDED);
+
+            session.startStore();
+            assertThat(append(session, 10, 0, 100)).isEqualTo(1);
+            assertThat(append(session, 11, 0, 101)).isEqualTo(2);
+            assertThat(session.isTaken(0, 0)).as("the store's own id cannot be negotiated").isTrue();
+            session.startStore();
+            assertThat(store(session).nextSeqNo()).as("a second call changes nothing").isEqualTo(3);
+
+            session.negotiate(1, 2);
+
+            FixpMessageStore store = store(session);
+            assertThat(store.nextSeqNo()).as("both carried over").isEqualTo(3);
+            UnsafeBuffer read = new UnsafeBuffer(new byte[LENGTH]);
+            store.read(2, read, 0);
+            assertThat(read.getLong(FixpOutboundHeader.MIN_LENGTH, ByteOrder.LITTLE_ENDIAN)).isEqualTo(11);
+            assertThat(store.holds(0, 101)).isTrue();
+            assertThat(session.isTaken(0, 0)).as("the first store is gone").isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("T-0513: a session counts the messages that its stores dropped unwritten, the stores before the "
+            + "current one too")
+    void theSessionCountsWhatItsStoresDroppedUnwritten() {
+        try (FixpSession session = FixpSession.open(FixpFixture.info(COMP_ID),
+                FixpStores.inMemory(Geometry.of(8, 1 << 20, 1), FixpEvictionListener.warning()), CLOCK)) {
+            assertThat(session.evictedUnsent()).as("no store").isZero();
+            session.startStore();
+            for (int i = 1; i <= 10; i++) {
+                append(session, i, 0, 100 + i);
+            }
+            long dropped = session.evictedUnsent();
+            assertThat(dropped).as("ten into a store of eight").isEqualTo(2);
+
+            session.negotiate(1, 2);
+
+            assertThat(session.evictedUnsent()).as("kept across the Negotiate").isGreaterThanOrEqualTo(dropped);
+        }
+    }
+
+    @Test
     @DisplayName("design §3.1: supersession carries each unwritten message over, renumbered, and no written one")
     void supersession() {
         try (FixpSession session = FixpSession.open(FixpFixture.info(COMP_ID), mapped(), CLOCK)) {

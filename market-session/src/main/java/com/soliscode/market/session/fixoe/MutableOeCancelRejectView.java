@@ -105,4 +105,23 @@ public final class MutableOeCancelRejectView implements OeCancelRejectView {
     public CharSequence text() {
         return text;
     }
+
+    /// T-0513 (ADR 056, section 5): a copy of this view that holds its own texts, for a report
+    /// that is kept until its session's waiting reports are sent.
+    ///
+    /// @return the copy
+    public MutableOeCancelRejectView copy() {
+        MutableOeCancelRejectView copy = new MutableOeCancelRejectView();
+        copy.orderId = orderId.toString();
+        copy.hasClOrdId = hasClOrdId;
+        copy.clOrdId = clOrdId.toString();
+        copy.hasOrigClOrdId = hasOrigClOrdId;
+        copy.origClOrdId = origClOrdId.toString();
+        copy.ordStatus = ordStatus;
+        copy.responseToCancel = responseToCancel;
+        copy.cancelRejectReason = cancelRejectReason;
+        copy.hasText = hasText;
+        copy.text = text.toString();
+        return copy;
+    }
 }

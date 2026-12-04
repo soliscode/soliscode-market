@@ -469,6 +469,25 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
         if (!applyEvent(event, ctx, shardId, resolveRequests, liveTrades)) {
             return false;
         }
+        render(event, ctx, view);
+        return true;
+    }
+
+    /// T-0513 (ADR 056, section 5): fills `view` with the `ExecutionReport` of an event that is
+    /// sent again, from a context that is the order right after the event (a replica's report
+    /// tail has it). Nothing is applied: the context already holds the event, and it is not the
+    /// gateway's own context of the order.
+    ///
+    /// @param event the matching event, with its record's identity
+    /// @param after the order right after the event
+    /// @param view the reusable view to fill
+    public void fillAgain(final MatchingEvent event, final MutableOrderContext after,
+            final MutableOeExecReportView view) {
+        render(event, after, view);
+    }
+
+    /// The report of an event, from a context that holds it.
+    private void render(final MatchingEvent event, final MutableOrderContext ctx, final MutableOeExecReportView view) {
         final int execType = event.execType();
         final boolean isBustOrCorrect = execType == EXEC_BUST_CANCEL || execType == EXEC_BUST_CORRECT;
         final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : reportedLeavesQty(execType, event);
@@ -496,7 +515,6 @@ public final class ArtioExecutionReportBuilder implements VenueClockAware {
             }
         }
         fillText(view, event, ctx);
-        return true;
     }
 
     /// [#fill]'s Text and OrdRejReason: the session's cancel text, then the venue's reason.

@@ -40,6 +40,17 @@ public final class OpenOrderTrackers {
         return true;
     }
 
+    /// T-0513 (ADR 056, section 4): counts an order that a gateway reads back against its session,
+    /// at what was counted for it when it was accepted. No limit applies: the order is open already.
+    ///
+    /// @param sessionId the order's session
+    /// @param orderId the order
+    /// @param notional what was counted for it
+    public synchronized void installOrder(final int sessionId, final long orderId, final long notional) {
+        trackerOf(sessionId).installOrder(orderId, notional);
+        sessionOfOrder.put(orderId, sessionId);
+    }
+
     /// Re-counts an order at a new notional (a cancel/replace): its session's sum changes by the
     /// difference. A change that lowers the sum is never refused.
     ///

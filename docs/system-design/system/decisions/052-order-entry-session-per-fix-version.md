@@ -1,6 +1,6 @@
 # ADR 052 — Each FIX version has its own order-entry session, and a participant with open orders cannot be moved between versions
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the recovery of order contexts from their log, which is replaced by state read back (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+> **Changed by [ADR 056](056-gateways-read-state-back.md) (ADR 054 step 3; built in T-0513, 2026-12-03).** Session replication is removed, and with it section 4's restriction: every gateway has FIX 4.4 and FIXT.1.1, and a session for each version. On a matching cluster a gateway recovers its order contexts by reading them back from an aggregation replica, not from their log, and its order-entry sessions are kept in working files that are new at every start: a session there has no saved numbers or messages to go on with. Topologies B and C are as this ADR describes.
 
 **Status:** Accepted (2026-11-30). Decided in T-0182 (#182), which built it, by the user's decisions
 recorded on the issue. The rules in full are in Feature 040's design, §6.2. It amends ADR 020 and
@@ -20,7 +20,7 @@ resends would carry FIX 4.4 messages on a FIXT.1.1 session.
 
 ### 1. The version is part of the session's key
 
-Without session replication, an order-entry session's key is the venue's CompID, the participant's
+An order-entry session's key is the venue's CompID, the participant's
 CompID and the `BeginString`. A participant has a session of its own, with its own numbers and archive,
 for each version it has used. The key is the venue's own `SessionIdStrategy`, on the order-entry
 engine and its library. The version is taken from the Logon's `BeginString` alone, and is never sent.
@@ -62,11 +62,15 @@ last. Before, RFQ's catch-up came first, so a rebuilt order fill's price was use
 The updates are only in memory. If the fill states were recorded, or `rebuild-from` moved, before the
 check, a refused start would lose them: the next start would not read those fills again.
 
-### 4. Not with session replication, until #491
+### 4. Not with session replication, until #491 (removed by T-0513)
 
-A process with `market.session.replication.enabled` keeps Artio's own key and has no FIXT.1.1
-dictionary. SP2 as its default dialect refuses start-up. A mapping to SP2 is warned of, and its
-Logons are refused.
+*As decided:* a process with `market.session.replication.enabled` kept Artio's own key and had no
+FIXT.1.1 dictionary. SP2 as its default dialect refused start-up. A mapping to SP2 was warned of,
+and its Logons were refused.
+
+**This restriction is gone.** T-0513 removed session replication (ADR 056, section 7): the setting
+no longer exists (a process that is given it does not start), and every gateway, a cluster's
+active and its cold spare too, has FIX 4.4 and FIXT.1.1 with the key of section 1.
 
 ## Consequences
 
@@ -77,7 +81,9 @@ Logons are refused.
 - **What the check does not cover:** a process that does not keep both its sessions and its orders;
   activity other than open orders (RFQ, and later reports on closed orders); a move back to a version
   with a saved session, after which a Logon that starts afresh loses the reports made before it; and
-  a cold spare, so nobody may be moved by a takeover.
+  a cold spare, so nobody may be moved by a takeover. (On a matching cluster, since T-0513, no
+  process keeps its sessions across a start, and a participant's waiting reports come from a
+  replica's tail at its Logon, whatever its version: ADR 056, section 5.)
 - An order that matching never received (#405) stays open after a crash, and blocks its participant's
   move until #405 is fixed. The log has the order ids.
 

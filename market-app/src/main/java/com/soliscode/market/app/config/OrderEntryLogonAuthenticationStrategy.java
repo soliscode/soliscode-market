@@ -32,7 +32,10 @@ import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 ///   2. the dialect: with negotiation on, the resolver's checks (DIA-2 to DIA-5), refused with a
 ///      `Logout (35=5)` whose `Text (58)` is the resolver's reason; with it off, a `BeginString`
 ///      other than the default dialect's, refused with no `Logout`, as Artio's library does today;
-///   3. the Logon listener (T-0269), told only of a Logon that passes both.
+///   3. on a matching cluster (T-0513, ADR 056 section 5), the gateway's own rule and the reports
+///      that wait for the session ([GatewayLogons]): a first Logon since the gateway's start that
+///      does not start at 1 is refused with a `Logout` that has a text, and the Logon is held, off
+///      this thread, while the session's waiting reports are fetched from a replica.
 ///
 /// The `Logout` is in the Logon's own `BeginString`: a FIXT.1.1 Logon is answered with the FIXT.1.1
 /// session codecs, any other with FIX 4.4's under the Logon's `BeginString`; a client drops a Logout
@@ -54,6 +57,8 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
     private final OrderEntryAuthenticationStrategy credentials;
     private final OeSessionDialects dialects;
     private final BiPredicate<String, String> dropCopy;
+    /// T-0513: the gateway's Logon handling on a matching cluster; `null` elsewhere.
+    private volatile @Nullable GatewayLogons gatewayLogons;
 
     /// Creates the strategy.
     ///
@@ -99,8 +104,30 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
             }
             return;
         }
-        credentials.logonAccepted(logon);
-        proxy.accept();
+        final GatewayLogons logons = gatewayLogons;
+        if (logons == null) {
+            proxy.accept();
+            return;
+        }
+        logons.onLogon(compId, header.msgSeqNum(), proxy.connectionId(), new GatewayLogons.Answer() {
+            @Override
+            public void accept() {
+                proxy.accept();
+            }
+
+            @Override
+            public void refuse(final String text) {
+                proxy.reject(logout(beginString, text), LOGOUT_LINGER_MS);
+            }
+        });
+    }
+
+    /// T-0513 (ADR 056, section 5): on a matching cluster, sets the gateway's handling of a Logon
+    /// that has passed the credentials and the dialect.
+    ///
+    /// @param logons the gateway's Logon handling
+    void setGatewayLogons(final GatewayLogons logons) {
+        this.gatewayLogons = logons;
     }
 
     /// Not called: Artio calls [#authenticateAsync], which this strategy overrides, and a Logon's
@@ -115,6 +142,10 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
     @Override
     public void onDisconnect(final long sessionId, final long connectionId, final DisconnectReason reason) {
         dialects.onConnectionClosed(connectionId);
+        final GatewayLogons logons = gatewayLogons;
+        if (logons != null) {
+            logons.connectionClosed(connectionId);
+        }
     }
 
     /// A `Logout` with the refusal's text, in the session codecs of `beginString`.

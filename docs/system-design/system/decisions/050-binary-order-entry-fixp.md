@@ -96,5 +96,12 @@ the outbound poller is typed to Artio sessions.
   their framing, codec and session messages.
 - FIXP sessions are not taken over on a session host's loss (ADR 043 covers FIX only); that needs
   the store replicated (T-0435).
+  *(Changed by T-0513, [ADR 056](056-gateways-read-state-back.md), section 5: ADR 043's mechanism is
+  removed. On a matching cluster a FIXP session follows the rule of a FIX session at a gateway's
+  start or takeover: its store is not continued, its client negotiates again, and at the read-back
+  each configured FIXP session's store is given the session's report tail from an aggregation
+  replica, so it holds what the gateway before may not have delivered. On a running gateway a FIXP
+  session keeps its store, as decided here. Exact continuity of FIXP sequence numbers across a
+  gateway's loss is a later task. Not tested over the wire.)*
 - Drop copy and RFQ over SBE are not in this feature (Feature 042 design §12); SecurityStatus over
   SBE is T-0436, and an allocation-free shared order-entry core T-0437.

@@ -23,9 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0237 — where the order-entry engine keeps its sessions ([OrderEntrySessionStore]): under
-/// `market.persistence.session-path` across restarts, else in working files; with the session
-/// replication, only the engine's log directory. Each store launches its archive on a real media
-/// driver.
+/// `market.persistence.session-path` across restarts, else in working files. Each store launches
+/// its archive on a real media driver.
 @Tag("integration")
 class OrderEntrySessionStoreTest {
 
@@ -97,21 +96,6 @@ class OrderEntrySessionStoreTest {
             assertThat(Path.of(cfg.logFileDir())).isDirectory().hasParentRaw(dir);
             assertThat(cfg.aeronArchiveContext().controlRequestStreamId())
                     .isEqualTo(OrderEntrySessionStore.LOCAL_CONTROL_STREAM_ID);
-        }
-    }
-
-    @Test
-    @DisplayName("with the session replication only the engine's log directory is the store's")
-    void withTheReplicationOnlyTheEngineLogIsTheStores() {
-        try (OrderEntrySessionStore store = OrderEntrySessionStore.replicated(driver.aeronDirectoryName(),
-                ArtioTempArtifacts.in(dir.toString()))) {
-            assertThat(store.sequenceResetsFile()).isNull();
-            EngineConfiguration cfg = new EngineConfiguration();
-            int defaultStream = cfg.aeronArchiveContext().controlRequestStreamId();
-            store.configure(cfg);
-            assertThat(Path.of(cfg.logFileDir())).isDirectory();
-            assertThat(cfg.aeronArchiveContext().controlRequestStreamId())
-                    .as("the replication's archive configures the engine's archive client").isEqualTo(defaultStream);
         }
     }
 

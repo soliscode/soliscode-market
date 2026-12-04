@@ -181,6 +181,14 @@ public final class MutableOrderContext {
         this.prevClOrdId = currentClOrdId != null ? currentClOrdId : immutable.clOrdId();
         this.currentClOrdId = newClOrdId;
     }
+    /// T-0513 (ADR 056, section 4): gives an order that a gateway reads back the `ClOrdID` it has
+    /// now and the one it had before its last accepted replace or cancel request.
+    /// @param current the order's `ClOrdID` now
+    /// @param previous the one before it, or `null` if it never changed
+    void restoreClOrdIds(final String current, final @Nullable String previous) {
+        this.currentClOrdId = current;
+        this.prevClOrdId = previous;
+    }
     /// Returns the ClOrdID that was active immediately before the most recent replace, or
     /// {@code null} if no replace has occurred.
     /// @return the previous client order identifier

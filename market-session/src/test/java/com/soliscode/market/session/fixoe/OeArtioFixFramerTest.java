@@ -54,6 +54,21 @@ class OeArtioFixFramerTest {
     }
 
     @Test
+    @DisplayName("a possible resend is marked PossResend after SendingTime, and a plain frame has no flag")
+    void aPossibleResendIsMarkedPossResend() {
+        OeArtioFixFramer framer = new OeArtioFixFramer(4096);
+        byte[] body = ascii("35=8|17=1|");
+
+        framer.possResend(true);
+        String marked = frame(framer, body);
+        framer.possResend(false);
+        String plain = frame(framer, body);
+
+        assertThat(marked).contains("|52=").contains("|97=Y|");
+        assertThat(plain).doesNotContain("97=");
+    }
+
+    @Test
     @DisplayName("the body length is written at its width, up to six digits")
     void theBodyLengthIsWrittenAtItsWidth() {
         for (final int size : new int[] {50, 500, 5_000, 50_000, 500_000}) {

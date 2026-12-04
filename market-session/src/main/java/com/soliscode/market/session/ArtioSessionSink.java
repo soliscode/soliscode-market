@@ -67,6 +67,11 @@ final class ArtioSessionSink implements OrderEntrySink {
     }
 
     @Override
+    public long cancelRejectAgain(final OeCancelRejectView view, final int shard, final long journalPosition) {
+        return sender.sendOrderCancelReject(session, view, true);
+    }
+
+    @Override
     public long massCancelReport(final OeMassCancelReportView view, final int shard, final long journalPosition) {
         long pos;
         try {

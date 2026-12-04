@@ -59,6 +59,8 @@ public final class FixpSession implements AutoCloseable {
     private @Nullable FixpMessageStore store;
     private @Nullable FixpConnection connection;
     private long appendedBytes;
+    /// What the stores before the current one evicted unwritten; guarded by `lock`.
+    private long evictedBefore;
     private long storeIdHigh;
     private long storeIdLow;
     private volatile boolean storeFailed;
@@ -400,6 +402,41 @@ public final class FixpSession implements AutoCloseable {
                 journalPosition);
     }
 
+    /// The messages that this session's stores evicted before any connection wrote them, since the
+    /// session was opened: those of its current store, and of the stores before it.
+    ///
+    /// @return the count
+    public long evictedUnsent() {
+        lock.lock();
+        try {
+            FixpMessageStore current = store;
+            return evictedBefore + (current == null ? 0L : current.evictedUnsent());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /// T-0513 (ADR 056, section 5): gives a session that has no store one, under the id of all
+    /// zeroes, which no client can negotiate while the store is there. A gateway on a matching
+    /// cluster starts each FIXP session with a new store, and its read-back puts into it the
+    /// reports that wait for the session; the client's Negotiate then carries them over to the
+    /// store of the session's own id, as it does at any supersession. Does nothing for a session
+    /// that has a store.
+    public void startStore() {
+        lock.lock();
+        try {
+            if (store == null) {
+                store = stores.create(compId(), 0L, 0L);
+                storeIdHigh = 0L;
+                storeIdLow = 0L;
+                appendedBytes = 0L;
+                storeFailed = false;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /// Starts a new FIXP session, superseding the current one (design §3.1). The new store is
     /// created, and the old one closed and removed, outside the lock, so that the outbound poller's
     /// appends wait only for the carry-over and the swap. Once the state names the new id the
@@ -427,6 +464,7 @@ public final class FixpSession implements AutoCloseable {
                 stores.delete(compId(), sessionIdHigh, sessionIdLow);
                 throw e;
             }
+            evictedBefore += old == null ? 0L : old.evictedUnsent();
             state.begin(sessionIdHigh, sessionIdLow);
             highestTaken = state.highestAccepted();
             highestQueued = 0L;

@@ -1,7 +1,8 @@
 # ADR 054 — Each shard's replicated log is the only truth: gateways hold copies, and everything else is made from the log and its output
 
 **Status:** Accepted by the user (chosen 2026-12-01; approved to go on after T-0519's measurements,
-2026-12-01). **Not built.** It is built in steps, each a task of its own (below), and until a step
+2026-12-01). **Built in part:** steps 0 to 2, and step 3 except the takeover request (T-0547). It
+is built in steps, each a task of its own (below), and until a step
 merges the ADRs it changes describe the venue as it is. No release is made from `master` until it is
 built (the user, 2026-12-02). The number 053 is left unused: an unmerged branch of T-0493 used it.
 
@@ -12,8 +13,8 @@ design review, is [`docs/reviews/T-0514-architecture-review.md`](../../../review
 ## Context
 
 The venue's state is held in many stores: the command log, the event log, transport queues, the RFQ
-journal, the order-context log, the session journal, the audit store, the feed's checkpoints and the
-end-of-day ledger. Each is written at a different time, and nothing makes them agree. Each review of
+journal, the order-context log, the session journal (removed since, by T-0513), the audit store,
+the feed's checkpoints and the end-of-day ledger. Each is written at a different time, and nothing makes them agree. Each review of
 a change found new cases of a crash or a pause between two writes (T-0493 stopped on them). T-0514
 found that the cases come from five choices in the overall design, and above all from one: the
 session process is a second state machine that decides, is not replicated, and is only partly saved.
@@ -46,8 +47,13 @@ thread and its process.
    from the output.
    *([ADR 056](056-gateways-read-state-back.md) designs this step and changes its last sentence: a
    session does not resume its sequence numbers after its gateway is lost. It starts again at 1,
-   and the reports that it may have missed are sent again. The fence and what the log and the
-   replica hold are built (T-0543); the read-back is T-0513.)*
+   and the reports that it may have missed are sent again, marked `PossResend=Y`, at a Logon that
+   asks for the reset. There are no session marks. **Step 3 is built except the takeover request:**
+   the fence and what the log and the replica hold (T-0543), and the read-back at every start and
+   takeover, the reset at Logon and the removal of the session journal and the spare's replay
+   (T-0513). The takeover as one request (ADR 056, section 6) is T-0547: until then a takeover
+   goes through the binding as before, one record with the active host's name. The order-context
+   log stays in Topologies B and C until step 9.)*
 6. **A breach of a firm-wide limit** does what that limit's list of levels says (alert, throttle,
    reject new orders, reject and cancel all, halt), so the venue can be set to behave as real
    venues do. The totals a gateway admits against have a largest allowed age.
@@ -72,7 +78,7 @@ thread and its process.
 | 0 | T-0519 (done) | The cost of the changes on the order path, and the snapshot pause, on the development laptop |
 | 1 | T-0511 (done), T-0533 (done) | The identity with a log incarnation (T-0511), and the output on disk (T-0533). Split in two by the user, 2026-12-02. Built: ADR 041, "The output's identity and the log incarnation" and "The output on disk" |
 | 2 | T-0520 (done), T-0539 (done) | The client block in the entry (T-0520), and the aggregation cluster's order records (T-0539). Split in two by the user, 2026-12-02. Built: ADR 041, "The client block in the log entry", and [ADR 055](055-aggregation-order-records.md) |
-| 3 | T-0513 | Gateways read their state back |
+| 3 | T-0543 (done), T-0513 (done), T-0547 | Gateways read their state back. Split in two by the user, 2026-12-03, and the takeover request split off the same day. Built: [ADR 056](056-gateways-read-state-back.md), sections 1 to 3 (T-0543) and 4, 5 and 7 (T-0513). Open: the takeover as one request, section 6 (T-0547) |
 | 4 | T-0522 | Several gateways, the totals, and the breach levels |
 | 5 | T-0523 | `CLOSE_DAY` as one command, and settlement from the output |
 | 6 | T-0524 | Audit, the feed and Kafka on the new identity |
@@ -89,9 +95,12 @@ thread and its process.
 ## Consequences
 
 - **Removed, as the steps merge:** the command and event logs and venue snapshots of Topologies B
-  and C, the channel queues, the order-context log, the session journal, RFQ's Chronicle logs, the
+  and C, the channel queues, the order-context log, the session journal (removed: T-0513), RFQ's
+  Chronicle logs, the
   saved end-of-day date and settlement cuts, the matching lease and standby, and the live move.
 - **New stores:** the aggregation cluster's checkpoints (built: ADR 055), and RFQ's cluster log.
+- **A gateway on a matching cluster depends on an aggregation replica** (built: ADR 056): to
+  start, to take over, and for a Logon with reports waiting.
 - **Eleven special rules remain** (R1 to R11 in the review's section 7). Each counts against the
   design. Among them: a report that may have been sent before a gateway was lost is sent again,
   marked `PossResend=Y`; a firm with sessions on several gateways can pass a firm-wide limit by

@@ -99,6 +99,24 @@ public final class RestingOrderCounts {
         return null;
     }
 
+    /// T-0513 (ADR 056, section 4): counts an open order that a gateway reads back. No limit
+    /// applies: the order is open already. An order already counted is not counted again.
+    ///
+    /// @param orderId the order
+    /// @param sessionId the order's session
+    /// @param firmId the order's firm; 0 for none (not counted per firm)
+    public synchronized void install(final long orderId, final int sessionId, final int firmId) {
+        if (byOrderId.containsKey(orderId)) {
+            return;
+        }
+        byOrderId.put(orderId, new long[] {sessionId, firmId});
+        bySession.merge(sessionId, 1, Integer::sum);
+        if (firmId != 0) {
+            byFirm.merge(firmId, 1, Integer::sum);
+        }
+        total++;
+    }
+
     /// Stops counting an order. No effect for an order that is not counted.
     ///
     /// @param orderId the order

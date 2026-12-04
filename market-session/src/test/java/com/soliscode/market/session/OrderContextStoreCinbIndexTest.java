@@ -43,15 +43,15 @@ class OrderContextStoreCinbIndexTest {
     void aRemovedOrExpiredOrderIsNotGiven() {
         put(1L, 1, ExecInstFlags.CINB);
         MutableOrderContext closed = put(2L, 1, ExecInstFlags.CINB);
-        MutableOrderContext replica = new MutableOrderContext(context(3L, 1, ExecInstFlags.CINB), "S", null);
-        store.putReplica(replica);
+        MutableOrderContext replayed = new MutableOrderContext(context(3L, 1, ExecInstFlags.CINB), "S", null);
+        store.putDirect(replayed);
         assertThat(cinbOf(1)).hasSize(3);
 
         store.remove(1L);
         store.retention(1_000L, 100, 5_000L, 100);
         store.closed(closed, 10_000L);
         store.expire(11_000L);
-        store.removeReplica(3L);
+        store.removeDirect(3L);
 
         assertThat(cinbOf(1)).isEmpty();
     }

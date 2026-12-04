@@ -25,7 +25,7 @@ is 1/16.
 - **Persisted data has no scale marker:**
   - the command log is headerless SBE bodies;
   - the event log is raw `Bytes`, and its `fillPrice` field also carries an auction sub-phase, a flag or a `yyyymmdd` date, depending on the event type;
-  - the BookChanged log, order-context log and session journal (ADR 043) have no version;
+  - the BookChanged log, order-context log and session journal (ADR 043; removed since by T-0513) have no version;
   - only venue snapshots (`VSNP` v2), the admin broadcast frame (`MADC` v1), the SBE schemas and the Kafka rows have versions, and none of those records a scale.
 - **Configuration** sets prices in raw 0.0001 units in about 70 instrument entries across 18 YAML files, 13 YAML blocks embedded in Java tests, and the docs. `tick-size` is an `int`, so at 10⁹ a tick of $2.15 or more would not even fit.
 - **Arithmetic that breaks at a larger scale:**
@@ -69,7 +69,7 @@ A configured price is a decimal string, so it does not depend on the scale.
 
 ### 5. Data written at the old scale is refused, not misread
 Every store that holds prices records the scale it was written at, and a process refuses at start-up to read a store written at another scale.
-- **The Chronicle stores** (the command log, and the event log with the BookChanged and order-context logs under it) get a marker file, `price-scale`, holding `9`. The session journal (ADR 043) needs none: its archive is deleted at every start (`deleteArchiveOnStart`) and replicated from the active process. It is written when the store is created. A store directory that holds data and has no marker was written at 10⁴, and is refused with a message naming the directory and telling the operator to start that store empty.
+- **The Chronicle stores** (the command log, and the event log with the BookChanged and order-context logs under it) get a marker file, `price-scale`, holding `9`. The session journal (ADR 043) needed none: its archive was deleted at every start (`deleteArchiveOnStart`) and replicated from the active process; T-0513 removed the journal. It is written when the store is created. A store directory that holds data and has no marker was written at 10⁴, and is refused with a message naming the directory and telling the operator to start that store empty.
 - **Venue snapshots** move to `VSNP` version 3, which is at 10⁹. Versions 1 and 2 are refused with the same message.
 - **The admin broadcast frame** moves to `MADC` version 2 (instrument JSON in the decimal form). Version 1 is refused.
 - **The event feed's checkpoints** get a version; one without it is refused, and the feed rebuilds from the start of its sources.

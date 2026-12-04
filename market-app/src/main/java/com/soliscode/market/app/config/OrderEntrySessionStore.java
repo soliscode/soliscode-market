@@ -32,13 +32,9 @@ import uk.co.real_logic.artio.engine.EngineConfiguration;
 ///
 /// **Size.** The archive keeps about a day: at each end of day the sessions' numbers start again
 /// and what came before is pruned ([com.soliscode.market.session.DailySequenceReset]).
-///
-/// The session replication (T-0269, ADR 043) has an archive of its own, [SessionReplicationArchive];
-/// a process with it does not make this one.
 public final class OrderEntrySessionStore implements AutoCloseable {
 
-    /// The archive's local control stream, unlike the other archives on a driver (the session
-    /// replication's is 7410).
+    /// The archive's local control stream, unlike the other archives on a driver.
     static final int LOCAL_CONTROL_STREAM_ID = 7420;
     static final String SEQUENCE_RESETS_FILE = "sequence-resets";
 
@@ -56,13 +52,8 @@ public final class OrderEntrySessionStore implements AutoCloseable {
     /// @param tempArtifacts where working files go
     public OrderEntrySessionStore(final @Nullable Path path, final String aeronDirectoryArg,
             final ArtioTempArtifacts tempArtifacts) {
-        this(path, aeronDirectoryArg, tempArtifacts, false);
-    }
-
-    private OrderEntrySessionStore(final @Nullable Path path, final String aeronDirectoryArg,
-            final ArtioTempArtifacts tempArtifacts, final boolean replicated) {
         this.aeronDirectory = aeronDirectoryArg;
-        this.kept = replicated ? null : path;
+        this.kept = path;
         Path archiveDirectory;
         if (kept != null) {
             requireFormat(kept); // T-0182: before anything in it is created or opened
@@ -77,10 +68,6 @@ public final class OrderEntrySessionStore implements AutoCloseable {
         } catch (final IOException e) {
             throw new IllegalStateException("cannot create the order-entry session store " + engineDirectory
                     + ": " + e.getMessage(), e);
-        }
-        if (replicated) {
-            this.archive = null;
-            return;
         }
         try {
             Files.createDirectories(archiveDirectory);
@@ -115,28 +102,13 @@ public final class OrderEntrySessionStore implements AutoCloseable {
         }
     }
 
-    /// The store of a process with the session replication, whose archive holds the sessions'
-    /// messages ([SessionReplicationArchive], which starts empty each time): only the engine's log
-    /// directory, a working file.
-    ///
-    /// @param aeronDirectoryArg the process's media driver
-    /// @param tempArtifacts where working files go
-    /// @return the store
-    public static OrderEntrySessionStore replicated(final String aeronDirectoryArg,
-            final ArtioTempArtifacts tempArtifacts) {
-        return new OrderEntrySessionStore(null, aeronDirectoryArg, tempArtifacts, true);
-    }
-
     /// Points the order-entry engine at the store: its log directory, kept across starts, and its
-    /// archive client (with the session replication, the replication's archive configures that).
+    /// archive client.
     ///
     /// @param cfg the engine's configuration
     public void configure(final EngineConfiguration cfg) {
         cfg.logFileDir(engineDirectory.toString())
                 .deleteLogFileDirOnStart(false);
-        if (archive == null) {
-            return;
-        }
         cfg.aeronArchiveContext()
                 .aeronDirectoryName(aeronDirectory)
                 .controlRequestChannel("aeron:ipc")

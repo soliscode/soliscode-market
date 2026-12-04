@@ -407,7 +407,7 @@
     {
       "name": "market.persistence.session-path",
       "type": "java.lang.String",
-      "description": "Directory where the order-entry FIX engine keeps its sessions (and daily sequence resets) across restarts. Unset: they go in working files that are not kept. Ignored when session replication is enabled, which keeps them in its archive. Each participant has a session for each FIX version it has used (T-0182, ADR 052). Start-up is refused if the directory has data of another key format, or with no session-format marker: move engine, archive and sequence-resets out of it together."
+      "description": "Directory where the order-entry FIX engine keeps its sessions (and daily sequence resets) across restarts. Unset: they go in working files that are not kept. Not used by a gateway on a matching cluster (market.transport.matching-channel.type=CLUSTER), which keeps them in working files and says so in its log: no session's numbers continue across its start (T-0513, ADR 056). Each participant has a session for each FIX version it has used (T-0182, ADR 052). Start-up is refused if the directory has data of another key format, or with no session-format marker: move engine, archive and sequence-resets out of it together."
     },
     {
       "name": "market.readiness-file",
@@ -480,63 +480,80 @@
     {
       "name": "market.session.replication.enabled",
       "type": "java.lang.Boolean",
-      "defaultValue": false,
-      "description": "Whether an order-entry session process replicates its sessions to its spare (both the active and the cold spare set it). Requires market.transport.matching-channel.type=CLUSTER; when false the other market.session.replication.* keys are not read. With it, FIX 5.0 SP2 order entry is not supported until #491: as market.oe-fix.default-dialect it refuses start-up, and a mapping's Logons are refused. Turning it off uses the older numbers in market.persistence.session-path again."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.archive-dir",
       "type": "java.lang.String",
-      "description": "Directory of this process's Aeron Archive (its engine's message log and the session journal). Required when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.archive-control-endpoint",
       "type": "java.lang.String",
-      "description": "host:port of this process's archive control endpoint, for the other session process. Required when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.peer-archive-control-endpoint",
       "type": "java.lang.String",
-      "description": "host:port of the other session process's archive control endpoint. Required when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.replay-endpoint",
       "type": "java.lang.String",
-      "description": "host:port where this process receives the other process's journal. Required when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.archive-id",
       "type": "java.lang.Long",
-      "description": "The archive's id, distinct for each archive on a host. Unset: the port of market.session.replication.archive-control-endpoint. Read only when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.journal-stream-id",
       "type": "java.lang.Integer",
-      "defaultValue": 7401,
-      "description": "Aeron stream id of the session journal. Read only when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.replay-stream-id",
       "type": "java.lang.Integer",
-      "defaultValue": 7402,
-      "description": "Aeron stream id the journal is replayed on. Read only when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.local-control-stream-id",
       "type": "java.lang.Integer",
-      "defaultValue": 7410,
-      "description": "The archive's local control stream id; must differ from other archives on the same media driver. Read only when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.outbound-margin",
       "type": "java.lang.Integer",
-      "defaultValue": 100000,
-      "description": "How far above the last replicated sequence number a taken-over session's own outbound numbers start. Read only when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
     },
     {
       "name": "market.session.replication.sequence-interval-ms",
       "type": "java.lang.Long",
-      "defaultValue": 20,
-      "description": "How often, in milliseconds, the active process records its sessions' sequence numbers. Read only when market.session.replication.enabled=true."
+      "description": "Removed (T-0513, ADR 056): a process that is given this setting does not start, and says so. The order-entry session replication of ADR 043 (the session journal and the spare's replay) is gone: a gateway on a matching cluster reads its state back from an aggregation replica (market.session.read-back.replicas). Remove it from every configuration."
+    },
+    {
+      "name": "market.session.read-back.replicas",
+      "type": "java.lang.String",
+      "description": "Each aggregation replica's endpoint for gateways (its market.aggregation.gateway-endpoint), host:port, comma-separated. Required for the session-active role when market.transport.matching-channel.type=CLUSTER: a gateway on a matching cluster reads its state back from a replica at every start and at a takeover, and does not start without one that is ready (T-0513, ADR 056). The orchestrator sets it."
+    },
+    {
+      "name": "market.session.read-back.allow-incomplete",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "Whether a gateway may read its state back from an incomplete replica (one that started after some orders' entries: those orders are not read back). Off, a gateway waits for a complete replica. Read only for the session-active role when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.session.read-back.kept-records",
+      "type": "java.lang.Long",
+      "defaultValue": 1000000,
+      "description": "The most events of one matching shard's output that a gateway keeps, off the heap (192 bytes each), while it reads its state back. Past it the kept events are dropped and the state is asked for again, with the events kept from the shard's next record. Read only for the session-active role when market.transport.matching-channel.type=CLUSTER."
+    },
+    {
+      "name": "market.session.after-gateway-loss",
+      "type": "java.lang.String",
+      "defaultValue": "reset",
+      "description": "What a session does after its gateway is lost or restarted, on a matching cluster. The only value is reset: each session starts again at 1 at its next Logon, which must carry ResetSeqNumFlag=Y (or MsgSeqNum 1), and the reports that the client may have missed are sent again, those that may have been sent before marked PossResend=Y. Any other value stops the start."
     },
     {
       "name": "market.testing.reset-enabled",
@@ -1510,13 +1527,13 @@
       "name": "market.order-entry.fixp.retention.max-bytes",
       "type": "org.springframework.util.unit.DataSize",
       "defaultValue": "256MB",
-      "description": "T-0439 (RTX-1): the most bytes each FIXP session's mapped store keeps (Topologies B and C, under market.persistence.session-path/fixp), the oldest evicted first."
+      "description": "T-0439 (RTX-1): the most bytes each FIXP session's mapped store keeps (Topologies B and C without a matching cluster, under market.persistence.session-path/fixp), the oldest evicted first. Not used by a gateway on a matching cluster, whose stores are in memory (retention.memory-max-bytes)."
     },
     {
       "name": "market.order-entry.fixp.retention.memory-max-bytes",
       "type": "org.springframework.util.unit.DataSize",
       "defaultValue": "16MB",
-      "description": "T-0439 (RTX-1): the most message bytes each FIXP session's in-memory store keeps (Topology A), the oldest evicted first; its index (8 bytes per message kept) comes on top, about 5.6 MB at the defaults."
+      "description": "T-0439 (RTX-1): the most message bytes each FIXP session's in-memory store keeps (Topology A, and a gateway on a matching cluster in any topology, T-0513: a session's waiting reports must fit in it at the gateway's start, or the start stops), the oldest evicted first; its index (8 bytes per message kept) comes on top, about 5.6 MB at the defaults."
     },
     {
       "name": "market.order-entry.fixp.slow-consumer.max-buffer-bytes",

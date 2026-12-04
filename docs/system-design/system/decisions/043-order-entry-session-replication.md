@@ -1,8 +1,25 @@
 # ADR 043 — Order-entry FIX sessions survive the session host's loss: an asynchronous session journal, ExecutionReports recovered from the cluster's output stream
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the session journal and the spare's replay, which are replaced by state read back and session marks (step 3, T-0513). Until that merges, this ADR describes the venue as it is.
+> **Superseded on a matching cluster by [ADR 056](056-gateways-read-state-back.md). Its mechanism
+> was removed by T-0513 (#513, 2026-12-03).** The session journal, its publisher and follower, the
+> replication archive, the spare's replay and follower sessions, the takeover's drain, the orphan
+> orders and every `market.session.replication.*` setting are gone from the code: a process that is
+> given one of those settings does not start. A gateway (a session process) on a matching cluster
+> now reads its state back from an aggregation replica at every start and at a takeover.
+>
+> **What this ADR gave and is gone:** a session's sequence numbers that continue across the loss of
+> its gateway, and with them the resend of the original messages (`PossDupFlag=Y`). After a gateway
+> is lost or restarted, each of its sessions starts again at 1 at a Logon that asks for the reset,
+> and the venue sends the session's reports again with their original `ExecID`, marked
+> `PossResend=Y` (ADR 056, section 5).
+>
+> **What stays of it:** decision 1's rule that a report's `ExecID` is made from its output record's
+> identity, the same in every process (since T-0511 with the log's incarnation); the cold spare as a
+> process that waits to be named; and the binding in etcd. The text below is kept as the record of
+> the decision. It does not describe the venue as it is.
 
-**Status:** Accepted (2026-10-21), by the user, who chose the industry pattern for T-0269 (#269).
+**Status:** Superseded on a matching cluster by ADR 056; the mechanism was removed by T-0513
+(2026-12-03). Accepted (2026-10-21), by the user, who chose the industry pattern for T-0269 (#269).
 Built in T-0269. In the orchestrated topologies on the matching cluster (Topology D's cold spare),
 it supersedes [ADR 024](024-fix-engine-defer-artio-migration.md)'s constraint that a session failover
 needs `ResetOnLogon=Y`, and [Feature 036](../../features/036-production-orchestration/design.md) §7's

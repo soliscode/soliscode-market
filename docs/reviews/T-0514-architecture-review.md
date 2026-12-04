@@ -478,7 +478,7 @@ Measured on the development laptop, the matching hop only. The figures and their
 | #537 | Busts and corrections through the log (split from #511 by the user, 2026-12-02, after its design review) | #511 |
 | #533 | Step 1, second half (split from #511 by the user, 2026-12-02): the output on disk, gaps, pruning, readers by identity. #520, #513, #310, #523, #524, #525 and #526 are blocked by it too | #511 |
 | #520 | Step 2: the client block, the aggregation cluster's order records | #511 |
-| #513 | Step 3: gateways read their state back | #511, #520 |
+| #513 | Step 3: gateways read their state back. *Status, 2026-12-03:* split by the user into #543 (the first half: the shard gives the epoch, and the log and the replica hold what a gateway reads back; built), #513 (the second half: the read-back at every start and takeover, the reset at Logon, and the removal of the session journal and the spare's replay; built) and #547 (the takeover as one request; open). The design is [ADR 056](../system-design/system/decisions/056-gateways-read-state-back.md): a session's sequence numbers do not continue across the loss of its gateway, and there are no session marks | #511, #520 |
 | #522 | Step 4: several gateways, the totals, the breach levels | #520, #513 |
 | #523 | Step 5: `CLOSE_DAY` as one command, settlement from the output | #511, #520 |
 | #524 | Step 6: audit, the feed and Kafka on the new identity | #511, #520 |

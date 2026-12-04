@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.session;
 
-import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 
 import org.slf4j.Logger;
@@ -47,8 +46,6 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     private final PasswordAuthenticator authenticator;
     /// T-0280: locks a SenderCompID out after repeated failures (`market.sessions.max-auth-failures`).
     private final AuthFailureThrottler throttler;
-    /// T-0269: told of each Logon accepted, and whether it resets the sequence numbers.
-    private volatile BiConsumer<String, Boolean> logonListener = (compId, reset) -> { };
     /// T-0237: the daily sequence resets ([#startsAfresh]).
     private volatile SequenceResets resets = new SequenceResets();
     /// T-0439: the CompIDs configured for another protocol (Feature 042 Rule SET-1).
@@ -100,15 +97,6 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
                 new String(header.beginString(), 0, header.beginStringLength()));
     }
 
-    /// T-0269 (ADR 043): sets what is told of each Logon accepted (the participant's CompID, and
-    /// whether the Logon starts the session afresh, [#startsAfresh]), before the session reaches the
-    /// library: a spare that took the session over then starts it afresh.
-    ///
-    /// @param listener the listener
-    public void setLogonListener(final BiConsumer<String, Boolean> listener) {
-        this.logonListener = listener;
-    }
-
     /// Accepts the Logon iff the SenderCompID is not locked out and
     /// [PasswordAuthenticator#authenticate] returns `true` for the FIX
     /// `Password` (tag 554) carried on the Logon. The
@@ -120,16 +108,12 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
     /// A locked-out SenderCompID is refused without its password being checked.
     @Override
     public boolean authenticate(final AbstractLogonDecoder logon) {
-        if (!checkCredentials(logon)) {
-            return false;
-        }
-        logonAccepted(logon);
-        return true;
+        return checkCredentials(logon);
     }
 
-    /// T-0181: the credential checks of [#authenticate], without telling the Logon listener: the
-    /// order-entry engine's strategy checks the session's dialect between the two
-    /// ([#logonAccepted]). A failure is counted, and a success clears the count, as in [#authenticate].
+    /// T-0181: the credential checks of [#authenticate], for the order-entry engine's strategy,
+    /// which checks the session's dialect after them. A failure is counted, and a success clears the
+    /// count.
     ///
     /// @param logon the Logon
     /// @return whether its CompID and password are accepted
@@ -159,14 +143,6 @@ public final class OrderEntryAuthenticationStrategy implements AuthenticationStr
             throttler.recordSuccess(senderCompId);
         }
         return ok;
-    }
-
-    /// T-0181: tells the Logon listener (T-0269) of a Logon that is accepted, which [#authenticate]
-    /// does after [#checkCredentials].
-    ///
-    /// @param logon the accepted Logon
-    public void logonAccepted(final AbstractLogonDecoder logon) {
-        logonListener.accept(senderCompId(logon), startsAfresh(logon));
     }
 
     private static String senderCompId(final AbstractLogonDecoder logon) {

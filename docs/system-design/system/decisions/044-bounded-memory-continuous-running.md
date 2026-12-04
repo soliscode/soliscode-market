@@ -1,9 +1,11 @@
 # ADR 044 — The venue's memory is bounded for continuous running: closed orders, settlement records and the bust window are retained for a window, not for the life of the process
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes how a released order context is recorded: the order-context log goes (step 3, T-0513), and settlement records come from the output (step 5, T-0523). Until each merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes how a released order context is recorded: the order-context log goes (step 9, T-0526; on a matching cluster a gateway already reads its state back and not that log, [ADR 056](056-gateways-read-state-back.md), T-0513), and settlement records come from the output (step 5, T-0523). Until each merges, this ADR describes the venue as it is. **T-0513 removed the T-0269 session spare's replay and its orphan-order store** (ADR 043's mechanism): what this ADR says of them is history.
 
 **Status:** Accepted (2026-10-21). Built in T-0271 (#271), reported by the simulator project
-(its M-14). It applies to every topology, and to the T-0269 session spare (ADR 043).
+(its M-14). It applies to every topology. (It also applied to the T-0269 session spare of ADR 043,
+which followed its active. T-0513 removed that: a cold spare holds no orders until it takes over
+and reads its state back, ADR 056.)
 
 ## Context
 
@@ -19,7 +21,7 @@ modules found the same pattern in:
   every fill;
 - the session layer's RFQ QuoteReqID maps;
 - the per-instrument RFQ window strategy;
-- the T-0269 orphan-order store.
+- the T-0269 orphan-order store (removed by T-0513).
 
 The rule this ADR sets: in-memory state is bounded by current activity (open orders, sessions,
 instruments) and by configured retention windows, never by the total run time.
@@ -51,8 +53,10 @@ instruments) and by configured retention windows, never by the total run time.
    it back. A closed order not yet released when the session layer stops comes back from the
    restart closed, and its retention starts again from the restart (T-0402). Retained `ClOrdID`s
    are not logged: after a restart only the `ClOrdID`s of the orders whose contexts are held are
-   known. The T-0269 spare closes and releases orders from the events it follows, as its active
-   does.
+   known. *(Removed by T-0513: the T-0269 spare closed and released orders from the events it
+   followed, as its active did. On a matching cluster a gateway now reads the used `ClOrdID`s back
+   from a replica at its start, and keeps those that are not an open order's current one for its
+   own retention from the read-back on: ADR 056, "Section 4 as built".)*
 
 2. **Executions carry their order's attribution.** A fill, bust or correction event from the
    matching layer carries the instrument, account and side of its order: `MatchingEvent`
@@ -85,8 +89,8 @@ instruments) and by configured retention windows, never by the total run time.
      to minutes.
    - `QuoteWindowStrategy.onRfqClosed` lets the per-instrument strategy release an RFQ that ended
      before enough quotes came.
-   - T-0269's orphan orders, and the requests it marks applied, are let go 10 minutes after the
-     takeover. A WARN counts the orders never resent.
+   - *(Removed by T-0513, with the orphan orders themselves.)* T-0269's orphan orders, and the
+     requests it marked applied, were let go 10 minutes after the takeover.
 
 ## Consequences
 
@@ -103,7 +107,8 @@ instruments) and by configured retention windows, never by the total run time.
     compaction this ADR does not design. It grows with administrative changes and daily market
     states.
   - The durable logs on disk: the Chronicle command, event and order-context logs, and the Artio
-    archives of ADR 043. They need a disk retention of their own, and are outside this ADR.
+    archives. They need a disk retention of their own, and are outside this ADR. (ADR 043's
+    replication archive is gone, T-0513; its directory can be deleted.)
   - The EOD watermark: about 100 bytes a business day.
 
 ## Rejected

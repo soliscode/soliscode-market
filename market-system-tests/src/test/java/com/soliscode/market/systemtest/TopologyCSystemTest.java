@@ -58,7 +58,8 @@ class TopologyCSystemTest {
     /// Venue roles of the manifest, as `<host>:<role>`.
     static final List<String> VENUE_PROCESSES = List.of(
         "host-1:session-active", "host-1:admin-active", "host-1:matching-member", "host-1:market-data-primary",
-        "host-2:matching-member", "host-2:market-data-standby", "host-3:matching-member");
+        "host-2:matching-member", "host-2:market-data-standby", "host-3:matching-member",
+        "host-3:aggregation-replica");
 
     private static final Logger LOG = LoggerFactory.getLogger(TopologyCSystemTest.class);
 

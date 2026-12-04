@@ -17,6 +17,8 @@ import uk.co.real_logic.artio.session.Session;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Answers.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /// Feature 042 design §4.2: a FIX session's sink sends each report at once on its Artio session.
@@ -39,6 +41,24 @@ class ArtioSessionSinkTest {
         assertThat(sink.cancelReject(reject, OrderEntrySink.NO_SHARD, OrderEntrySink.NO_POSITION)).isEqualTo(-2L);
         assertThat(sink.isLive()).as("logged on or held offline, Artio takes it").isTrue();
         assertThat(sink.session()).isSameAs(session);
+    }
+
+    @Test
+    @DisplayName("T-0513: a cancel reject sent again is marked as a possible resend on a FIX session; a sink "
+            + "with no such mark sends it as any other")
+    void aCancelRejectSentAgain() {
+        OeCancelRejectView reject = mock(OeCancelRejectView.class);
+        when(sender.sendOrderCancelReject(session, reject, true)).thenReturn(7L);
+
+        assertThat(sink.cancelRejectAgain(reject, 0, 85L)).isEqualTo(7L);
+        verify(sender).sendOrderCancelReject(session, reject, true);
+        verify(sender, never()).sendOrderCancelReject(session, reject);
+
+        OrderEntrySink plain = mock(OrderEntrySink.class);
+        when(plain.cancelRejectAgain(reject, 1, 9L)).thenCallRealMethod();
+        when(plain.cancelReject(reject, 1, 9L)).thenReturn(3L);
+        assertThat(plain.cancelRejectAgain(reject, 1, 9L)).isEqualTo(3L);
+        verify(plain).cancelReject(reject, 1, 9L);
     }
 
     @Test

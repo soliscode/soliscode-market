@@ -624,6 +624,47 @@ client counts as latency. A replica in production is a process on another host.
 and `-Dspike.followAlone=true` for the last row. The test's report says how many records the reader
 read and how many waited at the end.
 
+### A gateway that reads its state back — T-0513 measurements
+
+T-0513 (#513) is the second half of step 3 of architecture 1 (ADR 056, sections 4, 5 and 7). It
+changes nothing in the matching service and nothing in a request's path to a shard. On a gateway
+it takes the session journal's offer for each message away (Topology D), and adds, for each report
+of a shard on a cluster gateway, one look at the report's session (is it logged on) under an
+uncontended monitor, with no allocation. Measured on the development laptop on 2026-12-04, the
+same way as T-0519's baseline and T-0543's (below): `MatchingClusterLatencyBenchmark` with
+`-Dspike.idle=busy`, three members as three processes, from a new order's scheduled send to its
+`New` event, the matching hop only. `master` (`84d14927`, in a worktree) against the branch, the
+runs taken in turn.
+
+| The cluster's path | `master` (2 runs) | The branch (2 runs) |
+|---|---|---|
+| 1,000 orders/s, p50 | 299–301 µs | 299–302 µs |
+| 1,000 orders/s, p90 | 468–469 µs | 470–471 µs |
+| 1,000 orders/s, p99 | 528–545 µs | 538–539 µs |
+| 1,000 orders/s, p99.9 | 3.2–10.6 ms | 4.5–4.6 ms |
+| 5,000 orders/s, p50 | 110–111 µs | 110–112 µs |
+| 5,000 orders/s, p90 | 136–138 µs | 137 µs |
+| 5,000 orders/s, p99 | 210–307 µs | 220–332 µs |
+| 5,000 orders/s, p99.9 | 0.9–2.4 ms | 1.8–2.0 ms |
+| Bytes allocated for a command on the matching thread, at 5,000 orders/s | 0 | 0 |
+
+- **Nothing is shown to have changed on the matching hop:** at p50 and p90 the branch is within
+  2 µs of `master` at both rates, and the p99 ranges overlap. This was expected: the benchmark's
+  consumer is not a gateway, and the service is not changed.
+- **The read-back's time** was taken from the system test's logs, not from a load: on the
+  orchestrated venue a gateway chose a replica, was given its epoch, got and built the state and
+  released the output in 40 to 250 ms, with at most four open orders.
+- **What was not measured:**
+  - **the gateway's own order-to-acknowledgement path** over FIX, with and without the journal
+    (there is no benchmark of a gateway process on a cluster; the journal existed only with a
+    spare, in Topology D);
+  - **a read-back of 100,000 and of 1,000,000 open orders, with the shard trading:** how long the
+    replica's answer and the building of the state take, against what the kept events' bound
+    allows. ADR 056 names it under "What is measured"; no load of that size was run;
+  - a Logon's wait for its tail, and the replica's cost of answering many Logons at once;
+  - the production target (ADR 041's gate on the target hardware stays open). What else ran on
+    the laptop was not recorded.
+
 ### The epoch that the shard gives, and a replace's block — T-0543 measurements
 
 T-0543 (#543) is the first half of step 3 of architecture 1 (ADR 056): the entry's header is 8 bytes

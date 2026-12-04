@@ -89,12 +89,12 @@ class MovedParticipantCheckTest {
     }
 
     @Test
-    @DisplayName("with replication, or a mapping that cannot be bound, nobody has been moved")
-    void withReplicationNobodyHasBeenMoved() {
+    @DisplayName("with one version, or a mapping that cannot be bound, nobody has been moved")
+    void withOneVersionNobodyHasBeenMoved() {
         CompositeKey artios = SessionIdStrategy.senderAndTarget().onInitiateLogon("VENUE", null, null, "SP2", null,
                 null);
-        OeSessionDialects replicated = dialects(FIX44, true, OeSessionSetup.oneVersion(V44));
-        assertThatCode(() -> require(orders("SP2", 1), List.of(artios), replicated)).doesNotThrowAnyException();
+        OeSessionDialects oneVersion = dialects(FIX44, true, OeSessionSetup.oneVersion(V44));
+        assertThatCode(() -> require(orders("SP2", 1), List.of(artios), oneVersion)).doesNotThrowAnyException();
     }
 
     @Test

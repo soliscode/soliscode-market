@@ -388,6 +388,34 @@ class ArtioOrderEntrySessionsTest {
     }
 
     @Test
+    @DisplayName("T-0513: a logon entry that waits is sent once, and not after the session's end or for a "
+            + "registration before the latest")
+    void aLogonEntryThatWaitsIsNotSentAfterTheSessionsEnd() {
+        Entries entries = new Entries();
+        entries.sessions.entriesVia(entries.dispatcher);
+
+        Runnable sent = entries.sessions.logonLater(4, "CLIENT1", 7L);
+        assertThat(entries.shard.sessions).as("not yet").isEmpty();
+        sent.run();
+        sent.run();
+        assertThat(entries.shard.sessions).containsExactly(new NewOrderBlocksTest.SessionEntry(true, 4, "CLIENT1", 7L));
+        entries.sessions.entry(false, 4, "CLIENT1", 0L);
+
+        Runnable ended = entries.sessions.logonLater(4, "CLIENT1", 8L);
+        entries.sessions.entry(false, 4, "CLIENT1", 0L); // the session ends while its reports are on their way
+        ended.run();
+        assertThat(entries.shard.sessions).as("no logon entry for a session that is gone").hasSize(2);
+
+        Runnable first = entries.sessions.logonLater(4, "CLIENT1", 9L);
+        Runnable second = entries.sessions.logonLater(4, "CLIENT1", 10L);
+        first.run();
+        assertThat(entries.shard.sessions).as("the earlier registration's entry is not sent").hasSize(2);
+        second.run();
+        assertThat(entries.shard.sessions).last()
+                .isEqualTo(new NewOrderBlocksTest.SessionEntry(true, 4, "CLIENT1", 10L));
+    }
+
+    @Test
     @DisplayName("T-0543: a session has one logon entry, only when its participant is connected, and a logoff entry "
             + "only after a logon entry")
     void oneLogonEntryForAConnectedParticipantAndALogoffOnlyAfterIt() {

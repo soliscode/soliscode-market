@@ -9,7 +9,17 @@ ADR 054's decision 4 says: an aggregation cluster reads every shard's output, ke
 order's record and the totals for risk limits, and its checkpoints are a store. This ADR designs
 the first half of that: **the process, its reading, the order records and the checkpoints.** The
 totals, the publications to gateways and the deciding replica are T-0522. Gateways reading their
-state back, and session marks, are T-0513.
+state back is [ADR 056](056-gateways-read-state-back.md), built in T-0543 and T-0513; there are no
+session marks.
+
+**Since T-0513 a gateway asks the replica.** A gateway on a matching cluster reads its state back
+from a replica before it binds an acceptor, at every start and at a takeover, and asks it for a
+session's waiting reports at a Logon (ADR 056, sections 4 and 5). So a replica is no longer only a
+keeper of records that nothing reads: **a gateway on a matching cluster does not start without a
+ready, complete replica** (unless `market.session.read-back.allow-incomplete` is set), a Logon with
+reports waiting is refused while none answers, and the orchestrator refuses a cluster manifest
+with a session process and no replica. Where the text below says that nothing asks a replica yet,
+or leaves a point to T-0513, that is the state when this ADR was built.
 
 **T-0543 ([ADR 056](056-gateways-read-state-back.md), section 3) adds to what a replica keeps,**
 all of it from the logs and under this ADR's rule that two replicas at the same places hold
@@ -26,7 +36,7 @@ checkpoints that are equal byte for byte:
 - **A replica answers gateways** at an endpoint of its own (section 10's readiness is one of the
   answers). There are no session marks: ADR 056 dropped them.
 - The settings are in ADR 056 (`market.aggregation.gateway-endpoint`, `clordid-retention`,
-  `report-hold`).
+  `report-hold`; and, for the gateway, `market.session.read-back.*`).
 
 ## Context
 
@@ -35,7 +45,8 @@ checkpoints that are equal byte for byte:
   identity gives each output record with the entry that made it, and so with the client block of
   a new order. No process of the venue uses that reader yet.
 - **What is missing:** nothing outside a gateway holds an order as its client sent it. A gateway
-  that starts has only its own order-context log (which T-0513 removes).
+  that starts has only its own order-context log (which, since T-0513, a gateway on a matching
+  cluster does not use: it reads its state back from a replica).
 - **The user's decisions on this task** (2026-12-02, on the issue):
   - The task is attempted whole ("Attempt it all").
   - A `ClOrdID` is unique within a session ("Each session"), as Feature 004's Rule D-1 says.
@@ -190,12 +201,14 @@ reader would then open thousands a second.
 - **A record that has ended is removed.** The acceptance list asks for the open orders. A gateway's
   `ClOrdID` check also needs the closed ones for a time (Rule D-1's window); that is T-0513's,
   with the read-back that uses it. Until then a replica does not know that a `ClOrdID` was used
-  by an order that has closed.
+  by an order that has closed. *(Built: a replica keeps the used `ClOrdID`s for
+  `market.aggregation.clordid-retention`, T-0543, and a gateway reads them back, T-0513.)*
 - **What a record does not hold:** a replace's new price and order type. The engine's report of a
   replace has the quantities only, and a replace's entry has no client block (ADR 041: "decided
   with the first reader that needs it", T-0513). So a replaced order's record is the order as
   first sent, with its current `ClOrdID` and quantities. A flag on the record says that it was
-  replaced.
+  replaced. *(Since T-0543 a gateway's replace has a block, and the record holds the order as it
+  is after the replace: ADR 056, sections 2 and 3.)*
 - **A report for an order that the replica has no record of is counted and passed by.** It happens
   by design: the resting side of an order older than the replica's start (below, "What is lost"),
   and reports of an order that has ended. A gauge counts them.
@@ -447,7 +460,8 @@ as a matching member finds its peers. Every setting is in the settings catalog.
 - **A replica finds its place by reading the recording from its start** (ADR 041, "Reading by
   identity"). An index is T-0524's.
 - **Two decisions are left to T-0513,** which is the first user of the records: how long a closed
-  order's `ClOrdID` is kept, and what of a replace is kept.
+  order's `ClOrdID` is kept, and what of a replace is kept. *(Both decided in ADR 056: 10 minutes
+  by default, and the replace's block.)*
 
 ## What is measured
 
@@ -508,7 +522,9 @@ Where the build is the design, it is not repeated here. The classes are in
   shard 1's records: the test on two shards showed it. Each archive connection now has its own
   stream, and so has each shard's cluster client. **A gateway that is a client of several shards
   uses one egress channel for all of them** (`ShardedClusterTransport`); whether it can take another
-  shard's replies was not looked at here, and is a point for T-0513 and T-0522.
+  shard's replies was not looked at here, and is a point for T-0513 and T-0522. *(Settled in
+  T-0543: each shard's client of a process has an answer stream of its own, ADR 056, "Section 1 as
+  built".)*
 - **The marker holds one message,** the log recording's id. The design left open whether Aeron
   records a stream that never carries a message; a marker with a message does not depend on it.
 - **"Caught up" is read from the replay:** a shard has been caught up with once the replay has

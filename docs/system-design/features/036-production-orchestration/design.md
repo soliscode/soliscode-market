@@ -327,7 +327,7 @@ Same pattern as 4.1 — orchestrator's `FailoverPolicy` observes the market-data
 
 ### 4.3 Feature 014 — Session-layer recovery
 
-Topology B/C: session-1 crash triggers `ProcessSupervisor` restart. Topology D/E: session-1 crash triggers cold-spare bind on session-2 (new code in this feature — see `SessionColdSpareController` in the tech-design).
+Topology B/C: session-1 crash triggers `ProcessSupervisor` restart. Topology D/E: session-1 crash triggers cold-spare bind on session-2 (new code in this feature — see `SessionColdSpareController` in the tech-design). On a matching cluster a restarted session process and a spare that binds both read their state back from an aggregation replica first (§7.3).
 
 ### 4.4 Feature 015 — Config service
 
@@ -417,7 +417,7 @@ The session cold-spare is a fully-initialized JVM with Spring context bootstrapp
 - New `market.session.mode` configuration: `ACTIVE | COLD_SPARE`. `ACTIVE` is the default and reproduces today's behaviour. `COLD_SPARE` initializes everything except the QFJ `SocketAcceptor.start()`.
 - A new `SessionColdSpareController` (in `market-session`) listens for an etcd key `/market/orchestrator/session/<region>/active-binding` and binds the acceptor when its host is named as the new active.
 - The active-binding key is owned by the coordinator. On host-1 loss, the coordinator (or its promoted standby) writes the key to name host-2; host-2's `SessionColdSpareController` binds.
-- The *existing* TCP connections terminate; clients reconnect. **T-0269 / [ADR 043](../../system/decisions/043-order-entry-session-replication.md) (2026-10-21):** FIX session state *is* transferred. The active writes an asynchronous session journal (the messages it sent, its sessions' sequence numbers, its order-context changes, the events it reported) recorded in its own Aeron Archive; the cold spare replays it as it grows, holding the sent messages in its own Artio engine's log (follower sessions) and the order contexts in its store, its event poller following the active's. On the bind the spare takes the sessions over: participants log on **without** `ResetSeqNumFlag`, their sequence numbers continue, a resend request returns the original messages the spare holds (`PossDupFlag=Y`), and the reports within the replication lag at the crash are sent again from the matching cluster's output stream (`PossResend=Y`, the same `ExecID`). Replication lag is reported as `session.replication.lag.bytes` / `.ms`. (Before T-0269, as ADR-024 had it: the spare started fresh and clients logged on with `ResetOnLogon=Y`.)
+- The *existing* TCP connections terminate; clients reconnect. **On a matching cluster, since T-0513 ([ADR 056](../../system/decisions/056-gateways-read-state-back.md), 2026-12-03):** FIX session state is *not* transferred, and the open orders are not lost with the old process. Before the spare binds it reads its state back from an aggregation replica (§7.3). Each session then starts again at 1: its first Logon must ask for the reset (`ResetSeqNumFlag=Y`, `MsgSeqNum` 1), and the venue sends again the reports that the session may lack, with their original `ExecID`, those that the process before may have sent marked `PossResend=Y`. (History: T-0269 / [ADR 043](../../system/decisions/043-order-entry-session-replication.md) transferred the session state through an asynchronous session journal that the spare replayed, so that sequence numbers continued. T-0513 removed that mechanism and its `session.replication.*` gauges. Before T-0269, as ADR-024 had it, the spare started fresh and clients logged on with `ResetOnLogon=Y`.)
 
 Estimated implementation: ~3–5 days for `SessionColdSpareController` + the mode flag + tests.
 
@@ -442,11 +442,28 @@ What `market-session` must implement to consume the orchestrator's signal:
    - When the watch fires with a `SessionBinding` whose `activeHostId` matches this host, calls `MarketAcceptor.bind()` to start the QFJ acceptor.
    - Idempotent — if the binding flaps, the controller binds only when its host is named and the acceptor is not already bound.
 3. Health-probe behaviour in the cold-spare mode: `/actuator/health` returns `UP` from the JVM's perspective; a custom indicator reports `binding-state` so the agent can show whether the acceptor is bound. This lets the agent supervise both modes uniformly.
-4. When the cold-spare binds, existing TCP connections to the old active host terminate and clients reconnect. Since T-0269 ([ADR 043](../../system/decisions/043-order-entry-session-replication.md)) their sessions resume on the spare without a reset; before, they logged on with `ResetOnLogon=Y` (ADR-024).
+4. When the cold-spare binds, existing TCP connections to the old active host terminate and clients reconnect. On a matching cluster their sessions start again at 1, at a Logon that asks for the reset, and their reports are sent again (§7.3, ADR 056). (From T-0269 until T-0513 the sessions resumed on the spare without a reset, [ADR 043](../../system/decisions/043-order-entry-session-replication.md); before T-0269 they logged on with `ResetOnLogon=Y`, ADR-024.)
 
-### 7.3 Session replication (T-0269, ADR 043)
+### 7.3 What a spare does when it is named: the read-back (T-0513, ADR 056)
 
-With the matching cluster, `ManifestHostResolver` enables `market.session.replication.*` for the `session-active` and `session-cold-spare` of a manifest that has both: each gets an archive directory, its own archive control endpoint (`aeronBasePort + 3000` for the active, `+ 3002` for the spare) and replay endpoint (one above), and the other's control endpoint. Before the spare's `SessionColdSpareController` binds the acceptor it runs the takeover (`SessionTakeover`): apply what has arrived of the journal; take each journaled session over offline with its numbers continued (plus a margin over what the active may have sent since its last record); route every event again, marking those past the journal `PossResend=Y`; fence each shard (`FENCE`, the spare's epoch); register good-till-date orders for expiry; open its own journal. Cancel-on-disconnect does not run at a failover: the orders stay on the book.
+*This section replaces "Session replication (T-0269, ADR 043)". T-0513 removed session replication: the session journal, the spare's replay, the `--market.session.replication.*` arguments and the ports `aeronBasePort + 3000` to `+ 3003`. The design is [ADR 056](../../system/decisions/056-gateways-read-state-back.md), sections 4, 5 and 7, with "As built".*
+
+**The manifest rule.** With the matching cluster, a manifest that has a session process (`session-active` or `session-cold-spare`) and no `aggregation-replica` role is refused by the manifest check: a session process reads its state back from an aggregation replica at every start. One replica is the least. Two are needed for a venue that must not stop for one.
+
+**The deploy order.** A deploy starts the matching members first, then the aggregation replicas, then every other process. A replica declares no readiness, so "before" is the order of the starts only: a session process waits by itself until a replica is ready and complete.
+
+**The read-back argument.** `ManifestHostResolver` gives both session roles every replica's endpoint for gateways, in the manifest's order: `--market.session.read-back.replicas=<host:port>,...`. A session process on a matching cluster that is given none does not start.
+
+**The spare.** A cold spare opens no epoch and reads nothing while it waits. When the binding names its host, and before `SessionColdSpareController` binds either acceptor (FIX or binary), it does what the active does at every start:
+
+1. It chooses a replica that is ready and complete, and asks again until one answers.
+2. It opens an epoch in each shard. The shard's grant is the fence: from then on the old process's requests are refused, whether that process is stopped or not, and a fenced process exits (status 71).
+3. It asks the replica for its state as of the fence, and builds its open orders, their `ClOrdID`s, the used `ClOrdID`s, each session's open exposure and resting-order counts, and the good-till-date expiries from the answer.
+4. It applies the output records that it kept since its fence record, reads on from the stream, and binds.
+
+Every session is logged off after a takeover. A participant's first Logon must ask for the reset, and its waiting reports are fetched from a replica before the Logon is answered. Cancel-on-disconnect does not run at a takeover: the orders stay on the book.
+
+**The takeover request is not built (T-0547).** ADR 056's section 6 makes a takeover one request with a known result (`PENDING`, `ACCEPTED` or `REFUSED`, with the result written under the request's id). Until T-0547 the binding is as §7.1 describes it: one record with the active host's name, and a spare that is named by it reads its state back and binds.
 
 The contract is intentionally narrow — the orchestrator publishes a binding; the session JVM reads it and binds its acceptor. No bidirectional RPC, no orchestrator dependency on session-internal types. Implementation tracked as a follow-on task on `market-session` once Phase 7 closes.
 

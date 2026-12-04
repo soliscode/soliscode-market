@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-import org.agrona.ExpandableArrayBuffer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -175,24 +174,20 @@ class ReplaceUpdatesOrderContextTest {
     }
 
     @Test
-    @DisplayName("the spare takes the replaced terms and keeps its fill state")
-    void theSpareTakesTheReplacedTermsAndKeepsItsFillState() {
+    @DisplayName("a replayed replace gives the order the replaced terms and keeps its fill state")
+    void aReplayedReplaceGivesTheReplacedTermsAndKeepsTheFillState() {
         MutableOrderContext ctx = seed(100L);
         apply(ctx, ExecType.PARTIAL_FILL, 80, 20);
         assertThat(replace("ORD-1", "RPL-1", 180L)).isNotNull();
         apply(ctx, ExecType.REPLACE, 0, 100);
 
-        // The spare's copy, with the fills it applied itself.
-        OrderContextStore spare = new OrderContextStore();
-        ExpandableArrayBuffer buffer = new ExpandableArrayBuffer(OrderContextCodec.MAX_LENGTH);
-        int length = OrderContextCodec.encode(seedContext(100L), buffer, 0);
-        spare.putReplica(OrderContextCodec.decode(buffer, 0));
-        MutableOrderContext copy = Objects.requireNonNull(spare.get(ORDER_ID));
+        // The replay's copy of the order as entered, with its fill.
+        OrderContextStore replayed = new OrderContextStore();
+        replayed.putDirect(seedContext(100L));
+        MutableOrderContext copy = Objects.requireNonNull(replayed.get(ORDER_ID));
         copy.addFill(80, 10_000L);
 
-        OrderContextCodec.encode(ctx, buffer, 0);
-        spare.replacedReplica(OrderContextCodec.decode(buffer, 0));
-        assertThat(length).isPositive();
+        replayed.replacedDirect(ctx);
         assertThat(copy.quantity()).isEqualTo(180L);
         assertThat(copy.cumQty()).isEqualTo(80L);
         assertThat(copy.leavesQty()).isEqualTo(100L);

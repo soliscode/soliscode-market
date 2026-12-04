@@ -118,7 +118,7 @@ class ArtioOutboundEventPollerSinkTest {
 
     @Test
     @DisplayName("T-0487: a mass cancel's deferred report that throws is let go, and the poller finishes the event: "
-            + "its position is reported and the session's journal has it")
+            + "its position is reported")
     void aDeferredMassCancelReportThatThrows(@TempDir final Path dir) {
         ArtioFixTranslator translator = MockTranslators.translator();
         when(translator.buildCancel(anyInt(), anyInt(), anyLong())).thenReturn(mock(MatchingCommand.class));
@@ -140,13 +140,12 @@ class ArtioOutboundEventPollerSinkTest {
         EventLogTailer tailer = mock(EventLogTailer.class);
         when(tailer.poll()).thenReturn(cancelled, (MatchingEvent) null);
         when(tailer.currentPosition()).thenReturn(42L);
-        SessionJournal journal = mock(SessionJournal.class);
         try (SessionJournalPosition positions = SessionJournalPosition.open(dir.resolve("positions"))) {
-            poller.setJournal(journal);
             poller.setEventJournal(() -> tailer, () -> true, positions);
             poller.start();
             try {
-                verify(journal, timeout(5_000)).onRouted(77L);
+                // The poll after the event's: the loop has finished the event by then.
+                verify(tailer, timeout(5_000).atLeast(2)).poll();
             } finally {
                 poller.stop();
             }
@@ -286,21 +285,6 @@ class ArtioOutboundEventPollerSinkTest {
 
         verify(pendingCancelAll).decrementByParticipant(OWNER);
         verify(acceptor, never()).recordMassCancelConfirmation(ORDER_ID);
-    }
-
-    @Test
-    @DisplayName("design §3.6: while a spare keeps orphans, an event routed keeps its own shard and position")
-    void journalOriginWhileOrphansAreKept() {
-        RecordingSink live = new RecordingSink(OWNER, true);
-        byId.put(1, live);
-        poller.setOrphans(new OrphanOrders(session -> null), orderId -> false);
-        MatchingEvent fill = event(ExecType.FILL);
-        when(fill.streamEventId()).thenReturn((3L << 48) | 77L);
-
-        poller.journalOrigin(fill, null);
-        poller.route(fill);
-
-        assertThat(live.sent).containsExactly("report 2 77");
     }
 
     private static MatchingEvent refusal() {
