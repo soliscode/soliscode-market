@@ -5,8 +5,9 @@ description: >-
   project's review standard (.claude/review-standard.md). It is the first review of every branch,
   run before Codex, which is called only once this review is clean. Checks correctness,
   concurrency, the FIX contract, repeated and reordered input, failure paths, leaks, the hot path,
-  tests that cannot fail, the gates, settings and the docs. Returns findings with path:line and
-  severity, and a verdict. Read-only.
+  tests that cannot fail, the gates, settings and the docs. Returns blocking findings and a
+  separate "To file" list (edge cases in exceptional events, which do not block), with path:line
+  and severity, and a verdict. Read-only.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
@@ -55,8 +56,9 @@ Spend tokens where the risk is. Read logs and long files by searching them (`gre
 ## Output
 
 One self-contained review, ready to post as an issue comment:
-- the verdict: APPROVE or CHANGES REQUESTED;
-- the findings by severity, in the standard's format;
+- the verdict: APPROVE or CHANGES REQUESTED (only blocking findings request changes);
+- the blocking findings by severity, in the standard's format;
+- a separate "To file" section: new edge cases that arise only in an exceptional event and pass all four of the standard's tests ("Which findings block, and which are filed"; never a regression, an unmet ticked criterion or a documented guarantee). They do not change the verdict, and you don't propose new design to cover them;
 - what you checked and found sound;
 - a one- or two-line summary naming any gate you believe would fail.
 

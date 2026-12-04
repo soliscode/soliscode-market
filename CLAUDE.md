@@ -31,7 +31,7 @@ The Claude Code plugin `soliscode` is pinned to soliscode-parent 0.1.19 in `.cla
 
 This file wins where it departs from the shared rules. It departs from these:
 - **Tasks:** the task workflow reaches GitLab through the GitLab MCP tools, by this project's `gitlab-task` skill; reviewers read an issue, and post to it, with `glab`. The plugin's `soliscode:gitlab-task`, `soliscode:proceed` and `soliscode:commit-and-merge` are not used.
-- **Filing a task:** a novel suite failure is filed as a task of its own with its forensics ("Build and test"), without waiting for the user's ask.
+- **Filing a task:** a novel suite failure is filed as a task of its own with its forensics ("Build and test"), without waiting for the user's ask. So is a review's "To file" finding, an edge case in an exceptional event (`.claude/review-standard.md`; the `codex-review` skill, step 4; #551), or it goes as a comment on an open issue that covers it.
 - **Commits:** `.mcp.json` is committed: it holds the GitLab MCP server the task workflow uses.
 - **Commit only when the user asks:** here, executing a task runs it to the end, its review, its suite, the squash merge and the push ("Finish", below).
 - **Branches and pushes:** the default branch is `master`, not `main`; what is pushed is `master` and what `/release` pushes.
@@ -49,7 +49,7 @@ All work is tracked as issues in `soliscode/soliscode-market` (project `82409862
   1. The stand-in reviewer (the `code-reviewer` agent, Opus at high effort) goes first, and runs again until it approves.
   2. Codex (`codex review`, the CLI) then reviews that approved version once. It runs again only if its findings lead to changes in behaviour, and the stand-in reviews those changes first.
   3. If Codex is at its limit, the stand-in's approval is enough to merge.
-- **Finish:** tick every acceptance box, review (above), get a green `scripts/release/system-suite.sh` on the committed branch, squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
+- **Finish:** tick every acceptance box, review (above), get a green `scripts/release/system-suite.sh` on the committed branch (not needed when the branch changes no file under `market-*/`, `scripts/`, `config/` or `.mvn/`, and no `pom.xml`: no test reads what it changes; #551), squash-merge with `Closes #N`, push, close the issue, then reconcile the blocked issues.
 - **Context:** recommend clearing it (`/clear`, or a new session) at the points below. Say so in one line in the closing report; don't clear it yourself.
   - **After a task merges** and its issue is closed, before the next one starts. The issue, this file, the skills and memory carry what the next task needs.
   - **After a `/release`** and its report to the simulator.

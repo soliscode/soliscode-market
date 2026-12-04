@@ -11,6 +11,7 @@ This project's instructions are written for Claude Code and apply to every agent
 When reviewing:
 - Verify each finding against the code and cite `path:line`.
 - Give each finding a severity (Blocker, Major, Minor, Nit), and end with a verdict (APPROVE or CHANGES REQUESTED).
+- Sort the findings into blocking and "To file" as `.claude/review-standard.md` ("Which findings block, and which are filed") says: a new edge case in a venue-side crash, failover, takeover, restart or replay is "To file" (but never a regression, an unmet ticked criterion or a guarantee a document states; in doubt, it blocks), and "To file" findings alone give APPROVE.
 - A wrong finding costs more than a missed nit.
 - A review reports: change nothing and write nothing to GitLab unless the user asks for a fix.
 
