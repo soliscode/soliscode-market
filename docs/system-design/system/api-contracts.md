@@ -1,6 +1,8 @@
 # Electronic Market — API Contracts
 
 > Wire message definitions expressed in language-agnostic terms. FIX protocol field names and semantics are included here as they define the external API contract. For binary encoding specifics (SBE templateId values, DirectBuffer usage, generated codec location), see [../../tech-design/reference/framework-patterns.md](../../tech-design/reference/framework-patterns.md).
+>
+> Which FIX 4.4 and FIX 5.0 SP2 messages and fields the venue takes and sends, by port and version, and the task for each gap: [fix-conformance.md](fix-conformance.md) (T-0552).
 
 ---
 
