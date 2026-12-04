@@ -108,5 +108,9 @@ public enum RejectCause {
     /// An order whose client block would be longer than a log entry holds
     /// ([ClientBlock#MAX_LENGTH], T-0520): its texts are too long together. Nothing of it is
     /// stored or sent.
-    ORDER_TOO_LONG
+    ORDER_TOO_LONG,
+
+    /// An order's `PriceType (423)` that the venue does not take, or that does not fit its
+    /// instrument's price basis, or a discount or premium on a pegged order (T-0482).
+    UNSUPPORTED_PRICE_TYPE
 }

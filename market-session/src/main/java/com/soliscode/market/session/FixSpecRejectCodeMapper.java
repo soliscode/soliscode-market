@@ -52,7 +52,8 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
                  UNSUPPORTED_EXEC_INST,
                  UNSUPPORTED_PEG_TYPE,
                  INVALID_HANDL_INST,
-                 UNSUPPORTED_REQUEST_FIELD -> 11;
+                 UNSUPPORTED_REQUEST_FIELD,
+                 UNSUPPORTED_PRICE_TYPE -> 11;
             case REQUIRED_FIELD_MISSING,
                  INVALID_REQUEST_FIELD, ORDER_TOO_LONG -> 99;
             case WRONG_TRADING_PHASE,

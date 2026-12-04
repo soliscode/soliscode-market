@@ -285,8 +285,8 @@ class Fix50Sp2OeDecodeTest {
                     full + unreadable + unsupported)) {
                 assertThat(Objects.requireNonNull(order(type, body).problem()).tag()).as(body).isEqualTo(529);
             }
-            assertThat(Objects.requireNonNull(order(type, full + "423=2|529=1|").problem()).tag()).isEqualTo(423);
-            assertThat(Objects.requireNonNull(order(type, full + "529=1|423=2|").problem()).tag()).isEqualTo(529);
+            assertThat(Objects.requireNonNull(order(type, full + "854=1|529=1|").problem()).tag()).isEqualTo(854);
+            assertThat(Objects.requireNonNull(order(type, full + "529=1|854=1|").problem()).tag()).isEqualTo(529);
         }
         String none = "11=C-1|55=AAPL|";
         assertThat(Objects.requireNonNull(order('D', none).problem()).fieldName()).isEqualTo("OrdType");
@@ -606,6 +606,52 @@ class Fix50Sp2OeDecodeTest {
                             + " handlInst=" + v.hasHandlInst() + " throttle=" + v.hasThrottleInst() + " expire="
                             + v.hasExpireDate());
         }
+    }
+
+    @Test
+    @DisplayName("T-0482: PriceType is read on D and G; empty, longer than two digits or not a number is unreadable")
+    void priceTypeIsReadAndAnUnreadableOneIsAProblem() {
+        for (final char type : new char[] {'D', 'G'}) {
+            String full = type == 'D' ? ORDER : REPLACE;
+            assertThat(priceType(type, full)).isEqualTo("false UNKNOWN  null");
+            assertThat(priceType(type, full + "423=1|")).isEqualTo("true PERCENTAGE 1 null");
+            assertThat(priceType(type, full + "423=2|")).isEqualTo("true PER_UNIT 2 null");
+            assertThat(priceType(type, full + "423=4|")).isEqualTo("true DISCOUNT 4 null");
+            assertThat(priceType(type, full + "423=5|")).isEqualTo("true PREMIUM 5 null");
+            assertThat(priceType(type, full + "423=9|")).as("refused by the platform").isEqualTo("true UNKNOWN 9 null");
+            assertThat(priceType(type, full + "423=17|")).isEqualTo("true UNKNOWN 17 null");
+            assertThat(priceType(type, full + "423=4|423=1|")).as("which one was meant cannot be known")
+                    .contains("REPEATED_FIELD PriceType 423");
+            assertThat(priceType(type, full + "423=4|423=4|")).contains("REPEATED_FIELD PriceType 423");
+            for (final String bad : List.of("", "x", "123", "4.0", "-4", "04x")) {
+                assertThat(priceType(type, full + "423=" + bad + "|")).as(bad)
+                        .endsWith("INVALID_VALUE PriceType 423 " + bad);
+            }
+        }
+    }
+
+    /// What the dialect read of `PriceType (423)`, and the request's problem.
+    private String priceType(final char type, final String body) {
+        List<String> seen = new ArrayList<>();
+        decode(type, body, new Sink() {
+            @Override
+            public void onNewOrder(final OeNewOrderView v) {
+                seen.add(describe(v));
+            }
+
+            @Override
+            public void onCancelReplace(final OeCancelReplaceView v) {
+                seen.add(describe(v));
+            }
+
+            private String describe(final OeNewOrderView v) {
+                OeRequestProblem p = v.problem();
+                return v.hasPriceType() + " " + v.priceType() + " " + v.rawPriceType() + " "
+                        + (p == null ? "null" : p.kind() + " " + p.fieldName() + " " + p.tag() + " " + p.value());
+            }
+        });
+        assertThat(seen).hasSize(1);
+        return seen.get(0);
     }
 
     private OrderSeen order(final char type, final String body) {

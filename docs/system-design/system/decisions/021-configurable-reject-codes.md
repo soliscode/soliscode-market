@@ -80,6 +80,7 @@ A future iteration may want per-instrument-group overrides (e.g. options vs. equ
 | `REQUIRED_FIELD_MISSING` | 99 | T-0182: a field the request's dialect requires is missing or empty. No preset changes it |
 | `UNSUPPORTED_REQUEST_FIELD` | 11 | T-0182: a field or value the request's dialect says is not supported. No preset changes it |
 | `INVALID_REQUEST_FIELD` | 99 | T-0182: a number that cannot be read, an `OrderQty` of zero or less, or a repeated field, on FIX 5.0 SP2. No preset changes it |
+| `UNSUPPORTED_PRICE_TYPE` | 11 | T-0482: an order's `PriceType (423)` that the venue does not take, does not fit the instrument's price basis, or is a discount or premium on a pegged order. No preset changes it |
 | `ORDER_TOO_LONG` | 99 | T-0520: an order whose text fields are too long together for a matching shard's log entry (its client block would be longer than 1,864 bytes). No preset changes it |
 
 ### Preset bundles (target)

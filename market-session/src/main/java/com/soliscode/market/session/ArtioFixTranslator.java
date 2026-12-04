@@ -157,6 +157,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0291: the instruments' trading dates, for a GTD order given only its ExpireDate.
     private volatile @Nullable TradingDates tradingDates;
     private final NewOrderBlocks blocks = new NewOrderBlocks(); // T-0520: the new order's client block
+    private final OrderPriceTypes priceTypes = new OrderPriceTypes(); // T-0482: PriceType (423)
 
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
@@ -447,6 +448,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
         int instrumentId = resolveInstrument(a.hasSymbol(), a.symbol(), a.securityId(), a.securityIdSource());
         if (instrumentId < 0) {
             rejectWithCause(rejectCallback, orderId, instrumentRefusalCause, instrumentRefusal);
+        } else if (priceTypes.convert(a, preTradeValidator.priceBasis(instrumentId), resolvedSymbol, false)) {
+            rejectWithCause(rejectCallback, orderId, priceTypes.cause(), priceTypes.refusal()); // T-0482
+            return -1;
         }
         return instrumentId;
     }
@@ -610,8 +614,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final int execInstMask, final @Nullable SessionRateLimitContext rateLimitCtx) {
         OeOrdType fixOrdType = a.orderType();
         OeTimeInForce fixTif = newOrderTif(a);
-        long price = a.hasPrice() ? a.price() : 0L;
-        long stopPrice = a.hasStopPx() ? a.stopPx() : 0L;
+        long price = priceTypes.price(); // T-0482: as the venue holds it
+        long stopPrice = priceTypes.stopPx();
         long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
         long minQty = a.hasMinQty() ? a.minQty() : 0L;
         boolean gtd = fixTif == OeTimeInForce.GTD;
@@ -971,24 +975,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, instrumentRefusal);
             return -1;
         }
-        if (!resolvedSymbol.equals(origCtx.symbol())) {
-            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
+        String refusal = !resolvedSymbol.equals(origCtx.symbol()) ? "Symbol mismatch" // T-0482: PriceType next
+                : priceTypes.convert(a, preTradeValidator.priceBasis(instrumentId), resolvedSymbol,
+                        origCtx.pegType() != PegType.NONE.wireValue()) ? priceTypes.refusal() : null;
+        if (refusal != null) {
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, refusal);
             return -1;
         }
         return instrumentId;
-    }
-
-    /// A cancel/replace's `OrdType (40)`; absent, the order's own (market or limit).
-    private static OeOrdType replacementFixOrdType(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
-        if (a.hasOrderType()) {
-            return a.orderType();
-        }
-        return origCtx.orderType() == 1 ? OeOrdType.MARKET : OeOrdType.LIMIT;
-    }
-
-    /// A cancel/replace's `TimeInForce (59)`; absent, the order's own.
-    private static OeTimeInForce replacementFixTif(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
-        return a.hasTimeInForce() ? a.timeInForce() : OeNumericCodes.timeInForce(origCtx.timeInForce());
     }
 
     /// T-0219 (F-002 Rule 7): the replacement keeps the order's type class and side, leaves the
@@ -997,8 +991,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @return `false` when the request was refused
     private boolean replacementTermsAccepted(final OeCancelReplaceView a, final MutableOrderContext origCtx,
             final int sessionId, final String senderCompId, final RejectSink rejectCallback) {
-        int replacementOrderType = OeOrderMappings.deriveOrderType(replacementFixOrdType(a, origCtx),
-                replacementFixTif(a, origCtx));
+        int replacementOrderType = OeOrderMappings.deriveOrderType(OeOrderMappings.replacementFixOrdType(a, origCtx),
+                OeOrderMappings.replacementFixTif(a, origCtx));
         long qty = a.orderQty();
         if (OrderType.reportedClass(replacementOrderType) != OrderType.reportedClass(origCtx.orderType())) {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
@@ -1087,18 +1081,18 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private OrderContext replacementContext(final OeCancelReplaceView a, final MutableOrderContext origCtx,
             final int instrumentId, final int sessionId, final int firmId, final int replacementExecInst,
             final @Nullable SessionRateLimitContext rateLimitCtx) {
-        OeTimeInForce fixTif = replacementFixTif(a, origCtx);
+        OeTimeInForce fixTif = OeOrderMappings.replacementFixTif(a, origCtx);
         int rawTif = a.hasTimeInForce() ? a.rawTimeInForce() : origCtx.timeInForce();
         int domainSide = OeOrderMappings.domainSide(a.side());
         String account = a.hasAccount() ? a.account().toString() : origCtx.account();
         String expireDate = a.hasExpireDate() ? a.expireDate().toString() : origCtx.expireDate();
         return new OrderContext(
                 origCtx.orderId(), replacementClOrdId, instrumentId, sessionId,
-                domainSide, OeOrderMappings.deriveOrderType(replacementFixOrdType(a, origCtx), fixTif),
-                OeNumericCodes.venueTimeInForce(fixTif, rawTif), a.hasPrice() ? a.price() : 0L, a.orderQty(),
+                domainSide, OeOrderMappings.deriveOrderType(OeOrderMappings.replacementFixOrdType(a, origCtx), fixTif),
+                OeNumericCodes.venueTimeInForce(fixTif, rawTif), priceTypes.price(), a.orderQty(),
                 a.hasDisplayQty() ? a.displayQty() : 0L, a.hasMinQty() ? a.minQty() : 0L,
                 resolvedAccountId(account), firmId, replacementExpireAt(a, origCtx, fixTif, instrumentId),
-                receiptNanos(rateLimitCtx), expireDate, a.hasStopPx() ? a.stopPx() : 0L,
+                receiptNanos(rateLimitCtx), expireDate, priceTypes.stopPx(),
                 a.hasPegPriceType() ? OeOrderMappings.mapPegPriceType(a.pegPriceType(), domainSide)
                         : PegType.NONE.wireValue(),
                 a.hasPegOffset() ? a.pegOffset() : 0, a.hasPegLimitPrice() ? a.pegLimitPrice() : 0L,

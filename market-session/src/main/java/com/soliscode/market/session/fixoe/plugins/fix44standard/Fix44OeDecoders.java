@@ -11,6 +11,7 @@ import com.soliscode.market.api.fixoe.spi.OeCancelView;
 import com.soliscode.market.api.fixoe.spi.OeDecimals;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OePriceType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
@@ -18,6 +19,7 @@ import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixoe.plugins.AsciiField;
 import com.soliscode.market.session.fixoe.plugins.MassCancelDecoder;
+import com.soliscode.market.session.fixoe.plugins.PriceTypeField;
 import com.soliscode.market.session.fixoe.plugins.RefusedFields;
 
 import uk.co.real_logic.artio.ValidationError;
@@ -56,6 +58,7 @@ final class Fix44OeDecoders {
     private static final int TAG_MIN_QTY = 110;
     private static final int TAG_MAX_FLOOR = 111;
     private static final int TAG_PEG_OFFSET_VALUE = 211;
+    private static final int TAG_PRICE_TYPE = 423;
     private static final int TAG_EXPIRE_DATE = 432;
     private static final int TAG_EXPIRE_TIME = 126;
     private static final int TAG_PEG_PRICE_TYPE = 1094;
@@ -138,8 +141,10 @@ final class Fix44OeDecoders {
         private final AsciiField expireDate = new AsciiField();
         private final AsciiField expireTime = new AsciiField();
         private final AsciiField execInst = new AsciiField();
+        private final AsciiField priceType = new AsciiField(PriceTypeField.CAPACITY);
         private final DecimalFloat decimal = new DecimalFloat();
         private boolean execInstRead;
+        private boolean priceTypeRepeated;
         private int execInstFlags;
         private int side;
         private boolean ordTypeSet;
@@ -176,6 +181,8 @@ final class Fix44OeDecoders {
             expireDate.reset();
             expireTime.reset();
             execInst.reset();
+            priceType.reset();
+            priceTypeRepeated = false;
             execInstRead = false;
             side = 0;
             ordTypeSet = false;
@@ -271,6 +278,10 @@ final class Fix44OeDecoders {
                 case TAG_EXPIRE_DATE -> expireDate.set(buffer, offset, length);
                 case TAG_EXPIRE_TIME -> expireTime.set(buffer, offset, length);
                 case TAG_EXEC_INST -> execInst.set(buffer, offset, length);
+                case TAG_PRICE_TYPE -> {
+                    priceTypeRepeated = priceType.present(); // T-0482: which one was meant cannot be known
+                    priceType.set(buffer, offset, length);
+                }
                 default -> {
                     return false;
                 }
@@ -366,6 +377,15 @@ final class Fix44OeDecoders {
         @Override public boolean hasPrice() { return priceSet; }
 
         @Override public long price() { return price; }
+
+        @Override public boolean hasPriceType() { return priceType.present(); }
+
+        @Override public OePriceType priceType() {
+            return priceTypeRepeated ? OePriceType.UNKNOWN : PriceTypeField.of(priceType);
+        }
+
+        /// A repeated `PriceType (423)` is empty, so the platform refuses it as invalid.
+        @Override public CharSequence rawPriceType() { return priceTypeRepeated ? "" : priceType; }
 
         @Override public boolean hasStopPx() { return stopPxSet; }
 

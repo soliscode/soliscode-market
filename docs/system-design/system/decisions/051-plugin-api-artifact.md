@@ -4,7 +4,7 @@
 decisions recorded on the issue. It amends ADR 036 and Feature 040 §10.2 (the drop-in route is a
 venue setting, not Spring Boot's `PropertiesLauncher`) and Feature 038's deployment notes. The
 binary order-entry, market-data feed and drop-copy plugin interfaces (#414, #415, #416) are later
-minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). Amended by T-0487 (2026-12-01): version 3.0.0 (§2). Amended by T-0511 (2026-12-02): version 4.0.0 (§2). What §2 says of 1.0.0 plugins
+minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). Amended by T-0487 (2026-12-01): version 3.0.0 (§2). Amended by T-0511 (2026-12-02): version 4.0.0 (§2). Amended by T-0482 (2026-12-04): version 5.0.0 (§2). What §2 says of 1.0.0 plugins
 loading, and of a default version, was so until then.
 
 ## Context
@@ -86,6 +86,12 @@ venue's 0.1.N, and is installed with every venue release under that version.
   the two as one text of 22 characters where the incarnation is not 0, and the number's decimal as
   before where it is. A plugin built for 3.x would write the number alone, which can repeat after a
   matching shard's log is emptied or restored, so it is refused and must be rebuilt.
+- **5.0.0** is T-0482's (2026-12-04). `OeNewOrderView` (and so `OeCancelReplaceView`) has `hasPriceType()`,
+  `priceType()` and `rawPriceType()`, with no default, and a new enum `OePriceType` (`PERCENTAGE`,
+  `PER_UNIT`, `DISCOUNT`, `PREMIUM`, `UNKNOWN`): a dialect reads `PriceType (423)` and the platform converts
+  the order's prices or refuses it (Feature 040 §6.4). A plugin built for 4.x would leave the field unread,
+  and the order's prices would be taken in the instrument's basis whatever the client meant, so it is
+  refused and must be rebuilt.
 - **3.0.0** is T-0487's (2026-12-01). `OeMassCancelView` has `side()`, with no default, and
   `OeMassCancelSide` says whether `Side (54)` is absent, valid or invalid, so one that cannot be read is
   never taken for both sides. `OeRequestProblem.Kind` has `MALFORMED_FIELD`. Every 2.x plugin, market-data

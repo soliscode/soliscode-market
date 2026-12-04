@@ -55,7 +55,7 @@ class MdFixPluginDiscoveryTest {
             throws IOException {
         assertRefused(dir, NextMajorMdPlugin.class, "Plugin 'test.md.next.major' ("
                 + NextMajorMdPlugin.class.getName() + ", " + jar(NextMajorMdPlugin.class)
-                + ") declares plugin API version 5.0.0, which this venue's " + PluginApiVersion.CURRENT
+                + ") declares plugin API version 6.0.0, which this venue's " + PluginApiVersion.CURRENT
                 + " does not load (the same major version and a minor version no newer is needed, ADR 051);"
                 + " start-up refused");
     }
@@ -95,12 +95,12 @@ class MdFixPluginDiscoveryTest {
         }
     }
 
-    /// A market-data plugin declaring plugin API 5.0.0.
+    /// A market-data plugin declaring plugin API 6.0.0.
     public static final class NextMajorMdPlugin extends BaseMdPlugin {
 
         /// Creates the plugin.
         public NextMajorMdPlugin() {
-            super("test.md.next.major", "5.0.0");
+            super("test.md.next.major", "6.0.0");
         }
     }
 

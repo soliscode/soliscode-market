@@ -14,7 +14,7 @@
     <!-- T-0413 (ADR 051): the plugin API's own semantic version, independent of market's 0.1.N.
          It changes only by the rule in ADR 051 §2; the root POM's market-plugin-api.version names
          the same version (PluginApiVersionTest checks both against PluginApiVersion.CURRENT). -->
-    <version>4.0.0</version>
+    <version>5.0.0</version>
     <packaging>jar</packaging>
 
     <description>The plugin interfaces (FIX order-entry dialects, FIX market-data formats) and the core

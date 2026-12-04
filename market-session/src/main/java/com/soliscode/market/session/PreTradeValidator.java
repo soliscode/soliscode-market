@@ -25,6 +25,7 @@ import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingMode;
@@ -1176,6 +1177,16 @@ public final class PreTradeValidator implements VenueClockAware {
         EffectiveConfigLookup bases = notionalBases;
         NotionalBasis basis = bases != null ? bases.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
         return basis.notional(qty, at);
+    }
+
+    /// T-0482: an instrument's price basis, from the same lookup as the notional checks, so that an
+    /// order's `PriceType (423)` is read as its notional is counted.
+    ///
+    /// @param instrumentId the instrument
+    /// @return its basis; per unit when no lookup is set or no tier defines it
+    public PriceBasis priceBasis(final int instrumentId) {
+        EffectiveConfigLookup bases = notionalBases;
+        return bases != null ? bases.notionalBasis(instrumentId).priceBasis() : PriceBasis.PER_UNIT;
     }
 
     /// T-0289: the price a market order's notional is counted at, the highest it can fill at.

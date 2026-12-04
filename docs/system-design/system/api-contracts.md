@@ -1872,8 +1872,37 @@ but for the exceptions in `RELEASES.md`.
 - **What is not supported is refused, not ignored,** if it could change how or when an order trades. Fields that only
   describe are ignored. The design's lists are complete. Among the refused are pegs (`OrdType` P and
   every `PegInstructions` field, until #479), short sales (`Side` 5 and 6, until #493), triggering,
-  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 423, 854, 388, 847,
-  336 and 625. RFQ messages keep their `Parties`.
+  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 854, 388, 847,
+  336 and 625. `PriceType (423)` is taken (T-0482, below). RFQ messages keep their `Parties`.
+
+**What an order's price means, `PriceType (423)`** (T-0482, Feature 040 §6.4 and Rule PT-1; FIX 4.4 and
+SP2 alike). On `NewOrderSingle` and `OrderCancelReplaceRequest`, the type of `Price (44)` and `StopPx (99)`:
+
+| `PriceType` | On an instrument priced as a percentage of par | On one priced per unit |
+|---|---|---|
+| absent | the prices as sent | the prices as sent |
+| 1 (percentage) | the prices as sent | refused |
+| 2 (per unit) | refused | the prices as sent |
+| 4 (discount) | 100 − each price; refused on a pegged order | refused |
+| 5 (premium) | 100 + each price; refused on a pegged order | refused |
+| any other value | refused | refused |
+
+A price of 0, or an empty one, is not converted: it is no price, as without 423. The venue converts before any other price or risk check, so the tick, the price limits, the collars and the
+notional limits apply to the converted price. Every report, drop copy, trade report and market data message
+shows the venue's price in the instrument's basis, and none carries 423. A `G` without 423 has the instrument's
+own prices. On a `D` the refusal is a rejected `ExecutionReport`, on a `G` an `OrderCancelReject` with
+`CxlRejReason (102)` 99:
+
+| Case | `Text (58)` | `OrdRejReason (103)` |
+|---|---|---|
+| A value other than 1, 2, 4 or 5 | `Unsupported PriceType (423) value <v>` | 11 (cause `UNSUPPORTED_PRICE_TYPE`) |
+| A type that does not fit the instrument | `PriceType (423) <v> does not apply to <symbol>, priced <per unit \| as a percentage of par>` | 11 |
+| 4 or 5 on a pegged order (on a `G`, also an order pegged now) | `PriceType (423) <v> is not supported on a pegged order` | 11 |
+| A value that is not one or two digits, empty included | FIX 4.4: `Invalid PriceType (423)`; SP2: as any unreadable number above | FIX 4.4: 11; SP2: 99 |
+| 423 more than once | FIX 4.4: `Invalid PriceType (423)`; SP2: as any repeated field above | FIX 4.4: 11; SP2: 99 |
+| A negative discount or premium | `PriceType (423) 4 needs a discount of 0 or more; send 5 for a premium` (5: `a premium`, `send 4 for a discount`) | 0 |
+| A discount that leaves no price | `Discount <v> gives a price of <p>` | 0 |
+| A premium whose price cannot be held | `Premium <v> gives a price too large for the venue to hold` | 3 |
 
 | Problem, in the order checked (but see `G` below) | `Text (58)` | `D`: `OrdRejReason (103)` | `G`: `CxlRejReason (102)` |
 |---|---|---|---|

@@ -923,7 +923,8 @@ it could change how or when the order trades, whatever its value. Informational 
   when an order trades, the field is refused whatever its value, those FIX 4.4 has included.
   `ExecInst`, `OrdType`, `Side` and `TimeInForce` have their own rules (above). 34 fields have values
   only SP2 lists:
-  - **Refused:** 423 `PriceType`, 854 `QtyType`, 388 `DiscretionInst`, 847 `TargetStrategy`, 336
+  - **Read:** 423 `PriceType`, since T-0482: each value is converted or refused as §6.4 says.
+  - **Refused:** 854 `QtyType`, 388 `DiscretionInst`, 847 `TargetStrategy`, 336
     `TradingSessionID`, 625 `TradingSessionSubID`, 452 `PartyRole`, 233 `StipulationType` and 529
     `OrderRestrictions`, and 836 with the pegs.
     - 452 *(user)*: roles 56, 57, 84 and 85 can limit who the order trades with, so any role is refused.
@@ -931,7 +932,7 @@ it could change how or when the order trades, whatever its value. Informational 
     - 233: its new values limit the quantity traded or shown (`LEAVEQTY`, `MAXORDQTY`, `ORDRINCR`,
       `AVAILQTY`). On `D`, 232 and 234 without 233 are ignored.
     - 529 *(user)*: its new `F` is `Cross`, and the specification does not say whether the order must be crossed.
-    - #482 (423), #483 (854), #67 (388), #484 (847) and #485 (336 and 625) add the support.
+    - #483 (854), #67 (388), #484 (847) and #485 (336 and 625) add the support.
   - **Ignored:** 13, 22, 63, 77, 114, 121, 167, 201, 221, 377, 447, 528, 581, 582, 635, 660, 803, 865, 875
     and 919. They describe the order, its parties, the instrument or settlement, or are Booleans
     whose `Y` and `N` SP2 only lists. The venue still reads and checks 22, as on FIX 4.4. The client
@@ -1385,6 +1386,123 @@ field included), ADR 051, an amendment to ADR 036, Feature 027 (the throttled an
 (§5.3's row on missing fields), `market-plugin-api.md`, `market-session.md`, the settings catalog, `CLAUDE.md`'s
 plugin API version, and `RELEASES.md` "Unreleased", where #182's text about mass cancels and plugin API
 2.0.0 also changes.
+
+### 6.4 What an order's price means: `PriceType (423)` (T-0482)
+
+Decisions marked *(user)* are the user's, recorded on #482. A FIX 4.4 or SP2 client says with
+`PriceType (423)` what the prices on its `NewOrderSingle (35=D)` or `OrderCancelReplaceRequest (35=G)`
+mean. Until #482 SP2 refused the field (§6.2) and FIX 4.4 ignored it, so a discount was taken for a price.
+
+**The values.** Meanings from the FIX specification (OnixS FIX 4.4 and 5.0 SP2 dictionaries and glossary;
+FIX Latest on Orchimate). Every value is supported or refused; none is ignored. The user chose the
+whole table *(user)* on #482: supporting 1, 2, 4 and 5 and refusing every other value, 13 to 19 after
+the specification was found silent on them; the reasons are the ones the user was given.
+
+| Value | Meaning | Here | Why |
+|-------|---------|------|-----|
+| 1 | Percentage (percent of par, "dollar price") | supported on an instrument priced as a percentage of par | it is the venue's own price there |
+| 2 | Per unit (per share or contract) | supported on an instrument priced per unit | it is the venue's own price there |
+| 3 | Fixed amount (absolute value) | refused | a price for the whole order, which rarely divides onto the tick |
+| 4 | Discount: percentage points below par | supported on percentage-of-par instruments: venue price = 100 − value | "the difference between 100 and the bond's percent-of-par price" (glossary): arithmetic only |
+| 5 | Premium: percentage points over par | supported on percentage-of-par instruments: venue price = 100 + value | arithmetic only |
+| 6 | Spread (basis points) | refused | needs a benchmark's yield (#362, #356) |
+| 7, 8 | TED price, TED yield | refused | need a yield model (#362) |
+| 9 | Yield | refused | needs a yield model (#362) |
+| 10, 11 | Fixed and variable cabinet trade price | refused | cabinet trades close out listed options; the venue lists none |
+| 12 | Price spread | refused | a multileg spread (#356) |
+| 13 to 19 | Product ticks in halves to one-twenty-eighths | refused *(user)* | the specification does not say how `Price (44)` is written with them (a count of ticks, or points with the ticks as digits), and a wrong guess trades at the wrong price. A client sends the decimal percent of par instead (99-16 is 99.5; ADR 046) |
+| 20, 21 | Normal and inverse rate representation | refused | FX rates; the venue lists no FX instrument |
+| 22 | Basis points | refused | of what is not said: needs a benchmark (#362) |
+| 23, 25 | Upfront points, percentage of notional | refused | credit default swap quoting; needs a pricing model |
+| 24 | Interest rate | refused | the venue lists no instrument quoted as a rate |
+
+An instrument's basis is its effective `price-basis` (Feature 041; T-0289). Value 2 on a percentage-of-par
+instrument, and 1, 4 or 5 on a per-unit one, are refused: the client means something the
+instrument's price is not. With no `PriceType`, prices are the instrument's own, as before.
+
+**Where.** The gateway converts, in the platform, right after the instrument is resolved (§6.2's
+refused fields and T-0288's inexact values first), before every other check. From there on the order
+has only the venue's price: the pre-trade checks (tick, limits, price band, collar), the risk checks,
+which therefore value the order by what it means, the matching command, the client block and the
+book. So matching, the log and every stored format are unchanged, and nothing about the type is kept.
+The plugin only reads the field (Rule DEC-2); what a value means for an instrument is the platform's
+(Rule OEP-5). This replaces the note of 2026-12-02 on #482 that the value would be a field of the client
+block: no reader after the gateway needs it. The cost: reports never echo the type (below), and a `G`
+without 423 is read in the instrument's own basis, as FIX's replace restates the whole order. A throttled
+order is held as its bytes (`ThrottleQueue`) and converted when it is released.
+
+**Which prices.** `Price (44)` and `StopPx (99)` are both in the order's type, converted the same way.
+A pegged order with 4 or 5 is refused: on a `D`, `OrdType=P` or any `PegPriceType (1094)`; on a
+`G`, the same, or an order that is pegged now, whatever the `G` says (a `G` without `OrdType` takes the
+order's own type, so the wire alone cannot tell), and the order is left unchanged. It is refused
+because its offset is in ticks of the venue's price and its `PegLimitPrice (1096)` would be in the other
+direction. With 1 or 2 it is as before. An order with no price (market, MOO, MOC) takes any supported value that fits its
+instrument, and has nothing to convert.
+
+**Discount and premium values.** A price of 0, sent so or empty (FIX 4.4 reads an empty price as 0), is
+not converted: the venue holds 0 as no price, so the order is refused or taken as it would be without the
+type, never priced at par (a discount of 0 is sent as type 1 and 100; found by Codex's review). The value must not be negative (a negative discount is a premium,
+and the other type is the one to send). A discount that gives a price of zero or less is refused
+(`Discount 120 gives a price of -20`). A premium whose price cannot be held is refused as too large
+(T-0288). The converted price then meets the same checks as any other: a discount of 0.3 on a
+1/32 tick is off the tick, and refused as such.
+
+**Replaces.** A `35=G`'s 423 applies to that request's prices only, and a `35=G` without it has the
+instrument's prices, whatever the order's earlier requests said: nothing of the type is kept. A refused
+replace leaves the order as it was.
+
+**Reports.** Every price on an `ExecutionReport`, a drop copy, a trade capture report and market data
+is the venue's price in the instrument's basis, as today, and no report carries 423. So a client that
+sent a discount of 0.5 sees `Price (44) = 99.5`. FIX 4.4 and SP2 report bytes do not change.
+
+**Answers.**
+- A refused value or a value that does not fit the instrument: on `35=D`, an `ExecutionReport` rejected
+  with the new cause `UNSUPPORTED_PRICE_TYPE` (`OrdRejReason=11` by default, settable like every cause);
+  on `35=G`, an `OrderCancelReject` with `CxlRejReason=99`. Texts: `Unsupported PriceType (423) value <v>`;
+  `PriceType (423) <v> does not apply to <symbol>, priced <per unit | as a percentage of par>`;
+  `PriceType (423) <v> is not supported on a pegged order`.
+- A negative discount or premium, or a discount that leaves no price: `VALIDATION_FAILED`, with
+  `PriceType (423) 4 needs a discount of 0 or more; send 5 for a premium` (5: `needs a premium of 0 or
+  more; send 4 for a discount`), or `Discount <v> gives a price of <p>`. On a `G` every refusal of this
+  section is an `OrderCancelReject` with `CxlRejReason=99` and the same text, and the order is unchanged.
+- A value that is not one or two digits, an empty one included: refused in both dialects, never taken
+  as absent. On SP2 it is the dialect's `INVALID_VALUE` problem; 423 is an exception to §6.2's rule that an
+  empty field is missing, because a missing type would read the price in the instrument's basis. On FIX
+  4.4 it is `UNSUPPORTED_PRICE_TYPE` with `Invalid PriceType (423)` and no value, so the answer always
+  fits a report.
+- A 423 that comes twice: on SP2 the dialect's `REPEATED_FIELD` problem, like every field it reads; on FIX
+  4.4 `Invalid PriceType (423)` (cause `UNSUPPORTED_PRICE_TYPE`), because which one was meant cannot be
+  known (found by the reviews). A one- or two-digit value outside the table is `Unsupported PriceType (423) value <v>`.
+
+**The plugin API: 5.0.0** (ADR 051). `OeNewOrderView` and `OeCancelReplaceView` gain, without defaults,
+`hasPriceType()`, `priceType()` (a new enum `OePriceType`: `PERCENTAGE`, `PER_UNIT`, `DISCOUNT`,
+`PREMIUM`, `UNKNOWN` for any other value) and `rawPriceType()` (a `CharSequence`, the value as sent, like `rawExecInst()`). FIXP's views return
+no type: its schema has none. Every plugin is rebuilt.
+
+**FIX 4.4.** Takes 423 as SP2 does (the user's rule on #552: one task for both versions). A FIX 4.4
+client that sends 423 today has it ignored; after #482 a value other than the instrument's own is
+converted or refused. `RELEASES.md` says so.
+
+**Not built here (filed if it matters):** RFQ quotes and requests with 423 (#362, #356); `MinPriceIncrement`
+style publication of the basis (#294).
+
+**Tests.** The conversion for every value on both bases, at the edges (0, a negative value, a price of 0,
+one too large, off the tick). On `D` and `G`, in both dialects: each value alone and with each order type
+(limit, market, stop, stop limit, pegged, LOO, LOC, MOO, MOC), time in force, and execution
+instruction (AON, PDI, DNI, DNR, CINB, and S: a suspended discount order enters the book at the venue
+price when released); a `G` with 4 and without
+`OrdType` on a pegged order is refused and leaves it unchanged; the order trades at the
+converted price and not at the value as sent; a refused `G` leaves the order unchanged; the risk check's
+notional is the converted price's. An unreadable value on SP2. Reports carry the venue price and no 423.
+FIX 4.4 bytes unchanged without 423. The SP2 conformance test with 423 no longer refused. A system test,
+`PriceTypeSystemTest`, in a fork group: an SP2 and a FIX 4.4 client trade a percentage-of-par bond by
+discount and by percentage, and are refused 9 and 17, and 1 on an equity.
+
+**Documents updated with the build:** this feature's requirements (Rule PT-1), `api-contracts.md` (the
+field on `D` and `G`, the texts), ADR 021's cause table, `reject-code-mapping.md` and `market-api.md`
+(the new cause, appended at the end of `RejectCause`, since presets index causes by position; its
+FIX-spec code is 11 and no preset changes it), `fix-conformance.md`, ADR 051 (5.0.0), `market-plugin-api.md`,
+`CLAUDE.md`'s plugin API version, and `RELEASES.md` "Unreleased".
 
 ## 7. Strangler-fig migration (FIX 4.4)
 

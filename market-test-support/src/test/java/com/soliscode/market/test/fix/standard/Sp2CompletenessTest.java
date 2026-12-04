@@ -85,12 +85,17 @@ class Sp2CompletenessTest {
 
     /// Fields both versions have whose new SP2 values could change how or when the order trades: the
     /// whole field is refused (the user's decision). 836 is with the pegs.
-    private static final Map<Integer, String> REFUSED_FOR_NEW_VALUES = Map.of(423, "what the price means (#482)",
+    private static final Map<Integer, String> REFUSED_FOR_NEW_VALUES = Map.of(
             854, "what the quantity means (#483)", 388, "its discretion (#67)", 847, "its strategy (#484)",
             336, "the session it trades in (#485)", 625, "the session it trades in (#485)",
             452, "56, 57, 84 and 85 can limit who it trades with (#486)",
             233, "can limit the quantity traded or shown",
             529, "F is Cross, and the specification does not say whether it must be crossed");
+
+    /// Fields both versions have, with new SP2 values, that the dialect reads: the platform takes or refuses
+    /// each value (T-0482: `PriceType`, Feature 040 §6.4).
+    private static final Map<Integer, String> READ_WITH_NEW_VALUES = Map.of(423,
+            "what the price means: converted or refused (#482)");
 
     /// The same, where the new values only describe the order, its parties, the instrument or the
     /// settlement, or are a Boolean's `Y` and `N` listed for the first time.
@@ -194,6 +199,7 @@ class Sp2CompletenessTest {
             }
         }
         List<Integer> classified = new ArrayList<>(REFUSED_FOR_NEW_VALUES.keySet());
+        classified.addAll(READ_WITH_NEW_VALUES.keySet());
         classified.addAll(IGNORED_NEW_VALUES);
         classified.addAll(CODES);
         classified.add(836);
@@ -206,8 +212,8 @@ class Sp2CompletenessTest {
     @Test
     @DisplayName("the dialect refuses exactly the refused fields of D and G, by name, empty or not")
     void theDialectRefusesExactlyTheRefusedFieldsOfDAndG() {
-        Set<Integer> read = Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 432, 1138,
-                1685);
+        Set<Integer> read = Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 423, 432,
+                1138, 1685);
         for (final String type : List.of("D", "G")) {
             Set<Integer> expected = new TreeSet<>();
             onlySp2(type).forEach((tag, owners) -> {
@@ -284,15 +290,16 @@ class Sp2CompletenessTest {
                 }
             }
         }
-        assertThat(listed).as("2,659 but for 22, 48, 54 and 55 (T-0487)").hasSize(2655);
+        assertThat(listed).as("2,659 but for 22, 48, 54 and 55 (T-0487) and 423 (T-0482)").hasSize(2654);
     }
 
     @Test
     @DisplayName("every value the dialect reads is in one place in its message, and in no repeating group")
     void everyValueTheDialectReadsIsInOnePlace() {
         Map<String, Set<Integer>> read = Map.of(
-                "D", Set.of(1, 11, 18, 21, 22, 38, 40, 44, 48, 54, 55, 59, 99, 110, 111, 126, 432, 1138, 1685),
-                "G", Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 432, 1138, 1685),
+                "D", Set.of(1, 11, 18, 21, 22, 38, 40, 44, 48, 54, 55, 59, 99, 110, 111, 126, 423, 432, 1138, 1685),
+                "G", Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 423, 432, 1138,
+                        1685),
                 "F", Set.of(11, 22, 41, 48, 55), "q", Set.of(11, 22, 48, 54, 55, 530), "BE", Set.of(553, 923, 924));
         read.forEach((type, tags) -> {
             for (final int tag : tags) {

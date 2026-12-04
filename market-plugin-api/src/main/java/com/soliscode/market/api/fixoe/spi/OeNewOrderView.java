@@ -109,6 +109,22 @@ public interface OeNewOrderView {
     /// @return the limit price, fixed-point at `PriceScale.UNIT` (× 10⁹) (0 if absent)
     long price();
 
+    /// Returns whether a `PriceType (423)` was present, an empty one included (T-0482).
+    ///
+    /// @return whether a `PriceType (423)` was present
+    boolean hasPriceType();
+
+    /// Returns what the order's prices mean, `PriceType (423)` (T-0482). The prices are as sent:
+    /// the platform converts them to the instrument's own, or refuses the order.
+    ///
+    /// @return the price type, [OePriceType#UNKNOWN] if absent or none of the others
+    OePriceType priceType();
+
+    /// Returns `PriceType (423)` as sent (T-0482).
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawPriceType();
+
     /// Returns whether a `StopPx (99)` was present.
     ///
     /// @return whether a `StopPx (99)` was present

@@ -165,6 +165,18 @@ order-entry message type. The types crossing the SPI for it live in `market-api`
 `fixoe.spi`. Required by Feature 027 Rules TX-1 to TX-8
 ([027 requirements](../027-rate-limiting/requirements.md)); T-0182 built the types, with their decoding and encoding, and T-0376 their behaviour.
 
+### Price Types (PT)
+
+#### Rule PT-1 — What an order's price means
+A FIX 4.4 or FIX 5.0 SP2 dialect MUST read `PriceType (423)` on `NewOrderSingle` and
+`OrderCancelReplaceRequest` and pass it to the platform; the platform MUST either convert the
+order's `Price (44)` and `StopPx (99)` from it to the instrument's own price, after the dialect's
+refusals and T-0288's exactness check and before every other price or risk check, or refuse the request. No value is ignored. Supported: 1 (percentage) on an
+instrument priced as a percentage of par, 2 (per unit) on one priced per unit, and 4 (discount) and
+5 (premium) on a percentage-of-par instrument (100 − value, 100 + value). Every other value, and a
+value that does not fit the instrument, is refused. Reports show the instrument's own price. Built by
+T-0482; design §6.4.
+
 ### Mass Cancels (MC)
 
 Built by T-0487, for FIX 4.4, FIX 5.0 SP2 and FIXP. Design §6.3.

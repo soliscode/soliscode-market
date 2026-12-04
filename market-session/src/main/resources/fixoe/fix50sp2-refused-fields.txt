@@ -55,7 +55,6 @@
 364 EncodedUnderlyingSecurityDescLen q
 365 EncodedUnderlyingSecurityDesc q
 388 DiscretionInst DG
-423 PriceType DG
 435 UnderlyingCouponRate q
 436 UnderlyingContractMultiplier q
 447 PartyIDSource q

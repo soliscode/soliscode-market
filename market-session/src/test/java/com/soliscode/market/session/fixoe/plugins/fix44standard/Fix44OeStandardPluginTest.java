@@ -30,6 +30,7 @@ import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OePriceType;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
@@ -83,6 +84,27 @@ class Fix44OeStandardPluginTest {
             String head = new String(stream.readNBytes(400), StandardCharsets.UTF_8);
             assertThat(head).contains("<fix");
         }
+    }
+
+    @Test
+    @DisplayName("T-0482: PriceType is read as sent, at most three characters of it, and never refused here")
+    void priceTypeIsReadAsSent() {
+        String order = "35=D|11=PT-1|55=AAPL|54=1|40=2|21=1|44=0.5|38=10|60=20260101-00:00:00.000|";
+        assertThat(decode('D', order)).isTrue();
+        assertThat(sink.newOrder().hasPriceType()).isFalse();
+        assertThat(sink.newOrder().priceType()).isEqualTo(OePriceType.UNKNOWN);
+        String[][] cases = {{"1", "PERCENTAGE"}, {"2", "PER_UNIT"}, {"4", "DISCOUNT"}, {"5", "PREMIUM"},
+            {"3", "UNKNOWN"}, {"17", "UNKNOWN"}, {"", "UNKNOWN"}, {"abc", "UNKNOWN"}};
+        for (final String[] c : cases) {
+            assertThat(decode('D', order + "423=" + c[0] + "|")).isTrue();
+            OeNewOrderView v = sink.newOrder();
+            assertThat(v.hasPriceType()).as(c[0]).isTrue();
+            assertThat(v.priceType()).as(c[0]).isEqualTo(OePriceType.valueOf(c[1]));
+            assertThat(v.rawPriceType().toString()).as(c[0]).isEqualTo(c[0]);
+            assertThat(v.problem()).isNull();
+        }
+        assertThat(decode('D', order + "423=1234567|")).isTrue();
+        assertThat(sink.newOrder().rawPriceType().toString()).as("cut, never to a valid value").isEqualTo("123");
     }
 
     @Test

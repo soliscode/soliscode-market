@@ -11,6 +11,7 @@ import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeDecimals;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
+import com.soliscode.market.api.fixoe.spi.OePriceType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem.Kind;
 import com.soliscode.market.api.fixoe.spi.OeSide;
@@ -18,6 +19,7 @@ import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixoe.plugins.AsciiField;
 import com.soliscode.market.session.fixoe.plugins.FieldWalk;
+import com.soliscode.market.session.fixoe.plugins.PriceTypeField;
 import com.soliscode.market.session.fixoe.plugins.RefusedFields;
 
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
@@ -52,6 +54,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     private static final int TAG_EXPIRE_DATE = 432;
     private static final int TAG_DISPLAY_QTY = 1138;
     private static final int TAG_THROTTLE_INST = 1685;
+    private static final int TAG_PRICE_TYPE = 423;
     private static final int HANDL_INST_OTHER = -1;
 
     private final AsciiField symbol = new AsciiField();
@@ -63,6 +66,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     private final AsciiField expireDate = new AsciiField();
     private final AsciiField expireTime = new AsciiField();
     private final AsciiField execInst = new AsciiField();
+    private final AsciiField priceType = new AsciiField(PriceTypeField.CAPACITY);
     private final Fix50Sp2Repeats newOrderRepeats = Fix50Sp2Repeats.newOrder();
     private final Fix50Sp2Repeats replaceRepeats = Fix50Sp2Repeats.replace();
     private Fix50Sp2Repeats repeats = newOrderRepeats;
@@ -114,6 +118,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
         expireDate.reset();
         expireTime.reset();
         execInst.reset();
+        priceType.reset();
         side = OeSide.UNKNOWN;
         rawSide = 0;
         hasSide = false;
@@ -176,11 +181,22 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
             case TAG_ACCOUNT -> account.set(buffer, offset, length);
             case TAG_EXPIRE_DATE -> expireDate.set(buffer, offset, length);
             case TAG_EXPIRE_TIME -> expireTime.set(buffer, offset, length);
+            case TAG_PRICE_TYPE -> priceType(buffer, offset, length);
             default -> {
                 return false;
             }
         }
         return true;
+    }
+
+    /// Reads `PriceType (423)` (T-0482, Feature 040 §6.4). Unlike every other field here, an empty one
+    /// is not missing: it is unreadable, because a missing type would read the prices in the
+    /// instrument's own basis.
+    private void priceType(final MutableAsciiBuffer buffer, final int offset, final int length) {
+        priceType.set(buffer, offset, length);
+        if (!PriceTypeField.readable(priceType)) {
+            unreadable("PriceType", TAG_PRICE_TYPE, buffer, offset, length);
+        }
     }
 
     /// Reads a code. An empty one is missing, and one of several characters is never read as another.
@@ -412,6 +428,12 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     }
 
     @Override public CharSequence rawExecInst() { return execInst; }
+
+    @Override public boolean hasPriceType() { return priceType.present(); }
+
+    @Override public OePriceType priceType() { return PriceTypeField.of(priceType); }
+
+    @Override public CharSequence rawPriceType() { return priceType; }
 
     @Override public boolean hasPegPriceType() { return false; }
 

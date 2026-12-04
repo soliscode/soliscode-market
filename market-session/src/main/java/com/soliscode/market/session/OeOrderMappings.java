@@ -12,10 +12,12 @@ import com.soliscode.market.api.features.OrderTypeFeature;
 import com.soliscode.market.api.features.PegTypeFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
+import com.soliscode.market.session.fixoe.OeNumericCodes;
 
 /// The mappings of FIX order-entry values to the venue's (side, order type, peg type, auction
 /// order types) and to the feature catalog, used by [ArtioFixTranslator]. Moved out of the
@@ -157,5 +159,26 @@ final class OeOrderMappings {
             case OeCodes.PEG_PRIMARY -> PegTypeFeature.PRIMARY;
             default -> null;
         };
+    }
+
+    /// A cancel/replace's `OrdType (40)`; absent, the order's own (market or limit).
+    ///
+    /// @param a the request
+    /// @param origCtx the order it replaces
+    /// @return the order type the replace means
+    static OeOrdType replacementFixOrdType(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
+        if (a.hasOrderType()) {
+            return a.orderType();
+        }
+        return origCtx.orderType() == 1 ? OeOrdType.MARKET : OeOrdType.LIMIT;
+    }
+
+    /// A cancel/replace's `TimeInForce (59)`; absent, the order's own.
+    ///
+    /// @param a the request
+    /// @param origCtx the order it replaces
+    /// @return the time in force the replace means
+    static OeTimeInForce replacementFixTif(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
+        return a.hasTimeInForce() ? a.timeInForce() : OeNumericCodes.timeInForce(origCtx.timeInForce());
     }
 }
