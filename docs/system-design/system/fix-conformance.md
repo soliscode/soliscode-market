@@ -90,7 +90,7 @@ dictionaries by `Sp2CompletenessTest`); every field it refuses on `D` or `G` is 
 | `Side` 1, 2 | Built | Built | |
 | `Side` 5, 6 (short sales) | Refused (catalog `SELL_SHORT` unimplemented) | Refused | #26, #527, #489 |
 | `PriceType` (423) | Built: 1 and 2 by the instrument's price basis, 4 and 5 on percentage-of-par instruments; the rest refused (13 to 19 until the specification says how a price is written with them) | Same | #482 |
-| `QtyType` (854) | Ignored | Refused | #483 (comment) |
+| `QtyType` (854), `ContractMultiplier` (231) on `D`, `G` | Built: 1 on every instrument, 0 where the contract multiplier is 1; the rest refused, and a 231 other than the instrument's multiplier refused. Ignored on `R` (#567) | Same | #483 |
 | `TargetStrategy` (847) | Ignored | Refused | #484 (comment) |
 | `TradingSessionID` (336), `TradingSessionSubID` (625) | Ignored on `D`, `G`; refused on `q` | Refused | #485 (comment) |
 | Parties (453, 448, 447, 452) on `D`, `G` | Ignored | Refused (452) | #486 (comment) |

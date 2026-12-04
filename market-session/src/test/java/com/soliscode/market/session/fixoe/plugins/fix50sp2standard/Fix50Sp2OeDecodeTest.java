@@ -285,8 +285,8 @@ class Fix50Sp2OeDecodeTest {
                     full + unreadable + unsupported)) {
                 assertThat(Objects.requireNonNull(order(type, body).problem()).tag()).as(body).isEqualTo(529);
             }
-            assertThat(Objects.requireNonNull(order(type, full + "854=1|529=1|").problem()).tag()).isEqualTo(854);
-            assertThat(Objects.requireNonNull(order(type, full + "529=1|854=1|").problem()).tag()).isEqualTo(529);
+            assertThat(Objects.requireNonNull(order(type, full + "388=1|529=1|").problem()).tag()).isEqualTo(388);
+            assertThat(Objects.requireNonNull(order(type, full + "529=1|388=1|").problem()).tag()).isEqualTo(529);
         }
         String none = "11=C-1|55=AAPL|";
         assertThat(Objects.requireNonNull(order('D', none).problem()).fieldName()).isEqualTo("OrdType");
@@ -628,6 +628,94 @@ class Fix50Sp2OeDecodeTest {
                         .endsWith("INVALID_VALUE PriceType 423 " + bad);
             }
         }
+    }
+
+    @Test
+    @DisplayName("T-0483: QtyType is read on D and G; empty, longer than two digits or not a number is unreadable")
+    void qtyTypeIsReadAndAnUnreadableOneIsAProblem() {
+        for (final char type : new char[] {'D', 'G'}) {
+            String full = type == 'D' ? ORDER : REPLACE;
+            assertThat(qtyType(type, full)).isEqualTo("false UNKNOWN  null");
+            assertThat(qtyType(type, full + "854=0|")).isEqualTo("true UNITS 0 null");
+            assertThat(qtyType(type, full + "854=1|")).isEqualTo("true CONTRACTS 1 null");
+            assertThat(qtyType(type, full + "854=01|")).as("a FIX int may have leading zeros")
+                    .isEqualTo("true CONTRACTS 01 null");
+            assertThat(qtyType(type, full + "854=2|")).as("refused by the platform").isEqualTo("true UNKNOWN 2 null");
+            assertThat(qtyType(type, full + "854=12|")).isEqualTo("true UNKNOWN 12 null");
+            assertThat(qtyType(type, full + "854=0|854=1|")).as("which one was meant cannot be known")
+                    .contains("REPEATED_FIELD QtyType 854");
+            assertThat(qtyType(type, full + "854=1|854=1|")).contains("REPEATED_FIELD QtyType 854");
+            for (final String bad : List.of("", "x", "123", "1.0", "-1", "01x")) {
+                assertThat(qtyType(type, full + "854=" + bad + "|")).as(bad)
+                        .endsWith("INVALID_VALUE QtyType 854 " + bad);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("T-0483: ContractMultiplier is read on D and G; one that is not a decimal number is unreadable")
+    void contractMultiplierIsReadAndAnUnreadableOneIsAProblem() {
+        for (final char type : new char[] {'D', 'G'}) {
+            String full = type == 'D' ? ORDER : REPLACE;
+            assertThat(contractMultiplier(type, full)).isEqualTo("false  null");
+            assertThat(contractMultiplier(type, full + "231=50|")).isEqualTo("true 50 null");
+            assertThat(contractMultiplier(type, full + "231=0.5|")).as("refused by the platform")
+                    .isEqualTo("true 0.5 null");
+            assertThat(contractMultiplier(type, full + "231=50|231=50|"))
+                    .contains("REPEATED_FIELD ContractMultiplier 231");
+            for (final String bad : List.of("", "-1", "5e1", ".5", "50.", "x", "123456789012345678901")) {
+                assertThat(contractMultiplier(type, full + "231=" + bad + "|")).as(bad)
+                        .contains("INVALID_VALUE ContractMultiplier 231");
+            }
+        }
+    }
+
+    /// What the dialect read of `ContractMultiplier (231)`, and the request's problem.
+    private String contractMultiplier(final char type, final String body) {
+        List<String> seen = new ArrayList<>();
+        decode(type, body, new Sink() {
+            @Override
+            public void onNewOrder(final OeNewOrderView v) {
+                seen.add(describe(v));
+            }
+
+            @Override
+            public void onCancelReplace(final OeCancelReplaceView v) {
+                seen.add(describe(v));
+            }
+
+            private String describe(final OeNewOrderView v) {
+                OeRequestProblem p = v.problem();
+                return v.hasContractMultiplier() + " " + v.rawContractMultiplier() + " "
+                        + (p == null ? "null" : p.kind() + " " + p.fieldName() + " " + p.tag() + " " + p.value());
+            }
+        });
+        assertThat(seen).hasSize(1);
+        return seen.get(0);
+    }
+
+    /// What the dialect read of `QtyType (854)`, and the request's problem.
+    private String qtyType(final char type, final String body) {
+        List<String> seen = new ArrayList<>();
+        decode(type, body, new Sink() {
+            @Override
+            public void onNewOrder(final OeNewOrderView v) {
+                seen.add(describe(v));
+            }
+
+            @Override
+            public void onCancelReplace(final OeCancelReplaceView v) {
+                seen.add(describe(v));
+            }
+
+            private String describe(final OeNewOrderView v) {
+                OeRequestProblem p = v.problem();
+                return v.hasQtyType() + " " + v.qtyType() + " " + v.rawQtyType() + " "
+                        + (p == null ? "null" : p.kind() + " " + p.fieldName() + " " + p.tag() + " " + p.value());
+            }
+        });
+        assertThat(seen).hasSize(1);
+        return seen.get(0);
     }
 
     /// What the dialect read of `PriceType (423)`, and the request's problem.

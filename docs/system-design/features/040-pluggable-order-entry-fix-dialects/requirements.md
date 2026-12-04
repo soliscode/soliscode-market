@@ -177,6 +177,20 @@ instrument priced as a percentage of par, 2 (per unit) on one priced per unit, a
 value that does not fit the instrument, is refused. Reports show the instrument's own price. Built by
 T-0482; design §6.4.
 
+### Quantity Types (QT)
+
+#### Rule QT-1 — What an order's quantity counts
+A FIX 4.4 or FIX 5.0 SP2 dialect MUST read `QtyType (854)` on `NewOrderSingle` and
+`OrderCancelReplaceRequest` and pass it to the platform; the platform MUST take or refuse the request
+by it, after the dialect's refusals and T-0288's exactness check, right after `PriceType (423)` (Rule PT-1),
+and before every other quantity or risk check. No value is
+ignored. Supported: 1 (contracts) on every instrument, and 0 (units) where the instrument's effective
+`contract-multiplier` is 1. Every other value, 0 at a multiplier above 1 and 2 (units of measure per time
+unit) included, is refused. The dialects MUST also read `ContractMultiplier (231)` on those messages, and
+the platform MUST refuse one that is not the instrument's effective `contract-multiplier`. Quantities are
+never converted, and reports show contracts. Built by T-0483;
+design §6.5.
+
 ### Mass Cancels (MC)
 
 Built by T-0487, for FIX 4.4, FIX 5.0 SP2 and FIXP. Design §6.3.

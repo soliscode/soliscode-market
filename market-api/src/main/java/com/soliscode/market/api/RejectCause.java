@@ -112,5 +112,9 @@ public enum RejectCause {
 
     /// An order's `PriceType (423)` that the venue does not take, or that does not fit its
     /// instrument's price basis, or a discount or premium on a pegged order (T-0482).
-    UNSUPPORTED_PRICE_TYPE
+    UNSUPPORTED_PRICE_TYPE,
+
+    /// An order's `QtyType (854)` that the venue does not take, or units on an instrument whose
+    /// contract multiplier is above 1 (T-0483).
+    UNSUPPORTED_QTY_TYPE
 }

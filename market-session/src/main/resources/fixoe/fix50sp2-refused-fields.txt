@@ -98,7 +98,6 @@
 838 PegRoundDirection DG
 840 PegScope DG
 847 TargetStrategy DG
-854 QtyType DG
 864 NoEvents 7
 865 EventType 7
 866 EventDate 7

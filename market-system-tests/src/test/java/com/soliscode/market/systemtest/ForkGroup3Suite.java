@@ -139,6 +139,7 @@ import org.junit.platform.suite.api.Suite;
         OeDialectNegotiationSystemTest.class,
         Fix50Sp2OrderEntrySystemTest.class,
         PriceTypeSystemTest.class,
+        QtyTypeSystemTest.class,
         MassCancelScopeSystemTest.class,
         Fix50Sp2RfqSystemTest.class,
         Fix50Sp2ThrottleExtensionSystemTest.class,

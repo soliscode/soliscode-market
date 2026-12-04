@@ -12,14 +12,17 @@ import com.soliscode.market.api.fixoe.spi.OeDecimals;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OePriceType;
+import com.soliscode.market.api.fixoe.spi.OeQtyType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixoe.OeNumericCodes;
 import com.soliscode.market.session.fixoe.plugins.AsciiField;
+import com.soliscode.market.session.fixoe.plugins.ContractMultiplierField;
 import com.soliscode.market.session.fixoe.plugins.MassCancelDecoder;
 import com.soliscode.market.session.fixoe.plugins.PriceTypeField;
+import com.soliscode.market.session.fixoe.plugins.QtyTypeField;
 import com.soliscode.market.session.fixoe.plugins.RefusedFields;
 
 import uk.co.real_logic.artio.ValidationError;
@@ -59,6 +62,8 @@ final class Fix44OeDecoders {
     private static final int TAG_MAX_FLOOR = 111;
     private static final int TAG_PEG_OFFSET_VALUE = 211;
     private static final int TAG_PRICE_TYPE = 423;
+    private static final int TAG_QTY_TYPE = 854;
+    private static final int TAG_CONTRACT_MULTIPLIER = 231;
     private static final int TAG_EXPIRE_DATE = 432;
     private static final int TAG_EXPIRE_TIME = 126;
     private static final int TAG_PEG_PRICE_TYPE = 1094;
@@ -145,6 +150,10 @@ final class Fix44OeDecoders {
         private final DecimalFloat decimal = new DecimalFloat();
         private boolean execInstRead;
         private boolean priceTypeRepeated;
+        private final AsciiField qtyType = new AsciiField(QtyTypeField.CAPACITY);
+        private boolean qtyTypeRepeated;
+        private final AsciiField contractMultiplier = new AsciiField(ContractMultiplierField.CAPACITY);
+        private boolean contractMultiplierRepeated;
         private int execInstFlags;
         private int side;
         private boolean ordTypeSet;
@@ -183,6 +192,10 @@ final class Fix44OeDecoders {
             execInst.reset();
             priceType.reset();
             priceTypeRepeated = false;
+            qtyType.reset();
+            qtyTypeRepeated = false;
+            contractMultiplier.reset();
+            contractMultiplierRepeated = false;
             execInstRead = false;
             side = 0;
             ordTypeSet = false;
@@ -281,6 +294,14 @@ final class Fix44OeDecoders {
                 case TAG_PRICE_TYPE -> {
                     priceTypeRepeated = priceType.present(); // T-0482: which one was meant cannot be known
                     priceType.set(buffer, offset, length);
+                }
+                case TAG_QTY_TYPE -> {
+                    qtyTypeRepeated = qtyType.present(); // T-0483: which one was meant cannot be known
+                    qtyType.set(buffer, offset, length);
+                }
+                case TAG_CONTRACT_MULTIPLIER -> {
+                    contractMultiplierRepeated = contractMultiplier.present(); // T-0483
+                    contractMultiplier.set(buffer, offset, length);
                 }
                 default -> {
                     return false;
@@ -386,6 +407,22 @@ final class Fix44OeDecoders {
 
         /// A repeated `PriceType (423)` is empty, so the platform refuses it as invalid.
         @Override public CharSequence rawPriceType() { return priceTypeRepeated ? "" : priceType; }
+
+        @Override public boolean hasQtyType() { return qtyType.present(); }
+
+        @Override public OeQtyType qtyType() {
+            return qtyTypeRepeated ? OeQtyType.UNKNOWN : QtyTypeField.of(qtyType);
+        }
+
+        /// A repeated `QtyType (854)` is empty, so the platform refuses it as invalid.
+        @Override public CharSequence rawQtyType() { return qtyTypeRepeated ? "" : qtyType; }
+
+        @Override public boolean hasContractMultiplier() { return contractMultiplier.present(); }
+
+        /// A repeated `ContractMultiplier (231)` is empty, so the platform refuses it as invalid.
+        @Override public CharSequence rawContractMultiplier() {
+            return contractMultiplierRepeated ? "" : contractMultiplier;
+        }
 
         @Override public boolean hasStopPx() { return stopPxSet; }
 

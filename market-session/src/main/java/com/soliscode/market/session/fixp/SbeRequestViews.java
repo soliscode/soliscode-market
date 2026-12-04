@@ -17,6 +17,7 @@ import com.soliscode.market.api.fixoe.spi.OeMassCancelSide;
 import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OePriceType;
+import com.soliscode.market.api.fixoe.spi.OeQtyType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
@@ -441,6 +442,16 @@ final class SbeRequestViews {
         @Override public OePriceType priceType() { return OePriceType.UNKNOWN; }
 
         @Override public CharSequence rawPriceType() { return ""; }
+
+        @Override public boolean hasQtyType() { return false; } // T-0483: the schema has no 854
+
+        @Override public OeQtyType qtyType() { return OeQtyType.UNKNOWN; }
+
+        @Override public CharSequence rawQtyType() { return ""; }
+
+        @Override public boolean hasContractMultiplier() { return false; } // T-0483: the schema has no 231
+
+        @Override public CharSequence rawContractMultiplier() { return ""; }
 
         @Override public boolean hasPegPriceType() { return charAt(layout.pegPriceType) != 0; }
 

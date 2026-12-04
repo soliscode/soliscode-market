@@ -1504,6 +1504,117 @@ field on `D` and `G`, the texts), ADR 021's cause table, `reject-code-mapping.md
 FIX-spec code is 11 and no preset changes it), `fix-conformance.md`, ADR 051 (5.0.0), `market-plugin-api.md`,
 `CLAUDE.md`'s plugin API version, and `RELEASES.md` "Unreleased".
 
+### 6.5 What an order's quantity counts: `QtyType (854)` (T-0483)
+
+Decisions marked *(user)* are the user's, recorded on #483. A FIX 4.4 or SP2 client says with
+`QtyType (854)` what the quantities on its `NewOrderSingle (35=D)` or `OrderCancelReplaceRequest (35=G)`
+count. Until #483 SP2 refused the field (§6.2) and FIX 4.4 ignored it, so a quantity of units was taken
+for one of contracts.
+
+**What the venue's quantity counts.** Contracts: an order's notional is quantity × price ×
+`contract-multiplier` (Feature 018 Rule NV-1, T-0289), so one contract is `contract-multiplier` units.
+The multiplier is 1 by default, where a contract is one unit (a share, or one of face value on a
+percentage-of-par instrument).
+
+**The values.** Meanings from the FIX specification (`QtyType`: 0 units, "shares, par, currency";
+1 contracts, with `ContractMultiplier (231)`; 2 units of measure per time unit, with `UnitOfMeasure (996)`
+and `TimeUnit (997)`). The user chose the table *(user)* on #483. Every value is supported or refused;
+none is ignored.
+
+| Value | Meaning | Here | Why |
+|-------|---------|------|-----|
+| 0 | Units | supported where the instrument's effective `contract-multiplier` is 1; refused at a multiplier above 1 | at 1 a unit is a contract, so the quantity is the venue's own; above 1 it would have to be divided, and reports in contracts would not match what the client sent |
+| 1 | Contracts | supported on every instrument | it is the venue's own quantity |
+| | | | A FIX `int` may have leading zeros: `00` and `01` are 0 and 1 |
+| 2 | Units of measure per time unit | refused | needs a unit of measure and a time unit (energy: MW per hour); the reference data has neither and the venue lists no such instrument. Adding them is not done *(user)* |
+| any other | | refused | not a FIX value |
+
+With no `QtyType`, quantities are contracts, as before. No reference data is added *(user)*.
+
+**`ContractMultiplier (231)`.** FIX says a client that sends 1 states the size of its contract in
+`ContractMultiplier (231)` (in the order's `Instrument` block). Until #483 both dialects dropped 231 on `D`
+and `G`, so a client sending `854=1|231=50` on an instrument of multiplier 100 would have had each of its
+contracts taken as 100 units, twice what it meant (found by the design review). From #483 both dialects
+read 231 on `D` and `G`, and the platform refuses one that is not the instrument's effective
+`contract-multiplier`, with or without 854: a contract of another size is another instrument. A 231 equal
+to it is taken, written as an integer or with a fraction of zeros (`50`, `50.0`); a readable value with
+another fraction, 0 or another integer cannot equal it and is refused as not matching. One that is not a
+decimal number is unreadable (below).
+
+**Where.** The gateway checks 854 and then 231, in the platform, right after the instrument is resolved
+and its `PriceType (423)` read (§6.4) (so after §6.2's refused fields and T-0288's inexact values, as for
+423), before every other check, and looks the multiplier up only when either field is present: on a `D` with the instrument it names, on a
+`G` with the order's. A supported value changes nothing, so the pre-trade checks, the risk checks
+(which value the order as contracts, and so by what it means), the matching command, the client block,
+the book and every stored format are unchanged, and nothing about the type is kept. Restarts, replays of
+the shard's log and takeovers therefore need nothing new. The multiplier is the effective one from the
+same lookup as the notional checks (`NotionalBasis`, Feature 041); a later change of the multiplier does
+not touch orders already taken, which hold contracts. The plugin only reads the field (Rule DEC-2); what a
+value means for an instrument is the platform's (Rule OEP-5). A throttled order is held as its bytes and
+checked when it is released.
+
+**Which quantities.** `OrderQty (38)`, `DisplayQty (1138)` (`MaxFloor (111)` on FIX 4.4) and
+`MinQty (110)` alike: one type applies to every quantity on the request. Lot sizes are in contracts and
+unchanged. Every order type, time in force and execution instruction takes 0 (at multiplier 1) and 1:
+the type changes no quantity, so no combination is refused for it.
+
+**Replaces.** A `35=G`'s 854 applies to that request only. A `G` without it has contracts, whatever the
+order's earlier requests said. A refused replace leaves the order as it was.
+
+**Reports.** Every quantity on an `ExecutionReport`, a drop copy, a trade capture report and market data is
+in contracts, as today, and no report carries 854. Where 0 is taken the numbers are the client's own.
+FIX 4.4 and SP2 report bytes do not change.
+
+**Answers.**
+- A refused value or one that does not fit the instrument: on `35=D`, an `ExecutionReport` rejected with the
+  new cause `UNSUPPORTED_QTY_TYPE` (`OrdRejReason=11` by default, settable like every cause, appended at the
+  end of `RejectCause`); on `35=G`, an `OrderCancelReject` with `CxlRejReason=99` and the same text. Texts:
+  `Unsupported QtyType (854) value <v>`; `QtyType (854) 0 does not apply to <symbol>, whose contract
+  multiplier is <m>; send 1 and the quantity in contracts`; `ContractMultiplier (231) <v> does not match
+  <symbol>'s contract multiplier <m>`.
+- A value that is not one or two digits, an empty one included: refused in both dialects, never taken as
+  absent. On SP2 it is the dialect's `INVALID_VALUE` problem; like 423, 854 is an exception to §6.2's rule
+  that an empty field is missing. On FIX 4.4 it is `UNSUPPORTED_QTY_TYPE` with `Invalid QtyType (854)`.
+- An 854 that comes twice: on SP2 the dialect's `REPEATED_FIELD` problem; on FIX 4.4 `Invalid QtyType (854)`.
+- A 231 that is not a decimal number (digits, with at most one point between digits): a sign, an exponent,
+  a lone, leading or trailing point, an empty value or more than 20 characters. On SP2 the dialect's `INVALID_VALUE` problem; on FIX
+  4.4 `UNSUPPORTED_QTY_TYPE` with `Invalid ContractMultiplier (231)`. One that comes twice: on SP2
+  `REPEATED_FIELD`; on FIX 4.4 `Invalid ContractMultiplier (231)`. A dialect keeps at most 20 characters of
+  231, and one longer is refused as unreadable, never cut to another value.
+
+**The plugin API: 6.0.0** (ADR 051). `OeNewOrderView` (and so `OeCancelReplaceView`) gains, without
+defaults, `hasQtyType()`, `qtyType()` (a new enum `OeQtyType`: `UNITS`, `CONTRACTS`, `UNKNOWN` for any other
+value, 2 included) and `rawQtyType()` (the value as sent), and `hasContractMultiplier()` and `rawContractMultiplier()`
+(231 as sent; the platform reads the number, as what a multiplier means for an instrument is the
+platform's). FIXP's views return neither: its schema has none.
+Every plugin is rebuilt: one built for 5.x would leave the field unread, and a quantity of units would be
+taken as contracts.
+
+**FIX 4.4.** Takes 854 as SP2 does (the user's rule on #552). A FIX 4.4 client that sends 854 today has it
+ignored; after #483 every value other than 1, and 0 at a multiplier above 1, is refused, an empty,
+unreadable or repeated 854 included, and so is a 231 that is not the instrument's multiplier, which was
+ignored too. `RELEASES.md` says so.
+
+**Not built here:** 854 and 231 on `QuoteRequest (35=R)`, the one RFQ message that carries 854 (`Quote`
+has none, and the venue has no `NewOrderMultileg`), are ignored as before: noted on #567, which refuses
+the quote values the venue does not handle. Publishing the multiplier in `SecurityDefinition` (#294).
+
+**Tests.** The check for every value at multiplier 1 and above, on both price bases. On `D` and `G`, in both
+dialects: 0 and 1 alone and with each order type (limit, market, stop, stop limit, pegged, LOO, LOC, MOO, MOC),
+time in force, and execution instruction, taken with the quantities as sent and the risk check's notional
+unchanged; 0 at a multiplier above 1, 2, 9 and 12 refused on `D` and on `G`, the order unchanged after a refused `G`;
+an unreadable and a repeated value in each dialect; 231 equal to the multiplier (`50`, `50.0`) taken, and
+231 of another value, a fraction, 0, a negative and an unreadable one refused, with and without 854, on `D` and
+`G` in each dialect. Reports carry no 854. FIX 4.4 bytes unchanged without
+854. The SP2 conformance test with 854 no longer refused. A system test, `QtyTypeSystemTest`, in a fork
+group: an SP2 and a FIX 4.4 client trade by units on a multiplier-1 instrument and by contracts on one with
+a multiplier above 1, and are refused 0 there, 2 on any, and a 231 of another size.
+
+**Documents updated with the build:** this feature's requirements (Rule QT-1), `api-contracts.md`, ADR 021's
+cause table, `reject-code-mapping.md` and `market-api.md` (the new cause, FIX-spec code 11),
+`fix-conformance.md`, ADR 051 (6.0.0), `market-plugin-api.md`, `CLAUDE.md`'s plugin API version, and
+`RELEASES.md` "Unreleased".
+
 ## 7. Strangler-fig migration (FIX 4.4)
 
 Mirror ADR-031. `fix.4.4.oe.standard` re-expresses the live path:

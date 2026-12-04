@@ -131,6 +131,18 @@ class FixSpecRejectCodeMapperTest {
     }
 
     @Test
+    @DisplayName("T-0483: an unsupported QtyType is 11 in every preset, unless overridden")
+    void anUnsupportedQtyTypeIs11InEveryPreset() {
+        assertThat(new FixSpecRejectCodeMapper().ordRejReason(RejectCause.UNSUPPORTED_QTY_TYPE)).isEqualTo(11);
+        for (final RejectCodePreset preset : RejectCodePreset.values()) {
+            assertThat(new PresetRejectCodeMapper(preset).ordRejReason(RejectCause.UNSUPPORTED_QTY_TYPE))
+                    .as("%s", preset).isEqualTo(11);
+            assertThat(new PresetRejectCodeMapper(preset, java.util.Map.of(RejectCause.UNSUPPORTED_QTY_TYPE, 99))
+                    .ordRejReason(RejectCause.UNSUPPORTED_QTY_TYPE)).as("%s", preset).isEqualTo(99);
+        }
+    }
+
+    @Test
     @DisplayName("T-0520: an order too long for a log entry is 99 in every preset, unless overridden")
     void anOrderTooLongForAnEntryIs99InEveryPreset() {
         for (final RejectCodePreset preset : RejectCodePreset.values()) {
@@ -168,7 +180,8 @@ class FixSpecRejectCodeMapperTest {
                 RejectCause.UNSUPPORTED_REQUEST_FIELD,
                 RejectCause.INVALID_REQUEST_FIELD,
                 RejectCause.ORDER_TOO_LONG,
-                RejectCause.UNSUPPORTED_PRICE_TYPE);
+                RejectCause.UNSUPPORTED_PRICE_TYPE,
+                RejectCause.UNSUPPORTED_QTY_TYPE);
         assertThat(covered).containsExactlyInAnyOrder(RejectCause.values());
     }
 }

@@ -26,8 +26,9 @@ final class Fix50Sp2Repeats {
             Map.entry(41, "OrigClOrdID"), Map.entry(44, "Price"), Map.entry(48, "SecurityID"),
             Map.entry(54, "Side"), Map.entry(55, "Symbol"), Map.entry(59, "TimeInForce"),
             Map.entry(99, "StopPx"), Map.entry(110, "MinQty"), Map.entry(111, "MaxFloor"),
-            Map.entry(126, "ExpireTime"), Map.entry(423, "PriceType"), Map.entry(432, "ExpireDate"),
-            Map.entry(1138, "DisplayQty"), Map.entry(1685, "ThrottleInst"));
+            Map.entry(126, "ExpireTime"), Map.entry(231, "ContractMultiplier"), Map.entry(423, "PriceType"),
+            Map.entry(432, "ExpireDate"), Map.entry(854, "QtyType"), Map.entry(1138, "DisplayQty"),
+            Map.entry(1685, "ThrottleInst"));
 
     private final int[] tags;
     private final String[] names;

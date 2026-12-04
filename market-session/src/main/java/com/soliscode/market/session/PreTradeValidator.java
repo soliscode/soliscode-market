@@ -1189,6 +1189,16 @@ public final class PreTradeValidator implements VenueClockAware {
         return bases != null ? bases.notionalBasis(instrumentId).priceBasis() : PriceBasis.PER_UNIT;
     }
 
+    /// T-0483: an instrument's contract multiplier, from the same lookup as the notional checks, so that
+    /// an order's `QtyType (854)` is read as its notional is counted.
+    ///
+    /// @param instrumentId the instrument
+    /// @return its multiplier; 1 when no lookup is set or no tier defines it
+    public long contractMultiplier(final int instrumentId) {
+        EffectiveConfigLookup bases = notionalBases;
+        return bases != null ? bases.notionalBasis(instrumentId).multiplier() : 1L;
+    }
+
     /// T-0289: the price a market order's notional is counted at, the highest it can fill at.
     ///
     /// - A buy: the collar's upper bound when the collar is on (its reference, the last trade or

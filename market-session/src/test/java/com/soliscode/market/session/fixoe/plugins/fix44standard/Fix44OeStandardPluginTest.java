@@ -31,6 +31,7 @@ import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OePriceType;
+import com.soliscode.market.api.fixoe.spi.OeQtyType;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
@@ -105,6 +106,51 @@ class Fix44OeStandardPluginTest {
         }
         assertThat(decode('D', order + "423=1234567|")).isTrue();
         assertThat(sink.newOrder().rawPriceType().toString()).as("cut, never to a valid value").isEqualTo("123");
+    }
+
+    @Test
+    @DisplayName("T-0483: QtyType is read as sent, at most three characters of it, and never refused here")
+    void qtyTypeIsReadAsSent() {
+        String order = "35=D|11=QT-1|55=AAPL|54=1|40=2|21=1|44=1|38=10|60=20260101-00:00:00.000|";
+        assertThat(decode('D', order)).isTrue();
+        assertThat(sink.newOrder().hasQtyType()).isFalse();
+        assertThat(sink.newOrder().qtyType()).isEqualTo(OeQtyType.UNKNOWN);
+        String[][] cases = {{"0", "UNITS"}, {"1", "CONTRACTS"}, {"00", "UNITS"}, {"01", "CONTRACTS"},
+            {"2", "UNKNOWN"}, {"12", "UNKNOWN"},
+            {"", "UNKNOWN"}, {"abc", "UNKNOWN"}};
+        for (final String[] c : cases) {
+            assertThat(decode('D', order + "854=" + c[0] + "|")).isTrue();
+            OeNewOrderView v = sink.newOrder();
+            assertThat(v.hasQtyType()).as(c[0]).isTrue();
+            assertThat(v.qtyType()).as(c[0]).isEqualTo(OeQtyType.valueOf(c[1]));
+            assertThat(v.rawQtyType().toString()).as(c[0]).isEqualTo(c[0]);
+            assertThat(v.problem()).isNull();
+        }
+        assertThat(decode('D', order + "854=1234567|")).isTrue();
+        assertThat(sink.newOrder().rawQtyType().toString()).as("cut, never to a valid value").isEqualTo("123");
+        assertThat(decode('D', order + "854=1|854=1|")).isTrue();
+        assertThat(sink.newOrder().qtyType()).as("repeated").isEqualTo(OeQtyType.UNKNOWN);
+        assertThat(sink.newOrder().rawQtyType().toString()).as("repeated: refused as invalid").isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0483: ContractMultiplier is read as sent, at most 21 characters of it, and never refused here")
+    void contractMultiplierIsReadAsSent() {
+        String order = "35=D|11=CM-1|55=AAPL|54=1|40=2|21=1|44=1|38=10|60=20260101-00:00:00.000|";
+        assertThat(decode('D', order)).isTrue();
+        assertThat(sink.newOrder().hasContractMultiplier()).isFalse();
+        assertThat(sink.newOrder().rawContractMultiplier().toString()).isEmpty();
+        for (final String value : List.of("50", "50.0", "", "x")) {
+            assertThat(decode('D', order + "231=" + value + "|")).isTrue();
+            assertThat(sink.newOrder().hasContractMultiplier()).as(value).isTrue();
+            assertThat(sink.newOrder().rawContractMultiplier().toString()).as(value).isEqualTo(value);
+            assertThat(sink.newOrder().problem()).isNull();
+        }
+        assertThat(decode('D', order + "231=1234567890123456789012345|")).isTrue();
+        assertThat(sink.newOrder().rawContractMultiplier().toString()).as("cut to one too long to read")
+                .hasSize(21);
+        assertThat(decode('D', order + "231=50|231=50|")).isTrue();
+        assertThat(sink.newOrder().rawContractMultiplier().toString()).as("repeated: refused as invalid").isEmpty();
     }
 
     @Test

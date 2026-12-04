@@ -47,7 +47,9 @@ public enum RejectCause {
     // T-0520: an order whose client block does not fit a log entry
     ORDER_TOO_LONG,
     // T-0482: a PriceType (423) not taken, or not fitting the instrument
-    UNSUPPORTED_PRICE_TYPE
+    UNSUPPORTED_PRICE_TYPE,
+    // T-0483: a QtyType (854) not taken, or a ContractMultiplier (231) not the instrument's
+    UNSUPPORTED_QTY_TYPE
 }
 ```
 
@@ -117,7 +119,8 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
                  UNSUPPORTED_PEG_TYPE,
                  INVALID_HANDL_INST,
                  UNSUPPORTED_REQUEST_FIELD,
-                 UNSUPPORTED_PRICE_TYPE -> 11;
+                 UNSUPPORTED_PRICE_TYPE,
+                 UNSUPPORTED_QTY_TYPE -> 11;
             case REQUIRED_FIELD_MISSING,
                  INVALID_REQUEST_FIELD, ORDER_TOO_LONG -> 99;
             case WRONG_TRADING_PHASE,

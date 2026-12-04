@@ -158,6 +158,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private volatile @Nullable TradingDates tradingDates;
     private final NewOrderBlocks blocks = new NewOrderBlocks(); // T-0520: the new order's client block
     private final OrderPriceTypes priceTypes = new OrderPriceTypes(); // T-0482: PriceType (423)
+    private final OrderQtyTypes qtyTypes = new OrderQtyTypes(); // T-0483: QtyType (854)
 
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
@@ -450,6 +451,10 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectWithCause(rejectCallback, orderId, instrumentRefusalCause, instrumentRefusal);
         } else if (priceTypes.convert(a, preTradeValidator.priceBasis(instrumentId), resolvedSymbol, false)) {
             rejectWithCause(rejectCallback, orderId, priceTypes.cause(), priceTypes.refusal()); // T-0482
+            return -1;
+        } else if (OrderQtyTypes.present(a)
+                && qtyTypes.refused(a, preTradeValidator.contractMultiplier(instrumentId), resolvedSymbol)) {
+            rejectWithCause(rejectCallback, orderId, RejectCause.UNSUPPORTED_QTY_TYPE, qtyTypes.refusal()); // T-0483
             return -1;
         }
         return instrumentId;
@@ -977,7 +982,10 @@ public final class ArtioFixTranslator implements VenueClockAware {
         }
         String refusal = !resolvedSymbol.equals(origCtx.symbol()) ? "Symbol mismatch" // T-0482: PriceType next
                 : priceTypes.convert(a, preTradeValidator.priceBasis(instrumentId), resolvedSymbol,
-                        origCtx.pegType() != PegType.NONE.wireValue()) ? priceTypes.refusal() : null;
+                        origCtx.pegType() != PegType.NONE.wireValue()) ? priceTypes.refusal()
+                : OrderQtyTypes.present(a)
+                        && qtyTypes.refused(a, preTradeValidator.contractMultiplier(instrumentId), resolvedSymbol)
+                        ? qtyTypes.refusal() : null; // T-0483: the multiplier looked up only when asked
         if (refusal != null) {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, refusal);
             return -1;

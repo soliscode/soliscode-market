@@ -1872,8 +1872,9 @@ but for the exceptions in `RELEASES.md`.
 - **What is not supported is refused, not ignored,** if it could change how or when an order trades. Fields that only
   describe are ignored. The design's lists are complete. Among the refused are pegs (`OrdType` P and
   every `PegInstructions` field, until #479), short sales (`Side` 5 and 6, until #493), triggering,
-  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 854, 388, 847,
-  336 and 625. `PriceType (423)` is taken (T-0482, below). RFQ messages keep their `Parties`.
+  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 388, 847,
+  336 and 625. `PriceType (423)` (T-0482) and `QtyType (854)` with `ContractMultiplier (231)` (T-0483) are
+  taken, below. RFQ messages keep their `Parties`.
 
 **What an order's price means, `PriceType (423)`** (T-0482, Feature 040 §6.4 and Rule PT-1; FIX 4.4 and
 SP2 alike). On `NewOrderSingle` and `OrderCancelReplaceRequest`, the type of `Price (44)` and `StopPx (99)`:
@@ -1903,6 +1904,33 @@ own prices. On a `D` the refusal is a rejected `ExecutionReport`, on a `G` an `O
 | A negative discount or premium | `PriceType (423) 4 needs a discount of 0 or more; send 5 for a premium` (5: `a premium`, `send 4 for a discount`) | 0 |
 | A discount that leaves no price | `Discount <v> gives a price of <p>` | 0 |
 | A premium whose price cannot be held | `Premium <v> gives a price too large for the venue to hold` | 3 |
+
+**What an order's quantity counts, `QtyType (854)`, and `ContractMultiplier (231)`** (T-0483, Feature 040
+§6.5 and Rule QT-1; FIX 4.4 and SP2 alike). On `NewOrderSingle` and `OrderCancelReplaceRequest`, what
+`OrderQty (38)`, `DisplayQty (1138)` (`MaxFloor (111)`) and `MinQty (110)` count. The venue's quantity is in
+contracts, each of the instrument's `contract-multiplier` units (1 by default):
+
+| `QtyType` | At a contract multiplier of 1 | At a multiplier above 1 |
+|---|---|---|
+| absent | contracts, as sent | contracts, as sent |
+| 0 (units) | as sent: a unit is a contract | refused |
+| 1 (contracts) | as sent | as sent |
+| 2 (units of measure per time unit), or any other value | refused | refused |
+
+A `ContractMultiplier (231)`, with or without 854, must be the instrument's multiplier (`50` and `50.0` are
+50); any other is refused. Nothing is converted: every report, drop copy, trade report and market data
+message shows contracts, and none carries 854 or 231. A `G` without 854 has contracts. The checks come right
+after `PriceType`'s, before any other quantity or risk check. On a `D` the refusal is a rejected
+`ExecutionReport`, on a `G` an `OrderCancelReject` with `CxlRejReason (102)` 99:
+
+| Case | `Text (58)` | `OrdRejReason (103)` |
+|---|---|---|
+| A value other than 0 or 1 | `Unsupported QtyType (854) value <v>` | 11 (cause `UNSUPPORTED_QTY_TYPE`) |
+| 0 at a multiplier above 1 | `QtyType (854) 0 does not apply to <symbol>, whose contract multiplier is <m>; send 1 and the quantity in contracts` | 11 |
+| A 231 other than the instrument's multiplier | `ContractMultiplier (231) <v> does not match <symbol>'s contract multiplier <m>` | 11 |
+| An 854 that is not one or two digits, empty included | FIX 4.4: `Invalid QtyType (854)`; SP2: as any unreadable number below | FIX 4.4: 11; SP2: 99 |
+| A 231 that is not a decimal number (digits, and a point between digits), empty or longer than 20 characters included | FIX 4.4: `Invalid ContractMultiplier (231)`; SP2: as any unreadable number below | FIX 4.4: 11; SP2: 99 |
+| 854 or 231 more than once | FIX 4.4: `Invalid QtyType (854)` or `Invalid ContractMultiplier (231)`; SP2: as any repeated field below | FIX 4.4: 11; SP2: 99 |
 
 | Problem, in the order checked (but see `G` below) | `Text (58)` | `D`: `OrdRejReason (103)` | `G`: `CxlRejReason (102)` |
 |---|---|---|---|

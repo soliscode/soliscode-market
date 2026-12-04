@@ -160,6 +160,33 @@ public interface OeNewOrderView {
     /// @return the minimum fill quantity (0 if absent)
     long minQty();
 
+    /// Returns whether a `QtyType (854)` was present, an empty one included (T-0483).
+    ///
+    /// @return whether a `QtyType (854)` was present
+    boolean hasQtyType();
+
+    /// Returns what the order's quantities count, `QtyType (854)` (T-0483). The quantities are as
+    /// sent: the platform takes them as the venue's own or refuses the order.
+    ///
+    /// @return the quantity type, [OeQtyType#UNKNOWN] if absent or none of the others
+    OeQtyType qtyType();
+
+    /// Returns `QtyType (854)` as sent (T-0483).
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawQtyType();
+
+    /// Returns whether a `ContractMultiplier (231)` was present, an empty one included (T-0483).
+    ///
+    /// @return whether a `ContractMultiplier (231)` was present
+    boolean hasContractMultiplier();
+
+    /// Returns `ContractMultiplier (231)` as sent (T-0483): the size of the client's contract, which the
+    /// platform compares with the instrument's. A repeated one is empty, so the platform refuses it.
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawContractMultiplier();
+
     /// Returns whether an `Account (1)` was present.
     ///
     /// @return whether an `Account (1)` was present

@@ -12,14 +12,17 @@ import com.soliscode.market.api.fixoe.spi.OeDecimals;
 import com.soliscode.market.api.fixoe.spi.OeExecInst;
 import com.soliscode.market.api.fixoe.spi.OeOrdType;
 import com.soliscode.market.api.fixoe.spi.OePriceType;
+import com.soliscode.market.api.fixoe.spi.OeQtyType;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem;
 import com.soliscode.market.api.fixoe.spi.OeRequestProblem.Kind;
 import com.soliscode.market.api.fixoe.spi.OeSide;
 import com.soliscode.market.api.fixoe.spi.OeTimeInForce;
 import com.soliscode.market.session.fixoe.OeExecInsts;
 import com.soliscode.market.session.fixoe.plugins.AsciiField;
+import com.soliscode.market.session.fixoe.plugins.ContractMultiplierField;
 import com.soliscode.market.session.fixoe.plugins.FieldWalk;
 import com.soliscode.market.session.fixoe.plugins.PriceTypeField;
+import com.soliscode.market.session.fixoe.plugins.QtyTypeField;
 import com.soliscode.market.session.fixoe.plugins.RefusedFields;
 
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
@@ -55,6 +58,8 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     private static final int TAG_DISPLAY_QTY = 1138;
     private static final int TAG_THROTTLE_INST = 1685;
     private static final int TAG_PRICE_TYPE = 423;
+    private static final int TAG_QTY_TYPE = 854;
+    private static final int TAG_CONTRACT_MULTIPLIER = 231;
     private static final int HANDL_INST_OTHER = -1;
 
     private final AsciiField symbol = new AsciiField();
@@ -67,6 +72,8 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     private final AsciiField expireTime = new AsciiField();
     private final AsciiField execInst = new AsciiField();
     private final AsciiField priceType = new AsciiField(PriceTypeField.CAPACITY);
+    private final AsciiField qtyType = new AsciiField(QtyTypeField.CAPACITY);
+    private final AsciiField contractMultiplier = new AsciiField(ContractMultiplierField.CAPACITY);
     private final Fix50Sp2Repeats newOrderRepeats = Fix50Sp2Repeats.newOrder();
     private final Fix50Sp2Repeats replaceRepeats = Fix50Sp2Repeats.replace();
     private Fix50Sp2Repeats repeats = newOrderRepeats;
@@ -119,6 +126,8 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
         expireTime.reset();
         execInst.reset();
         priceType.reset();
+        qtyType.reset();
+        contractMultiplier.reset();
         side = OeSide.UNKNOWN;
         rawSide = 0;
         hasSide = false;
@@ -182,6 +191,8 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
             case TAG_EXPIRE_DATE -> expireDate.set(buffer, offset, length);
             case TAG_EXPIRE_TIME -> expireTime.set(buffer, offset, length);
             case TAG_PRICE_TYPE -> priceType(buffer, offset, length);
+            case TAG_QTY_TYPE -> qtyType(buffer, offset, length);
+            case TAG_CONTRACT_MULTIPLIER -> contractMultiplier(buffer, offset, length);
             default -> {
                 return false;
             }
@@ -196,6 +207,24 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
         priceType.set(buffer, offset, length);
         if (!PriceTypeField.readable(priceType)) {
             unreadable("PriceType", TAG_PRICE_TYPE, buffer, offset, length);
+        }
+    }
+
+    /// Reads `QtyType (854)` (T-0483, Feature 040 §6.5). Like `PriceType (423)`, an empty one is not
+    /// missing: it is unreadable, because a missing type would count the quantities as contracts.
+    private void qtyType(final MutableAsciiBuffer buffer, final int offset, final int length) {
+        qtyType.set(buffer, offset, length);
+        if (!QtyTypeField.readable(qtyType)) {
+            unreadable("QtyType", TAG_QTY_TYPE, buffer, offset, length);
+        }
+    }
+
+    /// Reads `ContractMultiplier (231)` (T-0483, Feature 040 §6.5). An empty one is unreadable, not
+    /// missing, like 854's.
+    private void contractMultiplier(final MutableAsciiBuffer buffer, final int offset, final int length) {
+        contractMultiplier.set(buffer, offset, length);
+        if (!ContractMultiplierField.readable(contractMultiplier)) {
+            unreadable("ContractMultiplier", TAG_CONTRACT_MULTIPLIER, buffer, offset, length);
         }
     }
 
@@ -434,6 +463,16 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     @Override public OePriceType priceType() { return PriceTypeField.of(priceType); }
 
     @Override public CharSequence rawPriceType() { return priceType; }
+
+    @Override public boolean hasQtyType() { return qtyType.present(); }
+
+    @Override public OeQtyType qtyType() { return QtyTypeField.of(qtyType); }
+
+    @Override public CharSequence rawQtyType() { return qtyType; }
+
+    @Override public boolean hasContractMultiplier() { return contractMultiplier.present(); }
+
+    @Override public CharSequence rawContractMultiplier() { return contractMultiplier; }
 
     @Override public boolean hasPegPriceType() { return false; }
 
