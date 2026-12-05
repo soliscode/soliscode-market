@@ -9,12 +9,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -26,105 +21,61 @@ import com.soliscode.market.api.plugin.fixture.ExposedElsewhere;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0413 (ADR 051 §2): the plugin API keeps its compatibility rule. `src/test/resources/plugin-api`
-/// holds the public signatures of every released version; a released list is never edited.
+/// T-0413, T-0585 (ADR 051 §2): an API change cannot be released without a new `0.1.n`.
+/// `src/test/resources/plugin-api` holds one list, the public signatures of the current version,
+/// named for it. The anchor is the last venue release (its tag, read with git): while the version is
+/// that release's, the signatures must be that release's; otherwise the version is that release's
+/// `n` plus one, so `n` goes up at most once between releases ([ReleasedPluginApi]; `release.sh`
+/// runs this test before it tags a release).
 ///
-/// To change the API: set the version by the rule (ADR 051 §2) in `PluginApiVersion.CURRENT`, the
-/// module's POM and the root POM's `market-plugin-api.version`, run this test, and copy
-/// `target/plugin-api-<version>.signatures`, which it writes, into the lists.
+/// To change the API: if the version is still the last release's, raise `n` by one in
+/// `PluginApiVersion.CURRENT`, the module's POM and the root POM's `market-plugin-api.version`; run
+/// this test, and replace the list with `target/plugin-api-<version>.signatures`, which it writes. A
+/// change of meaning alone also raises `n`, and the list is renamed for it.
 @Tag("unit")
 class PluginApiSignaturesTest {
 
+    private static final String SUFFIX = ".signatures";
+
     private static List<String> current = List.of();
-    private static List<Version> released = List.of();
+    private static List<String> lists = List.of();
+    private static Path directory = Path.of("");
 
     @BeforeAll
     static void readSignatures() throws IOException, URISyntaxException {
         Path classes = Path.of(PluginApiVersion.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         current = PluginApiSignatures.of(PluginApiVersion.class.getClassLoader(),
                 PluginApiSignatures.classNames(classes));
-        Path lists = Path.of(Objects.requireNonNull(
-                PluginApiSignaturesTest.class.getResource("/plugin-api/1.0.0.signatures"),
-                "the 1.0.0 list").toURI()).getParent();
-        List<Version> versions = new ArrayList<>();
-        try (Stream<Path> files = Files.list(lists)) {
-            for (final Path file : files.filter(f -> f.toString().endsWith(".signatures")).toList()) {
-                String name = file.getFileName().toString();
-                versions.add(new Version(name.substring(0, name.length() - ".signatures".length()),
-                        Files.readAllLines(file, StandardCharsets.UTF_8).stream().filter(l -> !l.isBlank()).toList()));
-            }
+        // The source folder, not target/test-classes: resource copying never deletes a removed list.
+        directory = Path.of("src/test/resources/plugin-api").toAbsolutePath();
+        try (Stream<Path> files = Files.list(directory)) {
+            lists = files.map(f -> f.getFileName().toString()).sorted().toList();
         }
-        versions.sort(Comparator.comparing(Version::number));
-        released = versions;
-        Path written = classes.getParent().resolve("plugin-api-" + PluginApiVersion.CURRENT + ".signatures");
+        Path written = classes.getParent().resolve("plugin-api-" + PluginApiVersion.CURRENT + SUFFIX);
         Files.write(written, current, StandardCharsets.UTF_8);
     }
 
     @Test
-    @DisplayName("the newest list is the current version's, and has exactly the current signatures")
-    void theNewestListIsTheCurrentVersionsAndHasExactlyTheCurrentSignatures() {
-        Version newest = released.getLast();
-        assertThat(newest.name()).as("the newest list's version").isEqualTo(PluginApiVersion.CURRENT);
-        assertThat(current).as("the current signatures against %s.signatures (the current ones are in"
-                + " target/plugin-api-%s.signatures)", newest.name(), PluginApiVersion.CURRENT)
-                .containsExactlyElementsOf(newest.lines());
+    @DisplayName("the only list is the current version's")
+    void theOnlyListIsTheCurrentVersions() {
+        assertThat(lists).as("the lists in src/test/resources/plugin-api: before 1.0 only the current version's")
+                .containsExactly(PluginApiVersion.CURRENT + SUFFIX);
     }
 
     @Test
-    @DisplayName("every list of the current major version is still in the current signatures")
-    void everyListOfTheCurrentMajorVersionIsStillInTheCurrentSignatures() {
-        for (final Version version : sameMajor()) {
-            assertThat(current).as("signatures of %s removed or changed (a major version)", version.name())
-                    .containsAll(version.lines());
-        }
+    @DisplayName("the current signatures are exactly the current version's list, so a change needs a new 0.1.n")
+    void theCurrentSignaturesAreExactlyTheCurrentVersionsList() throws IOException {
+        List<String> listed = Files.readAllLines(directory.resolve(PluginApiVersion.CURRENT + SUFFIX),
+                StandardCharsets.UTF_8).stream().filter(l -> !l.isBlank()).toList();
+        assertThat(current).as("the current signatures against %s%s: an API change raises n (the current ones"
+                + " are in target/plugin-api-%s%s)", PluginApiVersion.CURRENT, SUFFIX, PluginApiVersion.CURRENT,
+                SUFFIX).containsExactlyElementsOf(listed);
     }
 
     @Test
-    @DisplayName("within the major version no type gains an enum constant, a record component or an abstract method")
-    void withinTheMajorVersionNoTypeGainsAnEnumConstantARecordComponentOrAnAbstractMethod() {
-        for (final Version version : sameMajor()) {
-            Set<String> types = new HashSet<>();
-            // Interfaces and abstract classes: a plugin implements or extends them, so a new abstract
-            // method breaks it.
-            Set<String> abstracts = new HashSet<>();
-            for (final String line : version.lines()) {
-                if (line.startsWith("type ")) {
-                    String[] words = line.split(" ");
-                    String name = typeName(words);
-                    types.add(name);
-                    if (List.of(words).contains("interface") || List.of(words).contains("abstract")) {
-                        abstracts.add(name);
-                    }
-                }
-            }
-            List<String> added = new ArrayList<>();
-            for (final String line : current) {
-                if (version.lines().contains(line)) {
-                    continue;
-                }
-                boolean breaking = (line.startsWith(PluginApiSignatures.ENUM_CONSTANT)
-                        || line.startsWith(PluginApiSignatures.RECORD_COMPONENT))
-                        && types.contains(owner(line, line.startsWith(PluginApiSignatures.ENUM_CONSTANT) ? '.' : '#'));
-                boolean abstractMethod = line.startsWith("method ") && line.contains(" abstract")
-                        && abstracts.contains(owner(line, '#'));
-                if (breaking || abstractMethod) {
-                    added.add(line);
-                }
-            }
-            assertThat(added).as("added since %s: each needs a major version", version.name()).isEmpty();
-        }
-    }
-
-    @Test
-    @DisplayName("a patch version changes no signature")
-    void aPatchVersionChangesNoSignature() {
-        String minor = majorMinor(PluginApiVersion.CURRENT);
-        for (final Version version : released) {
-            if (majorMinor(version.name()).equals(minor)) {
-                assertThat(current).as("the signatures of %s (same major and minor)", version.name())
-                        .containsExactlyElementsOf(version.lines());
-            }
-        }
+    @DisplayName("the version is the last release's with its signatures, or that release's n plus one")
+    void theVersionIsTheLastReleasesWithItsSignaturesOrThatReleasesNPlusOne() throws IOException {
+        new ReleasedPluginApi(Path.of("").toAbsolutePath()).verify(PluginApiVersion.CURRENT, current);
     }
 
     @Test
@@ -154,7 +105,7 @@ class PluginApiSignaturesTest {
                 .contains("field " + exposed + ".LIMIT:int protected static final =3")
                 .contains("method " + exposed + "#open():void public throws java.io.IOException");
         List<String> without = lines.stream().filter(l -> !l.contains("ForSubclasses")).toList();
-        assertThat(without.containsAll(lines)).as("removing it is seen by check 3").isFalse();
+        assertThat(without.containsAll(lines)).as("removing it is seen by the check").isFalse();
     }
 
     @Test
@@ -164,45 +115,5 @@ class PluginApiSignaturesTest {
         List<String> lines = PluginApiSignatures.of(getClass().getClassLoader(),
                 List.of(ExposedElsewhere.class.getName(), mode));
         assertThat(lines).contains("enum-constant " + mode + ".FIRST #0", "enum-constant " + mode + ".SECOND #1");
-    }
-
-    private static List<Version> sameMajor() {
-        String major = PluginApiVersion.CURRENT.substring(0, PluginApiVersion.CURRENT.indexOf('.'));
-        return released.stream().filter(v -> v.name().startsWith(major + ".")).toList();
-    }
-
-    private static String majorMinor(final String version) {
-        return version.substring(0, version.lastIndexOf('.'));
-    }
-
-    /// The type a member line belongs to: the name before its separator (`#` for a method or
-    /// record component, `.` before an enum constant's name).
-    private static String owner(final String line, final char separator) {
-        String element = line.substring(line.indexOf(' ') + 1);
-        element = element.substring(0, element.indexOf(' ') < 0 ? element.length() : element.indexOf(' '));
-        int end = separator == '#' ? element.indexOf('#') : element.lastIndexOf('.');
-        return element.substring(0, end);
-    }
-
-    /// The name in a type line: the word after its kind.
-    private static String typeName(final String[] words) {
-        for (int i = 0; i < words.length - 1; i++) {
-            if (List.of("interface", "enum", "record", "class", "annotation").contains(words[i])) {
-                String name = words[i + 1];
-                int generic = name.indexOf('<');
-                return generic < 0 ? name : name.substring(0, generic);
-            }
-        }
-        throw new IllegalStateException("no type name in " + String.join(" ", words));
-    }
-
-    /// One released version's list.
-    private record Version(String name, List<String> lines) {
-
-        /// The version as one number that sorts as major, minor, patch do.
-        long number() {
-            String[] p = name.split("\\.");
-            return (Long.parseLong(p[0]) << 40) | (Long.parseLong(p[1]) << 20) | Long.parseLong(p[2]);
-        }
     }
 }

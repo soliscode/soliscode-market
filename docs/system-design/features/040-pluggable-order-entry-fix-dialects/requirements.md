@@ -291,6 +291,9 @@ rebuilding it into the venue (`BOOT-INF/lib`) or by placing its jar in the direc
 named by `market.plugins.directory`. The plugin author MUST compile only against the
 published plugin API, `market-plugin-api`, and declare the version it was built
 against (ADR 051, T-0413; before it, `market-api` and Spring Boot's `loader.path`).
+Before the plugin API's 1.0 that version is `0.1.n`, and the venue loads only a
+plugin that declares its own version: any other refuses start-up and is told to be
+rebuilt (T-0585).
 
 #### Rule DEP-2 — Identical plugin jars across all venue processes
 Every process in a venue (primary + each standby, across all topologies) MUST load

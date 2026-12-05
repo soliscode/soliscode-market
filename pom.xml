@@ -55,8 +55,8 @@
     <properties>
         <!-- market's own version; the parent's revision is the parent's -->
         <revision>0.1-SNAPSHOT</revision>
-        <!-- T-0413 (ADR 051): the plugin API's own version, market-plugin-api's literal <version>. -->
-        <market-plugin-api.version>8.0.0</market-plugin-api.version>
+        <!-- T-0585 (ADR 051 §2): the plugin API's own version (0.1.n), market-plugin-api's literal <version>. -->
+        <market-plugin-api.version>0.1.0</market-plugin-api.version>
         <!-- T-0371: the test JVMs' flags, for Surefire (argLine) and Failsafe (below). A property, not a plain
              <argLine> in the plugins' configuration: JaCoCo's prepare-agent puts its agent in
              front of this property's value, and a plain <argLine> would drop the agent (no

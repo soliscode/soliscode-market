@@ -30,8 +30,8 @@ import com.soliscode.market.api.fixoe.spi.OeUserResponseView;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0413 (ADR 051 §2): the plugin API's version is one version everywhere it is written, and a
-/// plugin must declare its own.
+/// T-0413, T-0585 (ADR 051 §2): the plugin API's version, `0.1.n`, is one version everywhere it is
+/// written, and a plugin must declare its own.
 @Tag("unit")
 class PluginApiVersionTest {
 
@@ -47,7 +47,8 @@ class PluginApiVersionTest {
                 .isEqualTo(PluginApiVersion.CURRENT);
         assertThat(built.getProperty("root-property")).as("the root POM's market-plugin-api.version")
                 .isEqualTo(PluginApiVersion.CURRENT);
-        assertThat(PluginApiVersion.CURRENT).matches("\\d+\\.\\d+\\.\\d+");
+        assertThat(PluginApiVersion.CURRENT).as("0.1.n until the API's 1.0 (T-0585)")
+                .matches("0\\.1\\.(0|[1-9]\\d*)");
     }
 
     @Test

@@ -48,8 +48,9 @@ import org.jspecify.annotations.Nullable;
 /// plus `1128` for FIXT.1.1) and trailer (`10`) and sends via the Artio session.
 ///
 /// **Plugin API version (ADR 051).** A plugin MUST implement [#pluginApiVersion()] with
-/// `return PluginApiVersion.CURRENT;`. The venue loads a plugin only if that version is compatible
-/// with its own. No method has a default, so a plugin that lacks one does not compile.
+/// `return PluginApiVersion.CURRENT;`. The venue loads a plugin only if that version is its own
+/// (before the API's 1.0, no other version loads). No method has a default, so a plugin that
+/// lacks one does not compile.
 ///
 /// @see OePluginManifest
 /// @see OeRequestSink
@@ -65,7 +66,7 @@ public interface OeFixFormatPlugin {
     /// implement it with `return PluginApiVersion.CURRENT;`: the compiler copies the constant into
     /// the plugin.
     ///
-    /// @return the version, `MAJOR.MINOR.PATCH`
+    /// @return the version, `0.1.n` before the API's 1.0
     String pluginApiVersion();
 
     /// Returns the dialect's FIX session dictionary XML.

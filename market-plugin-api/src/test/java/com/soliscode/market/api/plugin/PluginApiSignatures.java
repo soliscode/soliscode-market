@@ -35,7 +35,7 @@ import java.util.stream.Stream;
 /// changes with every version by design.
 final class PluginApiSignatures {
 
-    /// The line kinds that, added to a type within a major version, break a plugin built before.
+    /// The line prefixes of an enum constant and a record component.
     static final String ENUM_CONSTANT = "enum-constant ";
     static final String RECORD_COMPONENT = "record-component ";
 

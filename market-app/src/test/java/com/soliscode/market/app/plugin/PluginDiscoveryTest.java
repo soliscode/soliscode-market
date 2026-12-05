@@ -40,30 +40,22 @@ class PluginDiscoveryTest {
     }
 
     @Test
-    @DisplayName("an incompatible version refuses start up and a disabled plugin is not checked")
-    void anIncompatibleVersionRefusesStartUpAndADisabledPluginIsNotChecked() throws IOException {
-        for (final Class<?> plugin : List.of(TestOePlugins.NextMajor.class, TestOePlugins.NewerMinor.class)) {
-            assertThatThrownBy(() -> discover(plugin, id -> true))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining(plugin.getName())
-                    .hasMessageContaining("this venue's " + PluginApiVersion.CURRENT);
-            List<OeFixFormatPlugin> found = discover(plugin, id -> !id.startsWith("test."));
-            assertThat(found).extracting(p -> p.manifest().formatId()).doesNotContain("test.next.major",
-                    "test.newer.minor").contains("fix.4.4.oe.standard");
+    @DisplayName("T-0585: any other version is told to be rebuilt, and a disabled plugin is not checked")
+    void anyOtherVersionIsToldToBeRebuiltAndADisabledPluginIsNotChecked() throws IOException {
+        for (final Other plugin : List.of(new Other(TestOePlugins.Older.class, "test.older", "8.0.0"),
+                new Other(TestOePlugins.Newer.class, "test.newer", "0.1.99"),
+                new Other(TestOePlugins.Malformed.class, "test.malformed", "not a version"))) {
+            assertThatThrownBy(() -> discover(plugin.type(), on -> true)).isInstanceOf(IllegalStateException.class)
+                    .hasMessage(rebuild("'" + plugin.id() + "' (" + plugin.type().getName() + ", "
+                            + jar(plugin.type()) + ")", "it declares plugin API version " + plugin.declared()));
+            assertThat(discover(plugin.type(), on -> !on.startsWith("test."))).extracting(p -> p.manifest().formatId())
+                    .doesNotContain(plugin.id()).contains("fix.4.4.oe.standard");
         }
     }
 
     @Test
-    @DisplayName("a 1.x plugin is told to be rebuilt, whether it declares its version or not, unless it is off")
-    void a1xPluginIsToldToBeRebuiltUnlessItIsOff() throws IOException {
-        for (final Class<?> plugin : List.of(TestOePlugins.OldMinor.class, TestOePlugins.OldBaseline.class)) {
-            String declared = plugin == TestOePlugins.OldMinor.class ? "1.1.0" : "1.0.0";
-            String id = plugin == TestOePlugins.OldMinor.class ? "test.old.minor" : "test.old.baseline";
-            assertThatThrownBy(() -> discover(plugin, on -> true)).isInstanceOf(IllegalStateException.class)
-                    .hasMessage(rebuild("'" + id + "' (" + plugin.getName() + ", " + jar(plugin) + ")",
-                            "it declares plugin API version " + declared));
-            assertThat(discover(plugin, on -> !on.startsWith("test."))).isNotEmpty();
-        }
+    @DisplayName("a plugin that cannot answer its version is told to be rebuilt, unless it is off")
+    void aPluginThatCannotAnswerItsVersionIsToldToBeRebuiltUnlessItIsOff() throws IOException {
         assertThatThrownBy(() -> discover(TestOePlugins.Undeclared.class, on -> true))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage(rebuild(named(TestOePlugins.Undeclared.class),
@@ -133,5 +125,9 @@ class PluginDiscoveryTest {
             final Predicate<String> on) {
         return PluginDiscovery.discover(OeFixFormatPlugin.class, plugins, p -> p.manifest().formatId(),
                 OeFixFormatPlugin::pluginApiVersion, on);
+    }
+
+    /// A test plugin that declares another version: its class, format id and declared version.
+    private record Other(Class<?> type, String id, String declared) {
     }
 }

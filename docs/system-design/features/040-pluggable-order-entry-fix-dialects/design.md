@@ -1317,7 +1317,7 @@ request with no 530 is still reported with type 7, which FIXP's request handler 
 It is for the whole venue, is read at start-up, and is beside `total-affected-semantics`. Any other
 value stops start-up, as for that enum. It changes only the "Unknown instrument" row.
 
-**The plugin API is 3.0.0** (ADR 051). Both changes are major. The 2.0.0 list is not edited, and 3.0.0 gets
+**The plugin API is 3.0.0** (ADR 051; since T-0585 the API is numbered `0.1.n`, and this section's and the later sections' version numbers, 3.0.0 to 7.0.0, are history). Both changes are major. The 2.0.0 list is not edited, and 3.0.0 gets
 its own. Every 2.x plugin must be rebuilt. No release had 2.0.0.
 - **`OeMassCancelView.side()`,** with no default, is an `OeMassCancelSide`, parsed once as 530 is: `ABSENT`,
   `VALID` with its `OeSide`, or `INVALID`. Only a missing field is `ABSENT`. An empty or unknown value is
@@ -1873,7 +1873,8 @@ class path and its plugin directory (ADR 051), so the plugin jar must be in one 
   the venue puts every `*.jar` there on one class loader, child of its own, and
   discovers the plugins through it. The plugin compiles against the published
   `market-plugin-api` artifact alone, and declares the plugin API version it was
-  built against; the venue loads it only if that version is compatible with its own.
+  built against; the venue loads it only if that version is its own (before the API's 1.0, `0.1.n`
+  and no other version: T-0585).
   This is the third-party drop-in path ([ADR 051](../../system/decisions/051-plugin-api-artifact.md),
   T-0413, which replaced the `PropertiesLauncher` route sketched here before).
 

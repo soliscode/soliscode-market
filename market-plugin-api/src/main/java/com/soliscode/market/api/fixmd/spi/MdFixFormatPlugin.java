@@ -46,8 +46,8 @@ import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 /// TargetCompID, SendingTime) and trailer (CheckSum) and returns the framed message.
 ///
 /// **Plugin API version (ADR 051).** A plugin MUST implement [#pluginApiVersion()] with
-/// `return PluginApiVersion.CURRENT;`. The venue loads a plugin only if that version is compatible
-/// with its own.
+/// `return PluginApiVersion.CURRENT;`. The venue loads a plugin only if that version is its own
+/// (before the API's 1.0, no other version loads).
 ///
 /// @see PluginManifest
 /// @see StartupContext
@@ -64,7 +64,7 @@ public interface MdFixFormatPlugin {
     /// implement it with `return PluginApiVersion.CURRENT;`: the compiler copies the constant into
     /// the plugin.
     ///
-    /// @return the version, `MAJOR.MINOR.PATCH`
+    /// @return the version, `0.1.n` before the API's 1.0
     String pluginApiVersion();
 
     /// Returns the FIX dictionary XML used by this plugin. For a standalone plugin

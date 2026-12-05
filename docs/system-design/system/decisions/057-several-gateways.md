@@ -325,7 +325,7 @@ Built as the sections above say, with these departures and details:
   `market-session`) holds the layout; outside a cluster the acceptor, poller, installer and GTD monitor
   behave as before.
 - **Section 5.** A session's gateway is a component of the plugin API's `Session` record, which makes
-  the plugin API 8.0.0 (ADR 051; #585 renumbers it `0.1.n`, by the user's decision). A removed session's
+  the plugin API 8.0.0 (ADR 051), which T-0585 renumbered 0.1.0 by the user's decision. A removed session's
   gateway is loaded from its `market_sessions` row (V23) into the membership service
   (`noteRemovedGateway`). A manifest host can name its `orderEntryPort` (the test's gateways share one
   address); gateways 2 and up have Aeron port blocks of their own from `aeronBasePort + 4000` (and

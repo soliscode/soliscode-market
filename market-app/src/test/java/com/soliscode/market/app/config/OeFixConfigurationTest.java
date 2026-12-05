@@ -52,6 +52,7 @@ import com.soliscode.market.api.fixoe.spi.OeRejectView;
 import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.api.fixoe.spi.OeStartupContext;
 import com.soliscode.market.api.fixoe.spi.OeThrottleExtension;
+import com.soliscode.market.api.plugin.PluginApiVersion;
 import com.soliscode.market.app.plugin.PluginClassLoader;
 import com.soliscode.market.app.plugin.TestOePlugins;
 import com.soliscode.market.session.OeOutboundSender;
@@ -369,13 +370,13 @@ class OeFixConfigurationTest {
     @DisplayName("registry refuses a directory plugin that declares an incompatible plugin api version")
     void registryRefusesADirectoryPluginThatDeclaresAnIncompatiblePluginApiVersion(@TempDir final Path dir)
             throws IOException {
-        Files.write(dir.resolve("next-major.jar"), serviceJar(TestOePlugins.NextMajor.class.getName()));
+        Files.write(dir.resolve("newer.jar"), serviceJar(TestOePlugins.Newer.class.getName()));
         try (PluginClassLoader plugins = PluginClassLoader.open(dir, getClass().getClassLoader())) {
             assertThatThrownBy(() -> configuration.oeFixPluginRegistry(bind(Map.of()), plugins))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("'test.next.major'")
-                    .hasMessageContaining("declares plugin API version 9.0.0")
-                    .hasMessageContaining("start-up refused");
+                    .hasMessageContaining("'test.newer'")
+                    .hasMessageContaining("it declares plugin API version 0.1.99")
+                    .hasMessageContaining("Rebuild it for API " + PluginApiVersion.CURRENT);
         }
     }
 

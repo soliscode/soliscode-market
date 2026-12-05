@@ -44,28 +44,26 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// T-0413 (ADR 051 §2): the FIX market-data registry discovers its plugins through the plugin
-/// class loader and refuses start-up for one that declares an incompatible plugin API version.
+/// T-0413, T-0585 (ADR 051 §2): the FIX market-data registry discovers its plugins through the plugin
+/// class loader and refuses start-up for one that declares any version but the venue's.
 @Tag("unit")
 class MdFixPluginDiscoveryTest {
 
     @Test
-    @DisplayName("the registry refuses a directory plugin that declares another major version")
-    void theRegistryRefusesADirectoryPluginThatDeclaresAnotherMajorVersion(@TempDir final Path dir)
-            throws IOException {
-        assertRefused(dir, NextMajorMdPlugin.class, "Plugin 'test.md.next.major' ("
-                + NextMajorMdPlugin.class.getName() + ", " + jar(NextMajorMdPlugin.class)
-                + ") declares plugin API version 9.0.0, which this venue's " + PluginApiVersion.CURRENT
-                + " does not load (the same major version and a minor version no newer is needed, ADR 051);"
-                + " start-up refused");
+    @DisplayName("the registry refuses a directory plugin that declares a newer version and says to rebuild it")
+    void theRegistryRefusesADirectoryPluginThatDeclaresANewerVersion(@TempDir final Path dir) throws IOException {
+        assertRefused(dir, NewerMdPlugin.class, "Start-up refused. Plugin 'test.md.newer' ("
+                + NewerMdPlugin.class.getName() + ", " + jar(NewerMdPlugin.class) + ") does not work with plugin API "
+                + PluginApiVersion.CURRENT + ": it declares plugin API version 0.1.99. Rebuild it for API "
+                + PluginApiVersion.CURRENT + ".");
     }
 
     @Test
-    @DisplayName("a market data plugin built for API 1.x is told to be rebuilt, in exactly these words")
-    void aMarketDataPluginBuiltForApi1IsToldToBeRebuilt(@TempDir final Path dir) throws IOException {
+    @DisplayName("a market data plugin built for an older API is told to be rebuilt, in exactly these words")
+    void aMarketDataPluginBuiltForAnOlderApiIsToldToBeRebuilt(@TempDir final Path dir) throws IOException {
         assertRefused(dir, OldMdPlugin.class, "Start-up refused. Plugin 'test.md.old' ("
                 + OldMdPlugin.class.getName() + ", " + jar(OldMdPlugin.class) + ") does not work with plugin API "
-                + PluginApiVersion.CURRENT + ": it declares plugin API version 1.1.0. Rebuild it for API "
+                + PluginApiVersion.CURRENT + ": it declares plugin API version 8.0.0. Rebuild it for API "
                 + PluginApiVersion.CURRENT + ".");
     }
 
@@ -95,21 +93,21 @@ class MdFixPluginDiscoveryTest {
         }
     }
 
-    /// A market-data plugin declaring plugin API 9.0.0.
-    public static final class NextMajorMdPlugin extends BaseMdPlugin {
+    /// A market-data plugin declaring plugin API 0.1.99, newer than the venue's.
+    public static final class NewerMdPlugin extends BaseMdPlugin {
 
         /// Creates the plugin.
-        public NextMajorMdPlugin() {
-            super("test.md.next.major", "9.0.0");
+        public NewerMdPlugin() {
+            super("test.md.newer", "0.1.99");
         }
     }
 
-    /// A market-data plugin declaring plugin API 1.1.0.
+    /// A market-data plugin declaring plugin API 8.0.0, the version before 0.1.0.
     public static final class OldMdPlugin extends BaseMdPlugin {
 
         /// Creates the plugin.
         public OldMdPlugin() {
-            super("test.md.old", "1.1.0");
+            super("test.md.old", "8.0.0");
         }
     }
 

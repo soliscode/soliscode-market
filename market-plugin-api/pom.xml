@@ -11,10 +11,10 @@
     </parent>
 
     <artifactId>market-plugin-api</artifactId>
-    <!-- T-0413 (ADR 051): the plugin API's own semantic version, independent of market's 0.1.N.
-         It changes only by the rule in ADR 051 §2; the root POM's market-plugin-api.version names
-         the same version (PluginApiVersionTest checks both against PluginApiVersion.CURRENT). -->
-    <version>8.0.0</version>
+    <!-- T-0585 (ADR 051 §2): the plugin API's own version, 0.1.n until its 1.0, independent of
+         market's 0.1.N; n goes up only when the API changes. The root POM's market-plugin-api.version
+         names the same version (PluginApiVersionTest checks both against PluginApiVersion.CURRENT). -->
+    <version>0.1.0</version>
     <packaging>jar</packaging>
 
     <description>The plugin interfaces (FIX order-entry dialects, FIX market-data formats) and the core

@@ -94,6 +94,13 @@ version="0.1.${n}"
 previous="${last:+v0.1.${last}}"
 echo "release: ${version} from $(git rev-parse --short HEAD) (tree ${tree})"
 
+# T-0585 (ADR 051 §2): the plugin API's number against the release before this one, run before the
+# tag exists (after it, the newest tag would be this release and the check would compare the tree
+# with itself). The install below skips the unit tests, so this is the release's own run of it.
+api_log="$(mktemp -t market-release-plugin-api.XXXXXX)"
+mvn -o -pl market-plugin-api test -Dtest=PluginApiSignaturesTest -Djacoco.check.skip=true > "$api_log" 2>&1 \
+    || { echo "release: the plugin API changed without a new 0.1.n, or its check failed (log: ${api_log})" >&2; exit 1; }
+
 # T-0475: since parent 0.1.19 this install also runs the integration tests (Failsafe does not
 # read -DskipTests), the @Tag("release") ones among them; a failure names its log.
 install_log="$(mktemp -t market-release-install.XXXXXX)"

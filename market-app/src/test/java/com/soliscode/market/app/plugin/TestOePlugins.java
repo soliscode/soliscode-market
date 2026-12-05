@@ -127,55 +127,42 @@ public final class TestOePlugins {
         }
     }
 
-    /// Declares API 1.1.0, the last 1.x version.
-    public static final class OldMinor extends Base {
+    /// Declares 8.0.0, the API's version before it was numbered 0.1.n (T-0585).
+    public static final class Older extends Base {
         /// Creates the plugin.
-        public OldMinor() {
-            super("test.old.minor");
+        public Older() {
+            super("test.older");
         }
 
         @Override
         public String pluginApiVersion() {
-            return "1.1.0";
+            return "8.0.0";
         }
     }
 
-    /// Declares API 1.0.0.
-    public static final class OldBaseline extends Base {
+    /// Declares a version newer than the venue's.
+    public static final class Newer extends Base {
         /// Creates the plugin.
-        public OldBaseline() {
-            super("test.old.baseline");
+        public Newer() {
+            super("test.newer");
         }
 
         @Override
         public String pluginApiVersion() {
-            return "1.0.0";
+            return "0.1.99";
         }
     }
 
-    /// Declares the next major version.
-    public static final class NextMajor extends Base {
+    /// Declares something that is not a version.
+    public static final class Malformed extends Base {
         /// Creates the plugin.
-        public NextMajor() {
-            super("test.next.major");
+        public Malformed() {
+            super("test.malformed");
         }
 
         @Override
         public String pluginApiVersion() {
-            return "9.0.0";
-        }
-    }
-
-    /// Declares a minor version newer than the venue's.
-    public static final class NewerMinor extends Base {
-        /// Creates the plugin.
-        public NewerMinor() {
-            super("test.newer.minor");
-        }
-
-        @Override
-        public String pluginApiVersion() {
-            return "8.99.0";
+            return "not a version";
         }
     }
 
