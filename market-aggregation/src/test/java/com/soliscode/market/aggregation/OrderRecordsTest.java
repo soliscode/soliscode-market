@@ -19,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class OrderRecordsTest {
 
     private static final long FIRST = 0x1111L;
-    private static final byte[] BLOCK = {1, 2, 3};
+    /// A valid block that counts nothing in the totals (T-0584: a record decodes its block).
+    private static final byte[] BLOCK = RecordFeed.anyBlock(1, "X");
 
     private final OrderRecords records = new OrderRecords(2);
     private long reports;
@@ -234,6 +235,6 @@ class OrderRecordsTest {
 
         assertThat(records.all()).containsExactly(first, second, late);
         assertThat(first.origin().logPosition()).isEqualTo(300);
-        assertThat(first.block()).containsExactly(1, 2, 3).isNotSameAs(BLOCK);
+        assertThat(first.block()).isEqualTo(BLOCK).isNotSameAs(BLOCK);
     }
 }

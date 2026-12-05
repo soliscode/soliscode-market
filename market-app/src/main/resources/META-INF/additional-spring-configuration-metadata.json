@@ -172,6 +172,12 @@
       "description": "How long a report stays in the tail of a session that is logged on, counted in the log time of the entries of the session's gateway (a duration; ADR 056). After a gateway is lost, its sessions are sent again every report from this long before the gateway's last entry. A logged-off session's tail keeps every report since this long before its logoff, up to the shard's day end. The value is part of the replica's state: give every replica the same, and to change it start every replica without its checkpoints. Read only with the aggregation-replica profile."
     },
     {
+      "name": "market.aggregation.totals-interval",
+      "type": "java.time.Duration",
+      "defaultValue": "10ms",
+      "description": "How often this replica publishes the changes of its totals to the gateways that subscribe (a duration; ADR 058): each firm's open exposure and resting orders, and each account's positions and daily volumes, split by gateway, each publication with the place of every shard it covers. A publication goes every interval even when nothing changed, so that a gateway sees a lost one at once. Several gateways' copies are kept fresh by it: keep it several times smaller than their market.session.firm-totals.max-age. Read only with the aggregation-replica profile and market.aggregation.gateway-endpoint set."
+    },
+    {
       "name": "market.cluster.member-id",
       "type": "java.lang.Integer",
       "description": "This process's member id in the matching cluster, 0 to n-1. Required with the matching-member profile; start-up fails if it is unset."
@@ -421,10 +427,22 @@
       "description": "How long, in seconds, after start-up the venue waits for its FIX libraries, order-entry recovery and cluster feed before it reports that it is not ready."
     },
     {
+      "name": "market.session.firm-totals.max-age",
+      "type": "java.time.Duration",
+      "defaultValue": "1s",
+      "description": "With several gateways (market.session.gateways above 1), the largest age of a gateway's copy of the other gateways' published totals before market.session.firm-totals.when-stale applies (a duration, 10 ms to 1 s; ADR 058). The age is the larger of the time since the last publication taken and how long the shards have been known to be past the publication's places. It bounds how far a firm traded from several gateways can pass a firm-wide limit. Keep it several times the replicas' market.aggregation.totals-interval. Read only with the session-active profile on a matching cluster."
+    },
+    {
+      "name": "market.session.firm-totals.when-stale",
+      "type": "java.lang.String",
+      "defaultValue": "reject",
+      "description": "With several gateways, what a gateway does when its copy of the published totals is older than market.session.firm-totals.max-age (ADR 058): reject (an order that adds exposure is rejected, with the text 'Firm-wide totals are older than the bound', when a firm-wide limit applies to a firm with a session on another gateway, or an account's position or daily volume limit applies) or continue (the order is checked against the copy as it is). Read only with the session-active profile on a matching cluster."
+    },
+    {
       "name": "market.session.alive-interval",
       "type": "java.time.Duration",
       "defaultValue": "10s",
-      "description": "On a matching cluster (market.transport.matching-channel.type=CLUSTER), how long a gateway sends a shard nothing before it sends it an entry that says only that it is there (a duration; ADR 056). The shard's log then shows until when the gateway was there, which bounds what its sessions are sent again after it is lost: every report from market.aggregation.report-hold before the gateway's last entry. A busy gateway sends none. Read only with the session-active profile and the CLUSTER matching channel."
+      "description": "On a matching cluster (market.transport.matching-channel.type=CLUSTER), how long a gateway sends a shard nothing before it sends it an entry that says only that it is there (a duration; ADR 056). The shard's log then shows until when the gateway was there, which bounds what its sessions are sent again after it is lost: every report from market.aggregation.report-hold before the gateway's last entry. A busy gateway sends none. Read only with the session-active profile and the CLUSTER matching channel. With several gateways (market.session.gateways above 1) the interval is the smaller of this and a quarter of market.session.firm-totals.max-age, so that the age of the gateway's copy of the published totals is measured while it is idle (ADR 058)."
     },
     {
       "name": "market.session.closed-orders.context-retention",

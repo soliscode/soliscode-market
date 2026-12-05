@@ -372,6 +372,14 @@ A replica of the aggregation cluster (ADR 055) reports nine gauges of its own, a
 - `aggregation.replica.shard.moves`: how often the reader moved to another member.
 - `aggregation.replica.shard.reports-passed-by`: reports that named an order without a record: the resting side of an order older than the replica's start, the reports of an order that has ended, and those of a moved instrument. `aggregation.replica.shard.clashes`: orders that had the key or the order id of an open record when they were met; both records are kept.
 
+### Gateway's Copy of the Published Totals (T-0584)
+
+On a matching cluster with more than one gateway, each gateway keeps a copy of the other gateways' totals (ADR 058) and registers:
+
+- `session.firm-totals.age`: the copy's age in milliseconds (ADR 058 section 5), -1 while it holds no copy.
+- `session.firm-totals.stale`: 1 while the age is past `market.session.firm-totals.max-age`, else 0. The gateway's totals thread takes it about every millisecond, so it follows the age with no order; each change is also one log line (WARN when stale, INFO when fresh again).
+- `session.firm-totals.stale-rejections`: the orders rejected for a stale copy (`when-stale=reject`).
+
 ### Stop-List Depth
 
 Stop-list depth: `market.matching.stop-list-depth` (gauge, per-instrument label) — total number of resting stop orders in the StopList for each instrument. Useful for capacity planning and detecting stop-order accumulation near key price levels.

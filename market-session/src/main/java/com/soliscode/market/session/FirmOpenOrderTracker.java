@@ -57,21 +57,72 @@ public final class FirmOpenOrderTracker {
     /// @param newNotional the order's notional after the change
     /// @return `true` if within the limit and counted; `false` if breached
     public boolean tryReplaceOrder(final int firmId, final long orderId, final long newNotional) {
+        return tryReplaceOrder(firmId, orderId, newNotional, 0L);
+    }
+
+    /// T-0584 (ADR 058, section 4): as [#tryReplaceOrder(int, long, long)], with the other gateways'
+    /// open exposure of the firm added to its sum for the limit's test only; it is not counted here.
+    ///
+    /// @param firmId the firm identifier
+    /// @param orderId the order identifier
+    /// @param newNotional the order's new notional
+    /// @param others the other gateways' open exposure of the firm, from the published totals
+    /// @return `true` if counted, `false` if the limit would be exceeded
+    public boolean tryReplaceOrder(final int firmId, final long orderId, final long newNotional,
+            final long others) {
+        return tryReplaceOrder(firmId, orderId, newNotional, others, firmExposureLimits.getOrDefault(firmId, -1L));
+    }
+
+    /// T-0584: as [#tryReplaceOrder(int, long, long, long)], against a limit that the caller resolved
+    /// (Rule N-2F's `MAX_FIRM_OPEN_EXPOSURE`) in place of the limits this tracker was made with, which
+    /// are known only for the firms registered when it was made.
+    ///
+    /// @param firmId the firm identifier
+    /// @param orderId the order identifier
+    /// @param newNotional the order's new notional
+    /// @param others the other gateways' open exposure of the firm, from the published totals
+    /// @param limit the firm's limit; 0 or less for none
+    /// @return `true` if counted, `false` if the limit would be exceeded
+    public boolean tryReplaceOrder(final int firmId, final long orderId, final long newNotional,
+            final long others, final long limit) {
         if (firmId == 0) {
             return true;
         }
         FirmExposureRecord record = getOrCreate(firmId);
-        long limit = firmExposureLimits.getOrDefault(firmId, -1L);
         synchronized (record) {
             OrderEntry current = byOrderId.get(orderId);
             long delta = newNotional - (current != null ? current.notional : 0L);
-            if (limit > 0 && delta > 0 && Notional.add(record.runningSum, delta) > limit) {
+            if (limit > 0 && delta > 0 && Notional.add(Notional.add(record.runningSum, others), delta) > limit) {
                 return false;
             }
             record.runningSum = Notional.add(record.runningSum, delta);
             byOrderId.put(orderId, new OrderEntry(firmId, newNotional));
         }
         return true;
+    }
+
+    /// T-0584 (ADR 058, section 4): counts an open order that a gateway reads back, at what its block
+    /// says the gateway counted. No limit applies: the order is open already.
+    ///
+    /// @param firmId the order's firm; `0` is not tracked
+    /// @param orderId the order
+    /// @param notional what was counted for it
+    public void installOrder(final int firmId, final long orderId, final long notional) {
+        if (firmId == 0 || notional <= 0L) {
+            return;
+        }
+        FirmExposureRecord record = getOrCreate(firmId);
+        synchronized (record) {
+            OrderEntry current = byOrderId.get(orderId);
+            record.runningSum = Notional.add(record.runningSum, notional - (current != null ? current.notional : 0L));
+            byOrderId.put(orderId, new OrderEntry(firmId, notional));
+        }
+    }
+
+    /// T-0584: forgets every order: a read-back that starts again builds the counts again.
+    public void reset() {
+        byOrderId.clear();
+        byFirmId.clear();
     }
 
     /// Stops counting an order: what is counted for it leaves its firm's sum. No effect for an

@@ -33,7 +33,11 @@ import org.jspecify.annotations.Nullable;
 /// | 108 | pegLimitPrice | long |
 /// | 116 | execInst | int: the flags |
 /// | 120 | counted | long: the value that the gateway counted against the session's open exposure (T-0543) |
-/// | 128 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, `ExecInst` as sent |
+/// | 128 | firmCounted | long: the value that the gateway counted against the firm's open exposure (T-0584) |
+/// | 136 | multiplier | long: the contract multiplier of the notional basis the gateway applies (T-0584) |
+/// | 144 | priceBasis | int: that basis's [PriceBasis]: 1 per unit, 2 percent of par (T-0584) |
+/// | 148 | restingCounted | int: 1 if the gateway counted the order in its firm's resting orders, else 0 (T-0584) |
+/// | 152 | the texts | `ClOrdID`, the expiry date, the account, `SenderCompID`, `ExecInst` as sent |
 ///
 /// A text is a 16-bit length and that many bytes, one for each character as the decoder gave it
 /// (read back as ISO-8859-1; a character that is not one byte is written as `?`); a text that the
@@ -44,8 +48,10 @@ import org.jspecify.annotations.Nullable;
 /// copies its bytes before its send returns. Decoding allocates; it is not on the order path.
 public final class ClientBlock {
 
-    /// The version of the layout above. 2 is T-0543's: the counted value, and the replace's type.
-    public static final int VERSION = 2;
+    /// The version of the layout above. 2 is T-0543's: the counted value, and the replace's type. 3
+    /// is T-0584's (ADR 058, section 1): what the gateway counted for the order's firm, and the
+    /// notional basis it applies.
+    public static final int VERSION = 3;
     /// Type: an order whose entry also holds its matching command.
     public static final int TYPE_ORDER = 1;
     /// Type: an order that entered suspended (`ExecInst` S): its entry has no matching command.
@@ -85,7 +91,13 @@ public final class ClientBlock {
     private static final int PEG_LIMIT_OFFSET = 108;
     private static final int EXEC_INST_OFFSET = 116;
     private static final int COUNTED_OFFSET = 120;
-    private static final int TEXTS_OFFSET = 128;
+    private static final int FIRM_COUNTED_OFFSET = 128;
+    private static final int MULTIPLIER_OFFSET = 136;
+    private static final int PRICE_BASIS_OFFSET = 144;
+    private static final int RESTING_COUNTED_OFFSET = 148;
+    private static final int TEXTS_OFFSET = 152;
+    private static final int BASIS_PER_UNIT = 1;
+    private static final int BASIS_PERCENT_OF_PAR = 2;
     private static final int TEXTS = 5;
     private static final char REPLACEMENT = 0xFFFD;
 
@@ -112,7 +124,9 @@ public final class ClientBlock {
         /// The block's type is not one that this release reads.
         UNKNOWN_TYPE,
         /// The block's length disagrees with the bytes given, or a text runs past its end.
-        BAD_LENGTH
+        BAD_LENGTH,
+        /// T-0584: a fixed field holds a value that no gateway writes (a notional basis).
+        BAD_VALUE
     }
 
     /// A block that was not decoded.
@@ -147,8 +161,12 @@ public final class ClientBlock {
     /// @param senderCompId the sender, or `null`
     /// @param execInstText `ExecInst` as sent, or `null`
     /// @param counted the value that the gateway counted against the session's open exposure
+    /// @param firmCounted the value that the gateway counted against the firm's open exposure (T-0584)
+    /// @param restingCounted whether the gateway counted the order in its firm's resting orders
+    /// @param basis the notional basis that the gateway applies to the instrument's fills
     public record Order(int type, OrderContext order, @Nullable String account, @Nullable String senderCompId,
-            @Nullable String execInstText, long counted) {
+            @Nullable String execInstText, long counted, long firmCounted, boolean restingCounted,
+            NotionalBasis basis) {
     }
 
     /// Writes an order into this block, replacing what it held.
@@ -177,6 +195,7 @@ public final class ClientBlock {
         INT.set(bytes, LENGTH_OFFSET, end);
         putNumbers(order);
         LONG.set(bytes, COUNTED_OFFSET, 0L);
+        firmCounts(0L, false, NotionalBasis.DEFAULT);
         length = end;
         return true;
     }
@@ -201,6 +220,24 @@ public final class ClientBlock {
     /// @param value the counted value, 0 if the gateway counts none
     public void counted(final long value) {
         LONG.set(bytes, COUNTED_OFFSET, value);
+    }
+
+    /// T-0584 (ADR 058, section 1): sets, in the block that [#encode] last wrote, what the gateway
+    /// counted for the order's firm and the notional basis that it applies to the instrument's
+    /// fills. Like [#counted], known only after the checks.
+    ///
+    /// @param firmCounted the value counted against the firm's open exposure, 0 if none
+    /// @param restingCounted whether the order was counted in its firm's resting orders
+    /// @param basis the notional basis
+    public void firmCounts(final long firmCounted, final boolean restingCounted, final NotionalBasis basis) {
+        LONG.set(bytes, FIRM_COUNTED_OFFSET, firmCounted);
+        LONG.set(bytes, MULTIPLIER_OFFSET, basis.multiplier());
+        int code = switch (basis.priceBasis()) {
+            case PER_UNIT -> BASIS_PER_UNIT;
+            case PERCENT_OF_PAR -> BASIS_PERCENT_OF_PAR;
+        };
+        INT.set(bytes, PRICE_BASIS_OFFSET, code);
+        INT.set(bytes, RESTING_COUNTED_OFFSET, restingCounted ? 1 : 0);
     }
 
     private void putNumbers(final OrderContext order) {
@@ -351,7 +388,20 @@ public final class ClientBlock {
             throw new RefusedException(Refusal.BAD_LENGTH, "a client block with no ClOrdID");
         }
         return new Order(type, numbers(source, offset, clOrdId, expireDate), account, senderCompId, execInstText,
-                (long) LONG.get(source, offset + COUNTED_OFFSET));
+                (long) LONG.get(source, offset + COUNTED_OFFSET), (long) LONG.get(source, offset + FIRM_COUNTED_OFFSET),
+                (int) INT.get(source, offset + RESTING_COUNTED_OFFSET) != 0, basis(source, offset));
+    }
+
+    private static NotionalBasis basis(final byte[] source, final int offset) {
+        int code = (int) INT.get(source, offset + PRICE_BASIS_OFFSET);
+        long multiplier = (long) LONG.get(source, offset + MULTIPLIER_OFFSET);
+        PriceBasis priceBasis = code == BASIS_PER_UNIT ? PriceBasis.PER_UNIT
+                : code == BASIS_PERCENT_OF_PAR ? PriceBasis.PERCENT_OF_PAR : null;
+        if (priceBasis == null || multiplier < 1) {
+            throw new RefusedException(Refusal.BAD_VALUE, "a client block with notional basis " + code
+                    + " and multiplier " + multiplier);
+        }
+        return new NotionalBasis(priceBasis, multiplier);
     }
 
     private static OrderContext numbers(final byte[] source, final int at, final String clOrdId,

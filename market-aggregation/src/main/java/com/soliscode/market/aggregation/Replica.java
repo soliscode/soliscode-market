@@ -58,6 +58,8 @@ public final class Replica implements AutoCloseable {
     private volatile @Nullable LeaderWatch watch;
     private volatile @Nullable CheckpointServer server;
     private volatile @Nullable ReadBackServer readBackServer;
+    private volatile @Nullable TotalsPublisher totalsPublisher;
+    private long nextTotals;
     private volatile boolean stopping;
     private volatile @Nullable String stoppedBecause;
     private volatile boolean ready;
@@ -116,6 +118,7 @@ public final class Replica implements AutoCloseable {
         if (gateways != null) {
             // T-0543: an answer is assembled on the applying thread, and sent from the server's.
             this.readBackServer = new ReadBackServer(client, gateways, this::inspect, this::ready);
+            this.totalsPublisher = new TotalsPublisher(client, gateways); // T-0584
         }
         thread.start();
     }
@@ -247,6 +250,7 @@ public final class Replica implements AutoCloseable {
         readiness();
         // Every turn: a record that waited for its entry is applied on a poll that reads nothing new.
         publish(state);
+        publishTotals(state, now);
         Inspection asked = inspection.getAndSet(null);
         if (asked != null) {
             try {
@@ -260,6 +264,28 @@ public final class Replica implements AutoCloseable {
             }
         }
         return work;
+    }
+
+    /// T-0584 (ADR 058, section 3): each interval, the totals' changes (and a whole snapshot when a
+    /// subscription waits for one) go to the publisher. A replica that is not ready publishes nothing,
+    /// and keeps its changes for later; with no subscriber, the changes are forgotten.
+    private void publishTotals(final OrderRecords state, final long now) {
+        TotalsPublisher publisher = totalsPublisher;
+        if (publisher == null || now - nextTotals < 0) {
+            return;
+        }
+        nextTotals = now + settings.readBack().totalsInterval().toNanos();
+        if (!publisher.anySubscriber()) {
+            state.totals().clearChanges();
+            return;
+        }
+        if (!ready) {
+            return;
+        }
+        TotalsProtocol.Snapshot changes = TotalsProtocol.changes(state);
+        state.totals().clearChanges();
+        publisher.hand(new TotalsPublisher.Turn(changes, publisher.wholeWanted() ? TotalsProtocol.whole(state)
+                : null));
     }
 
     /// Publishes what the gauges read: the applying thread alone reads the records themselves.
@@ -401,6 +427,22 @@ public final class Replica implements AutoCloseable {
         checkpointAsked = true;
     }
 
+    /// T-0584: how many gateways subscribe to the totals.
+    ///
+    /// @return the count, 0 with no gateway endpoint
+    public int totalsSubscribers() {
+        TotalsPublisher publisher = totalsPublisher;
+        return publisher == null ? 0 : publisher.subscribers();
+    }
+
+    /// T-0584: the totals' publications offered since the start.
+    ///
+    /// @return the count
+    public long totalsPublications() {
+        TotalsPublisher publisher = totalsPublisher;
+        return publisher == null ? 0L : publisher.publications();
+    }
+
     /// Whether the replica is ready: every shard caught up with once, and none waiting.
     ///
     /// @return whether it is ready
@@ -539,6 +581,7 @@ public final class Replica implements AutoCloseable {
             Thread.currentThread().interrupt();
         }
         CloseHelper.quietClose(readBackServer);
+        CloseHelper.quietClose(totalsPublisher);
         CloseHelper.quietClose(server);
         CloseHelper.quietClose(watch);
         CloseHelper.quietClose(aeron);

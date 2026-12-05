@@ -4,12 +4,15 @@
  */
 package com.soliscode.market.session;
 
+import java.util.Map;
+
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.TimeInForce;
 
@@ -75,7 +78,8 @@ class ReadBackInstallerTest {
     }
 
     @Test
-    @DisplayName("a suspended order is suspended, and is counted in neither the exposure nor the resting orders")
+    @DisplayName("a suspended order is suspended, is not counted in the session's exposure, and is counted in its "
+            + "session's resting orders as the live path counts it (T-0584)")
     void aSuspendedOrderIsNotCounted() {
         long orderId = orderId(SESSION, 12L);
         installer.order(block(ClientBlock.TYPE_SUSPENDED, order(orderId, "CL-S", TimeInForce.DAY.wireValue()), 250L),
@@ -89,7 +93,7 @@ class ReadBackInstallerTest {
         assertThat(store.lookupByClOrdId("CL-S")).isEqualTo(orderId);
         assertThat(exposure.exposureOf(SESSION)).isZero();
         assertThat(exposure.ordersTracked()).isZero();
-        assertThat(resting.total()).isZero();
+        assertThat(resting.total()).as("counted in its session, as when it was accepted").isEqualTo(1);
         assertThat(installer.orders()).isEqualTo(1);
         assertThat(installer.suspended()).isEqualTo(1);
     }
@@ -239,6 +243,70 @@ class ReadBackInstallerTest {
 
         assertThat(store.get(orderId)).isNotNull();
         assertThat(bare.orders()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("T-0584: with the firm tracker set, each open order's firmCounted is installed, suspended ones too")
+    void theFirmTrackerIsSeededFromFirmCounted() {
+        FirmOpenOrderTracker firms = new FirmOpenOrderTracker(Map.of(FIRM, 1L));
+        installer.firmExposure(firms);
+        long open = orderId(SESSION, 81L);
+        long suspendedOrder = orderId(SESSION, 82L);
+        long uncounted = orderId(SESSION, 83L);
+
+        installer.order(block(ClientBlock.TYPE_ORDER, order(open, "CL-O", TimeInForce.DAY.wireValue()), 10L, 700L,
+                true), false, 100L, 0L, 0L, "CL-O", "");
+        installer.order(block(ClientBlock.TYPE_SUSPENDED, order(suspendedOrder, "CL-S",
+                TimeInForce.DAY.wireValue()), 10L, 300L, false), true, 100L, 0L, 0L, "CL-S", "");
+        installer.order(block(ClientBlock.TYPE_ORDER, order(uncounted, "CL-U", TimeInForce.DAY.wireValue()), 10L, 0L,
+                false), false, 100L, 0L, 0L, "CL-U", "");
+
+        assertThat(firms.notionalOf(open)).isEqualTo(700L);
+        assertThat(firms.notionalOf(suspendedOrder)).as("the live path counts a suspended order").isEqualTo(300L);
+        assertThat(firms.notionalOf(uncounted)).as("no firm-wide limit counted it").isEqualTo(-1L);
+        assertThat(firms.exposureOf(FIRM)).as("over the tracker's limit: open already").isEqualTo(1_000L);
+    }
+
+    @Test
+    @DisplayName("T-0584: a suspended order is installed in its session's resting orders, and in its firm's only "
+            + "when its block says the firm counted it")
+    void aSuspendedOrderWithRestingCountedIsCounted() {
+        long counted = orderId(SESSION, 91L);
+        long notCounted = orderId(SESSION, 92L);
+
+        installer.order(block(ClientBlock.TYPE_SUSPENDED, order(counted, "CL-RC", TimeInForce.DAY.wireValue()), 250L,
+                0L, true), true, 100L, 0L, 0L, "CL-RC", "");
+        installer.order(block(ClientBlock.TYPE_SUSPENDED, order(notCounted, "CL-RN", TimeInForce.DAY.wireValue()),
+                250L, 0L, false), true, 100L, 0L, 0L, "CL-RN", "");
+
+        assertThat(resting.countedForFirm(counted)).isTrue();
+        assertThat(resting.countedForFirm(notCounted)).isFalse();
+        assertThat(resting.countOfSession(SESSION)).isEqualTo(2);
+        assertThat(resting.countOfFirm(FIRM)).isEqualTo(1);
+        assertThat(resting.total()).isEqualTo(2);
+        assertThat(exposure.ordersTracked()).as("a suspended order's session exposure is not counted").isZero();
+        assertThat(installer.suspended()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("T-0584: without the firm tracker set, firmCounted is read and nothing else changes")
+    void withoutTheFirmTrackerNothingIsSeeded() {
+        long orderId = orderId(SESSION, 95L);
+        installer.order(block(ClientBlock.TYPE_ORDER, order(orderId, "CL-F", TimeInForce.DAY.wireValue()), 10L, 700L,
+                true), false, 100L, 0L, 0L, "CL-F", "");
+
+        assertThat(store.get(orderId)).isNotNull();
+        assertThat(resting.countOfFirm(FIRM)).isEqualTo(1);
+        assertThat(exposure.exposureOf(SESSION)).isEqualTo(10L);
+    }
+
+    private static ClientBlock.Order block(final int type, final OrderContext order, final long counted,
+            final long firmCounted, final boolean restingCounted) {
+        ClientBlock block = new ClientBlock();
+        assertThat(block.encode(type, order, "ACC-1", "SENDER", null)).isTrue();
+        block.counted(counted);
+        block.firmCounts(firmCounted, restingCounted, NotionalBasis.DEFAULT);
+        return ClientBlock.decode(block.bytes(), 0, block.length());
     }
 
     private static long orderId(final int session, final long count) {

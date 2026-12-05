@@ -15,6 +15,7 @@ import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.cluster.ClientBlockReader;
 import com.soliscode.market.cluster.ClusterProtocol;
@@ -177,12 +178,44 @@ final class RecordFeed {
         return ClientBlock.decode(Arrays.copyOf(encoder.bytes(), encoder.length()), 0, encoder.length());
     }
 
+    /// T-0584: a decoded client block of an order of session 1 and firm 3 on instrument 4, at the
+    /// price 1,000, of an account, on a side, with what the gateway counted for its firm and the
+    /// notional basis it applies.
+    static ClientBlock.Order counted(final int type, final long orderId, final String sender, final String clOrdId,
+            final long quantity, final int side, final int account, final long firmCounted,
+            final boolean restingCounted, final NotionalBasis basis) {
+        ClientBlock encoder = new ClientBlock();
+        OrderContext order = new OrderContext(orderId, clOrdId, 4, 1, side, 0, 1, 1_000L, quantity, 0L, 0L, account,
+                3, 0L, 9L, null, 0L, (byte) 0, 0, 0L, 0);
+        assertThat(encoder.encode(type, order, "ACC", sender, null)).isTrue();
+        encoder.counted(quantity * 1_000L);
+        encoder.firmCounts(firmCounted, restingCounted, basis);
+        return ClientBlock.decode(Arrays.copyOf(encoder.bytes(), encoder.length()), 0, encoder.length());
+    }
+
     /// A block's bytes, as the log holds them.
     static byte[] bytes(final ClientBlock.Order block) {
         ClientBlock encoder = new ClientBlock();
         assertThat(encoder.encode(block.type(), block.order(), block.account(), block.senderCompId(),
                 block.execInstText())).isTrue();
         encoder.counted(block.counted());
+        encoder.firmCounts(block.firmCounted(), block.restingCounted(), block.basis());
+        return Arrays.copyOf(encoder.bytes(), encoder.length());
+    }
+
+    /// T-0584: the bytes of a valid block of an order that counts nothing in the totals, for a test
+    /// that makes records by hand: a record decodes its block for the totals.
+    static byte[] anyBlock(final long orderId, final String clOrdId) {
+        return bytes(block(ClientBlock.TYPE_ORDER, orderId, "S1", clOrdId, 100));
+    }
+
+    /// T-0584: as [#anyBlock], about a given length: its account text fills it out.
+    static byte[] paddedBlock(final long orderId, final String clOrdId, final int length) {
+        ClientBlock encoder = new ClientBlock();
+        OrderContext order = new OrderContext(orderId, clOrdId, 4, 1, 0, 0, 1, 1_000L, 100, 0L, 0L, 7, 3, 0L, 9L,
+                null, 0L, (byte) 0, 0, 0L, 0);
+        int fill = Math.max(1, length - ClientBlock.MIN_LENGTH - clOrdId.length() - 2);
+        assertThat(encoder.encode(ClientBlock.TYPE_ORDER, order, "A".repeat(fill), "S1", null)).isTrue();
         return Arrays.copyOf(encoder.bytes(), encoder.length());
     }
 

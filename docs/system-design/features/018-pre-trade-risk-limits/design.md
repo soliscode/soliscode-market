@@ -191,6 +191,16 @@ sequenceDiagram
 
 ---
 
+## Published Totals with Several Gateways (T-0584, ADR 058)
+
+Rule PT-1's design, in the session layer and around it:
+
+- **The client block** (version 3) carries, beside the session's `counted`, what the gateway's `FirmOpenOrderTracker` holds for the order (`firmCounted`), whether `RestingOrderCounts` counted it for its firm (`restingCounted`), and the instrument's notional basis. `NewOrderBlocks` writes them after the checks, from `PreTradeValidator.firmCountedOf`, `restingCountedOf` and `notionalBasis`.
+- **The replica** (`market-aggregation`'s `Totals`) keeps four tables, each split by producer: firms (open exposure, resting orders), positions by account and instrument, daily volumes by account, instrument and shard. They are in its checkpoint (format 4) and published by `TotalsPublisher` to each subscribing gateway without that gateway's own rows: changes every `market.aggregation.totals-interval`, a whole publication on a subscription or a gap.
+- **The gateway** subscribes with `TotalsClient` (its own thread) and keeps `TotalsCopy`, which implements `market-api`'s `PublishedTotals`: per-key sums over the other producers in lock-free tables, read by the order-entry thread with no lock and no allocation. `PublishedTotalsGuard` holds the copy, `max-age` and `when-stale`; `PreTradeValidator.setPublishedTotals` gives it to the checks, which pass the others' values into `FirmOpenOrderTracker.tryReplaceOrder(..., others)`, `RestingOrderCounts.tryAdd(..., othersOfFirm)`, `PositionStore.checkLimits(..., extraLong, extraShort, ...)` and the daily-volume check (added to the order's own values).
+- **The age** comes from each shard's `ShardFreshness` (`market-cluster`), kept by the cluster transport: when records reached the gateway, and when its own entries were sent and acknowledged, both in 1 ms slots on the gateway's monotonic clock, tied to the publication's place. With several gateways a gateway sends an alive entry to each shard at least every quarter of `max-age`.
+- **Read-back** (`GatewayStateInstaller`, `ReadBackInstaller`) seeds the firm tracker, the suspended orders' resting counts and the own positions and daily volumes (Rule PT-2).
+
 ## Error Handling
 
 | Condition | Behavior | Rationale |

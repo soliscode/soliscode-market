@@ -63,6 +63,7 @@ public final class GatewayCountCheck {
                 errors.add("drop copy (market.drop-copy.enabled) cannot run with " + GATEWAYS + "=" + gateways
                         + " yet: it pairs a trade's legs as one gateway sees them; T-0524 builds it from the output");
             }
+            FirmTotalsSettings.validate(environment, errors); // T-0584
             if (environment.containsProperty("market.eod.output-dir")) {
                 errors.add("settlement files (market.eod.output-dir) cannot be written with " + GATEWAYS + "="
                         + gateways + " yet: each gateway would write a part of the day; T-0523 builds them from the "

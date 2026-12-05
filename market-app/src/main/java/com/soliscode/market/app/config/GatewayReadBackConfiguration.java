@@ -36,24 +36,31 @@ import com.soliscode.market.aggregation.ReadBackProtocol.Heading;
 import com.soliscode.market.aggregation.ReadBackProtocol.RecordId;
 import com.soliscode.market.aggregation.ReadBackProtocol.State;
 import com.soliscode.market.aggregation.ReadBackProtocol.TailReport;
+import com.soliscode.market.aggregation.TotalsClient;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.cluster.ClusterSessionTransport;
+import com.soliscode.market.cluster.ShardFreshness;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
+import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.ExecIdGenerator;
+import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GatewayAssignment;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PositionStore;
+import com.soliscode.market.session.PreTradeValidator;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.WaitingReports;
 
 import io.aeron.Aeron;
+import io.micrometer.core.instrument.MeterRegistry;
 import uk.co.real_logic.artio.session.Session;
 
 /// T-0513 (ADR 056, section 4) — a gateway on a matching cluster reads its state back from an
@@ -107,6 +114,11 @@ public class GatewayReadBackConfiguration {
     /// @param guard tells whether the process is stopping, where there is one
     /// @param logonAuthentication the order-entry engine's Logon authentication
     /// @param sessionRegistry the configured sessions (which of them keep their own reports)
+    /// @param firmExposure T-0584: the firms' open exposure, which the read-back seeds
+    /// @param positions T-0584: the positions, which the read-back seeds
+    /// @param dailyVolumes T-0584: the daily volumes, which the read-back seeds
+    /// @param validator T-0584: the pre-trade checks, which read the published totals
+    /// @param meters T-0584: where the copy's gauges go, where there is a registry
     /// @return the read-back
     @Bean(destroyMethod = "close")
     @DependsOn("instrumentBootstrap") // an open order's symbol is its instrument's
@@ -117,7 +129,10 @@ public class GatewayReadBackConfiguration {
             final @Qualifier("artioMarketAcceptor") ArtioMarketAcceptor acceptor, final ExecIdGenerator execIds,
             final ObjectProvider<GtdExpiryMonitor> expiries, final ObjectProvider<TradingSessions> tradingSessions,
             final VenueClock clock, final ObjectProvider<AeronClientTerminationGuard> guard,
-            final OeLogonAuthenticationRef logonAuthentication, final SessionRegistry sessionRegistry) {
+            final OeLogonAuthenticationRef logonAuthentication, final SessionRegistry sessionRegistry,
+            final ObjectProvider<FirmOpenOrderTracker> firmExposure, final ObjectProvider<PositionStore> positions,
+            final ObjectProvider<DailyVolumeStore> dailyVolumes, final ObjectProvider<PreTradeValidator> validator,
+            final ObjectProvider<MeterRegistry> meters) {
         requireReset(environment);
         String answerHost = answerHost(cluster.settings().egressChannel());
         Aeron aeron = cluster.aeron();
@@ -146,17 +161,28 @@ public class GatewayReadBackConfiguration {
                         .execute(task),
                 symbolOf,
                 (compId, connectionId, text) -> logout(acceptor, compId, connectionId, text), TAIL_TIMEOUT);
+        GatewayStateInstaller installer = new GatewayStateInstaller(store, exposure.getIfAvailable(),
+                resting.getIfAvailable(), symbolOf, acceptor, execIds, expiries.getIfAvailable(),
+                tradingSessions.getIfAvailable(), clock, waiting,
+                places -> giveOwnReports(sessionRegistry, waiting, logons, poller, places));
+        installer.ownShare(firmExposure.getIfUnique(), positions.getIfUnique(), dailyVolumes.getIfUnique()); // T-0584
+        List<@Nullable ShardFreshness> evidence = new ArrayList<>();
+        cluster.shardTransports().forEach(transport -> evidence.add(transport.freshness()));
+        TotalsClient totals = GatewayTotals.start(environment, aeron, evidence, replicas(environment),
+                answerHost, cluster.settings().producerId(), sessionRegistry, validator.getIfUnique(),
+                meters.getIfAvailable());
         GatewayReadBack readBack = new GatewayReadBack(shards, replicas(environment),
                 endpoint -> new ClientReplica(new ReadBackClient(aeron, endpoint, answerHost), ANSWER_NANOS),
-                new GatewayStateInstaller(store, exposure.getIfAvailable(), resting.getIfAvailable(), symbolOf,
-                        acceptor, execIds, expiries.getIfAvailable(), tradingSessions.getIfAvailable(), clock,
-                        waiting, places -> giveOwnReports(sessionRegistry, waiting, logons, poller, places)),
+                installer,
                 cluster.settings().producerId(),
                 environment.getProperty(PREFIX + "allow-incomplete", Boolean.class, Boolean.FALSE),
                 Duration.ofMillis(200), Duration.ofSeconds(10),
                 () -> cluster.fenced() || (stop != null && stop.isTerminating()));
         made.set(readBack);
         readBack.onClose(executor::shutdownNow);
+        if (totals != null) {
+            readBack.onClose(totals::close);
+        }
         // Section 5: the sessions' reports wait in the replica, not in the gateway.
         poller.setWaitingReports(waiting);
         poller.setSendFailureListener(logons::notTaken);

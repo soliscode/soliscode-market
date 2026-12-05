@@ -38,7 +38,8 @@ class CheckpointStoreTest {
 
     private static OrderRecords stateAt(final long recordNumber) {
         OrderRecords records = new OrderRecords(1);
-        records.open(new OrderRecord.Origin(0, 1, 5, 1, 1, 64, 10, 3, 9, 2), "S1", "A", new byte[] {1}, false, 100);
+        records.open(new OrderRecord.Origin(0, 1, 5, 1, 1, 64, 10, 3, 9, 2), "S1", "A", RecordFeed.anyBlock(10, "A"),
+                false, 100);
         records.applied(0, new Place(5, 5, 0, recordNumber, 1, recordNumber, recordNumber * 64));
         return records;
     }

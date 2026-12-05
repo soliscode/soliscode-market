@@ -127,6 +127,7 @@ public final class RecordApplier {
                     ofThisOrder ? block.order().clOrdId() : "");
         } else if (event.eventType() == EventType.EOD_CUT.wireValue()) {
             records.readBack().dayEnd(shard); // T-0543: a logged-off session's tail is cut at the day end
+            records.totals().dayEnd(shard); // T-0584: the shard's daily volumes
         }
     }
 
@@ -165,6 +166,7 @@ public final class RecordApplier {
                     + " of shard " + shard + " cannot be written again");
         }
         encoder.counted(block.counted());
+        encoder.firmCounts(block.firmCounted(), block.restingCounted(), block.basis());
         return Arrays.copyOf(encoder.bytes(), encoder.length());
     }
 

@@ -137,4 +137,57 @@ class RestingOrderCountsTest {
         assertThat(counts.countOfSession(1)).isEqualTo(10_000);
         assertThat(counts.countOfFirm(1)).isEqualTo(10_000);
     }
+
+    // --- T-0584 (ADR 058, sections 1 and 4) ---
+
+    @Test
+    @DisplayName("T-0584: the other gateways' resting orders of a firm count toward its limit only")
+    void othersOfTheFirmCountTowardItsLimitOnly() {
+        RestingOrderCounts counts = new RestingOrderCounts(0, 3, 0);
+        assertThat(counts.tryAdd(1L, SESSION_A, FIRM_X, 1L)).isNull();
+
+        assertThat(counts.tryAdd(2L, SESSION_A, FIRM_X, 2L)).as("1 own + 2 others: at the limit")
+                .isEqualTo(RestingOrderCounts.Layer.FIRM);
+        assertThat(counts.tryAdd(2L, SESSION_A, FIRM_X, 1L)).isNull();
+        assertThat(counts.countOfFirm(FIRM_X)).as("the others are not stored").isEqualTo(2);
+        assertThat(counts.tryAdd(3L, SESSION_B, FIRM_Y, 2L)).as("another firm's own count is 0").isNull();
+        assertThat(counts.tryAdd(4L, SESSION_C, 0, 100L)).as("no firm: no firm limit").isNull();
+        assertThat(counts.tryAdd(1L, SESSION_A, FIRM_X, 100L)).as("an order counted already is never refused")
+                .isNull();
+        assertThat(counts.total()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("T-0584: others do not count without a firm limit, nor toward a session's")
+    void othersDoNotCountWithoutAFirmLimit() {
+        RestingOrderCounts counts = new RestingOrderCounts(2, 0, 0);
+
+        assertThat(counts.tryAdd(1L, SESSION_A, FIRM_X, 1_000L)).isNull();
+        assertThat(counts.tryAdd(2L, SESSION_A, FIRM_X, 1_000L)).isNull();
+        assertThat(counts.tryAdd(3L, SESSION_A, FIRM_X, 0L)).isEqualTo(RestingOrderCounts.Layer.SESSION);
+    }
+
+    @Test
+    @DisplayName("T-0584: countedForFirm says whether an order is counted with a firm")
+    void countedForFirmSaysWhetherAnOrderIsCountedWithAFirm() {
+        RestingOrderCounts counts = new RestingOrderCounts(0, 0, 0);
+        counts.tryAdd(1L, SESSION_A, FIRM_X);
+        counts.tryAdd(2L, SESSION_A, 0);
+        counts.install(3L, SESSION_B, FIRM_Y);
+
+        assertThat(counts.countedForFirm(1L)).isTrue();
+        assertThat(counts.countedForFirm(2L)).as("counted, but with no firm").isFalse();
+        assertThat(counts.countedForFirm(3L)).as("installed by a read-back").isTrue();
+        assertThat(counts.countedForFirm(9L)).as("not counted").isFalse();
+        counts.remove(1L);
+        assertThat(counts.countedForFirm(1L)).isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0584: limitsFirms is whether a firm limit above 0 is set")
+    void limitsFirmsIsWhetherAFirmLimitIsSet() {
+        assertThat(new RestingOrderCounts(5, 1, 5).limitsFirms()).isTrue();
+        assertThat(new RestingOrderCounts(5, 0, 5).limitsFirms()).isFalse();
+        assertThat(new RestingOrderCounts(5, -1, 5).limitsFirms()).isFalse();
+    }
 }

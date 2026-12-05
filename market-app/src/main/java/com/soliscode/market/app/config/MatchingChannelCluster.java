@@ -22,6 +22,7 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.cluster.ClusterProtocol;
 import com.soliscode.market.cluster.ClusterSessionTransport;
+import com.soliscode.market.cluster.ShardFreshness;
 import com.soliscode.market.cluster.ShardedClusterTransport;
 
 import io.aeron.Aeron;
@@ -125,6 +126,12 @@ public final class MatchingChannelCluster implements AutoCloseable {
             final @Nullable AeronClientTerminationGuard guard, final String clientName) {
         boolean gateway = environment.acceptsProfiles(Profiles.of("session-active"));
         long aliveNanos = environment.getProperty(ALIVE_INTERVAL, Duration.class, Duration.ofSeconds(10)).toNanos();
+        // T-0584 (ADR 058, section 5): with several gateways, a gateway's copy of the published totals
+        // ages by its own entries too: it says it is there at least every quarter of the copy's bound.
+        boolean totals = gateway && GatewayCountCheck.gateways(environment) > 1;
+        if (totals) {
+            aliveNanos = Math.min(aliveNanos, FirmTotalsSettings.maxAge(environment).toNanos() / 4);
+        }
         for (int shard = 0; shard < transports.length; shard++) {
             ClusterSessionTransport transport = transports[shard];
             String name = clientName + ", shard " + shard;
@@ -132,6 +139,9 @@ public final class MatchingChannelCluster implements AutoCloseable {
             if (gateway) {
                 transport.stopAtRestore();
                 transport.aliveEvery(aliveNanos);
+                if (totals) {
+                    transport.freshness(new ShardFreshness()); // before the first send
+                }
                 transport.holdOutput(environment.getProperty(KEPT_RECORDS, Long.class, DEFAULT_KEPT_RECORDS));
                 transport.onOutputLost(() -> outputLost(guard, name));
             }

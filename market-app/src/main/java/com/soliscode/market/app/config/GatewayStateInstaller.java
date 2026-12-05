@@ -24,10 +24,13 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.ExecIdGenerator;
+import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.ReadBackInstaller;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.WaitingReports;
@@ -66,6 +69,9 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
     private final WaitingReports waiting;
     private final Consumer<List<RecordId>> beforeRelease;
     private @Nullable ReadBackInstaller built;
+    private @Nullable FirmOpenOrderTracker firmExposure;
+    private @Nullable PositionStore positions;
+    private @Nullable DailyVolumeStore dailyVolumes;
 
     GatewayStateInstaller(final OrderContextStore storeArg, final @Nullable OpenOrderTrackers exposureArg,
             final @Nullable RestingOrderCounts restingArg, final IntFunction<@Nullable String> symbolOfArg,
@@ -86,9 +92,31 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         this.beforeRelease = beforeReleaseArg;
     }
 
+    /// T-0584 (ADR 058, section 4): the stores of the gateway's own share that the read-back seeds
+    /// as well: the firms' open exposure, and the positions and daily volumes.
+    ///
+    /// @param firmExposureArg the firms' open-exposure tracker, or `null`
+    /// @param positionsArg the positions, or `null`
+    /// @param dailyVolumesArg the daily volumes, or `null`
+    void ownShare(final @Nullable FirmOpenOrderTracker firmExposureArg, final @Nullable PositionStore positionsArg,
+            final @Nullable DailyVolumeStore dailyVolumesArg) {
+        this.firmExposure = firmExposureArg;
+        this.positions = positionsArg;
+        this.dailyVolumes = dailyVolumesArg;
+    }
+
     @Override
     public void reset() {
         store.reset();
+        if (firmExposure != null) {
+            firmExposure.reset();
+        }
+        if (positions != null) {
+            positions.resetAll();
+        }
+        if (dailyVolumes != null) {
+            dailyVolumes.resetAll();
+        }
         if (exposure != null) {
             exposure.reset();
         }
@@ -102,9 +130,28 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         }
     }
 
+    /// T-0584: the gateway's own positions and daily volumes, as the replica's rows of its producer
+    /// hold them at the answer's place; the daily volumes summed over the shards.
+    private void ownTotals(final State state) {
+        PositionStore own = positions;
+        if (own != null) {
+            for (final ReadBackProtocol.OwnPosition row : state.positions()) {
+                own.reset(row.account(), row.instrument(), row.bought(), row.sold());
+            }
+        }
+        DailyVolumeStore day = dailyVolumes;
+        if (day != null) {
+            for (final ReadBackProtocol.OwnVolume row : state.volumes()) {
+                day.onFill(row.account(), row.instrument(), row.quantity(), row.notional());
+            }
+        }
+    }
+
     @Override
     public void install(final State state, final List<RecordId> fences) {
         ReadBackInstaller installer = new ReadBackInstaller(store, exposure, resting, symbolOf);
+        installer.firmExposure(firmExposure);
+        ownTotals(state);
         for (final ReadBackProtocol.Order order : state.orders()) {
             ReadBackState.After now = order.now();
             byte[] block = now.block();

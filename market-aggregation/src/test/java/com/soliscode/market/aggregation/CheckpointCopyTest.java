@@ -74,7 +74,7 @@ class CheckpointCopyTest {
         OrderRecords records = new OrderRecords(1);
         for (int i = 1; i <= orders; i++) {
             records.open(new OrderRecord.Origin(0, i, 5, i, 1, 64L * i, 100 + i, 3, 9, 2), "S1", "ORD-" + i,
-                    new byte[900], false, 10);
+                    RecordFeed.paddedBlock(100 + i, "ORD-" + i, 900), false, 10);
         }
         return records;
     }

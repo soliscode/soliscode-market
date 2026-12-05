@@ -42,6 +42,7 @@ public final class OrderRecords {
     private final int shardCount;
     /// Every record, by its name: the shard, then the number of its entry's first output record.
     private final NavigableMap<Name, OrderRecord> records = new TreeMap<>();
+    private final Totals totals = new Totals();
     /// For each shard, the open records of an order id. More than one is a clash (section 5).
     private final List<Map<Long, List<OrderRecord>>> byOrderId = new ArrayList<>();
     private final Map<Key, List<OrderRecord>> byKey = new HashMap<>();
@@ -126,6 +127,13 @@ public final class OrderRecords {
         return readBack;
     }
 
+    /// T-0584 (ADR 058, section 2): the totals that the records make.
+    ///
+    /// @return the totals
+    public Totals totals() {
+        return totals;
+    }
+
     /// Whether an output record is the first of its entry that this state meets: its log position
     /// is not that of the last record applied in its shard. Only then does its entry's client block
     /// make a record; the entry comes again with each of its later records, after a restart from a
@@ -182,6 +190,9 @@ public final class OrderRecords {
         }
         sameId.add(record);
         sameKey.add(record);
+        if (count) {
+            totals.open(record.counted()); // a restored record's counts are in the restored totals
+        }
     }
 
     /// Applies an execution report of a shard's output to the order's record (section 4's table),
@@ -252,7 +263,9 @@ public final class OrderRecords {
         if (replaceBlock != null && order.replacePosition() != place.logPosition()
                 && (event.isReplaceFill() || event.execType() == ExecType.REPLACE.wireValue())) {
             unkey(order);
+            totals.close(order.counted());
             order.switchTo(replaceBlock, replaceClOrdId, place.logPosition());
+            totals.open(order.counted());
             key(order, "A replace's ClOrdID");
         }
     }
@@ -265,6 +278,7 @@ public final class OrderRecords {
         } else if (execType == ExecType.PARTIAL_FILL.wireValue() || execType == ExecType.FILL.wireValue()) {
             order.fill(event.fillQuantity(), event.fillPrice());
             order.open(event.leavesQuantity());
+            totals.fill(order.filler(), order.shard(), event.fillQuantity(), event.fillPrice());
         } else if (execType == ExecType.REPLACE.wireValue()) {
             if (order.replacePosition() == place.logPosition()) {
                 order.open(event.leavesQuantity());
@@ -349,6 +363,7 @@ public final class OrderRecords {
     }
 
     private void end(final OrderRecord record) {
+        totals.close(record.counted());
         records.remove(new Name(record.shard(), record.firstRecordNumber()));
         unkey(record);
         Map<Long, List<OrderRecord>> ids = byOrderId.get(record.shard());
@@ -393,6 +408,7 @@ public final class OrderRecords {
     /// @param place the record
     public void applied(final int shard, final Place place) {
         places[shard] = place;
+        totals.placeMoved();
         readBack.applied(shard, place.recordNumber(), place.incarnation());
     }
 

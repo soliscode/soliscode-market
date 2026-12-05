@@ -24,17 +24,21 @@ import com.soliscode.market.aggregation.ReadBackProtocol.UsedClOrdId;
 import com.soliscode.market.aggregation.ReadBackState;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.ExecIdGenerator;
+import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.WaitingReports;
 
@@ -100,9 +104,9 @@ class GatewayStateInstallerTest {
         assertThat(suspended).isNotNull();
         assertThat(suspended.isSuspended()).isTrue();
         assertThat(exposure.exposureOf(9)).isEqualTo(250L);
-        assertThat(exposure.exposureOf(4)).as("a suspended order is not counted").isZero();
-        assertThat(resting.total()).isEqualTo(2);
-        assertThat(resting.countOfFirm(FIRM)).isEqualTo(2);
+        assertThat(exposure.exposureOf(4)).as("a suspended order's exposure is not counted").isZero();
+        assertThat(resting.total()).as("T-0584: the suspended order too, as the live path counts it").isEqualTo(3);
+        assertThat(resting.countOfFirm(FIRM)).as("its block says no firm counted it").isEqualTo(2);
 
         assertThat(store.isClOrdIdUsed("CL-1")).as("the one before the open order's replace").isTrue();
         assertThat(store.isClOrdIdUsed("CL-CLOSED")).isTrue();
@@ -205,7 +209,7 @@ class GatewayStateInstallerTest {
 
         installer.install(state(), FENCES);
         assertThat(exposure.exposureOf(9)).isEqualTo(250L);
-        assertThat(resting.total()).isEqualTo(2);
+        assertThat(resting.total()).isEqualTo(3);
     }
 
     @Test
@@ -237,6 +241,39 @@ class GatewayStateInstallerTest {
         assertThat(beforeRelease).isEmpty();
     }
 
+    @Test
+    @DisplayName("T-0584: the gateway's own share is read back: firm exposure (suspended orders too), positions "
+            + "and daily volumes, and a reset clears them")
+    void theOwnShareIsReadBack() {
+        when(clock.millis()).thenReturn(NOW);
+        FirmOpenOrderTracker firms = new FirmOpenOrderTracker(null);
+        PositionStore positions = new PositionStore();
+        DailyVolumeStore volumes = new DailyVolumeStore();
+        GatewayStateInstaller installer = installer(expiries, tradingSessions);
+        installer.ownShare(firms, positions, volumes);
+        State state = new State(new Heading(true, false, 0L, 0L, PLACES), 77L, List.of(
+                order(OPEN, false, TimeInForce.DAY.wireValue(), 250L, 60L, 40L, "CL-2", "CL-1", 300L),
+                order(SUSPENDED, true, TimeInForce.DAY.wireValue(), 250L, 100L, 0L, "CL-S", "", 500L)),
+                List.of(), List.of(new ReadBackProtocol.OwnPosition(1, 3, 40L, 15L)),
+                List.of(new ReadBackProtocol.OwnVolume(1, 3, 0, 30L, 3_000L),
+                        new ReadBackProtocol.OwnVolume(1, 3, 1, 25L, 2_500L)));
+
+        installer.install(state, FENCES);
+
+        assertThat(firms.exposureOf(FIRM)).as("both orders' firmCounted").isEqualTo(800L);
+        assertThat(positions.getOrCreate(1, 3).longQty()).isEqualTo(40L);
+        assertThat(positions.getOrCreate(1, 3).shortQty()).isEqualTo(15L);
+        assertThat(resting.total()).as("the open order, and the suspended one counted for its firm").isEqualTo(2);
+        assertThat(volumes.checkLimits(1, 3, 0L, 0L, 55L, 5_500L)).as("the two shards' rows summed, at the limit")
+                .isTrue();
+        assertThat(volumes.checkLimits(1, 3, 1L, 0L, 55L, 0L)).as("one more is over").isFalse();
+
+        installer.reset();
+        assertThat(firms.exposureOf(FIRM)).isZero();
+        assertThat(positions.size()).isZero();
+        assertThat(volumes.checkLimits(1, 3, 55L, 0L, 55L, 0L)).isTrue();
+    }
+
     private GatewayStateInstaller installer(final @Nullable GtdExpiryMonitor monitor,
             final @Nullable TradingSessions sessions) {
         return new GatewayStateInstaller(store, exposure, resting, id -> "AAPL", acceptor, execIds, monitor,
@@ -255,6 +292,12 @@ class GatewayStateInstallerTest {
 
     private static ReadBackProtocol.Order order(final long orderId, final boolean suspended, final int timeInForce,
             final long counted, final long open, final long done, final String clOrdId, final String previous) {
+        return order(orderId, suspended, timeInForce, counted, open, done, clOrdId, previous, 0L);
+    }
+
+    private static ReadBackProtocol.Order order(final long orderId, final boolean suspended, final int timeInForce,
+            final long counted, final long open, final long done, final String clOrdId, final String previous,
+            final long firmCounted) {
         boolean gtd = timeInForce == TimeInForce.GTD.wireValue();
         ClientBlock block = new ClientBlock();
         assertThat(block.encode(suspended ? ClientBlock.TYPE_SUSPENDED : ClientBlock.TYPE_ORDER, new OrderContext(
@@ -262,6 +305,7 @@ class GatewayStateInstallerTest {
                 gtd ? NOW + 86_400_000L : 0L, 5L, gtd ? "20270115" : null, 0L, (byte) 0, 0, 0L, 0), "ACC-1", "FIRM1",
                 null)).isTrue();
         block.counted(counted);
+        block.firmCounts(firmCounted, firmCounted > 0L, NotionalBasis.DEFAULT);
         byte[] bytes = new byte[block.length()];
         System.arraycopy(block.bytes(), 0, bytes, 0, bytes.length);
         ReadBackState.After now = mock(ReadBackState.After.class);

@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.api;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 import org.junit.jupiter.api.DisplayName;
@@ -20,6 +22,8 @@ class ClientBlockTest {
     private static final int VERSION_OFFSET = 0;
     private static final int TYPE_OFFSET = 2;
     private static final int LENGTH_OFFSET = 4;
+    private static final int MULTIPLIER_OFFSET = 136;
+    private static final int PRICE_BASIS_OFFSET = 144;
 
     private static OrderContext order(final String clOrdId, final String expireDate) {
         return new OrderContext(0x1122334455667788L, clOrdId, 7, 9, 1, 2, 6, 1_234_500L, 100L, 10L, 5L, 41, 42,
@@ -126,26 +130,29 @@ class ClientBlockTest {
     @Test
     void anotherVersionIsRefused() {
         byte[] bytes = minimal();
-        assertThat(bytes[VERSION_OFFSET]).as("T-0543: this release writes version 2").isEqualTo((byte) 2);
-        bytes[VERSION_OFFSET] = 3;
+        assertThat(bytes[VERSION_OFFSET]).as("T-0584: this release writes version 3").isEqualTo((byte) 3);
+        bytes[VERSION_OFFSET] = 4;
 
         assertThatThrownBy(() -> ClientBlock.decode(bytes, 0, bytes.length))
                 .isInstanceOfSatisfying(ClientBlock.RefusedException.class,
                         e -> assertThat(e.refusal()).isEqualTo(ClientBlock.Refusal.UNKNOWN_VERSION))
-                .hasMessageContaining("version 3").hasMessageContaining("reads version 2");
+                .hasMessageContaining("version 4").hasMessageContaining("reads version 3");
     }
 
     @Test
-    @DisplayName("T-0543: a block of version 1, which has no counted value, is refused, never read out of place")
+    @DisplayName("T-0543, T-0584: a block of an earlier version (1 has no counted value, 2 no firm counts) is "
+            + "refused, never read out of place")
     void aBlockOfTheVersionBeforeIsRefused() {
-        byte[] bytes = minimal();
-        bytes[VERSION_OFFSET] = 1;
+        for (int earlier = 1; earlier <= 2; earlier++) {
+            byte[] bytes = minimal();
+            bytes[VERSION_OFFSET] = (byte) earlier;
 
-        assertThat(ClientBlock.version(bytes, 0)).isEqualTo(1);
-        assertThatThrownBy(() -> ClientBlock.decode(bytes, 0, bytes.length))
-                .isInstanceOfSatisfying(ClientBlock.RefusedException.class,
-                        e -> assertThat(e.refusal()).isEqualTo(ClientBlock.Refusal.UNKNOWN_VERSION))
-                .hasMessageContaining("version 1").hasMessageContaining("reads version 2");
+            assertThat(ClientBlock.version(bytes, 0)).isEqualTo(earlier);
+            assertThatThrownBy(() -> ClientBlock.decode(bytes, 0, bytes.length))
+                    .isInstanceOfSatisfying(ClientBlock.RefusedException.class,
+                            e -> assertThat(e.refusal()).isEqualTo(ClientBlock.Refusal.UNKNOWN_VERSION))
+                    .hasMessageContaining("version " + earlier).hasMessageContaining("reads version 3");
+        }
     }
 
     @Test
@@ -204,9 +211,87 @@ class ClientBlockTest {
         assertThat(read.order()).isEqualTo(after);
         assertThat(read.counted()).isEqualTo(42L);
         assertThat(ClientBlock.TYPE_REPLACE).isEqualTo(4);
-        assertThat(ClientBlock.VERSION).isEqualTo(2);
+        assertThat(ClientBlock.VERSION).isEqualTo(3);
         assertThat(ClientBlock.MAX_LENGTH).as("an entry of 2,048 bytes less its header of 28 and the command's 164")
                 .isEqualTo(1856);
+    }
+
+    @Test
+    @DisplayName("T-0584: the firm counts and the notional basis are read back, on both price bases, and move no "
+            + "other field")
+    void theFirmCountsAreReadBack() {
+        ClientBlock block = new ClientBlock();
+        block.encode(ClientBlock.TYPE_ORDER, order("CL-1", null), "ACC", "FIRM_A", null);
+        block.counted(11L);
+        byte[] unset = copy(block);
+
+        block.firmCounts(9_876_543_210L, true, new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 25L));
+        byte[] par = copy(block);
+        ClientBlock.Order read = ClientBlock.decode(par, 0, par.length);
+        assertThat(read.firmCounted()).isEqualTo(9_876_543_210L);
+        assertThat(read.restingCounted()).isTrue();
+        assertThat(read.basis()).isEqualTo(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 25L));
+        assertThat(read.counted()).as("the session's value is a field of its own").isEqualTo(11L);
+        assertThat(read.order()).isEqualTo(order("CL-1", null));
+        assertThat(read.account()).isEqualTo("ACC");
+        assertThat(par).hasSameSizeAs(unset);
+
+        block.firmCounts(3L, false, new NotionalBasis(PriceBasis.PER_UNIT, 1_000L));
+        byte[] unit = copy(block);
+        ClientBlock.Order again = ClientBlock.decode(unit, 0, unit.length);
+        assertThat(again.firmCounted()).isEqualTo(3L);
+        assertThat(again.restingCounted()).isFalse();
+        assertThat(again.basis()).isEqualTo(new NotionalBasis(PriceBasis.PER_UNIT, 1_000L));
+    }
+
+    @Test
+    @DisplayName("T-0584: a new order in the block clears the firm counts to 0, false and the default basis")
+    void encodeClearsTheFirmCounts() {
+        ClientBlock block = new ClientBlock();
+        block.encode(ClientBlock.TYPE_ORDER, order("CL-1", null), null, null, null);
+        block.firmCounts(500L, true, new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 7L));
+
+        block.encode(ClientBlock.TYPE_REPLACE, order("CL-2", null), null, null, null);
+        byte[] next = copy(block);
+        ClientBlock.Order read = ClientBlock.decode(next, 0, next.length);
+
+        assertThat(read.firmCounted()).isZero();
+        assertThat(read.restingCounted()).isFalse();
+        assertThat(read.basis()).isEqualTo(NotionalBasis.DEFAULT);
+    }
+
+    @Test
+    @DisplayName("T-0584: a notional basis that no gateway writes (an unknown price basis, a multiplier below 1) is "
+            + "refused as a bad value")
+    void aBadNotionalBasisIsRefused() {
+        for (final int code : new int[] {0, 3, -1}) {
+            byte[] bytes = minimal();
+            putInt(bytes, PRICE_BASIS_OFFSET, code);
+            assertBadValue(bytes, "notional basis " + code);
+        }
+        for (final long multiplier : new long[] {0L, -5L}) {
+            byte[] bytes = minimal();
+            putLong(bytes, MULTIPLIER_OFFSET, multiplier);
+            assertBadValue(bytes, "multiplier " + multiplier);
+        }
+        byte[] fine = minimal();
+        putLong(fine, MULTIPLIER_OFFSET, 1L);
+        assertThat(ClientBlock.decode(fine, 0, fine.length).basis()).isEqualTo(NotionalBasis.DEFAULT);
+    }
+
+    private static void assertBadValue(final byte[] bytes, final String message) {
+        assertThatThrownBy(() -> ClientBlock.decode(bytes, 0, bytes.length))
+                .isInstanceOfSatisfying(ClientBlock.RefusedException.class,
+                        e -> assertThat(e.refusal()).isEqualTo(ClientBlock.Refusal.BAD_VALUE))
+                .hasMessageContaining(message);
+    }
+
+    private static void putInt(final byte[] bytes, final int at, final int value) {
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(at, value);
+    }
+
+    private static void putLong(final byte[] bytes, final int at, final long value) {
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putLong(at, value);
     }
 
     @Test

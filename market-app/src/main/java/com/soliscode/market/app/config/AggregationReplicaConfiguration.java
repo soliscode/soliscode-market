@@ -114,9 +114,12 @@ public class AggregationReplicaConfiguration {
                             ReplicaSettings.ReadBack.DEFAULTS.clOrdIdRetention()),
                     environment.getProperty(PREFIX + "report-hold", Duration.class,
                             ReplicaSettings.ReadBack.DEFAULTS.reportHold()),
-                    gateways.isBlank() ? null : gateways);
+                    gateways.isBlank() ? null : gateways,
+                    environment.getProperty(PREFIX + "totals-interval", Duration.class,
+                            ReplicaSettings.ReadBack.DEFAULT_TOTALS_INTERVAL)); // T-0584
         } catch (final IllegalArgumentException e) {
-            throw new IllegalStateException(PREFIX + "gateway-endpoint, clordid-retention or report-hold: "
+            throw new IllegalStateException(PREFIX + "gateway-endpoint, clordid-retention, report-hold or "
+                    + "totals-interval: "
                     + e.getMessage(), e);
         }
     }

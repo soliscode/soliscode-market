@@ -129,6 +129,7 @@ public final class ClusterCommandClient implements AutoCloseable {
 
     /// The last request put in the outbox.
     private long requestNumber;
+    private volatile @Nullable ShardFreshness freshness;
     /// The last request offered to the cluster, in this pass over the outbox.
     private long sentThrough;
     /// The highest request ever offered: a request offered again at or below it is a resend.
@@ -659,6 +660,14 @@ public final class ClusterCommandClient implements AutoCloseable {
         this.aliveIntervalNanos = intervalNanos;
     }
 
+    /// T-0584 (ADR 058, section 5): where this producer notes each request's send and each
+    /// acknowledgement that moves its mark, for the age of a gateway's copy of the totals.
+    ///
+    /// @param evidence the shard's evidence, or `null` for none
+    public void freshness(final @Nullable ShardFreshness evidence) {
+        this.freshness = evidence;
+    }
+
     /// T-0543: a fence record of the shard's output, as its reader delivers it. One of this
     /// producer with a later epoch than this client's own says that another process holds the
     /// epoch now. An epoch that the shard gives a producer is higher than every earlier one, so the
@@ -908,6 +917,10 @@ public final class ClusterCommandClient implements AutoCloseable {
             return -1L;
         }
         long request = ++requestNumber;
+        ShardFreshness evidence = freshness;
+        if (evidence != null) {
+            evidence.sent(request, System.nanoTime()); // T-0584 (ADR 058, section 5)
+        }
         int slot = (int) (request & mask);
         outbox.putBytes((int) (start % outboxBytes), message, 0, length);
         starts[slot] = start;
@@ -1006,13 +1019,14 @@ public final class ClusterCommandClient implements AutoCloseable {
         if (buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET) != epoch && outcome != ClusterProtocol.WRONG_VERSION) {
             return; // T-0543: of a request sent in an epoch that this client has left
         }
-        recordsListener.accept(buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET));
-        onAck(numbered + epochBase, outcome, command);
+        long lastRecord = buffer.getLong(offset + ClusterProtocol.ACK_EVENT_OFFSET);
+        recordsListener.accept(lastRecord);
+        onAck(numbered + epochBase, outcome, command, lastRecord);
     }
 
     /// One acknowledgement: a gap rewinds the outbox; any other outcome but a stale epoch moves the
     /// acknowledged mark up to its request.
-    private void onAck(final long request, final int outcome, final long command) {
+    private void onAck(final long request, final int outcome, final long command, final long lastRecord) {
         if (outcome == ClusterProtocol.GAP) {
             // An earlier request was lost: go back to the oldest unacknowledged one.
             rewindPending = true;
@@ -1050,6 +1064,10 @@ public final class ClusterCommandClient implements AutoCloseable {
         if (request > ackedThrough) {
             // Requests are applied strictly in order, so an ack covers every request before it.
             ackedThrough = request;
+            ShardFreshness evidence = freshness;
+            if (evidence != null) {
+                evidence.acknowledged(request, lastRecord); // T-0584: only an ack that moves the mark
+            }
             if (sentThrough < ackedThrough) {
                 sentThrough = ackedThrough;
             }

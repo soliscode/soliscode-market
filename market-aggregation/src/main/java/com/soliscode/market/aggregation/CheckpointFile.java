@@ -40,7 +40,9 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// count as an int, its number and its log position as longs), then the shards that the state is
 /// incomplete from (a count, then a shard and a record number each); then the instruments marked
 /// as moved (a count, then a shard and an instrument each); then the records (a count as a long,
-/// then each record, in the order of its name); and last a CRC-32C of every byte before it.
+/// then each record, in the order of its name); then T-0543's read-back state; then T-0584's
+/// totals (each table a count, then each row's key and two longs, in key order); and last a CRC-32C
+/// of every byte before it.
 ///
 /// A state has one file, byte for byte: nothing in it depends on when, by which replica or from
 /// which member it was made. The format version also covers the client block's version, the
@@ -51,8 +53,9 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 public final class CheckpointFile {
 
     /// The format that this release writes and reads. T-0522 (ADR 057): 3, whose sessions are
-    /// 32-bit (`(producer << 16) | local number`) and whose order ids carry the producer.
-    public static final int FORMAT_VERSION = 3;
+    /// 32-bit (`(producer << 16) | local number`) and whose order ids carry the producer. T-0584
+    /// (ADR 058): 4, with the totals after the read-back state, and client blocks of version 3.
+    public static final int FORMAT_VERSION = 4;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;
@@ -124,7 +127,62 @@ public final class CheckpointFile {
             writeRecord(record, out);
         }
         writeReadBack(records.readBack(), out);
+        writeTotals(records.totals(), out);
         out.flush();
+    }
+
+    /// T-0584: the totals, each table in the order of its keys: a count, then each key and its two
+    /// values.
+    private static void writeTotals(final Totals totals, final DataOutputStream out) throws IOException {
+        out.writeInt(totals.firms().size());
+        for (final Map.Entry<Totals.FirmKey, Totals.Values> row : totals.firms().entrySet()) {
+            out.writeInt(row.getKey().firm());
+            out.writeInt(row.getKey().producer());
+            writeValues(row.getValue(), out);
+        }
+        out.writeInt(totals.positions().size());
+        for (final Map.Entry<Totals.PositionKey, Totals.Values> row : totals.positions().entrySet()) {
+            out.writeInt(row.getKey().account());
+            out.writeInt(row.getKey().instrument());
+            out.writeInt(row.getKey().producer());
+            writeValues(row.getValue(), out);
+        }
+        out.writeInt(totals.volumes().size());
+        for (final Map.Entry<Totals.VolumeKey, Totals.Values> row : totals.volumes().entrySet()) {
+            out.writeInt(row.getKey().account());
+            out.writeInt(row.getKey().instrument());
+            out.writeInt(row.getKey().producer());
+            out.writeInt(row.getKey().shard());
+            writeValues(row.getValue(), out);
+        }
+    }
+
+    private static void writeValues(final Totals.Values values, final DataOutputStream out) throws IOException {
+        out.writeLong(values.first());
+        out.writeLong(values.second());
+    }
+
+    private static void readTotals(final DataInputStream in, final Totals totals) throws IOException {
+        int firms = in.readInt();
+        for (int i = 0; i < firms; i++) {
+            Totals.FirmKey key = new Totals.FirmKey(in.readInt(), in.readInt());
+            totals.restoreFirm(key, readValues(in));
+        }
+        int positions = in.readInt();
+        for (int i = 0; i < positions; i++) {
+            Totals.PositionKey key = new Totals.PositionKey(in.readInt(), in.readInt(), in.readInt());
+            totals.restorePosition(key, readValues(in));
+        }
+        int volumes = in.readInt();
+        for (int i = 0; i < volumes; i++) {
+            Totals.VolumeKey key = new Totals.VolumeKey(in.readInt(), in.readInt(), in.readInt(), in.readInt());
+            totals.restoreVolume(key, readValues(in));
+        }
+    }
+
+    private static Totals.Values readValues(final DataInputStream in) throws IOException {
+        long first = in.readLong();
+        return new Totals.Values(first, in.readLong());
     }
 
     /// T-0543: the read-back state, every map in the order of its keys.
@@ -471,6 +529,7 @@ public final class CheckpointFile {
         instruments.forEach(records::restoreMoved);
         kept.forEach(records::restore);
         readReadBack(in, records.readBack(), heading.places().size());
+        readTotals(in, records.totals());
         return records;
     }
 

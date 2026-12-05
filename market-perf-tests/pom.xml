@@ -73,6 +73,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-session</artifactId>
         </dependency>
+        <!-- T-0584: FirmTotalsCheckBenchmark reads a gateway's copy of the published totals
+             (market-aggregation's TotalsCopy); it reaches this classpath through market-app as well. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-aggregation</artifactId>
+        </dependency>
 
         <!-- Test infrastructure (compile scope: BenchmarkMain main class uses FixTestClient) -->
         <dependency>

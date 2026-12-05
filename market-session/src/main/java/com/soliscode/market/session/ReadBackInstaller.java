@@ -36,6 +36,7 @@ public final class ReadBackInstaller {
     private final @Nullable OpenOrderTrackers exposure;
     private final @Nullable RestingOrderCounts resting;
     private final IntFunction<@Nullable String> symbolOf;
+    private @Nullable FirmOpenOrderTracker firmExposure;
     private final List<MutableOrderContext> goodTillDate = new ArrayList<>();
     private int orders;
     private int suspended;
@@ -55,6 +56,14 @@ public final class ReadBackInstaller {
         this.exposure = exposureArg;
         this.resting = restingArg;
         this.symbolOf = symbolOfArg;
+    }
+
+    /// T-0584 (ADR 058, section 4): the firms' open-exposure tracker that the read-back seeds from
+    /// each order's `firmCounted`. Set before the first [#order].
+    ///
+    /// @param tracker the tracker, or `null` where it is not kept
+    public void firmExposure(final @Nullable FirmOpenOrderTracker tracker) {
+        this.firmExposure = tracker;
     }
 
     /// One open order of the answer.
@@ -86,6 +95,14 @@ public final class ReadBackInstaller {
         store.put(ctx);
         if (!isSuspended) {
             count(terms, block.counted());
+        } else if (resting != null) {
+            // T-0584: a suspended order is counted as the live path counts it: in its session, and in its
+            // firm (restingCounted) when it has one.
+            resting.install(terms.orderId(), terms.sessionId(), block.restingCounted() ? terms.firmId() : 0);
+        }
+        if (firmExposure != null) {
+            // T-0584 (ADR 058, section 4): the firm's count, suspended orders included, as the live path
+            firmExposure.installOrder(terms.firmId(), terms.orderId(), block.firmCounted());
         }
         // T-0522 (ADR 057, section 2): the local number of the session (the read-back holds only this
         // gateway's producer's orders).

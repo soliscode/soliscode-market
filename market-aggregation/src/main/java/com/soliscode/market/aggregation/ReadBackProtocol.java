@@ -58,8 +58,9 @@ public final class ReadBackProtocol {
     public static final int STREAM_ID = 4212;
     /// The version of this protocol. It also covers the client block's version and the output
     /// record's format, as a checkpoint's version does. T-0522 (ADR 057): 2, with 32-bit sessions
-    /// and order ids that carry the producer.
-    public static final int VERSION = 2;
+    /// and order ids that carry the producer. T-0584 (ADR 058): 3, with the producer's own
+    /// positions and daily volumes in a state, client blocks of version 3, and the totals' ask.
+    public static final int VERSION = 3;
     /// A message's type: a request.
     public static final int REQUEST = 1;
     /// A message's type: a part of an answer.
@@ -239,13 +240,48 @@ public final class ReadBackProtocol {
     ///        producer's entries with a client block, over every shard
     /// @param orders every open record of the producer, suspended ones included
     /// @param used every used `ClOrdID` of the producer
-    public record State(Heading heading, long highestCount, List<Order> orders, List<UsedClOrdId> used) {
+    /// @param positions T-0584: the producer's rows of the replica's positions
+    /// @param volumes T-0584: the producer's rows of the replica's daily volumes
+    public record State(Heading heading, long highestCount, List<Order> orders, List<UsedClOrdId> used,
+            List<OwnPosition> positions, List<OwnVolume> volumes) {
 
         /// Copies the lists.
         public State {
             orders = List.copyOf(orders);
             used = List.copyOf(used);
+            positions = List.copyOf(positions);
+            volumes = List.copyOf(volumes);
         }
+
+        /// A state with no positions or daily volumes.
+        ///
+        /// @param headingArg the heading
+        /// @param highestCountArg the highest count
+        /// @param ordersArg the open records
+        /// @param usedArg the used `ClOrdID`s
+        public State(final Heading headingArg, final long highestCountArg, final List<Order> ordersArg,
+                final List<UsedClOrdId> usedArg) {
+            this(headingArg, highestCountArg, ordersArg, usedArg, List.of(), List.of());
+        }
+    }
+
+    /// T-0584 (ADR 058, section 4): a row of the producer's own positions.
+    ///
+    /// @param account the account
+    /// @param instrument the instrument
+    /// @param bought the quantity bought
+    /// @param sold the quantity sold
+    public record OwnPosition(int account, int instrument, long bought, long sold) {
+    }
+
+    /// T-0584 (ADR 058, section 4): a row of the producer's own daily volumes, for one shard.
+    ///
+    /// @param account the account
+    /// @param instrument the instrument
+    /// @param shard the shard whose output carried the fills
+    /// @param quantity the day's quantity
+    /// @param notional the day's notional
+    public record OwnVolume(int account, int instrument, int shard, long quantity, long notional) {
     }
 
     /// One report of a session's tail, with its shard.
@@ -374,7 +410,40 @@ public final class ReadBackProtocol {
                 out.writeBoolean(entry.getValue().closed());
                 out.writeLong(entry.getValue().closedAt());
             }
+            writeOwnTotals(out, state.totals(), producerId);
         });
+    }
+
+    /// T-0584: the producer's own rows of the positions and the daily volumes.
+    private static void writeOwnTotals(final DataOutputStream out, final Totals totals, final int producerId)
+            throws IOException {
+        List<Map.Entry<Totals.PositionKey, Totals.Values>> positions = new ArrayList<>();
+        for (final Map.Entry<Totals.PositionKey, Totals.Values> row : totals.positions().entrySet()) {
+            if (row.getKey().producer() == producerId) {
+                positions.add(row);
+            }
+        }
+        out.writeInt(positions.size());
+        for (final Map.Entry<Totals.PositionKey, Totals.Values> row : positions) {
+            out.writeInt(row.getKey().account());
+            out.writeInt(row.getKey().instrument());
+            out.writeLong(row.getValue().first());
+            out.writeLong(row.getValue().second());
+        }
+        List<Map.Entry<Totals.VolumeKey, Totals.Values>> volumes = new ArrayList<>();
+        for (final Map.Entry<Totals.VolumeKey, Totals.Values> row : totals.volumes().entrySet()) {
+            if (row.getKey().producer() == producerId) {
+                volumes.add(row);
+            }
+        }
+        out.writeInt(volumes.size());
+        for (final Map.Entry<Totals.VolumeKey, Totals.Values> row : volumes) {
+            out.writeInt(row.getKey().account());
+            out.writeInt(row.getKey().instrument());
+            out.writeInt(row.getKey().shard());
+            out.writeLong(row.getValue().first());
+            out.writeLong(row.getValue().second());
+        }
     }
 
     /// Whether the state has reached the places that a gateway names, in its own history: the
@@ -459,7 +528,24 @@ public final class ReadBackProtocol {
                 boolean closed = in.readBoolean();
                 used.add(new UsedClOrdId(sender, clOrdId, shard, orderId, closed, in.readLong()));
             }
-            return new State(heading, highestCount, orders, used);
+            int positionCount = in.readInt();
+            List<OwnPosition> positions = new ArrayList<>(positionCount);
+            for (int i = 0; i < positionCount; i++) {
+                int account = in.readInt();
+                int instrument = in.readInt();
+                long bought = in.readLong();
+                positions.add(new OwnPosition(account, instrument, bought, in.readLong()));
+            }
+            int volumeCount = in.readInt();
+            List<OwnVolume> volumes = new ArrayList<>(volumeCount);
+            for (int i = 0; i < volumeCount; i++) {
+                int account = in.readInt();
+                int instrument = in.readInt();
+                int shard = in.readInt();
+                long quantity = in.readLong();
+                volumes.add(new OwnVolume(account, instrument, shard, quantity, in.readLong()));
+            }
+            return new State(heading, highestCount, orders, used, positions, volumes);
         });
     }
 

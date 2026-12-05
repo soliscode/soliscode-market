@@ -132,6 +132,49 @@ public final class NewOrderBlocks {
         this.clientSequence = sequence;
     }
 
+    /// T-0584: what the checks counted for an order, written into its block: the session's and the
+    /// firm's values and the notional basis.
+    private void counts(final long orderId, final int instrumentId, final PreTradeValidator checks,
+            final boolean isReplace) {
+        block.counted(checks.lastSessionCounted());
+        block.firmCounts(checks.firmCountedOf(orderId), checks.restingCountedOf(orderId, isReplace),
+                checks.notionalBasis(instrumentId));
+    }
+
+    /// As [#accepted(long, long)], with what the checks counted for the order (T-0584).
+    ///
+    /// @param orderId the order
+    /// @param instrumentId its instrument
+    /// @param checks the checks that accepted it
+    void accepted(final long orderId, final int instrumentId, final PreTradeValidator checks) {
+        counts(orderId, instrumentId, checks, false);
+        commandOrderId = orderId;
+        commandType = CommandType.NEW_ORDER.wireValue();
+    }
+
+    /// As [#acceptedReplace(long, long)], with what the checks counted for the order (T-0584).
+    ///
+    /// @param orderId the order
+    /// @param instrumentId its instrument
+    /// @param checks the checks that accepted the replace
+    void acceptedReplace(final long orderId, final int instrumentId, final PreTradeValidator checks) {
+        counts(orderId, instrumentId, checks, true);
+        commandOrderId = orderId;
+        commandType = CommandType.CANCEL_REPLACE.wireValue();
+    }
+
+    /// As [#sendSuspended(MutableOrderContext, long, RejectSink)], with what the checks counted for the
+    /// order (T-0584).
+    ///
+    /// @param order the order's context
+    /// @param checks the checks that accepted it
+    /// @param rejects where the order's refusal goes if the entry cannot be sent
+    /// @return as the other
+    boolean sendSuspended(final MutableOrderContext order, final PreTradeValidator checks, final RejectSink rejects) {
+        counts(order.orderId(), order.instrumentId(), checks, false);
+        return send(order, rejects);
+    }
+
     /// The order whose block was made last is accepted, and its command is about to be dispatched.
     ///
     /// @param orderId the order
@@ -165,6 +208,10 @@ public final class NewOrderBlocks {
     ///         dropped and refused
     boolean sendSuspended(final MutableOrderContext order, final long counted, final RejectSink rejects) {
         block.counted(counted);
+        return send(order, rejects);
+    }
+
+    private boolean send(final MutableOrderContext order, final RejectSink rejects) {
         SessionDispatcher shards = dispatcher;
         Supplier<MatchingDispatchFailureHandler> handler = failures;
         if (shards == null || handler == null

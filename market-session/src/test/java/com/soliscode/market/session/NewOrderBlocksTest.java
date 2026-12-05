@@ -19,7 +19,9 @@ import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
@@ -231,6 +233,79 @@ class NewOrderBlocksTest {
         assertThat(blocks.dispatch(dispatcher, command(CommandType.NEW_ORDER, 1, 14L))).isTrue();
         assertThat(decode(shard0.sent.get(2)).counted()).as("a new block does not keep the last one's value")
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("T-0584: the counts that the checks hold for a new order, a replace and a suspended order are in the "
+            + "block sent: the session's and the firm's values, the resting count and the notional basis")
+    void theFirmCountsAreInTheBlockThatTheTransportReceives() {
+        NewOrderBlocks blocks = new NewOrderBlocks();
+        blocks.via(dispatcher, () -> new MatchingDispatchFailureHandler(store));
+        NotionalBasis par = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 100L);
+        PreTradeValidator checks = mock(PreTradeValidator.class);
+        when(checks.notionalBasis(1)).thenReturn(par);
+        when(checks.notionalBasis(2)).thenReturn(NotionalBasis.DEFAULT);
+
+        when(checks.lastSessionCounted()).thenReturn(1_000L);
+        when(checks.firmCountedOf(11L)).thenReturn(2_000L);
+        when(checks.restingCountedOf(11L, false)).thenReturn(true);
+        assertThat(blocks.make(order(11L, "CL-11", 1, 0), null, "SENDER", null)).isTrue();
+        blocks.accepted(11L, 1, checks);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.NEW_ORDER, 1, 11L))).isTrue();
+        ClientBlock.Order sent = decode(shard0.sent.get(0));
+        assertThat(sent.counted()).isEqualTo(1_000L);
+        assertThat(sent.firmCounted()).isEqualTo(2_000L);
+        assertThat(sent.restingCounted()).isTrue();
+        assertThat(sent.basis()).isEqualTo(par);
+
+        when(checks.lastSessionCounted()).thenReturn(0L);
+        when(checks.firmCountedOf(11L)).thenReturn(3_500L);
+        when(checks.restingCountedOf(11L, true)).thenReturn(false);
+        assertThat(replace(blocks, order(11L, "CL-12", 2, 0), null, null)).isTrue();
+        blocks.acceptedReplace(11L, 2, checks);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.CANCEL_REPLACE, 2, 11L))).isTrue();
+        ClientBlock.Order replaced = decode(shard1.sent.get(0));
+        assertThat(replaced.type()).isEqualTo(ClientBlock.TYPE_REPLACE);
+        assertThat(replaced.counted()).isZero();
+        assertThat(replaced.firmCounted()).as("as the firm's tracker holds it after the replace").isEqualTo(3_500L);
+        assertThat(replaced.restingCounted()).as("a replace asks the counts").isFalse();
+        assertThat(replaced.basis()).as("the replace's instrument's").isEqualTo(NotionalBasis.DEFAULT);
+
+        OrderContext suspended = order(13L, "CL-13", 1, ExecInstFlags.SUSPEND);
+        when(checks.lastSessionCounted()).thenReturn(4_000L);
+        when(checks.firmCountedOf(13L)).thenReturn(5_000L);
+        when(checks.restingCountedOf(13L, false)).thenReturn(true);
+        assertThat(blocks.make(suspended, null, "SENDER", "S")).isTrue();
+        assertThat(blocks.sendSuspended(context(suspended), checks, sink)).isTrue();
+        ClientBlock.Order entry = decode(shard0.suspended.get(0));
+        assertThat(entry.type()).isEqualTo(ClientBlock.TYPE_SUSPENDED);
+        assertThat(entry.counted()).isEqualTo(4_000L);
+        assertThat(entry.firmCounted()).isEqualTo(5_000L);
+        assertThat(entry.restingCounted()).isTrue();
+        assertThat(entry.basis()).isEqualTo(par);
+        assertThat(rejects).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0584: a block made after one with firm counts does not keep them")
+    void aNewBlockDoesNotKeepTheLastOnesFirmCounts() {
+        NewOrderBlocks blocks = new NewOrderBlocks();
+        PreTradeValidator checks = mock(PreTradeValidator.class);
+        when(checks.notionalBasis(1)).thenReturn(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 9L));
+        when(checks.firmCountedOf(11L)).thenReturn(2_000L);
+        when(checks.restingCountedOf(11L, false)).thenReturn(true);
+        assertThat(blocks.make(order(11L, "CL-11", 1, 0), null, "SENDER", null)).isTrue();
+        blocks.accepted(11L, 1, checks);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.NEW_ORDER, 1, 11L))).isTrue();
+
+        assertThat(blocks.make(order(14L, "CL-14", 1, 0), null, "SENDER", null)).isTrue();
+        blocks.accepted(14L, 0L);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.NEW_ORDER, 1, 14L))).isTrue();
+
+        ClientBlock.Order next = decode(shard0.sent.get(1));
+        assertThat(next.firmCounted()).isZero();
+        assertThat(next.restingCounted()).isFalse();
+        assertThat(next.basis()).isEqualTo(NotionalBasis.DEFAULT);
     }
 
     @Test

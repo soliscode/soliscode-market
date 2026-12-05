@@ -43,6 +43,8 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
 
     private final ClusterCommandClient client;
     private final OutputStreamReader reader;
+    private volatile @Nullable ShardFreshness freshness;
+    private long arrivedThrough;
     private final Object lock = new Object();
     private final MutableMatchingEvent[] ring = new MutableMatchingEvent[RING];
     /// T-0269: `(shard + 1) << 48`, the high bits of each event's [MatchingEvent#streamEventId].
@@ -296,6 +298,12 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
                 written++;
             } else {
                 reader.poll(16);
+                ShardFreshness evidence = freshness;
+                long through = reader.lastEventNumber();
+                if (evidence != null && through != arrivedThrough) {
+                    arrivedThrough = through;
+                    evidence.arrived(through, System.nanoTime()); // T-0584 (ADR 058, section 5)
+                }
             }
             if (queue != null && reader.refusedFrom() != 0L) {
                 outputHole(queue);
@@ -502,6 +510,23 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
         synchronized (lock) {
             client.onAck(listener);
         }
+    }
+
+    /// T-0584 (ADR 058, section 5): keeps this shard's evidence for the age of the gateway's copy of
+    /// the published totals: the records that the output's reader reaches, and this producer's
+    /// sends and acknowledgements. Set before the first send.
+    ///
+    /// @param evidence the evidence
+    public void freshness(final ShardFreshness evidence) {
+        this.freshness = evidence;
+        client.freshness(evidence);
+    }
+
+    /// T-0584: this shard's evidence, if [#freshness(ShardFreshness)] set one.
+    ///
+    /// @return the evidence, or `null`
+    public @Nullable ShardFreshness freshness() {
+        return freshness;
     }
 
     /// Whether every event of the stream up to `recordNumber` has been read and taken by the

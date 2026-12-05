@@ -203,6 +203,30 @@ Initialization must complete before the first order message is accepted on the r
 
 ---
 
+### Rule PT-1 — Published Totals with Several Gateways (T-0584, ADR 058)
+
+On a matching cluster with more than one gateway (`market.session.gateways` above 1), each gateway's stores count only its own sessions, so the rules that cross a session also count the other gateways' shares, which the aggregation replicas publish:
+
+| Rule | What the gateway adds to its own count |
+|------|-----------------------------------------|
+| N-2F (firm open exposure) | the other gateways' open exposure of the firm |
+| R-2, firm layer (firm resting orders) | the other gateways' resting orders of the firm |
+| N-3 (position) | the other gateways' quantities bought and sold for the account and instrument |
+| N-4 (daily volume) | the other gateways' daily quantity and notional for the account and instrument |
+
+- A replica keeps these totals split by gateway, from the shards' output and the values each gateway wrote into an order's client block (what its firm tracker and firm resting count counted, and the notional basis it applies). Two replicas at the same places hold the same totals.
+- The gateway's own share is exact, including what it has sent and that is not yet in the output. The others' share is as of the last publication.
+- **Age (R11):** the copy's age is the larger of the time since the last publication taken and how long each shard has been known to be past the publication's place. Past `market.session.firm-totals.max-age` (1 s by default), `market.session.firm-totals.when-stale` applies: `reject` (default) rejects an order that adds exposure (a new order, or a replace that raises its quantity or price) when N-2F or R-2's firm layer applies with a limit to a firm that has a session on another gateway, or N-3 or N-4 applies with a limit to its account, with the text "Firm-wide totals are older than the bound"; `continue` checks against the copy as it is. An order to which none of these applies is not affected, and nor is a cancel.
+- **Overshoot (R6):** a firm traded from several gateways can pass N-2F or R-2's firm limit only by what the other gateways admitted while its copy was behind, at most `max-age` (and a quarter) plus the time their entries take to reach the log. N-3 and N-4 count fills, as on one gateway: the copy adds only the other gateways' fills that a check misses during its age.
+- An exact firm-wide limit needs all of a firm's sessions on one gateway.
+- With one gateway, or off a cluster, nothing is published and the rules count the gateway alone.
+
+### Rule PT-2 — The Gateway's Own Share After a Restart (T-0584)
+
+On a matching cluster, a gateway reads its state back from a replica at every start and takeover (ADR 056). Since T-0584 the read-back also seeds the firm open-exposure tracker (from each open order's block, suspended orders included), the resting-order counts of suspended orders, and the gateway's own positions and daily volumes (the replica's rows of its producer). So Rules PS-2 and DV-3 hold on a cluster without the JDBC persistence, for every fill in the shards' logs (an RFQ trade, which has no log entry until T-0310, is not read back).
+
+---
+
 ### Rule CFG-1 — Configuration Sources
 
 All `market.risk.*` and `market.participants[<firmId>].*` configuration values can be sourced from:
@@ -261,6 +285,8 @@ The reload does not reset any accumulator (PositionStore, DailyVolumeStore, Open
 The admin process routes this command directly to the target session process (Rule AD-3 in Feature 021: session-layer-only state change). Response: `AdminResponse` with `status=OK` and a payload listing how many firm and participant records were reloaded.
 
 ### Rule RL-ADMIN-2 — Administrative Position Reset
+
+> **Not built** (checked in T-0584): no admin command resets positions or daily volumes (RL-ADMIN-3 neither). On a matching cluster such a reset must go through the shards' logs, so that the replicas' totals and every gateway apply it alike: T-0589.
 
 An operator may reset the position accumulators for a specific `(accountId, instrumentId)`, `(participantId, instrumentId)`, or `(firmId, instrumentId)` scope to a specified value (typically zero) via an admin command. This is used for end-of-settlement corrections, error recovery, and onboarding new limits after a trade bust.
 

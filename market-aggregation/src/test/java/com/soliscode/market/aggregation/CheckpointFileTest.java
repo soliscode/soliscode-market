@@ -35,7 +35,7 @@ class CheckpointFileTest {
     private static OrderRecord open(final OrderRecords records, final int shard, final long recordNumber,
             final long orderId, final String sender, final String clOrdId, final boolean suspended) {
         return records.open(new OrderRecord.Origin(shard, recordNumber, FIRST + shard, recordNumber + 1000, 1,
-                recordNumber * 64, orderId, 3, 9, 2), sender, clOrdId, new byte[] {(byte) orderId, 5, (byte) 0xE9},
+                recordNumber * 64, orderId, 3, 9, 2), sender, clOrdId, RecordFeed.anyBlock(orderId, clOrdId),
                 suspended, 100);
     }
 
@@ -82,7 +82,7 @@ class CheckpointFileTest {
         assertThat(replaced.openQuantity()).isEqualTo(50);
         assertThat(replaced.doneQuantity()).isEqualTo(30);
         assertThat(replaced.replaced()).isTrue();
-        assertThat(replaced.block()).containsExactly(10, 5, 0xE9);
+        assertThat(replaced.block()).isEqualTo(RecordFeed.anyBlock(10, "A"));
         OrderRecord suspended = read.find("S1", "café").get(0);
         assertThat(suspended.suspended()).isTrue();
         assertThat(read.find("", "C")).hasSize(1);
@@ -165,7 +165,7 @@ class CheckpointFileTest {
     }
 
     @Test
-    @DisplayName("a file of version 2, the format before the 32-bit sessions (T-0522), is refused before a record "
+    @DisplayName("a file of version 3, the format before the totals (T-0584), is refused before a record "
             + "of it is read, though its checksum is right")
     void anotherVersionIsRefused() throws IOException {
         Path file = dir.resolve("old.ckpt");
@@ -177,8 +177,8 @@ class CheckpointFileTest {
         ByteBuffer.wrap(bytes).putInt(bytes.length - Integer.BYTES, (int) checksum.getValue());
         Files.write(file, bytes);
 
-        assertThat(CheckpointFile.FORMAT_VERSION).isEqualTo(3);
-        assertRefused(file, "is of format version 2; this release reads version 3");
+        assertThat(CheckpointFile.FORMAT_VERSION).isEqualTo(4);
+        assertRefused(file, "is of format version 3; this release reads version 4");
         assertThat(CheckpointFile.parseHeading(bytes)).as("its heading is not read either").isNull();
     }
 

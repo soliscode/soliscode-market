@@ -624,6 +624,59 @@ client counts as latency. A replica in production is a process on another host.
 and `-Dspike.followAlone=true` for the last row. The test's report says how many records the reader
 read and how many waited at the end.
 
+
+### Published totals and the gateways' copies — T-0584 measurements
+
+T-0584 (#584) is the first part of step 4b of architecture 1 (ADR 058). On the matching hop it adds
+24 bytes to each new order's and replace's client block and, on a gateway with more than one gateway
+in the deployment, a clock read for each request sent and each acknowledgement that moves the mark
+(neither is set in the benchmark below). On the gateway it adds one table read and the copy's age to
+each firm-wide and account check. Measured on the development laptop on 2026-12-05, the same way as
+T-0519's baseline and T-0522's (below): `MatchingClusterLatencyBenchmark` with `-Dspike.idle=busy`,
+three members as three processes, from a new order's scheduled send to its `New` event, the matching
+hop only; `master` (`d6bedb8f`, in a worktree, built there with `-am`) against the branch, the runs
+taken in turn.
+
+| The cluster's path | `master` (2 runs) | The branch (2 runs) |
+|---|---|---|
+| 1,000 orders/s, p50 | 298–300 µs | 297–301 µs |
+| 1,000 orders/s, p90 | 464–465 µs | 463–465 µs |
+| 1,000 orders/s, p99 | 515–520 µs | 515–518 µs |
+| 1,000 orders/s, p99.9 | 1.2–3.1 ms | 0.8–2.7 ms |
+| 5,000 orders/s, p50 | 109 µs | 110 µs |
+| 5,000 orders/s, p90 | 133–135 µs | 134–137 µs |
+| 5,000 orders/s, p99 | 270–379 µs | 234–370 µs |
+| 5,000 orders/s, p99.9 | 1.6–16.1 ms | 0.9–1.6 ms |
+| Bytes allocated for a command on the matching thread, 1,000 · 5,000 orders/s | 1–2 · 0 | 1–2 · 0 |
+
+**The gateway's checks** (`FirmTotalsCheckBenchmark` in `market-perf-tests`, JMH, 2 forks × 5
+iterations, `-prof gc`): `PreTradeValidator.validate` of a new order with N-2, N-2F, N-3 and N-4 on,
+without a copy (one gateway) and with the gateway's `TotalsCopy` holding another gateway's rows of
+10,000 firms and 10,000 accounts:
+
+| | Without a copy | With the copy |
+|---|---|---|
+| Time per check | 166.2 ± 2.8 ns | 172.5 ± 1.8 ns |
+| Bytes allocated per check | 392 | 392 |
+
+- **No wait is added on the order path:** the matching hop is within 3 µs of `master` at p50 and p90 at
+  both rates, and the p99 ranges overlap; the gateway's check takes about 6 ns more with the copy
+  (one table read for each rule and the age), and allocates nothing more (the 392 bytes are
+  `master`'s, in the trackers' maps).
+- **p99.9 and the maximum** vary from run to run on both trees by more than any difference between
+  them; nothing is concluded from them.
+- **A whole publication** (a subscription, or after a gap), timed once in a unit test after three
+  warm-ups, with half the rows positions and half daily volumes: 100,000 rows take 1 ms on the
+  replica's applying thread (the snapshot) and 6 ms on the publisher's thread for each subscriber (the
+  body, 3 MB); 1,000,000 rows take 7 ms and 42 ms (30 MB). The applying thread's pause is the
+  snapshot alone; the publisher's thread serves each subscriber on its own.
+- **What was not measured:** a gateway's order-to-acknowledgement path over FIX (no benchmark of a
+  gateway process on a cluster, as for T-0513 and T-0522); the gateway's applying of a whole
+  publication of that size on its totals thread; the production target.
+
+**To run them again:** the cluster as for T-0533 below; the checks with `java -cp
+market-perf-tests/target/classes:<its classpath> org.openjdk.jmh.Main FirmTotalsCheckBenchmark -prof gc`.
+
 ### Several gateways — T-0522 measurements
 
 T-0522 (#522) is the first half of step 4 of architecture 1 (ADR 057). On the matching hop it adds a

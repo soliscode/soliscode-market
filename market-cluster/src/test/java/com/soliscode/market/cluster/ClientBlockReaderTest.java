@@ -102,10 +102,10 @@ class ClientBlockReaderTest {
     @DisplayName("a block of a version or a type that the reader does not know is refused, and the entry is named")
     void anUnknownVersionOrTypeIsRefusedAndNamed() {
         byte[] newer = block(ClientBlock.TYPE_ORDER, 5L, "C");
-        assertThat(newer[0]).as("this release writes version 2").isEqualTo((byte) 2);
-        newer[0] = 3;
+        assertThat(newer[0]).as("T-0584: this release writes version 3").isEqualTo((byte) 3);
+        newer[0] = 4;
         assertRefused(Reason.UNKNOWN_VERSION, newer, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH,
-                "version 3");
+                "version 4");
         byte[] older = block(ClientBlock.TYPE_ORDER, 5L, "C");
         older[0] = 1; // T-0520's block, which has no counted value: its texts are 8 bytes earlier
         assertRefused(Reason.UNKNOWN_VERSION, older, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH,
@@ -119,6 +119,11 @@ class ClientBlockReaderTest {
         lying[4]++;
         assertRefused(Reason.BAD_LENGTH, lying, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH, "says");
         assertRefused(Reason.BAD_LENGTH, new byte[5], ClusterProtocol.SUSPENDED, 0, "shortest");
+
+        byte[] badBasis = block(ClientBlock.TYPE_ORDER, 5L, "C");
+        badBasis[144] = 9; // T-0584: the notional basis's price basis, which no gateway writes
+        assertRefused(Reason.BAD_VALUE, badBasis, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH,
+                "notional basis 9");
     }
 
     @Test

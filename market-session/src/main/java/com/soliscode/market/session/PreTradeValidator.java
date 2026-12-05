@@ -26,6 +26,7 @@ import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.PriceBasis;
+import com.soliscode.market.api.PublishedTotals;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingMode;
@@ -135,6 +136,18 @@ public final class PreTradeValidator implements VenueClockAware {
     private long lastSessionCounted;
     private boolean lastFirmExposureChanged;
     private long lastPriorFirmNotional = -1L;
+    /// T-0584: whether the last new order checked was counted in its firm's resting orders.
+    private boolean lastRestingCounted;
+    /// T-0584 (ADR 058): the copy of the other gateways' totals, or `null` (one gateway, or not on a
+    /// cluster).
+    private volatile @Nullable PublishedTotalsGuard publishedTotals;
+    /// T-0584: whether the order being checked is rejected, under a rule with a limit, for a stale
+    /// copy; set once for each order, before the risk checks.
+    private boolean staleRejects;
+    /// T-0584: the quantity and price of the order that a replace names, or -1 when not a replace.
+    private long replacedQuantity = -1L;
+    private long replacedPrice;
+    private long replacedStopPx;
 
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
@@ -451,6 +464,7 @@ public final class PreTradeValidator implements VenueClockAware {
         lastSessionCounted = 0L;
         lastFirmExposureChanged = false;
         lastPriorFirmNotional = -1L;
+        lastRestingCounted = false;
         // Cancel requests pass every check but the rate limit, the kill switch included.
         boolean isCancel = MSG_TYPE_CANCEL.equals(msgType);
 
@@ -880,8 +894,13 @@ public final class PreTradeValidator implements VenueClockAware {
         // order with nothing to count it at, refused while a notional limit applies.
         final LimitResolver resolver = limitResolver;
         String rejection = null;
+        PublishedTotalsGuard guard = publishedTotals;
+        long orderNotional = resolver == null && guard == null ? 0L
+                : orderNotional(ctx, instCfg, instrumentId, ctx.price(), ctx.quantity());
+        staleRejects = guard != null && addsExposure(ctx, instCfg, instrumentId, orderNotional, isCancelReplace)
+                && guard.rejectsNow();
+        replacedQuantity = -1L;
         if (resolver != null) {
-            long orderNotional = orderNotional(ctx, instCfg, instrumentId, ctx.price(), ctx.quantity());
             rejection = notionalLimitChecks(ctx, resolver, instrumentId, firmId, orderNotional, isCancelReplace);
         }
 
@@ -892,6 +911,49 @@ public final class PreTradeValidator implements VenueClockAware {
         // Deferred to v2 (requires cross-session firm order book lookup)
 
         return rejection == null ? restingOrderCheck(ctx, firmId, isCancelReplace) : rejection;
+    }
+
+    /// T-0584 (ADR 058, section 5): an order adds exposure if it is new, or a replace that raises the
+    /// quantity or the counted value (its notional on the instrument's basis, a stop order's at its stop
+    /// price, as the checks count it).
+    private boolean addsExposure(final OrderContext ctx, final Instrument instCfg, final int instrumentId,
+            final long orderNotional, final boolean isCancelReplace) {
+        if (!isCancelReplace || replacedQuantity < 0L || ctx.quantity() > replacedQuantity) {
+            return true;
+        }
+        long before = orderNotional(ctx, instCfg, instrumentId, replacedPrice != 0L ? replacedPrice : replacedStopPx,
+                replacedQuantity);
+        return orderNotional > before;
+    }
+
+    /// T-0584: the order that the next replace checked names: its quantity, price and stop price, so that
+    /// the stale rule can tell whether the replace adds exposure. Called just before [#validate].
+    ///
+    /// @param quantity the order's quantity
+    /// @param price the order's price, 0 for none
+    /// @param stopPx the order's stop price, 0 for none
+    public void replacing(final long quantity, final long price, final long stopPx) {
+        this.replacedQuantity = quantity;
+        this.replacedPrice = price;
+        this.replacedStopPx = stopPx;
+    }
+
+    /// T-0584 (ADR 058): sets the copy of the other gateways' totals that the firm-wide and account
+    /// checks add to their own counts. Without one, the checks count this gateway alone.
+    ///
+    /// @param guard the copy and its age rule, or `null` for none
+    public void setPublishedTotals(final @Nullable PublishedTotalsGuard guard) {
+        this.publishedTotals = guard;
+    }
+
+    /// T-0584: the rejection for a stale copy, the exposure counted so far given back.
+    private String staleRejection(final OrderContext ctx, final int firmId) {
+        undoExposure(ctx.orderId(), firmId);
+        PublishedTotalsGuard guard = publishedTotals;
+        if (guard != null) {
+            guard.rejected();
+        }
+        return PublishedTotalsGuard.STALE_TEXT;
     }
 
     /// Steps 23 to 26, which apply only with a limit resolver.
@@ -973,8 +1035,15 @@ public final class PreTradeValidator implements VenueClockAware {
             undoExposure(ctx.orderId(), firmId);
             return MARKET_ORDER_NO_REFERENCE_PRICE;
         }
+        PublishedTotalsGuard guard = publishedTotals;
+        if (staleRejects && guard != null && guard.firmShared(firmId)) {
+            return staleRejection(ctx, firmId);
+        }
+        long others = guard == null ? 0L : guard.copy().firm(firmId).first();
         long prior = tracker.notionalOf(ctx.orderId());
-        if (!tracker.tryReplaceOrder(firmId, ctx.orderId(), orderNotional)) {
+        // T-0584: against the resolved limit; the tracker's own map knows only the firms registered when
+        // it was made, which on a cluster gateway (sessions mirrored in later) is none.
+        if (!tracker.tryReplaceOrder(firmId, ctx.orderId(), orderNotional, others, maxFirmExposure)) {
             // Put the per-session tracker back as step 24 found it.
             undoExposure(ctx.orderId(), firmId);
             return FIRM_OPEN_EXPOSURE_EXCEEDED;
@@ -997,8 +1066,14 @@ public final class PreTradeValidator implements VenueClockAware {
         if (maxNetLong <= 0 && maxNetShort <= 0 && maxGross <= 0) {
             return null;
         }
-        if (!positions.checkLimits(accountId, instrumentId,
-                ctx.side(), ctx.quantity(), maxNetLong, maxNetShort, maxGross)) {
+        if (staleRejects) {
+            return staleRejection(ctx, firmId);
+        }
+        PublishedTotalsGuard guard = publishedTotals;
+        PublishedTotals.Pair others = guard == null ? PublishedTotals.Pair.ZERO
+                : guard.copy().position(accountId, instrumentId);
+        if (!positions.checkLimits(accountId, instrumentId, ctx.side(), ctx.quantity(), others.first(),
+                others.second(), maxNetLong, maxNetShort, maxGross)) {
             // T-0221: the order is not going ahead; give back the exposure
             // steps 24 and 24a just counted for it.
             undoExposure(ctx.orderId(), firmId);
@@ -1022,8 +1097,15 @@ public final class PreTradeValidator implements VenueClockAware {
             undoExposure(ctx.orderId(), firmId);
             return MARKET_ORDER_NO_REFERENCE_PRICE;
         }
-        if (!dailyVolumes.checkLimits(accountId, instrumentId,
-                ctx.quantity(), Math.max(0L, orderNotional), maxDailyQty, maxDailyNotional)) {
+        if (staleRejects) {
+            return staleRejection(ctx, firmId);
+        }
+        PublishedTotalsGuard guard = publishedTotals;
+        PublishedTotals.Pair others = guard == null ? PublishedTotals.Pair.ZERO
+                : guard.copy().dailyVolume(accountId, instrumentId);
+        // The other gateways' volume is added to the order's: the limit test is the same sum.
+        if (!dailyVolumes.checkLimits(accountId, instrumentId, Notional.add(ctx.quantity(), others.first()),
+                Notional.add(Math.max(0L, orderNotional), others.second()), maxDailyQty, maxDailyNotional)) {
             undoExposure(ctx.orderId(), firmId);
             return DAILY_VOLUME_EXCEEDED;
         }
@@ -1038,11 +1120,17 @@ public final class PreTradeValidator implements VenueClockAware {
         if (isCancelReplace || counts == null) {
             return null;
         }
-        RestingOrderCounts.Layer refused = counts.tryAdd(ctx.orderId(), ctx.sessionId(), firmId);
+        PublishedTotalsGuard guard = publishedTotals;
+        if (staleRejects && guard != null && counts.limitsFirms() && guard.firmShared(firmId)) {
+            return staleRejection(ctx, firmId);
+        }
+        long others = guard == null ? 0L : guard.copy().firm(firmId).second();
+        RestingOrderCounts.Layer refused = counts.tryAdd(ctx.orderId(), ctx.sessionId(), firmId, others);
         if (refused != null) {
             undoExposure(ctx.orderId(), firmId);
             return refused.refusal();
         }
+        lastRestingCounted = firmId != 0;
         return null;
     }
 
@@ -1177,6 +1265,41 @@ public final class PreTradeValidator implements VenueClockAware {
         EffectiveConfigLookup bases = notionalBases;
         NotionalBasis basis = bases != null ? bases.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
         return basis.notional(qty, at);
+    }
+
+    /// T-0584 (ADR 058, section 1): an instrument's notional basis, from the same lookup as the
+    /// notional checks and the fills' daily notional.
+    ///
+    /// @param instrumentId the instrument
+    /// @return its basis; [NotionalBasis#DEFAULT] when no lookup is set
+    public NotionalBasis notionalBasis(final int instrumentId) {
+        EffectiveConfigLookup bases = notionalBases;
+        return bases != null ? bases.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
+    }
+
+    /// T-0584 (ADR 058, section 1): what the firm's open-exposure tracker holds for an order, after
+    /// its checks: the value a replica counts for the order's firm.
+    ///
+    /// @param orderId the order
+    /// @return the counted value, 0 if the order is not counted (no firm-wide limit applied)
+    public long firmCountedOf(final long orderId) {
+        FirmOpenOrderTracker tracker = firmOpenOrderTracker;
+        return tracker == null ? 0L : Math.max(0L, tracker.notionalOf(orderId));
+    }
+
+    /// T-0584 (ADR 058, section 1): whether an order is counted in its firm's resting orders, after
+    /// its checks. A new order's answer is the check's own; a replace is the same order, and asks the
+    /// counts.
+    ///
+    /// @param orderId the order
+    /// @param isReplace whether the order was checked as a replace
+    /// @return `true` if the resting-order counts hold it under a firm
+    public boolean restingCountedOf(final long orderId, final boolean isReplace) {
+        if (!isReplace) {
+            return lastRestingCounted;
+        }
+        RestingOrderCounts counts = restingOrderCounts;
+        return counts != null && counts.countedForFirm(orderId);
     }
 
     /// T-0482: an instrument's price basis, from the same lookup as the notional checks, so that an

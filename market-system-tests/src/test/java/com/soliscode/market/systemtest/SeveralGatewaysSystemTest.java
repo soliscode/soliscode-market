@@ -5,6 +5,7 @@
 package com.soliscode.market.systemtest;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -69,8 +70,15 @@ class SeveralGatewaysSystemTest {
     private static final int HELD = 5;
     /// Each session's throttle: a bucket of this many orders, refilled by one a second.
     private static final int BUCKET = 12;
+    /// The gateways' bound on the age of their copy of the totals (`market.session.firm-totals.max-age`).
+    private static final Duration MAX_AGE = Duration.ofSeconds(1);
+    /// T-0584: the firm-wide open-exposure limit of the overshoot test, in orders of 10 at 50: below each
+    /// session's own [#HELD], so that the firm's limit is the one that refuses.
+    private static final int FIRM_HELD = 3;
 
     private final Path workDir = Path.of("/tmp/several-gateways-orchestrated");
+    /// T-0584: the firm's open-exposure limit, in orders of 10 at 50; 0 for the overlay's own.
+    private int firmLimitOrders;
     private final List<MediaDriver> drivers = new ArrayList<>();
     private final List<RawFixClient> clients = new ArrayList<>();
     private @Nullable OrchestratorProcessFixture orchestrator;
@@ -117,6 +125,7 @@ class SeveralGatewaysSystemTest {
         clients.clear();
         orchestrator = null;
         pids = Map.of();
+        firmLimitOrders = 0; // T-0593: the module's test instances are per class, so this would carry over
     }
 
     @Test
@@ -165,8 +174,11 @@ class SeveralGatewaysSystemTest {
             assertThat(accepted(client, prefix) + refusedFor(client, prefix, "")).as("every order answered once")
                 .isEqualTo(sent);
         }
-        assertThat(accepted(one, "R1-")).as("%s's resting orders within its exposure limit", ONE).isEqualTo(HELD);
-        assertThat(accepted(two, "R2-")).as("%s's resting orders within its exposure limit", TWO).isEqualTo(HELD);
+        // T-0593: the refusals' texts are in the message, so that a failure says what refused them.
+        assertThat(accepted(one, "R1-")).as("%s's resting orders within its exposure limit; refusals %s", ONE,
+            refusals(one, "R1-")).isEqualTo(HELD);
+        assertThat(accepted(two, "R2-")).as("%s's resting orders within its exposure limit; refusals %s", TWO,
+            refusals(two, "R2-")).isEqualTo(HELD);
         assertThat(acceptedExactly(two, "R2-0")).as("R2-0 is accepted once").isEqualTo(1);
         assertThat(refused(two, "R2-0")).as("and its second sending refused").isEqualTo(1);
         // Room for the trade after the restart: each session cancels one resting order.
@@ -214,6 +226,88 @@ class SeveralGatewaysSystemTest {
             .allMatch(ids -> ids.size() == 1);
         assertThat(byOrderId).as("the orders seen").hasSizeGreaterThanOrEqualTo(2 * HELD + 4);
         LOG.info("Order ids seen: {} reports, {} orders", all.size(), byOrderId.size());
+    }
+
+    /// T-0584 (ADR 058, sections 5 and 6): a firm with a session on each gateway, and a firm-wide open
+    /// exposure limit of [#FIRM_HELD] orders (each session's own limit is [#HELD]). Both replicas are
+    /// paused (SIGSTOP), so no publication reaches either gateway's copy of the other's totals.
+    ///
+    /// - **Within the age bound** each gateway admits its own [#FIRM_HELD] orders, counting the other's as the
+    ///   last publication had them: the firm holds twice its limit. The overshoot is exactly what the
+    ///   other gateway admitted while the copies were behind, and every one of those orders was sent
+    ///   within the bound of the pause.
+    /// - **Past the bound** an order that adds exposure for the firm is rejected on both gateways for
+    ///   the stale copy.
+    /// - **Once the replicas go on** and the copies hold the other gateway's orders, the next order is
+    ///   rejected on both gateways for the firm's limit.
+    @Test
+    @DisplayName("a firm on two gateways passes its firm-wide limit only by what was sent while the totals were "
+            + "behind, then a stale copy rejects, then the limit applies on both")
+    void aFirmOnTwoGatewaysOvershootsOnlyWhileTheTotalsAreBehind() throws Exception {
+        firmLimitOrders = FIRM_HELD;
+        int portOne = SharedPortAllocator.allocate();
+        int portTwo = SharedPortAllocator.allocate();
+        OrchestratorProcessFixture fixture = deploy("topology-c-two-gateways.yaml", "gatewayTwoPort", portOne,
+            portTwo, TWO_GATEWAYS);
+        OrchestratedVenue.awaitListening(portTwo, BIND_TIMEOUT);
+        RawFixClient one = logOn(ONE, portOne);
+        RawFixClient two = logOn(TWO, portTwo);
+        // The copies are fresh: an order on each gateway is admitted, then cancelled.
+        for (final RawFixClient client : List.of(one, two)) {
+            String id = client == one ? "W1" : "W2";
+            newOrder(client, id, '1', 10, "50");
+            client.report(id, '0');
+            client.send("F", "41=" + id + "|11=" + id + "-C|55=AAPL|54=1|60=" + RawFixClient.now() + "|");
+            client.report(id + "-C", '4');
+        }
+        LockSupport.parkNanos(Duration.ofSeconds(2).toNanos()); // both copies hold the cancels
+
+        List<Long> replicas = new ArrayList<>(OrchestratedVenue.pids(fixture,
+            List.of("host-2:aggregation-replica", "host-3:aggregation-replica")).values());
+        assertThat(replicas).hasSize(2);
+        long paused = System.nanoTime();
+        replicas.forEach(pid -> signal(pid, "STOP"));
+        try {
+            for (int i = 0; i < FIRM_HELD; i++) {
+                newOrder(one, "F1-" + i, '1', 10, "50");
+                newOrder(two, "F2-" + i, '1', 10, "50");
+            }
+            for (int i = 0; i < FIRM_HELD; i++) {
+                one.report("F1-" + i, '0');
+                two.report("F2-" + i, '0');
+            }
+            long window = System.nanoTime() - paused;
+            assertThat(Duration.ofNanos(window)).as("every order admitted within the bound of the pause")
+                .isLessThan(MAX_AGE);
+            // Admitted: FIRM_HELD on each, twice the firm's limit: the overshoot is the other gateway's.
+            assertThat(accepted(one, "F1-") + accepted(two, "F2-")).as("admitted while the totals were behind")
+                .isEqualTo(2L * FIRM_HELD);
+
+            LockSupport.parkNanos(MAX_AGE.plusMillis(500).toNanos());
+            newOrder(one, "S1-0", '1', 10, "50");
+            newOrder(two, "S2-0", '1', 10, "50");
+            assertThat(RawFixClient.value(one.report("S1-0", '8'), 58)).contains("older than the bound");
+            assertThat(RawFixClient.value(two.report("S2-0", '8'), 58)).contains("older than the bound");
+        } finally {
+            replicas.forEach(pid -> signal(pid, "CONT"));
+        }
+        LockSupport.parkNanos(Duration.ofSeconds(3).toNanos()); // the copies hold the other gateway's orders
+        newOrder(one, "L1-0", '1', 10, "50");
+        newOrder(two, "L2-0", '1', 10, "50");
+        assertThat(RawFixClient.value(one.report("L1-0", '8'), 58)).contains("Firm open exposure limit exceeded");
+        assertThat(RawFixClient.value(two.report("L2-0", '8'), 58)).contains("Firm open exposure limit exceeded");
+    }
+
+    private static void signal(final long pid, final String signal) {
+        try {
+            Process kill = new ProcessBuilder("kill", "-" + signal, Long.toString(pid)).inheritIO().start();
+            assertThat(kill.waitFor()).as("kill -%s %d", signal, pid).isZero();
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
@@ -270,7 +364,7 @@ class SeveralGatewaysSystemTest {
             drivers.add(OrchestratedVenue.launchDriver("several-gateways-" + host));
         }
         Path overlay = workDir.resolve("overlay.yml");
-        Files.writeString(overlay, settings(port, manifest.contains("two-gateways")));
+        Files.writeString(overlay, settings(port, manifest.contains("two-gateways"), firmLimitOrders));
         OrchestratorProcessFixture fixture = OrchestratorProcessFixture.builder()
             .manifestTemplate(Path.of("src", "test", "resources", "orchestrator", manifest))
             .marketAppJar(OrchestratedVenue.bootJar("market-app"))
@@ -310,13 +404,18 @@ class SeveralGatewaysSystemTest {
 
     /// The orchestrated venue's settings: with two gateways `TESTOE2` is gateway 2's; each session's open
     /// exposure holds [#HELD] resting orders of 10 at 50.
-    private static String settings(final int orderEntryPort, final boolean twoGateways) {
+    private static String settings(final int orderEntryPort, final boolean twoGateways, final int firmLimit) {
         String settings = OrchestratedVenue.overlay(orderEntryPort, SharedPortAllocator.allocate(), null);
         assertThat(settings).contains("    max-open-exposure: 10000000000000")
             .contains("        - target-comp-id: TESTOE2\n");
         assertThat(settings).contains("  rate-limit: { enabled: false }");
         String limited = settings.replace("    max-open-exposure: 10000000000000",
                 "    max-open-exposure: " + (HELD * 10 * 50 * 10_000L));
+        if (firmLimit > 0) {
+            assertThat(limited).contains("    max-firm-open-exposure: 10000000000000");
+            limited = limited.replace("    max-firm-open-exposure: 10000000000000",
+                "    max-firm-open-exposure: " + (firmLimit * 10 * 50 * 10_000L));
+        }
         limited = limited.replace("  rate-limit: { enabled: false }",
             "  rate-limit: { enabled: true, session: { capacity: " + BUCKET + ", refill-per-second: 1 } }");
         return !twoGateways ? limited : limited.replace("        - target-comp-id: TESTOE2\n",
@@ -367,6 +466,13 @@ class SeveralGatewaysSystemTest {
         return client.received().stream().filter(m -> RawFixClient.type(m).equals("8")
             && RawFixClient.value(m, 150).equals("8") && RawFixClient.value(m, 11).startsWith(prefix)
             && RawFixClient.value(m, 58).toLowerCase(java.util.Locale.ROOT).contains(text)).count();
+    }
+
+    /// The texts of the new orders refused whose `ClOrdID` starts with `prefix`, in order.
+    private static List<String> refusals(final RawFixClient client, final String prefix) {
+        return client.received().stream().filter(m -> RawFixClient.type(m).equals("8")
+            && RawFixClient.value(m, 150).equals("8") && RawFixClient.value(m, 11).startsWith(prefix))
+            .map(m -> RawFixClient.value(m, 11) + ": " + RawFixClient.value(m, 58)).toList();
     }
 
     /// The new orders refused with this exact `ClOrdID`.

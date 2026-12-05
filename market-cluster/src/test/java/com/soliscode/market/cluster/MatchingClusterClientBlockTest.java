@@ -230,6 +230,30 @@ class MatchingClusterClientBlockTest {
     }
 
     @Test
+    @DisplayName("T-0584: a producer's freshness evidence notes each request's send and each acknowledgement "
+            + "that moves its mark, with the record the shard named")
+    void theFreshnessEvidenceFollowsTheAcknowledgements() {
+        try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("client-block-freshness"), 3,
+                new SpikeVenue(4, 1 << 12).withMarketData(), "backoff", 2_000, 1 << 12)) {
+            int leader = cluster.awaitLeader(TIMEOUT);
+            ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
+            ShardFreshness evidence = new ShardFreshness();
+            client.freshness(evidence);
+            long before = System.nanoTime();
+            new Sent().send(client, new SpikeWorkload.RandomFlow(47, 4), 60, client::poll);
+            long now = System.nanoTime();
+
+            long since = evidence.evidenceAfter(0L, now);
+            assertThat(since).as("every request was answered past record 0: evidence from its send")
+                    .isBetween(before / 1_000_000L * 1_000_000L - 1_000_000L, now);
+            long last = cluster.service(leader).eventNumber();
+            assertThat(evidence.evidenceAfter(last, now)).as("a place at the shard's last record covers every answer")
+                    .isEqualTo(ShardFreshness.NONE);
+            client.close();
+        }
+    }
+
+    @Test
     @DisplayName("a block of a version that the reader does not know stops it, and the message names the entry")
     void aBlockOfAnotherVersionStopsTheReaderWhichNamesTheEntry() {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("client-block-version"), 3,
@@ -249,7 +273,7 @@ class MatchingClusterClientBlockTest {
                     .sessionId(1).instrumentId(1).orderId(9_000_001L).side(0).orderType(2).price(900L).quantity(1)
                     .accountId(1).firmId(1).clOrdId("");
             byte[] newer = sent.encode(ClientBlock.TYPE_ORDER, 9_000_001L, 1, 0);
-            newer[0] = 3; // a block of version 3
+            newer[0] = (byte) (ClientBlock.VERSION + 1); // a block of the version after this release's (T-0584)
             long[] request = new long[1];
             SpikeCluster.await(() -> {
                 request[0] = client.send(order, newer, newer.length);
@@ -283,7 +307,7 @@ class MatchingClusterClientBlockTest {
                     .hasMessageContaining("record " + named.recordNumber())
                     .hasMessageContaining("incarnation " + Long.toHexString(named.incarnation()))
                     .hasMessageContaining("command " + command)
-                    .hasMessageContaining("version 3");
+                    .hasMessageContaining("version " + (ClientBlock.VERSION + 1));
             assertThat(before).as("every record before it was delivered, and none of the refused entry")
                     .hasSize((int) named.recordNumber() - 1);
             assertThat(before.get(before.size() - 1).place().recordNumber()).isEqualTo(named.recordNumber() - 1);

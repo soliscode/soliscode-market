@@ -77,14 +77,27 @@ public final class RestingOrderCounts {
     /// @param sessionId the order's session
     /// @param firmId the order's firm; 0 for none (not counted per firm)
     /// @return `null` if counted, otherwise the limit that refused it
-    public synchronized @Nullable Layer tryAdd(final long orderId, final int sessionId, final int firmId) {
+    public @Nullable Layer tryAdd(final long orderId, final int sessionId, final int firmId) {
+        return tryAdd(orderId, sessionId, firmId, 0L);
+    }
+
+    /// T-0584 (ADR 058, section 4): as [#tryAdd(long, int, int)], with the other gateways' resting
+    /// orders of the firm added to its count for the firm limit's test only.
+    ///
+    /// @param orderId the order
+    /// @param sessionId the order's session
+    /// @param firmId the order's firm; 0 for none
+    /// @param othersOfFirm the other gateways' resting orders of the firm, from the published totals
+    /// @return `null` if counted, otherwise the limit that refused it
+    public synchronized @Nullable Layer tryAdd(final long orderId, final int sessionId, final int firmId,
+            final long othersOfFirm) {
         if (byOrderId.containsKey(orderId)) {
             return null;
         }
         if (maxPerSession > 0 && bySession.getOrDefault(sessionId, 0) >= maxPerSession) {
             return Layer.SESSION;
         }
-        if (maxPerFirm > 0 && firmId != 0 && byFirm.getOrDefault(firmId, 0) >= maxPerFirm) {
+        if (maxPerFirm > 0 && firmId != 0 && byFirm.getOrDefault(firmId, 0) + othersOfFirm >= maxPerFirm) {
             return Layer.FIRM;
         }
         if (maxVenue > 0 && total >= maxVenue) {
@@ -115,6 +128,22 @@ public final class RestingOrderCounts {
             byFirm.merge(firmId, 1, Integer::sum);
         }
         total++;
+    }
+
+    /// T-0584 (ADR 058, section 5): whether a firm limit is set.
+    ///
+    /// @return `true` if `max-firm-resting-orders` is above 0
+    public boolean limitsFirms() {
+        return maxPerFirm > 0;
+    }
+
+    /// T-0584 (ADR 058, section 1): whether an order is counted under a firm.
+    ///
+    /// @param orderId the order
+    /// @return `true` if it is counted, with a firm
+    public synchronized boolean countedForFirm(final long orderId) {
+        long[] owner = byOrderId.get(orderId);
+        return owner != null && owner[1] != 0;
     }
 
     /// Stops counting an order. No effect for an order that is not counted.

@@ -41,12 +41,28 @@ public record ReplicaSettings(Path directory, List<ShardSource> shards, Duration
     ///        of the session's gateway
     /// @param gatewayEndpoint where this replica answers gateways (`host:port`), or `null` if it
     ///        answers none
-    public record ReadBack(Duration clOrdIdRetention, Duration reportHold, @Nullable String gatewayEndpoint) {
+    /// @param totalsInterval T-0584: how often the totals' changes are published to the gateways that
+    ///        subscribe (`market.aggregation.totals-interval`)
+    public record ReadBack(Duration clOrdIdRetention, Duration reportHold, @Nullable String gatewayEndpoint,
+            Duration totalsInterval) {
+
+        /// The default interval of the totals' publications: 10 ms.
+        public static final Duration DEFAULT_TOTALS_INTERVAL = Duration.ofMillis(10);
 
         /// The defaults: 10 minutes, 30 seconds, and no endpoint.
         public static final ReadBack DEFAULTS = new ReadBack(
                 Duration.ofNanos(ReadBackState.DEFAULT_CLORDID_RETENTION_NANOS),
-                Duration.ofNanos(ReadBackState.DEFAULT_REPORT_HOLD_NANOS), null);
+                Duration.ofNanos(ReadBackState.DEFAULT_REPORT_HOLD_NANOS), null, DEFAULT_TOTALS_INTERVAL);
+
+        /// With the default interval of the totals' publications.
+        ///
+        /// @param clOrdIdRetentionArg how long a used `ClOrdID` is kept after its order closed
+        /// @param reportHoldArg how long a report is held in a logged-on session's tail
+        /// @param gatewayEndpointArg where this replica answers gateways, or `null`
+        public ReadBack(final Duration clOrdIdRetentionArg, final Duration reportHoldArg,
+                final @Nullable String gatewayEndpointArg) {
+            this(clOrdIdRetentionArg, reportHoldArg, gatewayEndpointArg, DEFAULT_TOTALS_INTERVAL);
+        }
 
         /// Checks that the retention and the hold are positive.
         public ReadBack {
@@ -54,6 +70,9 @@ public record ReplicaSettings(Path directory, List<ShardSource> shards, Duration
                     || reportHold.isZero()) {
                 throw new IllegalArgumentException("the ClOrdID retention and the report hold are positive, not "
                         + clOrdIdRetention + " and " + reportHold);
+            }
+            if (totalsInterval.isNegative() || totalsInterval.isZero()) {
+                throw new IllegalArgumentException("the totals' interval is positive, not " + totalsInterval);
             }
         }
     }

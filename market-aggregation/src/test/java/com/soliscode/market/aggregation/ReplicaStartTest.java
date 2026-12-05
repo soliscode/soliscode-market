@@ -57,7 +57,7 @@ class ReplicaStartTest {
                 .isInstanceOfSatisfying(AggregationException.class,
                         e -> assertThat(e.reason()).isEqualTo(AggregationException.Reason.CHECKPOINT_REFUSED))
                 .hasMessageContaining(String.valueOf(newest.getFileName()))
-                .hasMessageContaining("format version 0; this release reads version 3");
+                .hasMessageContaining("format version 0; this release reads version 4");
         assertThat(Files.readAllBytes(newest)).as("the refused file is left as it is").isEqualTo(bytes);
         assertThat(ready).as("a readiness file of an earlier run does not outlive a refused start").doesNotExist();
     }
@@ -139,5 +139,9 @@ class ReplicaStartTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("positive");
         assertThatThrownBy(() -> new ReplicaSettings.ReadBack(Duration.ofMinutes(10), Duration.ofSeconds(-1), null))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("positive");
+        assertThatThrownBy(() -> new ReplicaSettings.ReadBack(Duration.ofMinutes(10), Duration.ofSeconds(30), null,
+                Duration.ZERO)).isInstanceOf(IllegalArgumentException.class); // T-0584: the totals' interval
+        assertThatThrownBy(() -> new ReplicaSettings.ReadBack(Duration.ofMinutes(10), Duration.ofSeconds(30), null,
+                Duration.ofMillis(-1))).isInstanceOf(IllegalArgumentException.class);
     }
 }

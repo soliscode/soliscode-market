@@ -262,6 +262,7 @@ public final class ClientBlockReader {
                     case UNKNOWN_VERSION -> Reason.UNKNOWN_VERSION;
                     case UNKNOWN_TYPE -> Reason.UNKNOWN_TYPE;
                     case BAD_LENGTH -> Reason.BAD_LENGTH;
+                    case BAD_VALUE -> Reason.BAD_VALUE;
                 };
                 ClientBlockException refused = refused(reason, place, String.valueOf(e.getMessage()));
                 refused.initCause(e);

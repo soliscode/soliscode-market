@@ -25,6 +25,8 @@ public final class ClientBlockException extends IllegalStateException {
         OTHER_FORMAT,
         /// The block's length disagrees with its entry's.
         BAD_LENGTH,
+        /// T-0584: a fixed field of the block holds a value that no gateway writes.
+        BAD_VALUE,
         /// No entry of the log ends at the record's position.
         NOT_AN_ENTRY,
         /// The record's position is before the start of the log that the member has kept.

@@ -6,6 +6,10 @@ package com.soliscode.market.aggregation;
 
 import java.util.Arrays;
 
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.ClientBlock;
+
 /// T-0539 (ADR 055, section 4) — one client order's record: the order as its client sent it (the
 /// client block of its log entry), with what the shard's output has reported of it since.
 ///
@@ -38,6 +42,9 @@ public final class OrderRecord {
     /// block is the order's own. One replace's block is taken once, whichever of its records shows
     /// first that it was accepted.
     private long replacePosition;
+    /// T-0584: what the block in force counts in the totals, decoded once for each block.
+    private Totals.@Nullable Counted counted;
+    private Totals.@Nullable Filler filler;
 
     /// What a record is made from: the first output record of its entry, and the entry.
     ///
@@ -214,6 +221,8 @@ public final class OrderRecord {
     /// had becomes its previous one.
     void switchTo(final byte[] replaceBlock, final String newClOrdId, final long position) {
         block = replaceBlock;
+        counted = null;
+        filler = null;
         previousClOrdId = clOrdId;
         clOrdId = newClOrdId;
         replaced = true;
@@ -229,6 +238,41 @@ public final class OrderRecord {
         }
         openQuantity = quantity;
         replaced = true;
+    }
+
+    /// T-0584 (ADR 058, section 2): what the block in force counts in its firm's row of the totals.
+    ///
+    /// @return the firm, the producer and the counted values
+    public Totals.Counted counted() {
+        Totals.Counted known = counted;
+        if (known == null) {
+            ClientBlock.Order order = ClientBlock.decode(block, 0, block.length);
+            known = new Totals.Counted(order.order().firmId(), producerId, order.firmCounted(),
+                    order.restingCounted() ? 1L : 0L);
+            counted = known;
+        }
+        return known;
+    }
+
+    /// T-0584 (ADR 058, section 2): what a fill of the order counts in the positions and volumes.
+    ///
+    /// @return the account, instrument, producer, side and notional basis of the block in force
+    public Totals.Filler filler() {
+        Totals.Filler known = filler;
+        if (known == null) {
+            ClientBlock.Order order = ClientBlock.decode(block, 0, block.length);
+            known = new Totals.Filler(order.order().accountId(), instrumentId, producerId, order.order().side(),
+                    order.basis());
+            filler = known;
+        }
+        return known;
+    }
+
+    /// The gateway that sent the order's entry.
+    ///
+    /// @return the producer id
+    public int producerId() {
+        return producerId;
     }
 
     /// Restores what the checkpoint holds beyond the constructor's fields.

@@ -84,6 +84,7 @@ class ArtioFixTranslatorClientBlockTest {
     private static final int TREASURY = 2;
     private static final long NO_LIMIT = -1L;
     private static final long WIDE_LIMIT = 100_000_000 * DOLLAR;
+    private static final int FIRM = 1;
 
     private final InMemoryInstrumentService instruments = new InMemoryInstrumentService();
     private final InMemoryMembershipService membership = new InMemoryMembershipService();
@@ -92,6 +93,11 @@ class ArtioFixTranslatorClientBlockTest {
     private final BestPriceCache bestPrices = new BestPriceCache(16);
     /// The session exposure tracker of the translator made last.
     private OpenOrderTrackers exposure = new OpenOrderTrackers(-1);
+    /// T-0584: the firm exposure tracker and the checks of the translator made last, and the firm
+    /// that the orders are sent for (0: none).
+    private FirmOpenOrderTracker firmExposure = new FirmOpenOrderTracker(Map.of());
+    private @Nullable PreTradeValidator validator;
+    private int firm;
     private final NewOrderBlocksTest.BlockTransport shard = new NewOrderBlocksTest.BlockTransport();
     @SuppressWarnings("unchecked")
     private final SessionDispatcher dispatcher = new SessionDispatcher(new Transport[] {shard}, new int[] {0, 0, 0});
@@ -377,6 +383,90 @@ class ArtioFixTranslatorClientBlockTest {
         assertThat(lastBlock().counted()).isZero();
     }
 
+    // ------------------------------------------------- T-0584: the firm counts
+
+    @Test
+    @DisplayName("T-0584: under a firm-wide limit, a new order's and a replace's blocks carry firmCounted, "
+            + "restingCounted and the instrument's notional basis")
+    void aNewOrdersAndAReplacesBlocksCarryTheFirmCounts() {
+        firm = FIRM;
+        ArtioFixTranslator t = translator(NO_LIMIT, WIDE_LIMIT, ExecInstCancelReplacePolicy.REJECT_ON_CHANGE);
+        RestingOrderCounts counts = new RestingOrderCounts(0, 10, 0);
+        Objects.requireNonNull(validator).setRestingOrderCounts(counts);
+
+        long orderId = dispatched(t, newOrder(t, "NOS-F1", "55=AAPL|54=1|38=100|40=2|44=10|1=ACCT7|"));
+        ClientBlock.Order block = lastBlock();
+        assertThat(block.counted()).as("no session limit").isZero();
+        assertThat(block.firmCounted()).as("100 × $10").isEqualTo(1_000 * DOLLAR);
+        assertThat(block.restingCounted()).isTrue();
+        assertThat(block.basis()).isEqualTo(NotionalBasis.DEFAULT);
+        assertThat(firmExposure.notionalOf(orderId)).isEqualTo(block.firmCounted());
+
+        MatchingCommand replace = replace(t, "11=R-F1|41=NOS-F1|55=AAPL|54=1|40=2|38=120|44=11|");
+        assertThat(rejections).isEmpty();
+        assertThat(t.blocks().dispatch(dispatcher, Objects.requireNonNull(replace))).isTrue();
+        ClientBlock.Order replaced = lastBlock();
+        assertThat(replaced.type()).isEqualTo(ClientBlock.TYPE_REPLACE);
+        assertThat(replaced.firmCounted()).as("120 × $11, as after the replace").isEqualTo(1_320 * DOLLAR);
+        assertThat(replaced.restingCounted()).as("still counted for the firm").isTrue();
+        assertThat(counts.countOfFirm(FIRM)).as("a replace is the same order").isEqualTo(1);
+
+        long treasury = dispatched(t, newOrder(t, "NOS-F2", "55=UST10Y|54=1|38=100|40=2|44=99|"));
+        ClientBlock.Order par = lastBlock();
+        assertThat(par.basis()).isEqualTo(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 1L));
+        assertThat(par.firmCounted()).isEqualTo(firmExposure.notionalOf(treasury)).isPositive();
+    }
+
+    @Test
+    @DisplayName("T-0584: a suspended order's entry carries the firm counts too")
+    void aSuspendedOrdersEntryCarriesTheFirmCounts() {
+        firm = FIRM;
+        ArtioFixTranslator t = translator(NO_LIMIT, WIDE_LIMIT, ExecInstCancelReplacePolicy.REJECT_ON_CHANGE);
+        Objects.requireNonNull(validator).setRestingOrderCounts(new RestingOrderCounts(0, 10, 0));
+
+        assertThat(newOrder(t, "SUS-F", "55=AAPL|54=1|38=100|40=2|44=10|18=S|")).isNull();
+
+        assertThat(rejections).isEmpty();
+        ClientBlock.Order block = ClientBlock.decode(shard.suspended.get(0), 0, shard.suspended.get(0).length);
+        assertThat(block.firmCounted()).isEqualTo(1_000 * DOLLAR);
+        assertThat(block.restingCounted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0584: with no firm-wide limit and no firm, the block counts nothing for a firm")
+    void withoutAFirmLimitTheBlockCountsNothingForAFirm() {
+        ArtioFixTranslator t = translator(WIDE_LIMIT, ExecInstCancelReplacePolicy.REJECT_ON_CHANGE);
+        Objects.requireNonNull(validator).setRestingOrderCounts(new RestingOrderCounts(0, 10, 0));
+
+        dispatched(t, newOrder(t, "NOS-N", "55=AAPL|54=1|38=100|40=2|44=10|"));
+
+        ClientBlock.Order block = lastBlock();
+        assertThat(block.counted()).isEqualTo(1_000 * DOLLAR);
+        assertThat(block.firmCounted()).isZero();
+        assertThat(block.restingCounted()).as("firm 0 is not counted for a firm").isFalse();
+    }
+
+    @Test
+    @DisplayName("T-0584: with a stale copy, a replace that raises neither quantity nor price goes through, and one "
+            + "that raises the quantity is rejected: the translator names the order being replaced")
+    void aStaleCopyRejectsOnlyAReplaceThatAdds() {
+        firm = FIRM;
+        ArtioFixTranslator t = translator(NO_LIMIT, WIDE_LIMIT, ExecInstCancelReplacePolicy.REJECT_ON_CHANGE);
+        PreTradeValidatorPublishedTotalsTest.FakeTotals totals = new PreTradeValidatorPublishedTotalsTest.FakeTotals();
+        Objects.requireNonNull(validator).setPublishedTotals(new PublishedTotalsGuard(totals, 1_000_000_000L,
+                PublishedTotalsGuard.WhenStale.REJECT, id -> id == FIRM, () -> 0L));
+        dispatched(t, newOrder(t, "NOS-S1", "55=AAPL|54=1|38=100|40=2|44=10|"));
+        dispatched(t, newOrder(t, "NOS-S2", "55=AAPL|54=1|38=100|40=2|44=10|"));
+        totals.age = Long.MAX_VALUE;
+
+        MatchingCommand smaller = replace(t, "11=R-S1|41=NOS-S1|55=AAPL|54=1|40=2|38=80|44=10|");
+        assertThat(rejections).as("80 at 10 adds nothing to 100 at 10").isEmpty();
+        assertThat(t.blocks().dispatch(dispatcher, Objects.requireNonNull(smaller))).isTrue();
+
+        assertThat(replace(t, "11=R-S2|41=NOS-S2|55=AAPL|54=1|40=2|38=150|44=10|")).isNull();
+        assertThat(rejections).singleElement().asString().contains(PublishedTotalsGuard.STALE_TEXT);
+    }
+
     // ------------------------------------------------------ a suspended order
 
     @Test
@@ -587,22 +677,29 @@ class ArtioFixTranslatorClientBlockTest {
     /// A translator over a validator with the session open-exposure limit given, whose blocks go
     /// to the test's shard.
     private ArtioFixTranslator translator(final long maxOpenExposure, final ExecInstCancelReplacePolicy policy) {
+        return translator(maxOpenExposure, NO_LIMIT, policy);
+    }
+
+    /// T-0584: with a firm-wide open-exposure limit as well, for the firm counts in the block.
+    private ArtioFixTranslator translator(final long maxOpenExposure, final long maxFirmExposure,
+            final ExecInstCancelReplacePolicy policy) {
         MarketStateManager market = new MarketStateManager();
         market.open();
         SessionTradingStateCache states = new SessionTradingStateCache();
         states.setState(EQUITY, TradingState.CONTINUOUS);
         states.setState(TREASURY, TradingState.CONTINUOUS);
         InMemorySystemConfigService config = new InMemorySystemConfigService();
-        RiskConfig risk = new RiskConfig(-1, -1, -1, -1, -1, maxOpenExposure, -1, -1);
+        RiskConfig risk = new RiskConfig(-1, -1, -1, -1, -1, maxOpenExposure, maxFirmExposure, -1);
         for (final LimitType type : LimitType.values()) {
             config.applyReplayed(Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type)), risk.limitFor(type));
         }
         exposure = new OpenOrderTrackers(maxOpenExposure);
-        PreTradeValidator validator = new PreTradeValidator(
+        firmExposure = new FirmOpenOrderTracker(maxFirmExposure > 0 ? Map.of(FIRM, maxFirmExposure) : Map.of());
+        validator = new PreTradeValidator(
                 instruments, new LastTradePriceCache(16), bestPrices, market, states, sessions,
                 new KillSwitchRegistry(), membership,
                 new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(true)),
-                new PositionStore(), new DailyVolumeStore(), exposure, new FirmOpenOrderTracker(Map.of()),
+                new PositionStore(), new DailyVolumeStore(), exposure, firmExposure,
                 new LimitResolver(config), Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
         validator.setPegConfig(new PegConfig(true,
                 Set.of(PegType.MID_PEG.wireValue(), PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue()),
@@ -653,12 +750,12 @@ class ArtioFixTranslatorClientBlockTest {
     private @Nullable MatchingCommand newOrder(final ArtioFixTranslator t, final String clOrdId,
             final String fields) {
         UnsafeBuffer b = message("35=D|11=" + clOrdId + "|21=1|" + fields + "60=" + NOW + "|");
-        return t.translateNewOrder(b, 0, lastLength, 1, nextOrderId++, 0, CLIENT, 0, null, callback());
+        return t.translateNewOrder(b, 0, lastLength, 1, nextOrderId++, firm, CLIENT, 0, null, callback());
     }
 
     private @Nullable MatchingCommand replace(final ArtioFixTranslator t, final String fields) {
         UnsafeBuffer b = message("35=G|" + fields + "60=" + NOW + "|");
-        return t.translateCancelReplace(b, 0, lastLength, 1, 0, CLIENT, 0, null, callback());
+        return t.translateCancelReplace(b, 0, lastLength, 1, firm, CLIENT, 0, null, callback());
     }
 
     private @Nullable MatchingCommand cancel(final ArtioFixTranslator t, final String fields) {

@@ -664,12 +664,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
         if ((immutable.execInst() & ExecInstFlags.SUSPEND) != 0) {
             ctx.markSuspended();
-            if (blocks.sendSuspended(ctx, preTradeValidator.lastSessionCounted(), rejectCallback)) { // T-0520
+            if (blocks.sendSuspended(ctx, preTradeValidator, rejectCallback)) { // T-0520
                 rejectCallback.onOrderSuspended(ctx);
             }
             return null;
         }
-        blocks.accepted(immutable.orderId(), preTradeValidator.lastSessionCounted());
+        blocks.accepted(immutable.orderId(), immutable.instrumentId(), preTradeValidator);
 
         return commandFactory.newOrder(
                 immutable.sessionId(), immutable.instrumentId(), immutable.orderId(),
@@ -874,6 +874,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
             OrderContext replacementCtx = replacementContext(a, origCtx, instrumentId, sessionId, firmId,
                     replacementExecInst, rateLimitCtx);
+            preTradeValidator.replacing(origCtx.quantity(), origCtx.price(), origCtx.stopPx()); // T-0584: stale rule
             String rejection = !blocks.makeReplace(replacementCtx, origCtx, a, senderCompId,
                     execInstCancelReplacePolicy == ExecInstCancelReplacePolicy.ALLOW_CHANGE)
                             ? NewOrderBlocks.TOO_LONG_TEXT // T-0543: its block does not fit: refused uncounted
@@ -886,7 +887,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null;
             }
             applyReplace(a, origCtx, replacementCtx);
-            blocks.acceptedReplace(replacementCtx.orderId(), preTradeValidator.lastSessionCounted());
+            blocks.acceptedReplace(replacementCtx.orderId(), instrumentId, preTradeValidator);
             return commandFactory.cancelReplace(
                     sessionId, instrumentId, replacementCtx.orderId(),
                     replacementCtx.side(), replacementCtx.orderType(),

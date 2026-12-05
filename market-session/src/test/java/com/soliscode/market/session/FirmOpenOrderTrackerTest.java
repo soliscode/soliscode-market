@@ -169,4 +169,70 @@ class FirmOpenOrderTrackerTest {
         assertThat(tracker.notionalOf(2L)).isEqualTo(-1L);
         assertThat(tracker.exposureOf(FIRM)).isEqualTo(300_000L);
     }
+
+    // --- T-0584 (ADR 058, section 4): the other gateways' share, and the read-back ---
+
+    @Test
+    @DisplayName("T-0584: the other gateways' exposure counts toward the limit's test, and is not stored")
+    void othersCountTowardTheLimitAndAreNotStored() {
+        assertThat(tracker.tryReplaceOrder(FIRM, 1L, 300_000L, 600_000L)).as("300k + 600k others <= 1M").isTrue();
+        assertThat(tracker.exposureOf(FIRM)).as("only this gateway's own count").isEqualTo(300_000L);
+
+        assertThat(tracker.tryReplaceOrder(FIRM, 2L, 200_000L, 600_000L))
+                .as("300k + 200k + 600k others > 1M, though 500k alone is within it").isFalse();
+        assertThat(tracker.notionalOf(2L)).isEqualTo(-1L);
+        assertThat(tracker.exposureOf(FIRM)).isEqualTo(300_000L);
+
+        assertThat(tracker.tryReplaceOrder(FIRM, 2L, 200_000L, 0L)).as("with no others it fits").isTrue();
+        assertThat(tracker.exposureOf(FIRM)).isEqualTo(500_000L);
+    }
+
+    @Test
+    @DisplayName("T-0584: a replace that lowers the order passes whatever the others hold")
+    void aLoweringReplacePassesWhateverTheOthersHold() {
+        tracker.tryAddOrder(FIRM, 1L, 400_000L);
+
+        assertThat(tracker.tryReplaceOrder(FIRM, 1L, 100_000L, 5_000_000L)).isTrue();
+        assertThat(tracker.exposureOf(FIRM)).isEqualTo(100_000L);
+        assertThat(tracker.tryReplaceOrder(FIRM, 1L, 150_000L, 5_000_000L)).as("a raise over the limit").isFalse();
+        assertThat(tracker.exposureOf(FIRM)).isEqualTo(100_000L);
+    }
+
+    @Test
+    @DisplayName("T-0584: an order read back is installed at its counted value with no limit, once per order")
+    void anOrderReadBackIsInstalledWithNoLimitOncePerOrder() {
+        tracker.installOrder(FIRM, 1L, 900_000L);
+        tracker.installOrder(FIRM, 2L, 800_000L);
+        assertThat(tracker.exposureOf(FIRM)).as("over the limit: the orders are open already").isEqualTo(1_700_000L);
+
+        tracker.installOrder(FIRM, 1L, 900_000L);
+        assertThat(tracker.exposureOf(FIRM)).as("installed again: not counted twice").isEqualTo(1_700_000L);
+        tracker.installOrder(FIRM, 1L, 600_000L);
+        assertThat(tracker.notionalOf(1L)).isEqualTo(600_000L);
+        assertThat(tracker.exposureOf(FIRM)).as("a new value replaces the order's").isEqualTo(1_400_000L);
+
+        tracker.installOrder(0, 3L, 50_000L);
+        tracker.installOrder(FIRM, 4L, 0L);
+        assertThat(tracker.notionalOf(3L)).as("firm 0 is not tracked").isEqualTo(-1L);
+        assertThat(tracker.notionalOf(4L)).as("nothing counted, nothing installed").isEqualTo(-1L);
+        assertThat(tracker.exposureOf(FIRM)).isEqualTo(1_400_000L);
+
+        tracker.removeOrder(2L);
+        assertThat(tracker.exposureOf(FIRM)).as("an installed order ends as a counted one").isEqualTo(600_000L);
+    }
+
+    @Test
+    @DisplayName("T-0584: reset forgets every order and every firm's sum")
+    void resetForgetsEverything() {
+        tracker.tryAddOrder(FIRM, 1L, 500_000L);
+        tracker.installOrder(20, 2L, 70_000L);
+
+        tracker.reset();
+
+        assertThat(tracker.exposureOf(FIRM)).isZero();
+        assertThat(tracker.exposureOf(20)).isZero();
+        assertThat(tracker.notionalOf(1L)).isEqualTo(-1L);
+        assertThat(tracker.notionalOf(2L)).isEqualTo(-1L);
+        assertThat(tracker.tryAddOrder(FIRM, 3L, 1_000_000L)).as("the whole limit is free again").isTrue();
+    }
 }
