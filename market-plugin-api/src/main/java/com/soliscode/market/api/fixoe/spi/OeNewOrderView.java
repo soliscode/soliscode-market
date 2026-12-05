@@ -187,6 +187,44 @@ public interface OeNewOrderView {
     /// @return the raw value (empty if absent)
     CharSequence rawContractMultiplier();
 
+    /// Returns how many times `NoTradingSessions (386)` came (T-0485). The dialect reads the group's fields
+    /// as they come, without its structure; the platform checks its shape.
+    ///
+    /// @return how many times 386 came
+    int noTradingSessionsCount();
+
+    /// Returns the first `NoTradingSessions (386)` as sent (T-0485).
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawNoTradingSessions();
+
+    /// Returns how many times `TradingSessionID (336)` came (T-0485): one for each entry of the group that has it.
+    ///
+    /// @return how many times 336 came
+    int tradingSessionIdCount();
+
+    /// Returns the first `TradingSessionID (336)` as sent (T-0485). What a session means is the platform's.
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawTradingSessionId();
+
+    /// Returns how many times `TradingSessionSubID (625)` came (T-0485).
+    ///
+    /// @return how many times 625 came
+    int tradingSessionSubIdCount();
+
+    /// Returns the first `TradingSessionSubID (625)` as sent (T-0485).
+    ///
+    /// @return the raw value (empty if absent)
+    CharSequence rawTradingSessionSubId();
+
+    /// Returns whether every `TradingSessionID (336)` and `TradingSessionSubID (625)` came in its group (T-0485):
+    /// straight after the `NoTradingSessions (386)` or the entry's field before it, a 336 first in its entry,
+    /// with no other field between. A field out of place is a group the platform refuses.
+    ///
+    /// @return whether the group's fields are in place; `true` when none came
+    boolean tradingSessionsInPlace();
+
     /// Returns whether an `Account (1)` was present.
     ///
     /// @return whether an `Account (1)` was present

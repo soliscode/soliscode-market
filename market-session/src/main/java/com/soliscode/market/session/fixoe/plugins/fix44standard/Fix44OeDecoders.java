@@ -24,6 +24,7 @@ import com.soliscode.market.session.fixoe.plugins.MassCancelDecoder;
 import com.soliscode.market.session.fixoe.plugins.PriceTypeField;
 import com.soliscode.market.session.fixoe.plugins.QtyTypeField;
 import com.soliscode.market.session.fixoe.plugins.RefusedFields;
+import com.soliscode.market.session.fixoe.plugins.TradingSessionFields;
 
 import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
@@ -154,6 +155,7 @@ final class Fix44OeDecoders {
         private boolean qtyTypeRepeated;
         private final AsciiField contractMultiplier = new AsciiField(ContractMultiplierField.CAPACITY);
         private boolean contractMultiplierRepeated;
+        private final TradingSessionFields tradingSessions = new TradingSessionFields(); // T-0485
         private int execInstFlags;
         private int side;
         private boolean ordTypeSet;
@@ -196,6 +198,7 @@ final class Fix44OeDecoders {
             qtyTypeRepeated = false;
             contractMultiplier.reset();
             contractMultiplierRepeated = false;
+            tradingSessions.reset();
             execInstRead = false;
             side = 0;
             ordTypeSet = false;
@@ -271,7 +274,7 @@ final class Fix44OeDecoders {
         @Override
         public MessageControl onField(final int tag, final AsciiBuffer buffer,
                                       final int offset, final int length) {
-            if (!textField(tag, buffer, offset, length)) {
+            if (!tradingSessions.read(tag, buffer, offset, length) && !textField(tag, buffer, offset, length)) {
                 valueField(tag, buffer, offset, length);
             }
             return MessageControl.CONTINUE;
@@ -423,6 +426,20 @@ final class Fix44OeDecoders {
         @Override public CharSequence rawContractMultiplier() {
             return contractMultiplierRepeated ? "" : contractMultiplier;
         }
+
+        @Override public int noTradingSessionsCount() { return tradingSessions.noTradingSessionsCount(); }
+
+        @Override public CharSequence rawNoTradingSessions() { return tradingSessions.rawNoTradingSessions(); }
+
+        @Override public int tradingSessionIdCount() { return tradingSessions.tradingSessionIdCount(); }
+
+        @Override public CharSequence rawTradingSessionId() { return tradingSessions.rawTradingSessionId(); }
+
+        @Override public int tradingSessionSubIdCount() { return tradingSessions.tradingSessionSubIdCount(); }
+
+        @Override public CharSequence rawTradingSessionSubId() { return tradingSessions.rawTradingSessionSubId(); }
+
+        @Override public boolean tradingSessionsInPlace() { return tradingSessions.inPlace(); }
 
         @Override public boolean hasStopPx() { return stopPxSet; }
 

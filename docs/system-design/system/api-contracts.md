@@ -1872,9 +1872,9 @@ but for the exceptions in `RELEASES.md`.
 - **What is not supported is refused, not ignored,** if it could change how or when an order trades. Fields that only
   describe are ignored. The design's lists are complete. Among the refused are pegs (`OrdType` P and
   every `PegInstructions` field, until #479), short sales (`Side` 5 and 6, until #493), triggering,
-  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 388, 847,
-  336 and 625. `PriceType (423)` (T-0482) and `QtyType (854)` with `ContractMultiplier (231)` (T-0483) are
-  taken, below. RFQ messages keep their `Parties`.
+  matching and disclosure instructions, `PartyRole (452)` on orders (#486), 529, 388 and 847.
+  `PriceType (423)` (T-0482), `QtyType (854)` with `ContractMultiplier (231)` (T-0483), and the
+  `NoTradingSessions (386)` group (T-0485) are taken, below. RFQ messages keep their `Parties`.
 
 **What an order's price means, `PriceType (423)`** (T-0482, Feature 040 §6.4 and Rule PT-1; FIX 4.4 and
 SP2 alike). On `NewOrderSingle` and `OrderCancelReplaceRequest`, the type of `Price (44)` and `StopPx (99)`:
@@ -1932,6 +1932,32 @@ after `PriceType`'s, before any other quantity or risk check. On a `D` the refus
 | A 231 that is not a decimal number (digits, and a point between digits), empty or longer than 20 characters included | FIX 4.4: `Invalid ContractMultiplier (231)`; SP2: as any unreadable number below | FIX 4.4: 11; SP2: 99 |
 | 854 or 231 more than once | FIX 4.4: `Invalid QtyType (854)` or `Invalid ContractMultiplier (231)`; SP2: as any repeated field below | FIX 4.4: 11; SP2: 99 |
 
+**Which trading sessions an order is for, the `NoTradingSessions (386)` group** (T-0485, Feature 040 §6.6
+and Rule TS-1; FIX 4.4 and SP2 alike). On `NewOrderSingle` and `OrderCancelReplaceRequest`, one entry of
+`TradingSessionID (336)` and `TradingSessionSubID (625)`. The venue runs one session, `1` (Day), as market
+data's `TradingSessionStatus` says:
+
+| Field | Taken | What it does |
+|---|---|---|
+| `336` | `1` | nothing: the venue's one session |
+| `625` | `2` (opening auction) | the order trades at the opening, as `TimeInForce (59)` 2 |
+| `625` | `4` (closing auction) | the order trades at the close, as `TimeInForce` at the close (`5` on FIX 4.4, `7` on SP2) |
+
+A 625 without a 336 is taken. With 625 the order's `TimeInForce` must be Day (or absent) or that auction's,
+and the order must not be pegged; from there it is an at-the-opening or at-the-close order in every way: the
+order types, phases and catalog that time in force has, and reports carry that `TimeInForce` and no 336 or
+625. A `G` with 625 does what the same `G` with that `TimeInForce` does: a replace never leaves an order
+at the opening or at the close today (#581). Every other value and shape is refused, on a `D` with a rejected
+`ExecutionReport`, on a `G` with an `OrderCancelReject` with `CxlRejReason (102)` 99:
+
+| Case | `Text (58)` | `OrdRejReason (103)` |
+|---|---|---|
+| 336 other than `1` | `Unsupported TradingSessionID (336) value <v>; the venue's session is 1` | 11 (cause `UNSUPPORTED_TRADING_SESSION`) |
+| 625 other than `2` or `4` | `Unsupported TradingSessionSubID (625) value <v>` | 11 |
+| 625 on a pegged order | `TradingSessionSubID (625) <v> does not apply to a pegged order` | 11 |
+| 625 with another time in force | `TradingSessionSubID (625) <v> does not fit TimeInForce (59) <name>` (`Good Till Cancel`, `At the Close`, ...) | 11 |
+| More than one entry; a 386 other than `0` with no entry or `1` with one, or of more than three characters; a 336 or 625 without a 386 or out of place; 386 twice | `One trading session entry is supported: NoTradingSessions (386) 1 with one TradingSessionID (336) and TradingSessionSubID (625) at most` | 11 |
+
 | Problem, in the order checked (but see `G` below) | `Text (58)` | `D`: `OrdRejReason (103)` | `G`: `CxlRejReason (102)` |
 |---|---|---|---|
 | A field the dialect reads comes more than once, whatever its values | `Repeated field: <name> (<tag>)` | 99 | 99 |
@@ -1977,7 +2003,7 @@ with the request's 530 and `531=0`, or a business reject where the table says so
 | A `SecurityID` that is another instrument's than the `Symbol`, or an unknown one with a known `Symbol`, with either setting | 1 | why |
 | A `SecurityID` with no `SecurityIDSource`, the reverse, or a source the venue does not take | 99 | why |
 | Type 1 that names no instrument | 99 | `MassCancelRequestType (530) 1 requires Symbol (55) or SecurityID (48)` |
-| FIX: `TradingSessionID (336)`, `TradingSessionSubID (625)` (#485), any `UnderlyingInstrument` field, and on type 7 the other `Instrument` fields. SP2 also: `Parties`, `TargetParties`, 1300 and 1301 (#480) | 99 | `Unsupported on <version>: <name> (<tag>)` |
+| FIX: `TradingSessionID (336)`, `TradingSessionSubID (625)` (#481), any `UnderlyingInstrument` field, and on type 7 the other `Instrument` fields. SP2 also: `Parties`, `TargetParties`, 1300 and 1301 (#480) | 99 | `Unsupported on <version>: <name> (<tag>)` |
 | FIX: a `Side` of one character other than 1 and 2, 5 and 6 (#493) included | 99 | `Unsupported on <version>: Side (54) value <v>` |
 | FIX: a `Side` that is empty or longer, or a `Symbol`, `SecurityID` or `SecurityIDSource` that is empty or over 64 characters, with either setting, even if a valid one follows it | 99 | `Invalid <name> (<tag>)` |
 | FIX 4.4: a malformed field (no `=`, or a tag that is not a positive number of up to 9 digits). SP2 skips it | 99 | `Malformed field` |

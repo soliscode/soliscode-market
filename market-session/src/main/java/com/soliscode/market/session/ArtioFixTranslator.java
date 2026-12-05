@@ -159,6 +159,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private final NewOrderBlocks blocks = new NewOrderBlocks(); // T-0520: the new order's client block
     private final OrderPriceTypes priceTypes = new OrderPriceTypes(); // T-0482: PriceType (423)
     private final OrderQtyTypes qtyTypes = new OrderQtyTypes(); // T-0483: QtyType (854)
+    private final OrderTradingSessions tradingSessions = new OrderTradingSessions(); // T-0485: 386, 336, 625
 
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
@@ -456,13 +457,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 && qtyTypes.refused(a, preTradeValidator.contractMultiplier(instrumentId), resolvedSymbol)) {
             rejectWithCause(rejectCallback, orderId, RejectCause.UNSUPPORTED_QTY_TYPE, qtyTypes.refusal()); // T-0483
             return -1;
+        } else if (tradingSessions.refused(a, OrderTradingSessions.statedNewOrderTif(a))) { // T-0485
+            rejectWithCause(rejectCallback, orderId, RejectCause.UNSUPPORTED_TRADING_SESSION,
+                    tradingSessions.refusal());
+            return -1;
         }
         return instrumentId;
-    }
-
-    /// The `TimeInForce (59)` of a `NewOrderSingle`, Day when absent.
-    private static OeTimeInForce newOrderTif(final OeNewOrderView a) {
-        return a.hasTimeInForce() ? a.timeInForce() : OeTimeInForce.DAY;
     }
 
     /// A `NewOrderSingle`'s HandlInst, OrdType, TimeInForce and Side, each supported and coherent.
@@ -485,7 +485,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private boolean newOrderTypeAccepted(final OeNewOrderView a, final long orderId,
             final RejectSink rejectCallback) {
         OeOrdType fixOrdType = a.orderType();
-        OeTimeInForce fixTif = newOrderTif(a);
+        OeTimeInForce fixTif = OrderTradingSessions.newOrderTif(a);
         if (!OeOrderMappings.isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
             rejectWithCause(rejectCallback, orderId,
                     RejectCause.INCOHERENT_TIF_ORDTYPE,
@@ -538,7 +538,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// The TIF and the Side enabled in the venue's catalog, and a stop order neither IOC nor FOK.
     private boolean newOrderTifAndSideAccepted(final OeNewOrderView a, final long orderId,
             final RejectSink rejectCallback) {
-        OeTimeInForce fixTif = newOrderTif(a);
+        OeTimeInForce fixTif = OrderTradingSessions.newOrderTif(a);
         TifFeature tifFeature = OeOrderMappings.mapTifToFeature(fixTif);
         if (tifFeature != null && !featureSet.supports(tifFeature)) {
             rejectWithCause(rejectCallback, orderId,
@@ -618,7 +618,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             final int sessionId, final int firmId, final @Nullable String account, final byte pegType,
             final int execInstMask, final @Nullable SessionRateLimitContext rateLimitCtx) {
         OeOrdType fixOrdType = a.orderType();
-        OeTimeInForce fixTif = newOrderTif(a);
+        OeTimeInForce fixTif = OrderTradingSessions.newOrderTif(a);
         long price = priceTypes.price(); // T-0482: as the venue holds it
         long stopPrice = priceTypes.stopPx();
         long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
@@ -633,7 +633,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 OeOrderMappings.domainSide(a.side()), internalOrderType,
                 OeNumericCodes.venueTimeInForce(fixTif, a.rawTimeInForce()), price, a.orderQty(), displayQty, minQty,
                 resolvedAccountId(account), firmId, gtd ? newOrderExpireAt(a, instrumentId) : 0L,
-                receiptNanos(rateLimitCtx), gtd ? newOrderExpireDate(a) : null, stopPrice,
+                receiptNanos(rateLimitCtx), gtd && a.hasExpireDate() ? a.expireDate().toString() : null,
+                stopPrice,
                 pegType, a.hasPegOffset() ? a.pegOffset() : 0, a.hasPegLimitPrice() ? a.pegLimitPrice() : 0L,
                 execInstMask);
     }
@@ -644,11 +645,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private long newOrderExpireAt(final OeNewOrderView a, final int instrumentId) {
         return GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
                 a.hasExpireTime() ? a.expireTime() : "", venueZone, tradingDates, instrumentId);
-    }
-
-    /// A good-till-date order's `ExpireDate (432)`, or `null` when it has none.
-    private static @Nullable String newOrderExpireDate(final OeNewOrderView a) {
-        return a.hasExpireDate() ? a.expireDate().toString() : null;
     }
 
     /// The venue's id for an order's Account (1); 0 when absent.
@@ -985,7 +981,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
                         origCtx.pegType() != PegType.NONE.wireValue()) ? priceTypes.refusal()
                 : OrderQtyTypes.present(a)
                         && qtyTypes.refused(a, preTradeValidator.contractMultiplier(instrumentId), resolvedSymbol)
-                        ? qtyTypes.refusal() : null; // T-0483: the multiplier looked up only when asked
+                        ? qtyTypes.refusal() // T-0483: the multiplier looked up only when asked
+                : tradingSessions.refused(a, OeOrderMappings.statedReplacementFixTif(a, origCtx))
+                        ? tradingSessions.refusal() : null; // T-0485
         if (refusal != null) {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, refusal);
             return -1;

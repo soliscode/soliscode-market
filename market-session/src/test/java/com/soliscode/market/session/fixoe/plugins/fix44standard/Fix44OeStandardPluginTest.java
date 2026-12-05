@@ -109,6 +109,34 @@ class Fix44OeStandardPluginTest {
     }
 
     @Test
+    @DisplayName("T-0485: the trading-session group is read as it comes, and never refused here")
+    void theTradingSessionGroupIsReadAsItComes() {
+        String order = "35=D|11=TS-1|55=AAPL|54=1|40=2|21=1|44=1|38=10|60=20260101-00:00:00.000|";
+        assertThat(decode('D', order)).isTrue();
+        assertThat(sessions(sink.newOrder())).isEqualTo("0  0  0  true");
+        assertThat(decode('D', order + "386=1|336=1|625=4|")).isTrue();
+        assertThat(sessions(sink.newOrder())).isEqualTo("1 1 1 1 1 4 true");
+        assertThat(decode('D', order + "386=2|336=1|625=2|336=7|625=3|")).isTrue();
+        assertThat(sessions(sink.newOrder()))
+                .as("each entry counted, the first kept; a 336 after a 625 is out of place")
+                .isEqualTo("1 2 2 1 2 2 false");
+        assertThat(decode('D', order + "386=00001|336=" + "1".repeat(40) + "|")).isTrue();
+        assertThat(sessions(sink.newOrder())).as("cut, never to a supported value")
+                .isEqualTo("1 0000 1 1111111111111111 0  true");
+        assertThat(sink.newOrder().problem()).isNull();
+        assertThat(decode('D', order + "386=1|1=ACC|625=4|")).isTrue();
+        assertThat(sessions(sink.newOrder())).as("another field between").isEqualTo("1 1 0  1 4 false");
+        assertThat(decode('D', order + "386=1|625=4|336=1|")).isTrue();
+        assertThat(sessions(sink.newOrder())).as("a 336 after the 625").isEqualTo("1 1 1 1 1 4 false");
+    }
+
+    private static String sessions(final OeNewOrderView v) {
+        return v.noTradingSessionsCount() + " " + v.rawNoTradingSessions() + " " + v.tradingSessionIdCount() + " "
+                + v.rawTradingSessionId() + " " + v.tradingSessionSubIdCount() + " " + v.rawTradingSessionSubId() + " "
+                + v.tradingSessionsInPlace();
+    }
+
+    @Test
     @DisplayName("T-0483: QtyType is read as sent, at most three characters of it, and never refused here")
     void qtyTypeIsReadAsSent() {
         String order = "35=D|11=QT-1|55=AAPL|54=1|40=2|21=1|44=1|38=10|60=20260101-00:00:00.000|";

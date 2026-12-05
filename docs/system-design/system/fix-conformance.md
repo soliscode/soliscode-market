@@ -49,7 +49,7 @@ templates). It is not counted below; binary plugins are #414.
 | `8` ExecutionReport | Built | Built (`TrdMatchID` 880 where 4.4 has 571) | fields below | `api-contracts.md`, "Trade ids" |
 | `9` OrderCancelReject | Built | Built | | `Fix50Sp2OeEncoders` |
 | `j` BusinessMessageReject | Built | Built | | `api-contracts.md`, reject tables |
-| `q` OrderMassCancelRequest | Partial: types 1 and 7 only | Partial: types 1 and 7 only; Parties, TargetParties, 1300 and 1301 refused | #480, #481, #485, #447 | Feature 040 design §6.3 |
+| `q` OrderMassCancelRequest | Partial: types 1 and 7 only | Partial: types 1 and 7 only; Parties, TargetParties, 1300 and 1301 refused | #480, #481, #447 | Feature 040 design §6.3 |
 | `r` OrderMassCancelReport | Built | Built (with 1369) | | Feature 040 design §6.3 |
 | `AF` OrderMassStatusRequest | Partial: `MassStatusReqType` (585) is not read; the answer is every open order of the session, filtered by `Symbol` only | Same (outside the dialect, FIX 4.4 decoder, answered through the session's encoder) | #553, #496 | `ArtioMarketAcceptor.handleMassStatus`; ADR 036 amendment 1 |
 | `H` OrderStatusRequest | Missing | Missing | #553 | No handler: `35=j 380=3`. Feature 035's rules and `api-contracts.md` assume it exists |
@@ -92,7 +92,7 @@ dictionaries by `Sp2CompletenessTest`); every field it refuses on `D` or `G` is 
 | `PriceType` (423) | Built: 1 and 2 by the instrument's price basis, 4 and 5 on percentage-of-par instruments; the rest refused (13 to 19 until the specification says how a price is written with them) | Same | #482 |
 | `QtyType` (854), `ContractMultiplier` (231) on `D`, `G` | Built: 1 on every instrument, 0 where the contract multiplier is 1; the rest refused, and a 231 other than the instrument's multiplier refused. Ignored on `R` (#567) | Same | #483 |
 | `TargetStrategy` (847) | Ignored | Refused | #484 (comment) |
-| `TradingSessionID` (336), `TradingSessionSubID` (625) | Ignored on `D`, `G`; refused on `q` | Refused | #485 (comment) |
+| `TradingSessionID` (336), `TradingSessionSubID` (625) on `D`, `G` (the `NoTradingSessions` group) | Built: one entry; 336=1 (the venue's one session); 625=2 as at-the-opening and 4 as at-the-close, with a time in force of Day or the auction's own and not on a pegged order; every other value and shape refused. Refused on `q` | Same | #485; #581 (replacing an auction order); #583 (FIX 4.4: a group after an unreadable field is lost) |
 | Parties (453, 448, 447, 452) on `D`, `G` | Ignored | Refused (452) | #486 (comment) |
 | TargetParties (1461 to 1464, 1818, 2433 to 2435) and `MarketSegmentID` (1300) on `D`, `G` | n/a | Refused | #486 (comment) |
 | StrategyParameters (957 to 960) | n/a | Refused | #484 (comment) |

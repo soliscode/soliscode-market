@@ -24,6 +24,7 @@ import com.soliscode.market.session.fixoe.plugins.FieldWalk;
 import com.soliscode.market.session.fixoe.plugins.PriceTypeField;
 import com.soliscode.market.session.fixoe.plugins.QtyTypeField;
 import com.soliscode.market.session.fixoe.plugins.RefusedFields;
+import com.soliscode.market.session.fixoe.plugins.TradingSessionFields;
 
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
@@ -74,6 +75,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     private final AsciiField priceType = new AsciiField(PriceTypeField.CAPACITY);
     private final AsciiField qtyType = new AsciiField(QtyTypeField.CAPACITY);
     private final AsciiField contractMultiplier = new AsciiField(ContractMultiplierField.CAPACITY);
+    private final TradingSessionFields tradingSessions = new TradingSessionFields(); // T-0485
     private final Fix50Sp2Repeats newOrderRepeats = Fix50Sp2Repeats.newOrder();
     private final Fix50Sp2Repeats replaceRepeats = Fix50Sp2Repeats.replace();
     private Fix50Sp2Repeats repeats = newOrderRepeats;
@@ -128,6 +130,7 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
         priceType.reset();
         qtyType.reset();
         contractMultiplier.reset();
+        tradingSessions.reset();
         side = OeSide.UNKNOWN;
         rawSide = 0;
         hasSide = false;
@@ -164,15 +167,23 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
         hasThrottleInst = false;
     }
 
+    /// A malformed field ends the trading-session group, as any other field does (T-0485, Codex's MR review).
+    @Override
+    public void onMalformed() {
+        tradingSessions.onOtherField();
+    }
+
     @Override
     public void onField(final int tag, final MutableAsciiBuffer buffer, final int offset, final int length) {
         repeats.field(tag);
         String refusedName = refused.name(tag);
         if (refusedName != null) {
+            tradingSessions.onOtherField(); // T-0485: it ends the group
             if (unsupported == null) {
                 unsupported = new OeRequestProblem(Kind.UNSUPPORTED_FIELD, refusedName, tag, null);
             }
-        } else if (!text(tag, buffer, offset, length) && !code(tag, buffer, offset, length) && length > 0) {
+        } else if (!tradingSessions.read(tag, buffer, offset, length) && !text(tag, buffer, offset, length)
+                && !code(tag, buffer, offset, length) && length > 0) {
             number(tag, buffer, offset, length);
         }
     }
@@ -473,6 +484,20 @@ final class Fix50Sp2OrderDecoder implements OeCancelReplaceView, FieldWalk.Field
     @Override public boolean hasContractMultiplier() { return contractMultiplier.present(); }
 
     @Override public CharSequence rawContractMultiplier() { return contractMultiplier; }
+
+    @Override public int noTradingSessionsCount() { return tradingSessions.noTradingSessionsCount(); }
+
+    @Override public CharSequence rawNoTradingSessions() { return tradingSessions.rawNoTradingSessions(); }
+
+    @Override public int tradingSessionIdCount() { return tradingSessions.tradingSessionIdCount(); }
+
+    @Override public CharSequence rawTradingSessionId() { return tradingSessions.rawTradingSessionId(); }
+
+    @Override public int tradingSessionSubIdCount() { return tradingSessions.tradingSessionSubIdCount(); }
+
+    @Override public CharSequence rawTradingSessionSubId() { return tradingSessions.rawTradingSessionSubId(); }
+
+    @Override public boolean tradingSessionsInPlace() { return tradingSessions.inPlace(); }
 
     @Override public boolean hasPegPriceType() { return false; }
 

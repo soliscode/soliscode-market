@@ -131,6 +131,18 @@ class FixSpecRejectCodeMapperTest {
     }
 
     @Test
+    @DisplayName("T-0485: an unsupported trading session is 11 in every preset, unless overridden")
+    void anUnsupportedTradingSessionIs11InEveryPreset() {
+        RejectCause cause = RejectCause.UNSUPPORTED_TRADING_SESSION;
+        assertThat(new FixSpecRejectCodeMapper().ordRejReason(cause)).isEqualTo(11);
+        for (final RejectCodePreset preset : RejectCodePreset.values()) {
+            assertThat(new PresetRejectCodeMapper(preset).ordRejReason(cause)).as("%s", preset).isEqualTo(11);
+            assertThat(new PresetRejectCodeMapper(preset, java.util.Map.of(cause, 99)).ordRejReason(cause))
+                    .as("%s", preset).isEqualTo(99);
+        }
+    }
+
+    @Test
     @DisplayName("T-0483: an unsupported QtyType is 11 in every preset, unless overridden")
     void anUnsupportedQtyTypeIs11InEveryPreset() {
         assertThat(new FixSpecRejectCodeMapper().ordRejReason(RejectCause.UNSUPPORTED_QTY_TYPE)).isEqualTo(11);
@@ -181,7 +193,8 @@ class FixSpecRejectCodeMapperTest {
                 RejectCause.INVALID_REQUEST_FIELD,
                 RejectCause.ORDER_TOO_LONG,
                 RejectCause.UNSUPPORTED_PRICE_TYPE,
-                RejectCause.UNSUPPORTED_QTY_TYPE);
+                RejectCause.UNSUPPORTED_QTY_TYPE,
+                RejectCause.UNSUPPORTED_TRADING_SESSION);
         assertThat(covered).containsExactlyInAnyOrder(RejectCause.values());
     }
 }

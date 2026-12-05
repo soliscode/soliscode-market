@@ -453,6 +453,20 @@ final class SbeRequestViews {
 
         @Override public CharSequence rawContractMultiplier() { return ""; }
 
+        @Override public int noTradingSessionsCount() { return 0; } // T-0485: the schema has no 386 group
+
+        @Override public CharSequence rawNoTradingSessions() { return ""; }
+
+        @Override public int tradingSessionIdCount() { return 0; }
+
+        @Override public CharSequence rawTradingSessionId() { return ""; }
+
+        @Override public int tradingSessionSubIdCount() { return 0; }
+
+        @Override public CharSequence rawTradingSessionSubId() { return ""; }
+
+        @Override public boolean tradingSessionsInPlace() { return true; }
+
         @Override public boolean hasPegPriceType() { return charAt(layout.pegPriceType) != 0; }
 
         @Override public int pegPriceType() { return code(charAt(layout.pegPriceType)); }

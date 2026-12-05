@@ -742,6 +742,58 @@ class Fix50Sp2OeDecodeTest {
         return seen.get(0);
     }
 
+    @Test
+    @DisplayName("T-0485: the trading-session group is read on D and G as it comes, and never refused here")
+    void theTradingSessionGroupIsReadAsItComes() {
+        for (final char type : new char[] {'D', 'G'}) {
+            String full = type == 'D' ? ORDER : REPLACE;
+            assertThat(tradingSessions(type, full)).isEqualTo("0  0  0  true null");
+            assertThat(tradingSessions(type, full + "386=1|336=1|625=4|")).isEqualTo("1 1 1 1 1 4 true null");
+            assertThat(tradingSessions(type, full + "386=2|336=1|625=2|336=7|625=3|"))
+                    .as("each entry counted, the first kept; a 336 after a 625 is out of place")
+                    .isEqualTo("1 2 2 1 2 2 false null");
+            assertThat(tradingSessions(type, full + "386=1|386=0|625=|"))
+                    .as("repeated and empty fields are counted, not a dialect problem")
+                    .isEqualTo("2 1 0  1  true null");
+            assertThat(tradingSessions(type, full + "386=00001|336=" + "1".repeat(40) + "|"))
+                    .as("cut, never to a supported value").isEqualTo("1 0000 1 1111111111111111 0  true null");
+            assertThat(tradingSessions(type, "625=4|" + full + "386=1|")).as("before the 386")
+                    .isEqualTo("1 1 0  1 4 false null");
+            assertThat(tradingSessions(type, full + "386=1|625=4|336=1|")).as("a 336 after the 625")
+                    .isEqualTo("1 1 1 1 1 4 false null");
+            assertThat(tradingSessions(type, full + "386=1|1=ACC|336=1|")).as("another field between")
+                    .isEqualTo("1 1 1 1 0  false null");
+            assertThat(tradingSessions(type, full + "386=1|junk|625=4|")).as("a malformed field between")
+                    .isEqualTo("1 1 0  1 4 false null");
+        }
+    }
+
+    /// What the dialect read of the `NoTradingSessions (386)` group: each field's count and first value.
+    private String tradingSessions(final char type, final String body) {
+        List<String> seen = new ArrayList<>();
+        decode(type, body, new Sink() {
+            @Override
+            public void onNewOrder(final OeNewOrderView v) {
+                seen.add(describe(v));
+            }
+
+            @Override
+            public void onCancelReplace(final OeCancelReplaceView v) {
+                seen.add(describe(v));
+            }
+
+            private String describe(final OeNewOrderView v) {
+                OeRequestProblem p = v.problem();
+                return v.noTradingSessionsCount() + " " + v.rawNoTradingSessions() + " " + v.tradingSessionIdCount()
+                        + " " + v.rawTradingSessionId() + " " + v.tradingSessionSubIdCount() + " "
+                        + v.rawTradingSessionSubId() + " " + v.tradingSessionsInPlace() + " "
+                        + (p == null ? "null" : p.kind() + " " + p.fieldName() + " " + p.tag() + " " + p.value());
+            }
+        });
+        assertThat(seen).hasSize(1);
+        return seen.get(0);
+    }
+
     private OrderSeen order(final char type, final String body) {
         List<OrderSeen> seen = new ArrayList<>();
         decode(type, body, new Sink() {

@@ -45,7 +45,7 @@
 316 UnderlyingStrikePrice q
 317 UnderlyingOptAttribute q
 318 UnderlyingCurrency q
-336 TradingSessionID DGq
+336 TradingSessionID q
 348 EncodedIssuerLen 7
 349 EncodedIssuer 7
 350 EncodedSecurityDescLen 7
@@ -83,7 +83,7 @@
 593 UnderlyingStateOrProvinceOfIssue q
 594 UnderlyingLocaleOfIssue q
 595 UnderlyingInstrRegistry q
-625 TradingSessionSubID DGq
+625 TradingSessionSubID q
 667 ContractSettlMonth 7
 691 Pool 7
 762 SecuritySubType 7

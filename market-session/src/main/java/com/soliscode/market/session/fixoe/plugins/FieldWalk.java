@@ -16,7 +16,9 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// dialect's to say, by message.
 ///
 /// Every value the dialect reads is in one place in its message and in no repeating group, so the
-/// groups' fields need no special care (`Sp2CompletenessTest` checks it).
+/// groups' fields need no special care (`Sp2CompletenessTest` checks it). The one exception is the
+/// `NoTradingSessions (386)` group on orders (T-0485): its fields are read flat, each counted, and the
+/// platform checks the group's shape.
 ///
 /// Thread safety: not thread-safe; one per plugin, on the library's poll thread.
 public final class FieldWalk {

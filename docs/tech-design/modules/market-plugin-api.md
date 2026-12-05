@@ -2,7 +2,7 @@
 
 > Java design for `market-plugin-api` (T-0413, [ADR 051](../../system-design/system/decisions/051-plugin-api-artifact.md)): the plugin interfaces as a published artifact with a semantic version of their own, and how `market-app` loads plugins from a directory. A plugin built in another repository compiles against this artifact alone.
 
-**Artifact:** `com.soliscode:market-plugin-api:6.0.0`. **Packages:** `com.soliscode.market.api` (the core types below), `com.soliscode.market.api.fixoe.spi`, `com.soliscode.market.api.fixmd.spi`, `com.soliscode.market.api.fixmd.spi.events`, `com.soliscode.market.api.plugin`.
+**Artifact:** `com.soliscode:market-plugin-api:7.0.0`. **Packages:** `com.soliscode.market.api` (the core types below), `com.soliscode.market.api.fixoe.spi`, `com.soliscode.market.api.fixmd.spi`, `com.soliscode.market.api.fixmd.spi.events`, `com.soliscode.market.api.plugin`.
 
 ---
 
@@ -25,18 +25,18 @@ Every type keeps the package it had in `market-api`, so the move changes no impo
 
 ## 2. The version
 
-The module's POM has a literal `<version>6.0.0</version>`; the rest of market stays on `${revision}`. The root POM's `market-plugin-api.version` property names the same version for the dependency management entry `market-api` uses. `release.sh` installs the artifact with every release, under its version; a local install between releases overwrites the jar of the same version (ADR 051 §2).
+The module's POM has a literal `<version>7.0.0</version>`; the rest of market stays on `${revision}`. The root POM's `market-plugin-api.version` property names the same version for the dependency management entry `market-api` uses. `release.sh` installs the artifact with every release, under its version; a local install between releases overwrites the jar of the same version (ADR 051 §2).
 
 **How a plugin project gets it.** Market's artifacts are not deployed to a remote repository (`CLAUDE.md`, "Releases"). A plugin project on the same machine as market (the simulator's) resolves `com.soliscode:market-plugin-api:3.0.0` from the local Maven repository, where every release installs it. On another machine: check out market at a release tag that carries the version (`RELEASES.md` names the release in which each plugin API version first shipped; the module's POM at a tag has its version) and run `mvn -pl market-plugin-api -am install -DskipTests` there, which installs the root POM and the artifact. The artifact's POM has market's root POM as its parent, so the root POM must be installed with it. Its Javadoc is on the members-only Javadoc site with the rest of the venue's.
 
 ```java
 public final class PluginApiVersion {
     /// The version of the plugin API this artifact is: copied into a plugin when it is compiled.
-    public static final String CURRENT = "6.0.0";
+    public static final String CURRENT = "7.0.0";
 }
 ```
 
-Since 6.0.0 (T-0483, Feature 040 §6.5) `OeNewOrderView` also has `hasQtyType()`, `qtyType()` (`OeQtyType`), `rawQtyType()`, `hasContractMultiplier()` and `rawContractMultiplier()`, with no default: a dialect reads `QtyType (854)` and `ContractMultiplier (231)` as sent, and the platform takes the order's quantities as contracts or refuses it. Since 5.0.0 (T-0482, Feature 040 §6.4) `OeNewOrderView` has `hasPriceType()`, `priceType()` (`OePriceType`) and `rawPriceType()`, with no default: a dialect reads `PriceType (423)` as sent, and the platform converts the order's prices or refuses it. Since 4.0.0 (T-0511, ADR 054 step 1) a trade's id is its log incarnation and its number: `OeExecReportView.tradeIncarnation()` (no default) beside `tradeReportId()`, and `TradePrintEvent.tradeIncarnation()` (default 0) beside `tradeId()`. A FIX dialect writes them as one text, `VenueIds.tradeId` in `market-api` (22 characters), where the incarnation is not 0; the built-in dialects do it in `OeFixFields.tagTradeId` and `AbstractStandardMdFormatPlugin.encodeTradePrintBody`. Since 3.0.0 the order-entry contract also says (T-0487, ADR 036 amendment 4) that `encode*Body` methods run on several threads, possibly at once, and must be thread-safe, that their views are valid only during the call, and what `OeMassCancelView.problem()` must refuse. The Javadoc of `OeFixFormatPlugin` and `OeMassCancelView` has the rules.
+Since 7.0.0 (T-0485, Feature 040 §6.6) `OeNewOrderView` also has `noTradingSessionsCount()`, `rawNoTradingSessions()`, `tradingSessionIdCount()`, `rawTradingSessionId()`, `tradingSessionSubIdCount()`, `rawTradingSessionSubId()` and `tradingSessionsInPlace()`, with no default: a dialect reads the `NoTradingSessions (386)` group flat, and the platform checks its shape and values. Since 6.0.0 (T-0483, Feature 040 §6.5) `OeNewOrderView` also has `hasQtyType()`, `qtyType()` (`OeQtyType`), `rawQtyType()`, `hasContractMultiplier()` and `rawContractMultiplier()`, with no default: a dialect reads `QtyType (854)` and `ContractMultiplier (231)` as sent, and the platform takes the order's quantities as contracts or refuses it. Since 5.0.0 (T-0482, Feature 040 §6.4) `OeNewOrderView` has `hasPriceType()`, `priceType()` (`OePriceType`) and `rawPriceType()`, with no default: a dialect reads `PriceType (423)` as sent, and the platform converts the order's prices or refuses it. Since 4.0.0 (T-0511, ADR 054 step 1) a trade's id is its log incarnation and its number: `OeExecReportView.tradeIncarnation()` (no default) beside `tradeReportId()`, and `TradePrintEvent.tradeIncarnation()` (default 0) beside `tradeId()`. A FIX dialect writes them as one text, `VenueIds.tradeId` in `market-api` (22 characters), where the incarnation is not 0; the built-in dialects do it in `OeFixFields.tagTradeId` and `AbstractStandardMdFormatPlugin.encodeTradePrintBody`. Since 3.0.0 the order-entry contract also says (T-0487, ADR 036 amendment 4) that `encode*Body` methods run on several threads, possibly at once, and must be thread-safe, that their views are valid only during the call, and what `OeMassCancelView.problem()` must refuse. The Javadoc of `OeFixFormatPlugin` and `OeMassCancelView` has the rules.
 
 Both plugin interfaces have, since 2.0.0 with no default:
 
@@ -52,7 +52,7 @@ The interfaces' class Javadoc states the obligation too. (In 1.1.0 it had a defa
 
 ### 2.1 The signature lists
 
-`src/test/resources/plugin-api/<version>.signatures`, one per version (`1.0.0`, `1.1.0`, `2.0.0`, `3.0.0`, `4.0.0`, `5.0.0`, `6.0.0`), one line per public or protected element of each public type in the module, sorted:
+`src/test/resources/plugin-api/<version>.signatures`, one per version (`1.0.0`, `1.1.0`, `2.0.0`, `3.0.0`, `4.0.0`, `5.0.0`, `6.0.0`, `7.0.0`), one line per public or protected element of each public type in the module, sorted:
 
 ```
 type public abstract interface com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin

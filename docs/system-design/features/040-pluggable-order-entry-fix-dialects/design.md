@@ -923,16 +923,17 @@ it could change how or when the order trades, whatever its value. Informational 
   when an order trades, the field is refused whatever its value, those FIX 4.4 has included.
   `ExecInst`, `OrdType`, `Side` and `TimeInForce` have their own rules (above). 34 fields have values
   only SP2 lists:
-  - **Read:** 423 `PriceType`, since T-0482: each value is converted or refused as §6.4 says.
-  - **Refused:** 854 `QtyType`, 388 `DiscretionInst`, 847 `TargetStrategy`, 336
-    `TradingSessionID`, 625 `TradingSessionSubID`, 452 `PartyRole`, 233 `StipulationType` and 529
+  - **Read:** 423 `PriceType`, since T-0482: each value is converted or refused as §6.4 says; 854
+    `QtyType`, since T-0483 (§6.5); 336 `TradingSessionID` and 625 `TradingSessionSubID` on `D` and `G`,
+    since T-0485 (§6.6).
+  - **Refused:** 388 `DiscretionInst`, 847 `TargetStrategy`, 452 `PartyRole`, 233 `StipulationType` and 529
     `OrderRestrictions`, and 836 with the pegs.
     - 452 *(user)*: roles 56, 57, 84 and 85 can limit who the order trades with, so any role is refused.
       #486 adds the support. RFQ messages keep their `Parties`.
     - 233: its new values limit the quantity traded or shown (`LEAVEQTY`, `MAXORDQTY`, `ORDRINCR`,
       `AVAILQTY`). On `D`, 232 and 234 without 233 are ignored.
     - 529 *(user)*: its new `F` is `Cross`, and the specification does not say whether the order must be crossed.
-    - #483 (854), #67 (388), #484 (847) and #485 (336 and 625) add the support.
+    - #67 (388) and #484 (847) add the support; #483 added 854's and #485 336's and 625's.
   - **Ignored:** 13, 22, 63, 77, 114, 121, 167, 201, 221, 377, 447, 528, 581, 582, 635, 660, 803, 865, 875
     and 919. They describe the order, its parties, the instrument or settlement, or are Booleans
     whose `Y` and `N` SP2 only lists. The venue still reads and checks 22, as on FIX 4.4. The client
@@ -1158,7 +1159,7 @@ that goes to the message's end, shared with SP2's. It is told of each malformed 
 
 | Field of `q` | Problem |
 |--------------|---------|
-| `TradingSessionID (336)`, `TradingSessionSubID (625)` (#485), any `UnderlyingInstrument` field, empty or not | `UNSUPPORTED_FIELD` |
+| `TradingSessionID (336)`, `TradingSessionSubID (625)` (#481: on `D` and `G` they are read since T-0485), any `UnderlyingInstrument` field, empty or not | `UNSUPPORTED_FIELD` |
 | On type 7, the `Instrument` fields other than 55, 48 and 22, empty or not. On type 1 they are ignored, because they describe the security | `UNSUPPORTED_FIELD` |
 | `Side` of one character other than 1 and 2, 5 and 6 (#493) included | `UNSUPPORTED_VALUE`, with the value |
 | `Side` that is empty, or longer than one character | `INVALID_VALUE`, without the value |
@@ -1613,6 +1614,153 @@ a multiplier above 1, and are refused 0 there, 2 on any, and a 231 of another si
 **Documents updated with the build:** this feature's requirements (Rule QT-1), `api-contracts.md`, ADR 021's
 cause table, `reject-code-mapping.md` and `market-api.md` (the new cause, FIX-spec code 11),
 `fix-conformance.md`, ADR 051 (6.0.0), `market-plugin-api.md`, `CLAUDE.md`'s plugin API version, and
+`RELEASES.md` "Unreleased".
+
+### 6.6 Which trading sessions an order is for: `TradingSessionID (336)` and `TradingSessionSubID (625)` (T-0485)
+
+Decisions marked *(user)* are the user's, recorded on #485 ("Map onto what exists"). A FIX 4.4 or SP2
+client says which trading sessions its `NewOrderSingle (35=D)` or `OrderCancelReplaceRequest (35=G)` is for
+with the `NoTradingSessions (386)` group: each entry a `TradingSessionID (336)` and a
+`TradingSessionSubID (625)`. Until #485 SP2 refused 336 and 625 on `D` and `G` (§6.2) and FIX 4.4 ignored
+them, so an order meant for the closing auction alone could trade all day.
+
+**The venue's sessions.** One trading session a day, which market data already names `336=1` (DAY) on
+`TradingSessionStatus (35=h)`. Its phases (Feature 016) are pre-open, the opening auction, continuous
+trading, intraday auctions, pre-close, the closing auction and post-close. The extended-hours sessions of
+#336 are not built.
+
+**The values.** Meanings from the FIX specification. FIX 4.4 gives neither field a list of values (both are
+`String`); SP2 gives the lists below. Every value is supported or refused; none is ignored. Both fields are
+strings: a value is taken only as sent, so `01` is not `1`.
+
+`TradingSessionID (336)`:
+
+| Value | Meaning | Here | Why |
+|-------|---------|------|-----|
+| 1 | Day | supported | the venue's one session *(user)* |
+| 2 to 7 | Half day, morning, afternoon, evening, after-hours, holiday | refused | the venue has no such session *(user)*; #336 may add after-hours |
+| any other | | refused | the venue defines no other session |
+
+`TradingSessionSubID (625)`:
+
+| Value | Meaning | Here | Why |
+|-------|---------|------|-----|
+| 2 | Opening or opening auction | supported: the order trades as `TimeInForce (59)` at the opening (OPG) | the venue's OPG is an order for the opening auction alone *(user)* |
+| 4 | Closing or closing auction | supported: the order trades as `TimeInForce (59)` at the close (CLO: `59=5` on FIX 4.4, `59=7` on SP2; #337) | the venue's CLO is an order for the closing auction alone *(user)* |
+| 3 | Continuous | refused | a Day order also trades in the auctions, so taking 3 would let it trade where the client said it should not *(user)* |
+| 1, 5 to 13 | Pre-trading, post-trading, the intraday, unscheduled, private, public and group auctions, quiescent, any auction, out of main session | refused | no order the venue has trades in that sub-session alone *(user)* |
+| any other | | refused | the venue defines no other sub-session |
+
+**The group** *(user)*. One entry at most: an order for several sessions is refused. A 625 without a 336
+is taken: it is a sub-session of the venue's only session. Concretely:
+- no 386, 336 or 625: nothing changes;
+- `386=0` and no 336 or 625: nothing changes (an empty group);
+- `386=1` and at most one 336 and at most one 625, at least one of them, in place: straight after the 386,
+  the 336 first when both come, with no other field between (Codex's design review): checked as above;
+- anything else is refused: 386 above 1, a 386 that is not a number, a 386 that comes twice, a second 336
+  or 625 (a second entry), a 336 or 625 without a 386 or out of place (before the 386, after another field,
+  or a 336 after the 625), and `386=1` with neither. 386 is a FIX `NumInGroup`,
+  so leading zeros are allowed (`01` is 1), up to three characters: a 386 of more than three is refused.
+
+**What a supported 625 does.** The request's `TimeInForce` is the one it states, or Day when it states none;
+on a `G` without 59 it is the order's (as today, `replacementFixTif`). With 625=2 that `TimeInForce` must
+be Day or OPG, and the order is taken as OPG; with 625=4 it must be Day or CLO, and the order is taken as
+CLO. Any other `TimeInForce` (GTC, IOC, FOK, GTD, or the other auction's) is refused, since it would let
+the order trade outside the auction or contradict it. So is 625=2 or 4 on a pegged order (`OrdType=P`, or a
+limit with `PegPriceType (1094)`): what a peg does in an auction is not specified, and the same order with
+`TimeInForce` 2 or 5 is #582's. From there the order is checked and handled exactly
+as one sent with that `TimeInForce`: the order types OPG and CLO take (market and limit, becoming MOO, LOO,
+MOC and LOC; the market-on-open and market-on-close `OrdType`s with their own auction only), the phases in which they are accepted (Feature 035),
+the venue's catalog (an OPG or CLO switched off refuses the order), and the execution instructions. So no
+order trades in a way its 625 does not allow, and no new combination rule is needed.
+
+**Where.** The gateway checks the group in the platform, after §6.2's refused fields and T-0288's inexact
+values, right after `QtyType (854)` (§6.5) on a `D` and after the replace's `QtyType` on a `G`, and then works out the
+`TimeInForce` where the platform reads it today: `newOrderTif` on a `D`, `replacementFixTif` on a `G`. The
+plugin only reads the fields (Rule DEC-2); what a value means is the platform's (Rule OEP-5). A throttled
+order is held as its bytes and checked when it is released.
+
+**Stored, reported, restarted.** Nothing new is stored. The order context, the matching command, the
+client block, the book, snapshots and the shard's log carry the order's `TimeInForce`, OPG or CLO, as they
+do for an order that sent it; restarts, replays of the shard's log and takeovers need nothing new, and no
+stored format changes. Reports write that `TimeInForce`: an order sent with 625=2 and no 59 is reported with
+`59=2`, and one sent with 625=4 with the dialect's at-the-close value (`59=5` on FIX 4.4, `59=7` on SP2), which
+says how it trades. No report carries 336 or 625. The risk checks value the order as they
+value an OPG or CLO order of the same price and quantity: a session changes no price or quantity.
+
+**Replaces.** A `G`'s group applies to that request only: a `G` without one has the `TimeInForce` it
+states, or the order's. A 625 on a `G` does what the same `TimeInForce` does on a `G` *(user, checkpoint 2)*,
+and today a replace never makes an OPG or CLO order: the gateway derives the replacement's order type without
+the auction (`deriveOrderType`), so the pre-trade check refuses OPG or CLO with a non-auction type
+(`Incoherent OrdType/TIF combination`). So a `G` that leaves an order OPG or CLO is refused, whether it says
+so with 59, with 625 or by stating neither on an OPG or CLO order; a `G` with `59=0` and no 625 makes an OPG
+or CLO order a Day order, as today. Replacing an auction order is #581's. A refused replace leaves the order
+as it was, and no replace makes an order trade outside its 625.
+
+**Answers.** Each refusal: on `35=D`, an `ExecutionReport` rejected with the new cause
+`UNSUPPORTED_TRADING_SESSION` (`OrdRejReason=11` by default, settable like every cause, appended at the end
+of `RejectCause`); on `35=G`, an `OrderCancelReject` with `CxlRejReason=99` and the same text. Texts:
+- `Unsupported TradingSessionID (336) value <v>; the venue's session is 1`;
+- `Unsupported TradingSessionSubID (625) value <v>`;
+- `TradingSessionSubID (625) <v> does not fit TimeInForce (59) <t>`, where `<t>` is the time in force's name
+  (`Good Till Cancel`, `At the Close`, ...), as its value differs between the dialects (#337);
+- `One trading session entry is supported: NoTradingSessions (386) 1 with one TradingSessionID (336)
+  and TradingSessionSubID (625) at most`.
+
+**A limit on FIX 4.4, kept by the user's decision (#583).** FIX 4.4 reads `D` and `G` with Artio's on-the-fly
+parser, which stops at the first field it cannot read and does not honour data-field lengths. So a group
+placed after an unreadable field (`59=Q`, `44=abc`, a field with no `=`) is lost, and the order is taken as if
+it had none, as every later field is lost today (#446); and SOH-separated bytes inside `EncodedText (355)`
+are read as fields. Reading `D` and `G` to their end, as the mass cancel is, refuses such orders and is
+#583's (found by Codex's MR review; it changes 2,308 of `Fix44OeInputParityTest`'s recorded outcomes). SP2
+reads with `FieldWalk`: a malformed or refused field between the group's fields puts them out of place.
+
+The group's shape is refused by the platform in both dialects with that cause, not as a dialect problem:
+a second entry is a valid FIX message the venue does not support, not a repeated field. A dialect keeps
+at most 16 characters of 336 and of 625 and 4 of 386; a longer value is never cut to a supported one
+(every supported value is one character), and a refusal quotes what was kept.
+
+**The plugin API: 7.0.0** (ADR 051). `OeNewOrderView` (and so `OeCancelReplaceView`) gains, without
+defaults: `noTradingSessionsCount()` (how many times 386 came), `rawNoTradingSessions()` (386 as sent),
+`tradingSessionIdCount()` and `rawTradingSessionId()` (how many 336 came and the first as sent), and
+`tradingSessionSubIdCount()` and `rawTradingSessionSubId()` (the same for 625), and `tradingSessionsInPlace()`
+(whether every 336 and 625 came in place). The dialect reads the group flat and says only where its fields
+came; whether that shape is taken is the platform's. FIXP's views return 0, empty and in place: its schema has
+none of them. Every plugin is rebuilt: one built for 6.x would leave the group unread,
+and an order for the closing auction would trade all day.
+
+**FIX 4.4.** Takes the group as SP2 does (the user's rule on #552). A FIX 4.4 client that sends 336 or 625
+on `D` or `G` today has them ignored; after #485 every value other than 336=1, 625=2 and 625=4 is refused,
+and so is a group of another shape. `RELEASES.md` says so.
+
+**Not built here:** 336 and 625 on `OrderMassCancelRequest (35=q)` stay refused on both versions (§6.3); a
+mass cancel by trading session (`MassCancelRequestType` 6) is #481's. `TriggerTradingSessionID
+(1113)` and `TriggerTradingSessionSubID (1114)` stay refused on SP2. The venue's admin `TradingSessionStatus`
+names its session `DEFAULT`, not `1`: recorded on #485's issue (checkpoint 2) for a task of its own.
+
+**Tests.** The check for every value of both tables and every group shape, the same counts and values in
+place and out of place included, unit-tested in the platform. On `D`, through the translator on FIX 4.4 (the
+check is the dialects' shared platform code; SP2 is covered by its decoder test and the system test): 336=1
+alone, 625=2 and
+625=4 with and without 336=1, each with Day, no 59, its own auction's TIF (taken), and GTC, IOC, FOK, GTD and
+the other auction's TIF (refused); 625=2 and 4 with
+market and limit (taken as MOO, LOO, MOC, LOC), with stop orders (refused, as OPG and CLO refuse them) and
+with both forms of pegged order (refused); in continuous trading under the default entry policy `STRICT`, an
+order with 625=4 refused as one with `TimeInForce` at the close is; the refused values and shapes. On `G`: 336=1
+alone taken; the refused values and shapes refused as on `D`; and a `G` whose 625 maps to OPG or CLO, or that
+leaves an OPG or CLO order so, refused as the same `G` with its 59 is (#581), the mapping itself tested in the
+platform; a `G` with `59=0` taken as Day. The order unchanged after a
+refused `G`. Reports carry `59` as taken and no 336 or 625. FIX 4.4 bytes unchanged
+without the group. The SP2 conformance test with 336 and 625 read on `D` and `G` (in the group, each in one
+place) and no longer refused there. A system test, `TradingSessionSystemTest`, in a fork group, under the
+default entry policy (`STRICT`): an SP2 and a FIX 4.4 client send crossing limit orders with 625=4 in the
+closing auction's collection, which do not trade there, are reported with the dialect's at-the-close value and
+trade at the uncross; crossing limit orders with 625=2 in the opening auction's collection, which trade at its
+uncross; an order with 625=4 refused in continuous trading; and are refused 336=2, 625=3 and two entries.
+
+**Documents updated with the build:** this feature's requirements (Rule TS-1), `api-contracts.md`, ADR 021's
+cause table, `reject-code-mapping.md` and `market-api.md` (the new cause, FIX-spec code 11),
+`fix-conformance.md`, ADR 051 (7.0.0), `market-plugin-api.md`, `CLAUDE.md`'s plugin API version, and
 `RELEASES.md` "Unreleased".
 
 ## 7. Strangler-fig migration (FIX 4.4)

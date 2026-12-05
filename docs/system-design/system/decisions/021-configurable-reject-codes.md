@@ -82,6 +82,7 @@ A future iteration may want per-instrument-group overrides (e.g. options vs. equ
 | `INVALID_REQUEST_FIELD` | 99 | T-0182: a number that cannot be read, an `OrderQty` of zero or less, or a repeated field, on FIX 5.0 SP2. No preset changes it |
 | `UNSUPPORTED_PRICE_TYPE` | 11 | T-0482: an order's `PriceType (423)` that the venue does not take, does not fit the instrument's price basis, or is a discount or premium on a pegged order. No preset changes it |
 | `UNSUPPORTED_QTY_TYPE` | 11 | T-0483: an order's `QtyType (854)` that the venue does not take, units on an instrument whose contract multiplier is above 1, or a `ContractMultiplier (231)` other than the instrument's. No preset changes it |
+| `UNSUPPORTED_TRADING_SESSION` | 11 | T-0485: an order's `NoTradingSessions (386)` group the venue does not take: a `TradingSessionID (336)` other than 1, a `TradingSessionSubID (625)` other than 2 or 4, a 625 on a pegged order or that does not fit the order's time in force, more than one entry, or a group out of place. No preset changes it |
 | `ORDER_TOO_LONG` | 99 | T-0520: an order whose text fields are too long together for a matching shard's log entry (its client block would be longer than 1,864 bytes). No preset changes it |
 
 ### Preset bundles (target)

@@ -138,7 +138,7 @@ How to read and fix findings: `docs/tech-design/reference/static-analysis.md`.
 
 | Module | Responsibility |
 |--------|----------------|
-| `market-plugin-api` | The plugin interfaces and the ten core types they use, with a semantic version of their own (6.0.0, ADR 051): the dependency root. A change to them follows ADR 051's rule and its signature lists. |
+| `market-plugin-api` | The plugin interfaces and the ten core types they use, with a semantic version of their own (7.0.0, ADR 051): the dependency root. A change to them follows ADR 051's rule and its signature lists. |
 | `market-api` | Shared domain types and interfaces, over `market-plugin-api` |
 | `market-refdata` | In-memory reference data (membership, instruments, groups, system config). Wired by `market-app`; business modules use it at test scope only. |
 | `market-transport` | `Transport` and `Codec` implementations (in-process, SBE, text, Aeron, Chronicle), plus the event journal |

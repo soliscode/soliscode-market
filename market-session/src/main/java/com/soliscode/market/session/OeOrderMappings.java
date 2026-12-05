@@ -173,12 +173,23 @@ final class OeOrderMappings {
         return origCtx.orderType() == 1 ? OeOrdType.MARKET : OeOrdType.LIMIT;
     }
 
-    /// A cancel/replace's `TimeInForce (59)`; absent, the order's own.
+    /// A cancel/replace's `TimeInForce (59)`; absent, the order's own; the auction's when its
+    /// `TradingSessionSubID (625)` names one (T-0485).
     ///
     /// @param a the request
     /// @param origCtx the order it replaces
     /// @return the time in force the replace means
     static OeTimeInForce replacementFixTif(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
+        return OrderTradingSessions.effective(a, statedReplacementFixTif(a, origCtx));
+    }
+
+    /// The `TimeInForce (59)` a cancel/replace states, the order's when it states none (T-0485: before its
+    /// `TradingSessionSubID (625)`).
+    ///
+    /// @param a the request
+    /// @param origCtx the order
+    /// @return the time in force it states
+    static OeTimeInForce statedReplacementFixTif(final OeCancelReplaceView a, final MutableOrderContext origCtx) {
         return a.hasTimeInForce() ? a.timeInForce() : OeNumericCodes.timeInForce(origCtx.timeInForce());
     }
 }

@@ -191,6 +191,16 @@ the platform MUST refuse one that is not the instrument's effective `contract-mu
 never converted, and reports show contracts. Built by T-0483;
 design §6.5.
 
+#### Rule TS-1 — Which trading sessions an order is for
+A FIX 4.4 or FIX 5.0 SP2 dialect MUST read the `NoTradingSessions (386)` group, `TradingSessionID (336)` and
+`TradingSessionSubID (625)`, on `NewOrderSingle` and `OrderCancelReplaceRequest` and pass them to the
+platform; the platform MUST take or refuse the request by them, after the dialect's refusals and T-0288's
+exactness check. No value is ignored. Supported: one entry at most; 336=1 (the venue's one session, Day);
+625=2, which makes the order an at-the-opening order, and 625=4, which makes it an at-the-close order, each
+only with a `TimeInForce` of Day or its own auction's and not on a pegged order. Every other value, 625=3 included, and every other
+shape of the group is refused. Nothing new is stored, and reports show the `TimeInForce` the order trades
+with. Built by T-0485; design §6.6.
+
 ### Mass Cancels (MC)
 
 Built by T-0487, for FIX 4.4, FIX 5.0 SP2 and FIXP. Design §6.3.

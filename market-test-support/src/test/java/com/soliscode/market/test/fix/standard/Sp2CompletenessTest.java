@@ -87,16 +87,18 @@ class Sp2CompletenessTest {
     /// whole field is refused (the user's decision). 836 is with the pegs.
     private static final Map<Integer, String> REFUSED_FOR_NEW_VALUES = Map.of(
             388, "its discretion (#67)", 847, "its strategy (#484)",
-            336, "the session it trades in (#485)", 625, "the session it trades in (#485)",
             452, "56, 57, 84 and 85 can limit who it trades with (#486)",
             233, "can limit the quantity traded or shown",
             529, "F is Cross, and the specification does not say whether it must be crossed");
 
     /// Fields both versions have, with new SP2 values, that the dialect reads: the platform takes or refuses
-    /// each value (T-0482: `PriceType`, Feature 040 §6.4; T-0483: `QtyType`, §6.5).
+    /// each value (T-0482: `PriceType`, Feature 040 §6.4; T-0483: `QtyType`, §6.5; T-0485: the trading
+    /// session, §6.6).
     private static final Map<Integer, String> READ_WITH_NEW_VALUES = Map.of(423,
             "what the price means: converted or refused (#482)", 854,
-            "what the quantity counts: taken as sent or refused (#483)");
+            "what the quantity counts: taken as sent or refused (#483)",
+            336, "the session it trades in: 1 taken, the rest refused (#485)",
+            625, "the sub-session it trades in: 2 and 4 taken as OPG and CLO, the rest refused (#485)");
 
     /// The same, where the new values only describe the order, its parties, the instrument or the
     /// settlement, or are a Boolean's `Y` and `N` listed for the first time.
@@ -213,8 +215,8 @@ class Sp2CompletenessTest {
     @Test
     @DisplayName("the dialect refuses exactly the refused fields of D and G, by name, empty or not")
     void theDialectRefusesExactlyTheRefusedFieldsOfDAndG() {
-        Set<Integer> read = Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 231, 423,
-                432, 854, 1138, 1685);
+        Set<Integer> read = Set.of(1, 11, 18, 21, 22, 38, 40, 41, 44, 48, 54, 55, 59, 99, 110, 111, 126, 231, 336,
+                386, 423, 432, 625, 854, 1138, 1685);
         for (final String type : List.of("D", "G")) {
             Set<Integer> expected = new TreeSet<>();
             onlySp2(type).forEach((tag, owners) -> {
@@ -318,6 +320,16 @@ class Sp2CompletenessTest {
                 }
             }
         });
+    }
+
+    @Test
+    @DisplayName("T-0485: the trading-session group the dialect reads is in one place on D and G, and nowhere else")
+    void theTradingSessionGroupIsInOnePlace() {
+        for (final String type : List.of("D", "G")) {
+            for (final int tag : List.of(386, 336, 625)) {
+                assertThat(SP2.fields(type).get(tag)).as("%s in %s", tag, type).hasSize(1);
+            }
+        }
     }
 
     @Test

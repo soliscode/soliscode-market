@@ -116,5 +116,11 @@ public enum RejectCause {
 
     /// An order's `QtyType (854)` that the venue does not take, or units on an instrument whose
     /// contract multiplier is above 1 (T-0483).
-    UNSUPPORTED_QTY_TYPE
+    UNSUPPORTED_QTY_TYPE,
+
+    /// An order's `NoTradingSessions (386)` group the venue does not take: a session other than its one
+    /// (`TradingSessionID (336)` 1), a `TradingSessionSubID (625)` other than the opening or the closing
+    /// auction, a 625 on a pegged order or whose auction does not fit the order's time in force, more than one
+    /// entry, or a group out of place (T-0485).
+    UNSUPPORTED_TRADING_SESSION
 }
