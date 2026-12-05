@@ -77,6 +77,28 @@ class OrderEntryLogonAuthenticationStrategyTest {
     }
 
     @Test
+    @DisplayName("T-0522: on a cluster, a Logon of a session that another gateway serves gets a Logout naming it")
+    void aLogonOfAnotherGatewaysSessionIsRefused() {
+        strategy.setGatewayAssignment(new com.soliscode.market.session.GatewayAssignment(1,
+                compId -> "CLIENT2".equals(compId) ? 2 : 1));
+        AbstractLogonDecoder logon = logon("FIX.4.4", "CLIENT2");
+        when(credentials.checkCredentials(logon)).thenReturn(true);
+
+        strategy.authenticateAsync(logon, proxy);
+
+        ArgumentCaptor<Encoder> logout = ArgumentCaptor.forClass(Encoder.class);
+        verify(proxy).reject(logout.capture(), eq(OrderEntryLogonAuthenticationStrategy.LOGOUT_LINGER_MS));
+        assertThat(((uk.co.real_logic.artio.builder.LogoutEncoder) logout.getValue()).textAsString())
+                .isEqualTo("Session CLIENT2 is served by gateway 2, not by this gateway (1): log on to gateway 2");
+        verify(proxy, never()).accept();
+
+        AbstractLogonDecoder own = logon("FIX.4.4", "CLIENT1");
+        when(credentials.checkCredentials(own)).thenReturn(true);
+        strategy.authenticateAsync(own, proxy);
+        verify(proxy).accept();
+    }
+
+    @Test
     @DisplayName("a Logon that passes both is accepted, and its dialect recorded")
     void aLogonThatPassesBothIsAccepted() {
         AbstractLogonDecoder logon = logon("FIX.4.4", "CLIENT1");

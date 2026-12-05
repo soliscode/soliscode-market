@@ -123,6 +123,17 @@ class KeptEventsTest {
     }
 
     @Test
+    @DisplayName("T-0522: an event's session is kept")
+    void anEventsSessionIsKept() {
+        KeptEvents kept = new KeptEvents(4);
+        MutableMatchingEvent out = new MutableMatchingEvent();
+        kept.add(1L, 1L, event(1L).sessionId((4094 << 16) | 65535).clOrdId("X".repeat(64)));
+        kept.take(out, 0L);
+        assertThat(out.sessionId()).isEqualTo((4094 << 16) | 65535);
+        assertThat(out.clOrdId()).as("a full ClOrdID still fits").hasSize(64);
+    }
+
+    @Test
     @DisplayName("an event with no ClOrdID, and one with a ClOrdID longer than a slot holds, are kept")
     void aMissingOrLongClOrdIdIsKept() {
         KeptEvents kept = new KeptEvents(4);
@@ -132,7 +143,7 @@ class KeptEventsTest {
         kept.add(1L, 1L, event(1L).clOrdId(longText));
         kept.take(out, 0L);
 
-        assertThat(out.clOrdId()).as("cut to what a slot holds").isEqualTo(longText.substring(0, 74));
+        assertThat(out.clOrdId()).as("cut to what a slot holds").isEqualTo(longText.substring(0, 70));
     }
 
     @Test

@@ -117,6 +117,7 @@ final class AuctionTifSupport {
              .quantity(command.quantity())
              .entryNanos(matchingEngine.clock().nanos())
              .accountId(command.accountId())
+             .sessionId(command.sessionId())
              .firmId(command.firmId())
              .displayQty(command.displayQuantity())
              .minQty(command.minQuantity())
@@ -175,7 +176,7 @@ final class AuctionTifSupport {
     /// Drain sink: emits Expired and releases the entry. Used at `CLOSED`
     /// transitions to flush residual staged orders.
     void expireStagedOrder(final OrderEntry entry) {
-        emitExpired(entry.orderId(), entry.quantity());
+        emitExpired(entry.orderId(), entry.sessionId(), entry.quantity());
         matchingEngine.orderEntryPool().release(entry);
     }
 
@@ -207,7 +208,7 @@ final class AuctionTifSupport {
             if (removed == null) {
                 continue;
             }
-            residualExpireSink.expire(orderId, removed.quantity());
+            residualExpireSink.expire(orderId, removed.sessionId(), removed.quantity());
             matchingEngine.orderEntryPool().release(removed);
         }
         residualScratch.clear();
@@ -249,6 +250,7 @@ final class AuctionTifSupport {
         scratchEvent.reset();
         scratchEvent.eventType(1)
                     .orderId(command.orderId())
+                    .sessionId(command.sessionId())
                     .execType(ExecType.REJECTED.wireValue())
                     .fillPrice(0).fillQuantity(0)
                     .leavesQuantity(command.quantity()).cumulativeQuantity(0)
@@ -261,6 +263,7 @@ final class AuctionTifSupport {
         scratchEvent.reset();
         scratchEvent.eventType(1)
                     .orderId(command.orderId())
+                    .sessionId(command.sessionId())
                     .execType(ExecType.NEW.wireValue())
                     .fillPrice(0).fillQuantity(0)
                     .leavesQuantity(command.quantity()).cumulativeQuantity(0)
@@ -273,6 +276,7 @@ final class AuctionTifSupport {
         scratchEvent.reset();
         scratchEvent.eventType(1)
                     .orderId(command.orderId())
+                    .sessionId(command.sessionId())
                     .execType(ExecType.CANCELLED.wireValue())
                     .fillPrice(0).fillQuantity(0)
                     .leavesQuantity(0).cumulativeQuantity(0)
@@ -281,10 +285,11 @@ final class AuctionTifSupport {
         eventRouter.accept(scratchEvent);
     }
 
-    void emitExpired(final long orderId, final long leavesQty) {
+    void emitExpired(final long orderId, final int sessionId, final long leavesQty) {
         scratchEvent.reset();
         scratchEvent.eventType(1)
                     .orderId(orderId)
+                    .sessionId(sessionId)
                     .execType(ExecType.EXPIRED.wireValue())
                     .fillPrice(0).fillQuantity(0)
                     .leavesQuantity(leavesQty).cumulativeQuantity(0)
@@ -297,6 +302,6 @@ final class AuctionTifSupport {
     /// `ExecType=Expired` event to the caller's event-routing path.
     @FunctionalInterface
     interface ExpireSink {
-        void expire(long orderId, long leavesQty);
+        void expire(long orderId, int sessionId, long leavesQty);
     }
 }

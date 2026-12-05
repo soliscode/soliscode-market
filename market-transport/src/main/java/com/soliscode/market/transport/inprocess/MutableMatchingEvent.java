@@ -34,6 +34,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     private int side;
     private int accountId;
     private boolean replaceFill;
+    private int sessionId;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -60,6 +61,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public int side()                   { return side; }
     @Override public int accountId()              { return accountId; }
     @Override public boolean isReplaceFill()      { return replaceFill; }
+    @Override public int sessionId()              { return sessionId; }
 
     // --- Fluent mutators ---
 
@@ -148,6 +150,11 @@ public class MutableMatchingEvent implements MatchingEvent {
         return this;
     }
 
+    /// T-0522 (ADR 057, section 2): the session of the order the event belongs to.
+    /// @param v the session, 0 for none
+    /// @return this instance for chaining
+    public MutableMatchingEvent sessionId(final int v) { this.sessionId = v; return this; }
+
     /// ADR 045: copies every field of `source` into this event.
     /// @param source the event to copy
     /// @return this instance for chaining
@@ -172,6 +179,7 @@ public class MutableMatchingEvent implements MatchingEvent {
         this.side = source.side();
         this.accountId = source.accountId();
         this.replaceFill = source.isReplaceFill();
+        this.sessionId = source.sessionId();
         return this;
     }
 
@@ -197,6 +205,7 @@ public class MutableMatchingEvent implements MatchingEvent {
         side = 0;
         accountId = 0;
         replaceFill = false;
+        sessionId = 0;
     }
 
     @Override

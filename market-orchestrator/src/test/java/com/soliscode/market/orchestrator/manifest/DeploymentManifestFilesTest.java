@@ -45,7 +45,9 @@ class DeploymentManifestFilesTest {
         "eventFeedPort", "8097",
         "processBasePort", "42000",
         "slotBasePort", "42100",
-        "actives", "3");
+        "actives", "3",
+        "gatewayTwoPort", "9881",
+        "spareOrderEntryPort", "9882");
 
     private final ManifestValidator validator = new ManifestValidator();
 
@@ -65,7 +67,8 @@ class DeploymentManifestFilesTest {
 
     @ParameterizedTest(name = "{0} validates")
     @ValueSource(strings = {"topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
-        "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml"})
+        "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
+        "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml"})
     void eachSystemTestManifestValidates(final String file) throws IOException {
         ManifestValidator.ValidationResult result = validator.validate(load(file));
 
@@ -78,7 +81,8 @@ class DeploymentManifestFilesTest {
         try (Stream<Path> files = Files.list(MANIFESTS)) {
             assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactlyInAnyOrder(
                 "topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
-                "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml");
+                "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
+                "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml");
         }
     }
 

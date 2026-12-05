@@ -105,7 +105,8 @@ public final class MatchingClusteredService implements ClusteredService {
     static final int SNAPSHOT_MAGIC = 0x4D43_5356;
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
-    private static final int SNAPSHOT_VERSION = 6;
+    /// T-0522 (ADR 057): 7, with each book entry's and indexed fill's session (venue snapshot 4).
+    private static final int SNAPSHOT_VERSION = 7;
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     /// T-0511: the command number at which the member warns that the fill id's range runs out.
     private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;
@@ -677,6 +678,7 @@ public final class MatchingClusteredService implements ClusteredService {
         exhaustedEvent.reset();
         exhaustedEvent.eventType(1)
                 .orderId(command.orderId())
+                .sessionId(command.sessionId())
                 .execType(ExecType.REJECTED.wireValue())
                 .leavesQuantity(order ? command.quantity() : 0L)
                 .refusal(order ? 0 : type, RefusalReason.COMMAND_RANGE.wireValue());

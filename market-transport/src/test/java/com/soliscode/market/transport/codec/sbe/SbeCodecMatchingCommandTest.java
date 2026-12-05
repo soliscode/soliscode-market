@@ -52,6 +52,22 @@ class SbeCodecMatchingCommandTest {
     }
 
     @Test
+    @DisplayName("T-0522: a 32-bit session survives the wire, and a command written before it reads its 16-bit one")
+    void aWideSessionSurvivesAndAnOldCommandReadsItsNarrowOne() {
+        int wide = (7 << 16) | 3; // producer 7, local number 3
+        codec.encode(newOrderCmd().sessionId(wide), buffer, 0);
+        assertThat(codec.decodeCommand(buffer, 0).sessionId()).isEqualTo(wide);
+        java.nio.ByteBuffer le = buffer.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        assertThat(le.getShort(1) & 0xFFFF).as("the 16-bit field holds no cut session").isZero();
+
+        codec.encode(newOrderCmd().sessionId(42), buffer, 0);
+        assertThat(le.getShort(1) & 0xFFFF).as("a session that fits is written to the old field too")
+                .isEqualTo(42);
+        buffer.putInt(67, 0); // a command-log entry written before version 17: zeroed padding
+        assertThat(codec.decodeCommand(buffer, 0).sessionId()).isEqualTo(42);
+    }
+
+    @Test
     @DisplayName("should encode and decode new order when all fields populated")
     void shouldEncodeAndDecodeNewOrderWhenAllFieldsPopulated() {
         MutableMatchingCommand cmd = newOrderCmd();

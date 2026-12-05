@@ -214,6 +214,10 @@ public class FixpConfiguration {
                 new FixpAuthenticator(passwordAuthenticator, authFailureThrottler), acceptor.logonGates(), venueClock,
                 System::nanoTime, orderEntry, orderEntry);
         bindToMembership(membership, fixp, orderEntry);
+        // T-0522 (ADR 057, section 5): on a matching cluster the gateway serves only its own sessions.
+        if (acceptor.sessionIds().onCluster()) {
+            fixp.ownGateway(acceptor.sessionIds().producer());
+        }
         return fixp;
     }
 

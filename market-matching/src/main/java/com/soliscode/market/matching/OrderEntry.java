@@ -19,6 +19,8 @@ public final class OrderEntry {
     private long entryNanos;
     // for SMP detection
     private int accountId;
+    // T-0522: the order's session, for its events
+    private int sessionId;
     // for firm-level SMP detection
     private int firmId;
     // iceberg display clip; 0 = non-iceberg
@@ -69,6 +71,11 @@ public final class OrderEntry {
     ///
     /// @return the account ID
     public int accountId()     { return accountId; }
+
+    /// T-0522 (ADR 057, section 2): the session of the order, which its events carry.
+    ///
+    /// @return the session, 0 if not set
+    public int sessionId()     { return sessionId; }
 
     /// Returns the firm ID (for SMP detection).
     ///
@@ -129,6 +136,12 @@ public final class OrderEntry {
     /// @return this entry for chaining
     public OrderEntry accountId(final int v)   { this.accountId = v;  return this; }
 
+    /// Sets the session (T-0522).
+    ///
+    /// @param v the session
+    /// @return this entry for chaining
+    public OrderEntry sessionId(final int v)   { this.sessionId = v;  return this; }
+
     /// Sets the firm ID.
     ///
     /// @param v the firm ID
@@ -166,6 +179,7 @@ public final class OrderEntry {
         quantity = 0;
         entryNanos = 0;
         accountId = 0;
+        sessionId = 0;
         firmId = 0;
         displayQty = 0;
         minQty = 0;

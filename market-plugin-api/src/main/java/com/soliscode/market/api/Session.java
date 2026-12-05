@@ -42,6 +42,9 @@ import org.jspecify.annotations.NullMarked;
 ///                     (T-0303, Feature 011 Rule DC-2); `true` by default
 /// @param protocol     the wire protocol it logs on with (T-0439, Feature 042 Rule SET-1); `null` is
 ///                     read as `FIX`, so a session stored or broadcast before T-0439 is a FIX session
+/// @param gateway      the gateway that serves it (T-0522, ADR 057 section 5): the gateway's producer
+///                     id on a matching cluster, from 1; 0 or less (a session stored or broadcast
+///                     before T-0522) is read as 1. It never changes for a `SenderCompID`.
 @NullMarked
 public record Session(
         String targetCompId,
@@ -55,8 +58,33 @@ public record Session(
         long updatedAtNanos,
         RfqRole rfqRole,
         boolean rfqCancelOnDisconnect,
-        SessionProtocol protocol
+        SessionProtocol protocol,
+        int gateway
 ) {
+
+    /// The session as before T-0522: served by gateway 1.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    /// @param removedArg whether it has been removed
+    /// @param createdAtNanosArg when it was created
+    /// @param updatedAtNanosArg when it was last changed
+    /// @param rfqRoleArg what it may do in RFQ
+    /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn when it disconnects
+    /// @param protocolArg the wire protocol it logs on with
+    public Session(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg, final boolean removedArg, final long createdAtNanosArg,
+            final long updatedAtNanosArg, final RfqRole rfqRoleArg, final boolean rfqCancelOnDisconnectArg,
+            final SessionProtocol protocolArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg, removedArg, createdAtNanosArg, updatedAtNanosArg, rfqRoleArg,
+                rfqCancelOnDisconnectArg, protocolArg, 1);
+    }
 
     /// The session as before T-0439: a FIX session.
     ///
@@ -144,6 +172,10 @@ public record Session(
         if (protocol == null) {
             protocol = SessionProtocol.FIX;
         }
+        // T-0522: likewise, a session from before the gateway existed is gateway 1's.
+        if (gateway <= 0) {
+            gateway = 1;
+        }
     }
 
     /// Returns a copy of this session marked as removed and stamped with the
@@ -154,6 +186,6 @@ public record Session(
     public Session withRemoved(final long timestampNanos) {
         return new Session(targetCompId, senderCompId, firmId, sessionType,
                 allowedInstrumentIds, cancelOnDisconnect, true,
-                createdAtNanos, timestampNanos, rfqRole, rfqCancelOnDisconnect, protocol);
+                createdAtNanos, timestampNanos, rfqRole, rfqCancelOnDisconnect, protocol, gateway);
     }
 }

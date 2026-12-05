@@ -127,6 +127,20 @@ public record DeploymentManifest(
             matchingShards, marketDataArg);
     }
 
+    /// T-0522 (ADR 057, section 5): the number of gateways, the highest gateway named on a host with
+    /// `session-active` (1 when none is named).
+    ///
+    /// @return the number of gateways
+    public int gateways() {
+        int highest = 1;
+        for (final HostSpec host : hosts) {
+            if (host.hasRole(RoleSpec.SESSION_ACTIVE)) {
+                highest = Math.max(highest, host.gatewayOrDefault());
+            }
+        }
+        return highest;
+    }
+
     private static void requirePresent(final Object value, final String message) {
         if (value == null) {
             throw new IllegalArgumentException(message);

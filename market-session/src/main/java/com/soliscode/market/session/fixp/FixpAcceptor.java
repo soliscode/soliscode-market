@@ -64,6 +64,7 @@ public final class FixpAcceptor implements AutoCloseable {
     private final Map<String, FixpSession> sessions = new LinkedHashMap<>();
     private final LongSupplier nanoClock;
     private final FixpContext context;
+    private final FixpEstablishment establishment;
     private final List<FixpConnection> connections = new ArrayList<>();
     private final Consumer<SelectionKey> onSelected = this::onSelected;
     // Volatile: T-0439 binds on the thread that starts the venue (or names a cold spare active)
@@ -91,8 +92,16 @@ public final class FixpAcceptor implements AutoCloseable {
             sessions.put(session.compId(), session);
         }
         this.nanoClock = nanoClockArg;
-        this.context = new FixpContext(settings, new FixpEstablishment(settings, sessions, authenticator, gates, clock),
-                handler, listener);
+        this.establishment = new FixpEstablishment(settings, sessions, authenticator, gates, clock);
+        this.context = new FixpContext(settings, establishment, handler, listener);
+    }
+
+    /// T-0522 (ADR 057, section 5): on a matching cluster, sets this gateway's number; a session
+    /// assigned to another gateway is refused at its Negotiate.
+    ///
+    /// @param gateway the gateway's number, its producer id
+    public void ownGateway(final int gateway) {
+        establishment.ownGateway(gateway);
     }
 
     /// Binds the server socket.

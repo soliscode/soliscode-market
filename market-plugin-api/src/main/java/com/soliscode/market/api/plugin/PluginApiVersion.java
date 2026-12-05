@@ -18,7 +18,7 @@ package com.soliscode.market.api.plugin;
 public final class PluginApiVersion {
 
     /// The version of the plugin API this artifact is, copied into a plugin when it is compiled.
-    public static final String CURRENT = "7.0.0";
+    public static final String CURRENT = "8.0.0";
 
     private PluginApiVersion() {
     }

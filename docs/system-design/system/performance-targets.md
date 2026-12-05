@@ -624,6 +624,36 @@ client counts as latency. A replica in production is a process on another host.
 and `-Dspike.followAlone=true` for the last row. The test's report says how many records the reader
 read and how many waited at the end.
 
+### Several gateways — T-0522 measurements
+
+T-0522 (#522) is the first half of step 4 of architecture 1 (ADR 057). On the matching hop it adds a
+32-bit session to each command (in its padding) and each output event (4 bytes), a session on each
+book entry and indexed fill, and the copying of it into each event. Measured on the development laptop
+on 2026-12-05, the same way as T-0519's baseline and T-0513's (below): `MatchingClusterLatencyBenchmark`
+with `-Dspike.idle=busy`, three members as three processes, from a new order's scheduled send to its
+`New` event, the matching hop only. `master` (`ee7586d7`, in a worktree, built there with `-am`)
+against the branch, the runs taken in turn (two of the branch's before them).
+
+| The cluster's path | `master` (2 runs) | The branch (4 runs) |
+|---|---|---|
+| 1,000 orders/s, p50 | 298–300 µs | 298–301 µs |
+| 1,000 orders/s, p90 | 466–468 µs | 463–468 µs |
+| 1,000 orders/s, p99 | 532–535 µs | 511–553 µs |
+| 1,000 orders/s, p99.9 | 3.4–4.5 ms | 0.5–10.6 ms |
+| 5,000 orders/s, p50 | 108–110 µs | 107–110 µs |
+| 5,000 orders/s, p90 | 133–137 µs | 132–135 µs |
+| 5,000 orders/s, p99 | 371–657 µs | 329–406 µs |
+| 5,000 orders/s, p99.9 | 2.2–3.4 ms | 1.7–16.1 ms |
+| Bytes allocated for a command on the matching thread, 1,000 · 5,000 orders/s | 2 · 0 | 1–2 · 0 |
+
+- **No wait is added on the matching hop:** at p50 and p90 the branch is within 3 µs of `master` at both
+  rates, and the p99 ranges overlap. The 2 bytes per command at 1,000 orders/s are `master`'s too.
+- **p99.9 and the maximum** vary from run to run on both trees by more than any difference between
+  them (one branch run had 10.6 and 16.1 ms); nothing is concluded from them.
+- **What was not measured:** a gateway's own order-to-acknowledgement path over FIX (no benchmark of a
+  gateway process on a cluster, as for T-0513), the gateway's cost of dropping another gateway's events
+  (one shift and compare per event), and the production target.
+
 ### A gateway that reads its state back — T-0513 measurements
 
 T-0513 (#513) is the second half of step 3 of architecture 1 (ADR 056, sections 4, 5 and 7). It

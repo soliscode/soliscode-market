@@ -8,8 +8,10 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -55,7 +57,14 @@ public final class FirmConfigLoader {
     /// @throws SQLException if a database access error occurs
     public void loadFromJdbc(final Connection connection) throws SQLException {
         loadFirms(connection);
-        loadParticipants(connection);
+        // T-0522 (ADR 057, section 5): every client CompID's gateway, from the sessions seeded before and
+        // the removed rows, read once, before the live rows are checked against it.
+        Map<String, Integer> gateways = new HashMap<>();
+        for (final Session seeded : membershipService.allSessions()) {
+            gateways.putIfAbsent(seeded.targetCompId(), seeded.gateway());
+        }
+        loadRemovedGateways(connection, gateways);
+        loadParticipants(connection, gateways);
     }
 
     private void loadFirms(final Connection connection) throws SQLException {
@@ -87,12 +96,47 @@ public final class FirmConfigLoader {
     /// T-0296: the sessions `MembershipJdbcDualWriter` writes to `market_sessions` (it read a
     /// `market_participants` table, which no migration creates, and firms by a `firm_name`
     /// column, which `market_firms` does not have). Removed sessions are not loaded.
-    private void loadParticipants(final Connection connection) throws SQLException {
+    /// T-0522 (ADR 057, section 5): the gateways of removed sessions (their rows are kept), so that a
+    /// client CompID cannot come back on another gateway.
+    private void loadRemovedGateways(final Connection connection, final Map<String, Integer> gateways)
+            throws SQLException {
+        try (Statement stmt = connection.createStatement();
+                ResultSet rs = stmt.executeQuery("SELECT target_comp_id, gateway FROM market_sessions WHERE removed")) {
+            while (rs.next()) {
+                // A removed row keeps its gateway, even one past the venue's count today.
+                String clientCompId = rs.getString("target_comp_id");
+                int gateway = rs.getInt("gateway");
+                membershipService.noteRemovedGateway(clientCompId, gateway);
+                gateways.putIfAbsent(clientCompId, gateway);
+            }
+        }
+    }
+
+    /// T-0522 (ADR 057, section 5): a stored session's gateway, refused at start-up when it is not one of
+    /// the venue's or when another session of the same client CompID names another gateway (in the table
+    /// or in the configuration loaded before it).
+    private int gateway(final int stored, final String clientCompId, final Map<String, Integer> gateways) {
+        int gateway = stored;
+        if (gateway < 1 || gateway > membershipService.gatewayCount()) {
+            throw new IllegalStateException("market_sessions: session " + clientCompId + " names gateway " + gateway
+                    + "; the venue has gateways 1 to " + membershipService.gatewayCount()
+                    + " (market.session.gateways)");
+        }
+        Integer other = gateways.putIfAbsent(clientCompId, gateway);
+        if (other != null && other != gateway) {
+            throw new IllegalStateException("market_sessions: client CompID " + clientCompId + " is on gateways "
+                    + other + " and " + gateway + "; a client CompID has one gateway (ADR 057)");
+        }
+        return gateway;
+    }
+
+    private void loadParticipants(final Connection connection, final Map<String, Integer> gateways)
+            throws SQLException {
         try (Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(
                         "SELECT sender_comp_id, target_comp_id, firm_id, session_type, allowed_instrument_ids, "
                                 + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, rfq_role, "
-                                + "rfq_cancel_on_disconnect, protocol "
+                                + "rfq_cancel_on_disconnect, protocol, gateway "
                                 + "FROM market_sessions WHERE NOT removed")) {
             int count = 0;
             while (rs.next()) {
@@ -108,6 +152,7 @@ public final class FirmConfigLoader {
                 boolean rfqCancelOnDisconnect = rs.getBoolean("rfq_cancel_on_disconnect");
                 // T-0439 (V22, Feature 042 Rule SET-1): FIX or FIXP; anything else refuses start-up.
                 SessionProtocol protocol = protocol(rs.getString("protocol"), targetCompId);
+                int gateway = gateway(rs.getInt("gateway"), targetCompId, gateways);
 
                 if (firmId > 0) {
                     // Firm-affiliated sessions route through MembershipService
@@ -123,7 +168,7 @@ public final class FirmConfigLoader {
                                 allowed,
                                 cancelOnDisconnect,
                                 false, rs.getLong("created_at_nanos"), rs.getLong("updated_at_nanos"), rfqRole,
-                                rfqCancelOnDisconnect, protocol);
+                                rfqCancelOnDisconnect, protocol, gateway); // T-0522 (V23)
                         membershipService.applySessionAdded(session, Principal.SYSTEM);
                     }
                 } else {
@@ -137,7 +182,8 @@ public final class FirmConfigLoader {
                             cancelOnDisconnect,
                             rfqRole,
                             rfqCancelOnDisconnect,
-                            protocol);
+                            protocol,
+                            gateway); // T-0522: an infrastructure session has its gateway too
                     sessionRegistry.register(info);
                 }
                 count++;

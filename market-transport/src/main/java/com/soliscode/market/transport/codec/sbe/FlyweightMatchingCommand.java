@@ -29,7 +29,12 @@ public class FlyweightMatchingCommand implements MatchingCommand {
     }
 
     @Override public int commandType()         { return decoder.commandType(); }
-    @Override public int sessionId()           { return decoder.sessionId(); }
+    /// T-0522 (ADR 057, section 2): the 32-bit session, or the 16-bit field of an entry written
+    /// before it (whose new field reads 0).
+    @Override public int sessionId() {
+        int session = decoder.fullSession();
+        return session != 0 ? session : decoder.sessionId();
+    }
     @Override public int instrumentId()        { return decoder.instrumentId(); }
     @Override public long orderId()            { return decoder.orderId(); }
     @Override public int side()                { return decoder.side(); }

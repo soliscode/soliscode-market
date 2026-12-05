@@ -139,6 +139,16 @@ public interface MatchingEvent {
         return false;
     }
 
+    /// T-0522 (ADR 057, section 2): the session of the order the event belongs to, as the
+    /// command that entered it gave it (on a matching cluster `(producer << 16) | local number`);
+    /// 0 for an event that belongs to no session (a system event, a book event, an end-of-day
+    /// cut) and for an event read from a store that does not carry it.
+    ///
+    /// @return the session, or 0
+    default int sessionId() {
+        return 0;
+    }
+
     /// T-0269 (ADR 043): the event's place in the matching cluster's output streams, the same in
     /// every process that reads them: `(shard + 1) << 48 | recordNumber`. 0 where the events do not
     /// come from the cluster (the other topologies). An `ExecutionReport` for the event takes its

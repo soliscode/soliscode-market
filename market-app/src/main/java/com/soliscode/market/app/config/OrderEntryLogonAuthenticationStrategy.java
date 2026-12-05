@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.session.GatewayAssignment;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixoe.OeSessionDialects.LogonRefusal;
@@ -59,6 +60,8 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
     private final BiPredicate<String, String> dropCopy;
     /// T-0513: the gateway's Logon handling on a matching cluster; `null` elsewhere.
     private volatile @Nullable GatewayLogons gatewayLogons;
+    /// T-0522: the sessions this gateway serves, on a matching cluster; `null` elsewhere.
+    private volatile @Nullable GatewayAssignment assignment;
 
     /// Creates the strategy.
     ///
@@ -104,6 +107,14 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
             }
             return;
         }
+        final GatewayAssignment assigned = assignment;
+        final String elsewhere = assigned == null ? null : assigned.refusal(compId);
+        if (elsewhere != null) {
+            // T-0522 (ADR 057, section 5): another gateway serves the session.
+            LOG.warn("Rejecting order-entry Logon from {}: {}", compId, elsewhere);
+            proxy.reject(logout(beginString, elsewhere), LOGOUT_LINGER_MS);
+            return;
+        }
         final GatewayLogons logons = gatewayLogons;
         if (logons == null) {
             proxy.accept();
@@ -128,6 +139,14 @@ public final class OrderEntryLogonAuthenticationStrategy implements Authenticati
     /// @param logons the gateway's Logon handling
     void setGatewayLogons(final GatewayLogons logons) {
         this.gatewayLogons = logons;
+    }
+
+    /// T-0522 (ADR 057, section 5): on a matching cluster, sets the sessions this gateway serves; a
+    /// Logon of another gateway's session is refused with a Logout that names it.
+    ///
+    /// @param assignmentArg the assignment
+    void setGatewayAssignment(final GatewayAssignment assignmentArg) {
+        this.assignment = assignmentArg;
     }
 
     /// Not called: Artio calls [#authenticateAsync], which this strategy overrides, and a Logon's

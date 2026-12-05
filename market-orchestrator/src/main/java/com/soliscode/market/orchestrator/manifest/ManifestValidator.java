@@ -36,6 +36,9 @@ import java.util.Set;
 ///   - Whether secrets are readable (deploy-time concern)
 public final class ManifestValidator {
 
+    /// T-0522: the highest gateway; 4095 is the admin process's producer id.
+    private static final int MAX_GATEWAYS = 4094;
+
     /// ADR 041: the shards a fill id can tell apart.
     private static final int MAX_MATCHING_SHARDS = 16;
 
@@ -135,10 +138,12 @@ public final class ManifestValidator {
         int marketDataPrimary = countRole(m, RoleSpec.MARKET_DATA_PRIMARY);
         int coordinatorActive = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE);
 
-        // ADR-025 — exactly one active session per region
-        if (sessionActive != 1) {
+        // ADR-025, T-0522 (ADR 057, section 5): exactly one active session for each gateway, 1 to N
+        if (sessionActive < 1) {
             errors.add(m.topology() + " requires exactly 1 session-active (got "
                 + sessionActive + ")");
+        } else {
+            validateGateways(m, errors);
         }
         boolean cluster = m.topology() != TopologyKind.B;
         if (cluster) {
@@ -213,10 +218,60 @@ public final class ManifestValidator {
                 + "(got " + coordinatorStandby + ")");
         }
         int sessionColdSpare = countRole(m, RoleSpec.SESSION_COLD_SPARE);
-        if (sessionColdSpare != 1) {
-            errors.add("Topology D requires exactly 1 session-cold-spare "
-                + "(got " + sessionColdSpare + ")");
+        if (sessionColdSpare != m.gateways()) {
+            errors.add("Topology D requires exactly 1 session-cold-spare for each gateway "
+                + "(got " + sessionColdSpare + " for " + m.gateways() + ")");
         }
+    }
+
+    /// T-0522 (ADR 057, section 5): the gateways named on the session hosts are 1 to N, none missing,
+    /// N at most 4094, with exactly one `session-active` each and, in Topology D, one
+    /// `session-cold-spare` each. With more than one, the matching layer is a cluster, and RFQ is
+    /// refused until it has its own cluster (T-0310).
+    private static void validateGateways(final DeploymentManifest m, final List<String> errors) {
+        int gateways = m.gateways();
+        if (gateways > MAX_GATEWAYS) {
+            errors.add("gateways go up to " + MAX_GATEWAYS + " (4095 is the admin process's producer id); got "
+                + gateways);
+            return;
+        }
+        for (final HostSpec host : m.hosts()) {
+            boolean session = host.hasRole(RoleSpec.SESSION_ACTIVE) || host.hasRole(RoleSpec.SESSION_COLD_SPARE);
+            if (host.gateway() != null && (!session || host.gateway() < 1)) {
+                errors.add("Host " + host.id() + " names gateway " + host.gateway()
+                    + (session ? "; gateways start at 1" : " but has no session role"));
+            }
+        }
+        for (int gateway = 1; gateway <= gateways; gateway++) {
+            int actives = countGateway(m, RoleSpec.SESSION_ACTIVE, gateway);
+            if (actives != 1) {
+                errors.add("gateway " + gateway + " needs exactly 1 session-active host (got " + actives + ")");
+            }
+            int spares = countGateway(m, RoleSpec.SESSION_COLD_SPARE, gateway);
+            if (m.topology() == TopologyKind.D && spares != 1) {
+                errors.add("Topology D: gateway " + gateway + " needs exactly 1 session-cold-spare host (got "
+                    + spares + ")");
+            }
+        }
+        if (gateways > 1) {
+            if (m.topology() == TopologyKind.B) {
+                errors.add("several gateways need a matching cluster; Topology B has none");
+            }
+            if (countRole(m, RoleSpec.RFQ_ACTIVE) + countRole(m, RoleSpec.RFQ_STANDBY) > 0) {
+                errors.add("RFQ cannot run with several gateways yet: its process routes events to sessions "
+                    + "on one gateway (T-0310)");
+            }
+        }
+    }
+
+    private static int countGateway(final DeploymentManifest m, final RoleSpec role, final int gateway) {
+        int count = 0;
+        for (final HostSpec host : m.hosts()) {
+            if (host.hasRole(role) && host.gatewayOrDefault() == gateway) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /// Etcd minimum: one node in B, a three-node quorum in C, D and E.

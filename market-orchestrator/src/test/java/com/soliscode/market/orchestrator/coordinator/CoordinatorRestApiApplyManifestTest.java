@@ -84,6 +84,19 @@ class CoordinatorRestApiApplyManifestTest {
     }
 
     @Test
+    @DisplayName("T-0522: a manifest whose gateways' ports would not fit is refused before it is recorded")
+    void aManifestWhosePortsDoNotFitIsRefused() {
+        valid();
+        when(manifestStore.read()).thenReturn(Optional.empty());
+        when(layer.refusals(null, NEXT)).thenReturn(List.of());
+        when(deployDriver.problems(NEXT)).thenReturn(List.of("host-2:session-active would get port 70001"));
+        ResponseEntity<Map<String, Object>> resp = apply(null);
+        assertThat(resp.getStatusCode().value()).isEqualTo(400);
+        assertThat(resp.getBody()).containsEntry("errors", List.of("host-2:session-active would get port 70001"));
+        verify(manifestStore, never()).compareAndWrite(any(), anyLong());
+    }
+
+    @Test
     @DisplayName("a manifest recorded concurrently by another coordinator is a conflict")
     void aConcurrentRecordIsAConflict() {
         valid();

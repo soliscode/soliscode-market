@@ -239,6 +239,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     /// Venue-internal monotonic int id; rolls over at 0xFFFF.
     private final AtomicInteger sessionIdCounter = new AtomicInteger(1);
+    private volatile SessionIds sessionIds = SessionIds.SINGLE; // T-0522
 
     /// Long Artio Session.id() → string projection ("FIX.4.4:SENDER->TARGET").
     private final ConcurrentHashMap<Long, String> compositeKeyByArtioId = new ConcurrentHashMap<>();
@@ -505,11 +506,21 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         LOG.info("orderId counter raised above {}", floor);
     }
 
+    /// T-0522 (ADR 057): sets how sessions and orders are numbered, once, before the first logon.
+    /// @param sessionIdsArg the layout
+    public void setSessionIds(final SessionIds sessionIdsArg) {
+        this.sessionIds = sessionIdsArg;
+        orderEntryCore.sessionIds(sessionIdsArg);
+    }
+
+    /// How sessions and orders are numbered (T-0522). @return the layout
+    public SessionIds sessionIds() { return sessionIds; }
+
     /// T-0513 (ADR 056, section 4): the sessions that log on from now are numbered above `floor`.
     /// A gateway that has read its state back holds orders whose ids carry the session numbers of
     /// the gateway before; no new session is given one of those.
     ///
-    /// @param floor the highest session number already in use
+    /// @param floor the highest local session number already in use (T-0522: the low 16 bits)
     public void raiseSessionIdFloor(final int floor) {
         sessionIdCounter.accumulateAndGet(floor + 1, Math::max);
     }
@@ -1408,7 +1419,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         MatchingCommand cmd;
         if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
             // T-0129 slice 4c2c — orderId encodes sessionId in the upper 16 bits, so that the outbound
-            // `ArtioOutboundEventPoller` recovers the session from the event (`(int) (orderId >>> 48)`).
+            // `ArtioOutboundEventPoller` recovers the session from the event (T-0522: by `SessionIds`).
             long orderId = orderEntryCore.nextOrderId(intSessionId);
             cmd = artioFixTranslator.translateNewOrder(
                     buffer, offset, length, intSessionId, orderId, firmId,
@@ -1924,10 +1935,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// the active map or held by pending CancelAll.
     int allocateSessionId() {
         while (true) {
-            int candidate = sessionIdCounter.getAndIncrement() & 0xFFFF;
-            if (candidate == 0) {
+            int local = sessionIdCounter.getAndIncrement() & 0xFFFF;
+            if (local == 0) {
                 continue;
             }
+            // T-0522 (ADR 057, section 2): on a matching cluster the session carries the producer.
+            int candidate = sessionIds.session(local);
             if (sessionByIntId.containsKey(candidate) || otherProtocolSessionIds.contains(candidate)) {
                 continue;
             }

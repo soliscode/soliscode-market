@@ -33,7 +33,8 @@ final class SnapshotSections {
                 .putLong(entry.displayQty())
                 .putLong(entry.minQty())
                 .putInt(entry.orderType())
-                .putInt(entry.side());
+                .putInt(entry.side())
+                .putInt(entry.sessionId()); // T-0522 (venue snapshot version 4)
     }
 
     /// Reads one book entry into a claimed `entry`.
@@ -51,7 +52,8 @@ final class SnapshotSections {
                 .displayQty(in.getLong())
                 .minQty(in.getLong())
                 .orderType(in.getInt())
-                .side(in.getInt());
+                .side(in.getInt())
+                .sessionId(in.getInt());
     }
 
     /// Claims an entry from `pool` and reads it.

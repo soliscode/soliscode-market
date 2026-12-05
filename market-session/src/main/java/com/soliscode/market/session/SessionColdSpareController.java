@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.session;
 
+import java.util.function.BooleanSupplier;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +28,8 @@ public final class SessionColdSpareController implements AutoCloseable {
 
     private final String hostId;
     private final SessionBindingSource source;
-    private final Runnable bindAcceptor;
+    private final BooleanSupplier bindAcceptor;
+    private final boolean createsBinding;
     private volatile boolean bound;
     private volatile @Nullable String activeHost;
 
@@ -37,14 +40,37 @@ public final class SessionColdSpareController implements AutoCloseable {
     /// @param bindAcceptorArg binds the FIX order-entry acceptor
     public SessionColdSpareController(final String hostIdArg, final SessionBindingSource sourceArg,
             final Runnable bindAcceptorArg) {
+        this(hostIdArg, sourceArg, () -> {
+            bindAcceptorArg.run();
+            return true;
+        }, false);
+    }
+
+    /// T-0522 (ADR 057, section 6): creates the controller of a session process that binds only if
+    /// its gateway's binding names it.
+    ///
+    /// @param hostIdArg this process's host, as the orchestrator's manifest names it
+    /// @param sourceArg the gateway's binding
+    /// @param bindAcceptorArg takes the gateway over and binds the acceptors; returns `false` when it
+    ///        did not (the binding stopped naming this host before the epochs were opened), and the
+    ///        process goes on waiting
+    /// @param createsBindingArg whether this process may start a deployment: it creates the binding,
+    ///        naming itself, only if none exists (the manifest's `session-active`)
+    public SessionColdSpareController(final String hostIdArg, final SessionBindingSource sourceArg,
+            final BooleanSupplier bindAcceptorArg, final boolean createsBindingArg) {
         this.hostId = hostIdArg;
         this.source = sourceArg;
         this.bindAcceptor = bindAcceptorArg;
+        this.createsBinding = createsBindingArg;
     }
 
-    /// Starts watching the active binding.
+    /// Starts watching the active binding: first, where this process may start a deployment, creates
+    /// it if none exists (T-0522).
     public void start() {
-        LOG.info("Session cold spare on host {}: acceptor unbound, watching the active binding", hostId);
+        if (createsBinding) {
+            source.createIfAbsent(hostId);
+        }
+        LOG.info("Session process on host {}: acceptor unbound, watching the active binding", hostId);
         source.watch(this::onBinding);
     }
 
@@ -59,7 +85,10 @@ public final class SessionColdSpareController implements AutoCloseable {
             return;
         }
         LOG.info("Session cold spare on host {}: named active; binding the FIX acceptor", hostId);
-        bindAcceptor.run();
+        if (!bindAcceptor.getAsBoolean()) {
+            LOG.info("Session process on host {}: the binding no longer names it; waiting as a spare", hostId);
+            return;
+        }
         bound = true;
         LOG.info("Session cold spare on host {}: FIX acceptor bound", hostId);
     }

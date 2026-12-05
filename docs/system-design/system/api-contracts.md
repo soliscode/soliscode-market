@@ -30,9 +30,9 @@ Sent from the session layer to the matching layer via the inbound MPSC transport
 | Field | Data type | Size | Notes |
 |-------|-----------|------|-------|
 | Command type | Unsigned 8-bit integer | 1 byte | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll, 5=StateTransition, 6=KillSwitchSession, 7=KillSwitchFirm, 8=KillSwitchAccount, 9=EodCut, 10=Reset (test-only, gated by config) |
-| Session identity | Unsigned 16-bit integer | 2 bytes | Upper 16 bits of order identity; set for CancelAll to identify session |
+| Session identity | Unsigned 16-bit integer | 2 bytes | Upper 16 bits of order identity; set for CancelAll to identify session. T-0522: written only when the session fits in 16 bits (outside a matching cluster), else 0; a reader takes `fullSession` and falls back to this field when `fullSession` is 0 (a command logged before schema 17) |
 | Instrument identity | Signed 32-bit integer | 4 bytes | Integer symbol mapping from config |
-| Order identity | Signed 64-bit integer | 8 bytes | Upper 16 bits = session identity; lower 48 bits = per-session counter |
+| Order identity | Signed 64-bit integer | 8 bytes | Upper 16 bits = session identity; lower 48 bits = per-session counter. On a matching cluster (T-0522, ADR 057) the session is 32 bits, `(producer << 16) | local number`, carried in `fullSession` (below), and an order id is `[producer:16][count:48]`; Topologies A, B and C keep this layout. |
 | Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell |
 | Order type | Unsigned 8-bit integer | 1 byte | 0=Limit, 1=Market, 2=IOC, 3=FOK, 4=Stop, 5=StopLimit |
 | Account identity | Signed 32-bit integer | 4 bytes | Integer account ID mapped by session layer from FIX tag 1 (Account); 0 if no account supplied or SMP=NONE |
@@ -86,6 +86,7 @@ Sent from the matching layer to the session layer via the per-session SPSC trans
 - `eventSeqNo` is assigned by `EventLogWriter` immediately after the Chronicle Queue append; it is unique and monotonically increasing per shard; the session layer uses it to discard duplicate events after matching-layer unplanned failover (see Feature 009 Rule P-17)
 - `receiptTimestampNs` and `executionTimestampNs` are 0 when `market.audit.enabled=false` (default in Topology A); the `AuditEventConsumer` reads these fields to produce CAT/MiFID II records
 - `clOrdId` is 0-filled for synthetic events (kill switch, GTD expiry, cancel-on-disconnect) that have no originating client `ClOrdID`
+- T-0522 (schema version 17, ADR 057): `sessionId`, an `int32` at offset 152 (block 156), the session of the order the event belongs to: from the order's book entry or state, or from the command for an event a command makes with no order state left (a refused cancel or replace of an order no longer open, a new order refused for want of room), and from the fill index for a bust or correction; 0 for an event of no session (a system, book or end-of-day event). On a matching cluster a gateway keeps only the events of its own producer's sessions (and those of none). `MatchingCommand` gains `fullSession`, an `int32` at offset 67, in its padding (block length unchanged), the 32-bit session.
 - T-0387 (schema version 16): `replaceFill`, one byte at offset 149 in what was padding, is 1 on a fill a cancel/replace makes against the book as it is applied, on the replaced order's side only (the resting orders' fills are not marked), and 0 otherwise. Those fills come before the replace's `Replace` event, and the marker is how the session layer tells them from fills made before the replace (see "Reports while a cancel or replace is pending"). The event log carries it as a trailing byte after the side, absent (read as 0) in entries written before
 - T-0404: the event log (not the SBE event) ends each record with the sequence number of the command that wrote it (`long`) and the record's index within that command (`int`, from 0), after `replaceFill`. A record no command counts (an instrument's state announcement, best prices, a promotion's output, another thread's bust or correction) carries 0 and -1; the recovery fence carries the last command recovery applied and -1. Recovery uses them to write the events a command logged before a stop did not (Feature 009 Rules P-03, P-04). Readers that do not use them are unaffected; entries written before have neither
 
@@ -1436,7 +1437,7 @@ On a venue whose matching runs as a cluster, each request of a gateway is one en
 
 | Offset | Field | |
 |---:|---|---|
-| 0 | kind | int: the format version (3) in its high byte, then the kind |
+| 0 | kind | int: the format version (4 since T-0522; 3 before) in its high byte, then the kind |
 | 4 | producer id | int: the gateway or admin process that sent it |
 | 8 | producer epoch | int: the epoch that the shard gave the producer (`OPEN_EPOCH`, below); 0 in an entry that is not numbered |
 | 12 | request number | long: for each producer and epoch, from 1, with no gaps |
@@ -1786,6 +1787,7 @@ a session there keeps its numbers, its offline session and its resend.
   | `A report could not be sent on this session: log on again to receive your reports` | a logged-on session did not take a report (ten seconds of back-pressure on its connection, for one). The session is logged out, and its reports are sent at its next Logon |
   | `The reports that wait for this session were not all sent: log on again` | the session was logged on, and the reports that waited for it could not all be sent to it (it came in on a second connection while its first Logon was held, or it ended while they were sent). They are sent at its next Logon |
   | `More reports arrived for this session during its Logon than are held: log on again` | more than 100,000 reports of the session's orders arrived while its Logon was under way |
+  | `Session <CompID> is served by gateway <N>, not by this gateway (<M>): log on to gateway <N>` | T-0522 (ADR 057 section 5): the session is assigned to another gateway. A FIXP `Negotiate` is refused the same way, with a `NegotiationReject` (`Unspecified`) whose reason is `Session <CompID> is served by gateway <N>, not by this gateway (<M>): negotiate with gateway <N>` |
 
 - **The session's reports arrive again after the Logon.** After a first Logon the venue sends every
   report of the session's orders from at least 30 seconds before the gateway was lost

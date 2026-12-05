@@ -88,6 +88,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
     private final Transport<MatchingCommand, MatchingEvent> sharedTransport;
     private final OrderContextStore orderContextStore;
+    /// T-0522: how sessions are numbered; outside a matching cluster until set.
+    private volatile SessionIds sessionIds = SessionIds.SINGLE;
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
     private final @Nullable TradePairingCoordinator tradePairingCoordinator;
@@ -123,6 +125,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// T-0237: the sinks of the sessions held offline, by participant; none until wired.
     private volatile Function<String, @Nullable OrderEntrySink> offlineSinks = compId -> null;
     private volatile @Nullable Consumer<LocalDate> dayEndListener;
+    /// T-0522: told of each end-of-day cut too (a follower's end-of-day steps); `null` for none.
+    private volatile @Nullable Consumer<LocalDate> cutFollower;
     /// T-0323: kept up to date from matching's `BEST_PRICES` events; `null` until wired.
     private volatile @Nullable BestPriceCache bestPrices;
     private final ExpiredView expiredView = new ExpiredView();
@@ -747,11 +751,17 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// Package-private for direct unit-test access without spinning the
     /// poll thread.
     void route(final MatchingEvent event) {
+        // T-0522 (ADR 057, section 4): on a matching cluster another gateway's events are dropped at
+        // once, before any context lookup or listener.
+        final SessionIds ids = sessionIds;
+        if (!ids.isOwn(event)) {
+            return;
+        }
         if (routeMarker(event)) {
             return;
         }
 
-        int sessionId = (int) (event.orderId() >>> 48);
+        int sessionId = ids.sessionOf(event);
         MutableOrderContext ctx = orderContextStore.get(event.orderId());
         if (event.isRequestRefusal()) {
             // T-0219: a refused cancel or cancel/replace. Nothing happened to the order.
@@ -763,6 +773,23 @@ public final class ArtioOutboundEventPoller implements Runnable {
             return;
         }
         routeOrderEvent(event, ctx, sessionId);
+    }
+
+    /// T-0522 (ADR 057, section 4): sets how this gateway numbers its sessions, so that it reads
+    /// an event's session and keeps only its own: outside a matching cluster until set. Called
+    /// once by the wiring, before the poller starts.
+    ///
+    /// @param sessionIdsArg the layout
+    public void setSessionIds(final SessionIds sessionIdsArg) {
+        this.sessionIds = sessionIdsArg;
+    }
+
+    /// T-0522 (ADR 057, section 5): sets what is told of each end-of-day cut besides the day-end
+    /// listener: a gateway's end-of-day steps when gateway 1 sends the end of day.
+    ///
+    /// @param follower the follower, or `null` for none
+    public void setCutFollower(final @Nullable Consumer<LocalDate> follower) {
+        this.cutFollower = follower;
     }
 
     /// The events that are not an order's: PHASE_CHANGE, BEST_PRICES and EOD_CUT.
@@ -796,10 +823,16 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private void routeEodCut(final MatchingEvent event) {
         notifyExecution(event);
         // T-0237: the order-entry sessions' numbers start again for the next day.
+        final long date = event.fillPrice();
+        final LocalDate day = LocalDate.of((int) (date / 10_000L), (int) (date / 100L % 100L), (int) (date % 100L));
         final Consumer<LocalDate> dayEnd = dayEndListener;
         if (dayEnd != null) {
-            final long date = event.fillPrice();
-            dayEnd.accept(LocalDate.of((int) (date / 10_000L), (int) (date / 100L % 100L), (int) (date % 100L)));
+            dayEnd.accept(day);
+        }
+        // T-0522 (ADR 057, section 5): a gateway other than gateway 1 runs its end-of-day steps here.
+        final Consumer<LocalDate> follower = cutFollower;
+        if (follower != null) {
+            follower.accept(day);
         }
     }
 

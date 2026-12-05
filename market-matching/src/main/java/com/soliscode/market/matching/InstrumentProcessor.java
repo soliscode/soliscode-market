@@ -631,14 +631,21 @@ public final class InstrumentProcessor implements Runnable {
     ///
     /// @param adminProc the admin command processor; must not be null
     public void setAdminCommandProcessor(final AdminCommandProcessor adminProc) {
-        // T-0271: with the instrument and the two accounts, so that a bust or correction is attributable.
+        // T-0271: with the instrument and the two accounts, so that a bust or correction is attributable;
+        // T-0522: and the two sessions, so that it reaches the gateway of each order.
         matchingEngine.setFillPairListener((fillId, buyId, sellId, px, qty) -> adminProc.recordFill(fillId, buyId,
-                sellId, px, qty, instrumentId, accountOf(buyId), accountOf(sellId)));
+                sellId, px, qty, instrumentId, accountOf(buyId), accountOf(sellId), sessionOf(buyId),
+                sessionOf(sellId)));
     }
 
     private int accountOf(final long orderId) {
         OrderState state = orderManager.getState(orderId);
         return state != null ? state.accountId() : 0;
+    }
+
+    private int sessionOf(final long orderId) {
+        OrderState state = orderManager.getState(orderId);
+        return state != null ? state.sessionId() : 0;
     }
 
     /// Enables or disables recovery mode. While `true`, `routeEvent()` skips
@@ -1895,6 +1902,7 @@ public final class InstrumentProcessor implements Runnable {
         syntheticEvent.reset();
         syntheticEvent.eventType(1)
                       .orderId(command.orderId())
+                      .sessionId(command.sessionId())
                       .execType(ExecType.REJECTED.wireValue())
                       .fillPrice(0).fillQuantity(0)
                       .leavesQuantity(0).cumulativeQuantity(0)
@@ -1908,6 +1916,7 @@ public final class InstrumentProcessor implements Runnable {
         syntheticEvent.reset();
         syntheticEvent.eventType(1)
                       .orderId(command.orderId())
+                      .sessionId(command.sessionId())
                       .execType(ExecType.REJECTED.wireValue())
                       .fillPrice(0).fillQuantity(0)
                       .leavesQuantity(command.quantity()).cumulativeQuantity(0)

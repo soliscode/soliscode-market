@@ -4,7 +4,7 @@
 decisions recorded on the issue. It amends ADR 036 and Feature 040 §10.2 (the drop-in route is a
 venue setting, not Spring Boot's `PropertiesLauncher`) and Feature 038's deployment notes. The
 binary order-entry, market-data feed and drop-copy plugin interfaces (#414, #415, #416) are later
-minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). Amended by T-0487 (2026-12-01): version 3.0.0 (§2). Amended by T-0511 (2026-12-02): version 4.0.0 (§2). Amended by T-0482 (2026-12-04): version 5.0.0 (§2). Amended by T-0483 (2026-12-04): version 6.0.0 (§2). Amended by T-0485 (2026-12-04): version 7.0.0 (§2). What §2 says of 1.0.0 plugins
+minor versions of the same artifact. Amended by T-0182 (2026-11-30): version 2.0.0 (§2). Amended by T-0487 (2026-12-01): version 3.0.0 (§2). Amended by T-0511 (2026-12-02): version 4.0.0 (§2). Amended by T-0482 (2026-12-04): version 5.0.0 (§2). Amended by T-0483 (2026-12-04): version 6.0.0 (§2). Amended by T-0485 (2026-12-04): version 7.0.0 (§2). Amended by T-0522 (2026-12-04): version 8.0.0 (§2). What §2 says of 1.0.0 plugins
 loading, and of a default version, was so until then.
 
 ## Context
@@ -92,6 +92,10 @@ venue's 0.1.N, and is installed with every venue release under that version.
   `ContractMultiplier (231)` and the platform takes the quantities as contracts or refuses the order (Feature
   040 §6.5). A plugin built for 5.x would leave both fields unread, and a quantity of units or of another
   contract size would be taken as the venue's contracts, so it is refused and must be rebuilt.
+- **8.0.0** is T-0522's (2026-12-04). The record `Session` has a new component, `gateway` (ADR 057 section 5:
+  the gateway that serves the session; 0 or less is read as 1), with a constructor of the twelve components
+  before it that gives 1. A new record component is a major change (the table below), so every plugin must be
+  rebuilt.
 - **7.0.0** is T-0485's (2026-12-04). `OeNewOrderView` (and so `OeCancelReplaceView`) has
   `noTradingSessionsCount()`, `rawNoTradingSessions()`, `tradingSessionIdCount()`, `rawTradingSessionId()`,
   `tradingSessionSubIdCount()`, `rawTradingSessionSubId()` and `tradingSessionsInPlace()`, with no default: a

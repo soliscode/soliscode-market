@@ -7,6 +7,8 @@ package com.soliscode.market.orchestrator.manifest;
 import java.util.List;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 /// One host in a [DeploymentManifest]: its id, network address, and the
 /// set of [RoleSpec] processes the orchestrator will supervise on it.
 ///
@@ -19,11 +21,39 @@ import java.util.Set;
 /// @param address routable address — IP or DNS name reachable by the
 ///   coordinator and other agents
 /// @param roles the roles the agent on this host supervises
+/// @param gateway T-0522 (ADR 057, section 5): for a host with a session role, the gateway its session
+///   process is (1 to 4094, and its producer id); null = 1. Named on the host so that a gateway's number
+///   does not change when hosts are reordered or added.
+/// @param orderEntryPort T-0522: for a host with a session role, the FIX order-entry port of its session
+///   process, in place of the overlay's `market.order-entry.port`; null = the overlay's. Each gateway's
+///   clients reach it at its own host's port, so this is needed only where gateways share an address.
 public record HostSpec(
     String id,
     String address,
-    List<RoleSpec> roles
+    List<RoleSpec> roles,
+    @Nullable Integer gateway,
+    @Nullable Integer orderEntryPort
 ) {
+    /// A host as before T-0522: a session process on it is gateway 1.
+    ///
+    /// @param idArg stable host identifier
+    /// @param addressArg routable address
+    /// @param rolesArg the roles the agent on this host supervises
+    public HostSpec(final String idArg, final String addressArg, final List<RoleSpec> rolesArg) {
+        this(idArg, addressArg, rolesArg, null, null);
+    }
+
+    /// A host whose session process is gateway `gatewayArg`, on the overlay's order-entry port (T-0522).
+    ///
+    /// @param idArg stable host identifier
+    /// @param addressArg routable address
+    /// @param rolesArg the roles the agent on this host supervises
+    /// @param gatewayArg the gateway of its session process, or null for 1
+    public HostSpec(final String idArg, final String addressArg, final List<RoleSpec> rolesArg,
+            final @Nullable Integer gatewayArg) {
+        this(idArg, addressArg, rolesArg, gatewayArg, null);
+    }
+
     /// Validates the host id and address and defensively copies the roles.
     public HostSpec {
         if (id == null || id.isBlank()) {
@@ -51,5 +81,12 @@ public record HostSpec(
     /// @return `true` if the host declares the role
     public boolean hasRole(final RoleSpec role) {
         return roles.contains(role);
+    }
+
+    /// The gateway of this host's session process, 1 when not named (T-0522).
+    ///
+    /// @return the gateway
+    public int gatewayOrDefault() {
+        return gateway != null ? gateway : 1;
     }
 }

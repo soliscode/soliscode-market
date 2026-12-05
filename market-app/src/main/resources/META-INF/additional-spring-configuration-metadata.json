@@ -472,6 +472,24 @@
       "description": "The orchestrator's etcd endpoints, comma-separated. Required when market.session.mode=COLD_SPARE."
     },
     {
+      "name": "market.session.cold-spare.gateway",
+      "type": "java.lang.Integer",
+      "defaultValue": 1,
+      "description": "T-0522 (ADR 057 section 6): the gateway whose binding this session process reads (<prefix><region>/active-binding for gateway 1, <prefix><region>/gateway-<g>/active-binding for the others). Set by the orchestrator. Read only when market.session.mode=COLD_SPARE."
+    },
+    {
+      "name": "market.session.cold-spare.creates-binding",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "T-0522 (ADR 057 section 6): whether this session process creates its gateway's binding, naming itself, if none exists (a deployment's first start). The orchestrator sets it for the manifest's session-active on a matching cluster. Read only when market.session.mode=COLD_SPARE."
+    },
+    {
+      "name": "market.session.gateways",
+      "type": "java.lang.Integer",
+      "defaultValue": 1,
+      "description": "T-0522 (ADR 057 section 5): the number of gateways, 1 to 4094, passed by the orchestrator. Above 1 it needs a matching cluster and refuses drop copy (until T-0524) and settlement files (until T-0523); every session's gateway must be 1 to this; the membership API refuses a new session outside it."
+    },
+    {
       "name": "market.session.cold-spare.key-prefix",
       "type": "java.lang.String",
       "defaultValue": "/market/orchestrator/session/",
@@ -848,7 +866,7 @@
     },
     {
       "name": "market.firms",
-      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default; and rfq-cancel-on-disconnect (T-0303, Feature 011 Rule DC-2): whether its RFQ quotes are withdrawn when it disconnects, true by default (also the rfq_cancel_on_disconnect column, migration V12, and rfqCancelOnDisconnect on the admin session endpoints). Each firm may set rfq-dealer-firms (T-0311, RQ-11): the ids of the dealer firms its sessions may ask for quotes, by naming them or by asking all; left out or empty, any dealer. A firm id no firm has, or the firm's own, fails start-up. Under market.config.source=JDBC the market_firm_rfq_dealer_firms table holds them. Each firm session may set protocol (T-0439, Feature 042 SET-1): FIX, the default, on the order-entry FIX port, or FIXP, on the binary order-entry port (market.order-entry.fixp.port); a session is refused on the other protocol's port, and a session added at runtime is FIX. A FIXP session is an order-entry session with neither session-type (other than ORDER_ENTRY), rfq-role, rfq-cancel-on-disconnect, heartbeat-interval nor a FIX dialect (market.oe-fix.dialects); start-up refuses one that sets any (SET-4, SET-5), and two FIXP sessions whose CompIDs differ only in case. The market_sessions table's protocol column (migration V22, default FIX) holds it under market.config.source=JDBC."
+      "description": "firm definitions. Unset: no firms or firm sessions are set up at start-up. Each firm session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER (may request quotes, not quote), DEALER (may quote, not request) or BOTH, the default; and rfq-cancel-on-disconnect (T-0303, Feature 011 Rule DC-2): whether its RFQ quotes are withdrawn when it disconnects, true by default (also the rfq_cancel_on_disconnect column, migration V12, and rfqCancelOnDisconnect on the admin session endpoints). Each firm may set rfq-dealer-firms (T-0311, RQ-11): the ids of the dealer firms its sessions may ask for quotes, by naming them or by asking all; left out or empty, any dealer. A firm id no firm has, or the firm's own, fails start-up. Under market.config.source=JDBC the market_firm_rfq_dealer_firms table holds them. Each firm session may set protocol (T-0439, Feature 042 SET-1): FIX, the default, on the order-entry FIX port, or FIXP, on the binary order-entry port (market.order-entry.fixp.port); a session is refused on the other protocol's port, and a session added at runtime is FIX. A FIXP session is an order-entry session with neither session-type (other than ORDER_ENTRY), rfq-role, rfq-cancel-on-disconnect, heartbeat-interval nor a FIX dialect (market.oe-fix.dialects); start-up refuses one that sets any (SET-4, SET-5), and two FIXP sessions whose CompIDs differ only in case. The market_sessions table's protocol column (migration V22, default FIX) holds it under market.config.source=JDBC. Each session may set gateway (T-0522, ADR 057 section 5): the gateway that serves it, the producer id of that gateway on a matching cluster, 1 by default, 1 to market.session.gateways; another gateway refuses its Logon. A client CompID has one gateway across all its sessions, whatever their type: a client that uses one CompID for order entry, market data or drop copy under several acceptor CompIDs sets the same gateway on each, or the start is refused. It never changes for a client CompID: an operator who edits it between two deploys moves the session (its orders, exposure and used ClOrdIDs stay with the old gateway), and must not while the session has open orders. Under market.config.source=JDBC the market_sessions table's gateway column (migration V23, default 1) holds it, and a removed session's row keeps it."
     },
     {
       "name": "market.instrument-groups.groups",
@@ -1388,7 +1406,7 @@
     },
     {
       "name": "market.sessions.list",
-      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default; and rfq-cancel-on-disconnect (T-0303): whether its RFQ quotes are withdrawn when it disconnects, true by default. Each session may set protocol (T-0439, Feature 042 SET-1): FIX, the default, on the order-entry FIX port, or FIXP, on the binary order-entry port (market.order-entry.fixp.port); a session is refused on the other protocol's port. A FIXP session is an order-entry session with neither session-type (other than ORDER_ENTRY), rfq-role, rfq-cancel-on-disconnect, heartbeat-interval nor a FIX dialect (market.oe-fix.dialects); start-up refuses one that sets any (SET-4, SET-5)."
+      "description": "infrastructure session list. Unset: no infrastructure sessions are set up. Each session may set rfq-role (T-0301, Feature 011 Rule RF-PR): REQUESTER, DEALER or BOTH, the default; and rfq-cancel-on-disconnect (T-0303): whether its RFQ quotes are withdrawn when it disconnects, true by default. Each session may set protocol (T-0439, Feature 042 SET-1): FIX, the default, on the order-entry FIX port, or FIXP, on the binary order-entry port (market.order-entry.fixp.port); a session is refused on the other protocol's port. A FIXP session is an order-entry session with neither session-type (other than ORDER_ENTRY), rfq-role, rfq-cancel-on-disconnect, heartbeat-interval nor a FIX dialect (market.oe-fix.dialects); start-up refuses one that sets any (SET-4, SET-5). Each session may set gateway (T-0522, ADR 057 section 5): the gateway that serves it, the producer id of that gateway on a matching cluster, 1 by default, 1 to market.session.gateways; another gateway refuses its Logon. A client CompID has one gateway across all its sessions, whatever their type: a client that uses one CompID for order entry, market data or drop copy under several acceptor CompIDs sets the same gateway on each, or the start is refused. It never changes for a client CompID: an operator who edits it between two deploys moves the session (its orders, exposure and used ClOrdIDs stay with the old gateway), and must not while the session has open orders."
     },
     {
       "name": "market.sessions.max-auth-failures",

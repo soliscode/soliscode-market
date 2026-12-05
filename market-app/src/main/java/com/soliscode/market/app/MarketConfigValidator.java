@@ -56,6 +56,7 @@ import com.soliscode.market.app.config.DropCopyProperties;
 import com.soliscode.market.app.config.FeatureSetValidator;
 import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.FixpProperties;
+import com.soliscode.market.app.config.GatewayCountCheck;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.LeaseProperties;
@@ -294,6 +295,9 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateFeatureCatalog(errors);
         validateSettlementModes(errors);
         validateRetiredSessionReplication(errors);
+        if (environment != null) {
+            GatewayCountCheck.validate(environment, sessions, dropCopy.enabled(), errors); // T-0522
+        }
         detectLegacyAliasContradictions(errors);
         if (rfqSettings != null) {
             rfqSettings.validate(errors);

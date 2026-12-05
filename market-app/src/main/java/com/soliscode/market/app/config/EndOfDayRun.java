@@ -104,6 +104,9 @@ public final class EndOfDayRun {
     private final @Nullable Consumer<LocalDate> settlement;
     /// T-0307: sends the RFQ engine its end-of-day cut; `null` where RFQ does not run.
     private volatile @Nullable LongPredicate rfqCut;
+    /// T-0522 (ADR 057, section 5): another gateway (gateway 1) sends the end of day's commands; this
+    /// one only runs the local steps when it sees the cut ([#onCut]).
+    private volatile boolean follower;
     private final Trigger trigger;
     /// T-0248: the administrative cut's time of day, with trigger `ADMIN_CUT`.
     private final @Nullable LocalTime adminCutTime;
@@ -188,7 +191,11 @@ public final class EndOfDayRun {
     public synchronized Result run(final LocalDate businessDate, final String principal, final String reason) {
         Instant now = venueClock.instant();
         Result result;
-        if (ledger.isCompleted(businessDate)) {
+        if (follower) {
+            result = new Result(Outcome.FAILED, businessDate, "gateway 1 runs the end of day; this gateway follows "
+                    + "its cut (ADR 057)");
+            LOG.warn("END_OF_DAY: businessDate={} principal={}: {}", businessDate, principal, result.detail());
+        } else if (ledger.isCompleted(businessDate)) {
             result = new Result(Outcome.ALREADY_COMPLETED, businessDate,
                     "end of day was already completed for " + ledger.lastCompleted());
             LOG.info("END_OF_DAY: businessDate={} principal={} reason='{}': {}", businessDate, principal, reason,
@@ -199,6 +206,37 @@ public final class EndOfDayRun {
         lastResult = result;
         lastRunAt = now;
         return result;
+    }
+
+    /// T-0522 (ADR 057, section 5): makes this run a follower: on a matching cluster with several
+    /// gateways only gateway 1 sends the end of day's commands, and every other gateway runs the
+    /// local steps when it sees the cut ([#onCut]). Its triggers do nothing, and an operator's run
+    /// is refused.
+    public void follow() {
+        this.follower = true;
+    }
+
+    /// Whether this run follows gateway 1's end of day (T-0522).
+    ///
+    /// @return whether a follower
+    public boolean isFollower() {
+        return follower;
+    }
+
+    /// T-0522 (ADR 057, section 5): a follower's local steps at the end of `businessDate`, when it sees
+    /// the cut that gateway 1 sent: its daily volume counters are reset and the date is recorded.
+    /// Called on the outbound poller's thread; does nothing on gateway 1, whose run did both.
+    ///
+    /// @param businessDate the cut's business date
+    public synchronized void onCut(final LocalDate businessDate) {
+        if (!follower || ledger.isCompleted(businessDate)) {
+            return;
+        }
+        dailyVolumeStore.resetAll();
+        ledger.markCompleted(businessDate);
+        lastResult = new Result(Outcome.COMPLETED, businessDate, "followed gateway 1's cut: daily volumes reset");
+        lastRunAt = venueClock.instant();
+        LOG.info("END_OF_DAY: businessDate={}: followed gateway 1's cut (daily volumes reset)", businessDate);
     }
 
     /// T-0307 (ADR 049): where the run sends the RFQ engine its `EOD_CUT`, where RFQ runs: told the
@@ -282,6 +320,9 @@ public final class EndOfDayRun {
     ///
     /// @param instrumentId the instrument that closed
     public void onInstrumentClosed(final int instrumentId) {
+        if (follower) {
+            return;
+        }
         if (trigger != Trigger.SCHEDULE) {
             return;
         }
@@ -330,6 +371,11 @@ public final class EndOfDayRun {
     ///
     /// @return what was done, or `null` if nothing was due
     public @Nullable Result catchUp() {
+        // T-0522: a follower catches nothing up; gateway 1 does.
+        return follower ? null : catchUpDue();
+    }
+
+    private @Nullable Result catchUpDue() {
         LocalDate due = lastDayEnded(venueClock.instant());
         if (due == null) {
             return null;
@@ -444,6 +490,9 @@ public final class EndOfDayRun {
     ///
     /// @return what the last run did, or `null` if none was due (or the trigger is another)
     public @Nullable Result onAdminCutCheck() {
+        if (follower) {
+            return null;
+        }
         LocalTime cutTime = adminCutTime;
         if (cutTime == null) {
             return null;

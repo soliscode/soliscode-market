@@ -30,8 +30,19 @@ class VenueSnapshotVersionTest {
                 .hasMessageContaining("move or delete the snapshot directory");
     }
 
+    @Test
+    @DisplayName("T-0522: a version 3 snapshot, whose book entries have no session, is refused, never misread")
+    void aVersion3SnapshotIsRefused() {
+        byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(3).putLong(42L)
+                .toByteArray();
+        assertThatThrownBy(() -> VenueSnapshots.seqNo(bytes))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("version 3 has no sessions")
+                .hasMessageContaining("move or delete the snapshot directory");
+    }
+
     @ParameterizedTest
-    @ValueSource(ints = {0, 4})
+    @ValueSource(ints = {0, 5})
     @DisplayName("an unknown version is refused")
     void anUnknownVersionIsRefused(final int version) {
         byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(version).putLong(42L)

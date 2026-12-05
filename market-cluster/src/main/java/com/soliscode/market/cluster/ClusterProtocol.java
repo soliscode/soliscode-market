@@ -189,8 +189,9 @@ public final class ClusterProtocol {
     /// The version of the formats of this class. 0 is every release before T-0511, 1 is T-0511's
     /// and T-0533's, 2 is T-0520's (the client block, the entry limit, the suspended order), and 3
     /// is T-0543's (the epoch that the shard gives, the client's sequence number in the header, the
-    /// session, alive and suspended-end entries).
-    public static final int FORMAT_VERSION = 3;
+    /// session, alive and suspended-end entries), and 4 is T-0522's (a command's 32-bit session, a
+    /// longer output event with the session; ADR 057).
+    public static final int FORMAT_VERSION = 4;
 
     /// Outcome: applied, with a new command number.
     public static final int APPLIED = 0;

@@ -37,6 +37,10 @@ class FirmConfigLoaderTest {
     private SessionRegistry sessionRegistry;
     private FirmConfigLoader loader;
     private Connection connection;
+    /// T-0522: each row's stored gateway, by `<sender>/<target>` (absent: 0, read as 1).
+    private final java.util.Map<String, Integer> gatewayOf = new java.util.HashMap<>();
+    /// T-0522: the removed rows' gateways, by client CompID.
+    private final java.util.Map<String, Integer> removedGateways = new java.util.LinkedHashMap<>();
 
     @BeforeEach
     void setUp() {
@@ -66,9 +70,12 @@ class FirmConfigLoaderTest {
     private void stub(final Iterable<FirmRow> firms, final Iterable<ParticipantRow> participants)
             throws SQLException {
         Statement firmStmt = mock(Statement.class);
+        Statement removedStmt = mock(Statement.class);
         Statement partStmt = mock(Statement.class);
-        // FirmConfigLoader calls createStatement() once per query, firms then participants.
-        when(connection.createStatement()).thenReturn(firmStmt, partStmt);
+        // FirmConfigLoader calls createStatement() once per query: firms, removed rows (T-0522), participants.
+        when(connection.createStatement()).thenReturn(firmStmt, removedStmt, partStmt);
+        ResultSet removedRs = removedResultSet();
+        when(removedStmt.executeQuery(anyString())).thenReturn(removedRs);
 
         ResultSet firmRs = firmResultSet(firms);
         ResultSet partRs = participantResultSet(participants);
@@ -105,6 +112,24 @@ class FirmConfigLoaderTest {
         when(rs.getInt("firm_id")).thenAnswer(inv -> cursor.current.firmId());
         when(rs.getString("session_type")).thenAnswer(inv -> cursor.current.sessionType());
         when(rs.getBoolean("cancel_on_disconnect")).thenAnswer(inv -> cursor.current.cod());
+        // The column's default is 1 (V23).
+        when(rs.getInt("gateway")).thenAnswer(inv -> gatewayOf.getOrDefault(
+                cursor.current.sender() + "/" + cursor.current.target(), 1));
+        return rs;
+    }
+
+    /// T-0522: the removed rows, `removedGateways`' client CompIDs and gateways.
+    private ResultSet removedResultSet() throws SQLException {
+        ResultSet rs = mock(ResultSet.class);
+        Deque<java.util.Map.Entry<String, Integer>> queue = new ArrayDeque<>(removedGateways.entrySet());
+        java.util.concurrent.atomic.AtomicReference<java.util.Map.Entry<String, Integer>> current =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(rs.next()).thenAnswer(inv -> {
+            current.set(queue.poll());
+            return current.get() != null;
+        });
+        when(rs.getString("target_comp_id")).thenAnswer(inv -> current.get().getKey());
+        when(rs.getInt("gateway")).thenAnswer(inv -> current.get().getValue());
         return rs;
     }
 
@@ -215,6 +240,48 @@ class FirmConfigLoaderTest {
         assertThat(info).isNotNull();
         assertThat(info.firmId()).isZero();
         assertThat(info.sessionType()).isEqualTo(SessionRegistry.SessionType.MARKET_DATA);
+    }
+
+    @Test
+    @DisplayName("T-0522: a stored gateway is kept, infrastructure sessions included; one the venue lacks, or a "
+            + "client CompID on two gateways, refuses the start")
+    void aStoredGatewayIsCheckedAndKept() throws SQLException {
+        membership.setGatewayCount(2);
+        gatewayOf.put("MARKET/FEED2", 2);
+        gatewayOf.put("MARKET/CLIENT2", 2);
+        stub(java.util.List.of(), java.util.List.of(new ParticipantRow("MARKET", "FEED2", 0, "MARKET_DATA", false),
+                new ParticipantRow("MARKET", "CLIENT2", 7, "ORDER_ENTRY", true)));
+        loader.loadFromJdbc(connection);
+        assertThat(sessionRegistry.get("MARKET", "FEED2").gateway()).as("an infrastructure session").isEqualTo(2);
+        assertThat(membership.findSession("MARKET", "CLIENT2").get().gateway()).isEqualTo(2);
+
+        gatewayOf.put("MARKET/CLIENT3", 3);
+        stub(java.util.List.of(), java.util.List.of(new ParticipantRow("MARKET", "CLIENT3", 7, "ORDER_ENTRY", true)));
+        assertThatThrownBy(() -> loader.loadFromJdbc(connection))
+                .hasMessageContaining("names gateway 3; the venue has gateways 1 to 2");
+
+        gatewayOf.put("OTHER/CLIENT2", 1);
+        stub(java.util.List.of(), java.util.List.of(new ParticipantRow("OTHER", "CLIENT2", 7, "ORDER_ENTRY", true)));
+        assertThatThrownBy(() -> loader.loadFromJdbc(connection)).as("against a session loaded before")
+                .hasMessageContaining("client CompID CLIENT2 is on gateways 2 and 1");
+
+        gatewayOf.put("A/TWICE", 1);
+        gatewayOf.put("B/TWICE", 2);
+        stub(java.util.List.of(), java.util.List.of(new ParticipantRow("A", "TWICE", 0, "MARKET_DATA", false),
+                new ParticipantRow("B", "TWICE", 0, "MARKET_DATA", false)));
+        assertThatThrownBy(() -> loader.loadFromJdbc(connection)).as("within the table")
+                .hasMessageContaining("client CompID TWICE is on gateways 1 and 2");
+
+        gatewayOf.put("MARKET/ZERO", 0);
+        stub(java.util.List.of(), java.util.List.of(new ParticipantRow("MARKET", "ZERO", 7, "ORDER_ENTRY", true)));
+        assertThatThrownBy(() -> loader.loadFromJdbc(connection)).as("a stored 0 is not read as 1")
+                .hasMessageContaining("names gateway 0");
+
+        removedGateways.put("GONE", 1); // removed on gateway 1, back under another acceptor on gateway 2
+        gatewayOf.put("OTHER/GONE", 2);
+        stub(java.util.List.of(), java.util.List.of(new ParticipantRow("OTHER", "GONE", 7, "ORDER_ENTRY", true)));
+        assertThatThrownBy(() -> loader.loadFromJdbc(connection)).as("against a removed row")
+                .hasMessageContaining("client CompID GONE is on gateways 1 and 2");
     }
 
     @Test

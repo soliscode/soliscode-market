@@ -69,6 +69,8 @@ final class FixpEstablishment {
     private final VenueClock clock;
     private final NegotiateDecoder negotiate = new NegotiateDecoder();
     private final EstablishDecoder establish = new EstablishDecoder();
+    /// T-0522 (ADR 057, section 5): this gateway's number on a matching cluster; 0 elsewhere.
+    private volatile int ownGateway;
 
     FixpEstablishment(final FixpSettings settingsArg, final Map<String, FixpSession> sessionsArg,
             final FixpAuthenticator authenticatorArg, final LogonGates gatesArg, final VenueClock clockArg) {
@@ -128,9 +130,36 @@ final class FixpEstablishment {
         }
     }
 
+    /// T-0522 (ADR 057, section 5): refuses the Negotiate of a session that another gateway serves.
+    ///
+    /// @return whether it was refused
+    private boolean otherGateway(final FixpConnection connection, final FixpSession session,
+            final long high, final long low, final long timestamp) {
+        int assigned = session.info().gateway();
+        if (ownGateway <= 0 || assigned == ownGateway) {
+            return false;
+        }
+        String text = "Session " + session.compId() + " is served by gateway " + assigned
+                + ", not by this gateway (" + ownGateway + "): negotiate with gateway " + assigned;
+        LOG.warn("FIXP {}: Negotiate refused: {}", session.compId(), text);
+        connection.negotiationRejected(high, low, timestamp, NegotiationRejectCode.Unspecified, text, true);
+        return true;
+    }
+
+    /// T-0522 (ADR 057, section 5): sets this gateway's number on a matching cluster; a Negotiate of
+    /// a session assigned to another gateway is then refused with a text that names it.
+    ///
+    /// @param gateway the gateway's number, its producer id
+    void ownGateway(final int gateway) {
+        this.ownGateway = gateway;
+    }
+
     /// The checks after authentication; returns whether one refused.
     private boolean refuseNegotiate(final FixpConnection connection, final FixpSession session, final short flow,
             final long high, final long low, final long timestamp) {
+        if (otherGateway(connection, session, high, low, timestamp)) {
+            return true;
+        }
         NegotiationRejectCode code;
         String reason;
         if (outOfWindow(timestamp)) {

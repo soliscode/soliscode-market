@@ -2,11 +2,16 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="16"
+                   version="17"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 17 (T-0522, ADR 057): MatchingCommand carries the 32-bit session in its
+       padding (fullSession, offset 67, int32), the 16-bit sessionId at offset 1 kept where it is, so
+       that a command-log entry written before (no version, zeroed padding) reads the new field as
+       0 and the reader falls back to the old one; MatchingEvent gains sessionId (int32, offset 152;
+       block 156). On a matching cluster a session is (producer << 16) | local number. -->
   <!-- Schema version 16 (T-0387): MatchingEvent marks a fill made by the cancel/replace being
        applied (replaceFill, uint8 at offset 149, in the block's padding; block 152): 1 for the
        replaced order's fills as its new terms cross the book, else 0. A version 15 event reads as
@@ -135,7 +140,11 @@
          log (recovery) or another process had DAY (0), so the end-of-day Day-order cancel took
          recovered GTC and GTD orders too. Records written before decode as 0 (DAY), as then. -->
     <field name="timeInForce"         id="21" type="uint8"  offset="66" sinceVersion="6"/>
-    <!-- 5 bytes padding at offset 67-71 for 8-byte boundary alignment -->
+    <!-- T-0522 (ADR 057): the 32-bit session, in the padding hole; no blockLength bump. A writer
+         puts the session here, and in sessionId (offset 1) too when it fits in 16 bits; a reader
+         takes this field, and sessionId when this one is 0 (an entry written before). -->
+    <field name="fullSession"         id="22" type="int32"  offset="67" sinceVersion="17"/>
+    <!-- 1 byte padding at offset 71 -->
     <field name="receiptTimestampNs"  id="14" type="int64"  offset="72"/>
     <field name="clOrdId"             id="15" type="char64" offset="80"/>
     <!-- Peg extension (Feature 025): 3 bytes padding at 144-147 -->
@@ -156,7 +165,7 @@
     Core event fields: bytes 0-51 (52 bytes)
     Audit enrichment: bytes 52-135 (84 bytes, Feature 028)
   -->
-  <sbe:message name="MatchingEvent" id="2" blockLength="152"
+  <sbe:message name="MatchingEvent" id="2" blockLength="156"
                description="Event from matching layer to session layer">
     <field name="eventType"           id="1"  type="uint8"  offset="0"/>
     <field name="orderId"             id="2"  type="int64"  offset="1"/>
@@ -184,7 +193,9 @@
     <field name="side"                   id="17" type="uint8"  offset="148" sinceVersion="5"/>
     <!-- T-0387: 1 for a fill made by the cancel/replace being applied, else 0. -->
     <field name="replaceFill"            id="18" type="uint8"  offset="149" sinceVersion="16"/>
-    <!-- total = 149 + 1, padded to 152 bytes -->
+    <!-- T-0522 (ADR 057): the session of the order the event belongs to; 0 for none. -->
+    <field name="sessionId"              id="19" type="int32"  offset="152" sinceVersion="17"/>
+    <!-- total = 152 + 4 = 156 bytes -->
   </sbe:message>
 
   <!--

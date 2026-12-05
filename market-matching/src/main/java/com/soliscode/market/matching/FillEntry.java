@@ -19,6 +19,8 @@ public final class FillEntry {
     int instrumentId;
     int buyAccountId;
     int sellAccountId;
+    int buySessionId;
+    int sellSessionId;
 
     /// Creates an uninitialized fill entry (call `reset()` before use).
     public FillEntry() {}
@@ -95,6 +97,26 @@ public final class FillEntry {
         this.sellAccountId = sellAccountIdArg;
     }
 
+    /// T-0522 (ADR 057, section 2): the sessions of the fill's two orders, which its bust or
+    /// correction events carry (the orders are usually closed by then).
+    ///
+    /// @param buySessionIdArg the buying order's session
+    /// @param sellSessionIdArg the selling order's session
+    public void sessions(final int buySessionIdArg, final int sellSessionIdArg) {
+        this.buySessionId = buySessionIdArg;
+        this.sellSessionId = sellSessionIdArg;
+    }
+
+    /// T-0522: the buying order's session, 0 if not known.
+    ///
+    /// @return the session
+    public int buySessionId()      { return buySessionId; }
+
+    /// T-0522: the selling order's session, 0 if not known.
+    ///
+    /// @return the session
+    public int sellSessionId()     { return sellSessionId; }
+
     /// T-0271: the fill's instrument, 0 if not known.
     ///
     /// @return the instrument id
@@ -115,6 +137,8 @@ public final class FillEntry {
         instrumentId = 0;
         buyAccountId = 0;
         sellAccountId = 0;
+        buySessionId = 0;
+        sellSessionId = 0;
         fillId = 0;
         buyOrderId = 0;
         sellOrderId = 0;

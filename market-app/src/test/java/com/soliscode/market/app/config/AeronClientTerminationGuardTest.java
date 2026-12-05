@@ -130,6 +130,18 @@ class AeronClientTerminationGuardTest {
     }
 
     @Test
+    @DisplayName("T-0522: a stop to read back is as orderly as a fenced one, with status 72, and the first stop wins")
+    void aStopToReadBackHasItsOwnStatus() {
+        guard.stopToReadBack("shard 0: the shard's log was restored under this process");
+        guard.stopFenced("shard 1: a newer epoch");
+
+        awaitUntil(Duration.ofSeconds(5), () -> exits.size() == 1 && halts.size() == 1);
+        assertThat(exits).containsExactly(AeronClientTerminationGuard.READ_BACK_EXIT_CODE);
+        assertThat(halts).containsExactly(AeronClientTerminationGuard.READ_BACK_EXIT_CODE);
+        assertThat(AeronClientTerminationGuard.READ_BACK_EXIT_CODE).isEqualTo(72);
+    }
+
+    @Test
     @DisplayName("a fenced stop closes the FIX engine and its library in the ordinary way: no Aeron client has "
             + "died, and the sessions are logged out")
     void aFencedStopClosesTheEngineNormally() {

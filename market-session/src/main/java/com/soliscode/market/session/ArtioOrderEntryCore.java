@@ -53,6 +53,7 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
     private final ArtioFixTranslator translator;
     private final OrderContextStore orderContextStore;
     private final OrderIdSource orderIdSource;
+    private volatile SessionIds sessionIds;
     private final Map<Integer, SessionRateLimitContext> rateLimitContexts;
     private final @Nullable ArtioThrottle throttle;
     private final Dispatch dispatch;
@@ -95,6 +96,7 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
         this.translator = translatorArg;
         this.orderContextStore = orderContextStoreArg;
         this.orderIdSource = orderIdSourceArg;
+        this.sessionIds = SessionIds.SINGLE;
         this.rateLimitContexts = rateLimitContextsArg;
         this.throttle = throttleArg;
         this.dispatch = dispatchArg;
@@ -104,13 +106,22 @@ final class ArtioOrderEntryCore implements OrderEntryCore {
                 massCancelTimeoutExecutorArg);
     }
 
-    /// T-0129 slice 4c2c — a new order's id encodes its session id in the upper 16 bits, so that the
-    /// outbound poller recovers the session from the event (`(int) (orderId >>> 48)`).
+    /// T-0129 slice 4c2c, T-0522 (ADR 057, section 3): a new order's id. Outside a matching
+    /// cluster it encodes its session in the upper 16 bits, from which the outbound poller recovers
+    /// the session; on a cluster it encodes the gateway's producer, and events carry the session.
     ///
     /// @param sessionId the venue-internal session id
     /// @return the next order id of that session
     long nextOrderId(final int sessionId) {
-        return ((long) sessionId << 48) | (orderIdSource.next() & ORDER_COUNTER_MASK);
+        return sessionIds.orderId(sessionId, orderIdSource.next() & ORDER_COUNTER_MASK);
+    }
+
+    /// T-0522: sets how sessions and order ids are numbered (outside a cluster until set). Called
+    /// once by the wiring, before the first order.
+    ///
+    /// @param sessionIdsArg the layout
+    void sessionIds(final SessionIds sessionIdsArg) {
+        this.sessionIds = sessionIdsArg;
     }
 
     @Override

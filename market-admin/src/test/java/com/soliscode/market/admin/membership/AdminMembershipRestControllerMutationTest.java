@@ -383,6 +383,32 @@ class AdminMembershipRestControllerMutationTest {
     }
 
     @Test
+    @DisplayName("T-0522: add session with a gateway stores it; one the venue lacks, or not a positive integer, is "
+            + "refused")
+    void addSessionWithAGateway() {
+        membershipService.applyFirmCreated(firm(1), SYSTEM);
+        membershipService.setGatewayCount(2);
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("targetCompId", "CLIENT2");
+        body.put("senderCompId", "MKTC");
+        body.put("sessionType", "ORDER_ENTRY");
+        body.put("gateway", 2);
+        body.put("reason", "new client");
+
+        assertThat(controller.addSession(1, body, request).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(membershipService.findSession("MKTC", "CLIENT2")).map(Session::gateway).contains(2);
+
+        body.put("targetCompId", "CLIENT3");
+        body.put("gateway", 3);
+        assertThat(controller.addSession(1, body, request).getStatusCode()).as("the venue has two gateways")
+                .isNotEqualTo(HttpStatus.OK);
+        body.put("gateway", "two");
+        assertThat(controller.addSession(1, body, request).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        body.put("gateway", 0);
+        assertThat(controller.addSession(1, body, request).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
     @DisplayName("add session missing reason returns 400")
     void addSessionMissingReasonReturns400() {
         ObjectNode body = JsonNodeFactory.instance.objectNode();

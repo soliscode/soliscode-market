@@ -78,13 +78,15 @@ class AdminCommandProcessorTest {
         );
         proc.recordFill(1L, 100L, 200L, 10000L, 50L);
         proc.recordFill(2L, 101L, 201L, 10100L, 60L);
-        proc.recordFill(3L, 102L, 202L, 10200L, 70L, 5, 11, 12); // pool exhausted: fill 1 leaves
+        proc.recordFill(3L, 102L, 202L, 10200L, 70L, 5, 11, 12, 0x10001, 0x20002); // pool exhausted: fill 1 leaves
         assertThat(proc.fillIndex().get(1L)).isNull();
         assertThat(proc.fillIndex().get(2L)).isNotNull();
         assertThat(proc.fillIndex().get(3L)).isNotNull();
         assertThat(proc.fillIndex().get(3L).instrumentId()).isEqualTo(5);
         assertThat(proc.fillIndex().get(3L).buyAccountId()).isEqualTo(11);
         assertThat(proc.fillIndex().get(3L).sellAccountId()).isEqualTo(12);
+        assertThat(proc.fillIndex().get(3L).buySessionId()).as("T-0522").isEqualTo(0x10001);
+        assertThat(proc.fillIndex().get(3L).sellSessionId()).isEqualTo(0x20002);
         assertThat(proc.evictedFills()).isEqualTo(1L);
         for (long fill = 4L; fill < 1_000L; fill++) {
             proc.recordFill(fill, fill, fill + 1_000L, 10000L, 1L);

@@ -87,7 +87,9 @@ public final class ReadBackInstaller {
         if (!isSuspended) {
             count(terms, block.counted());
         }
-        highestSession = Math.max(highestSession, (int) (terms.orderId() >>> 48));
+        // T-0522 (ADR 057, section 2): the local number of the session (the read-back holds only this
+        // gateway's producer's orders).
+        highestSession = Math.max(highestSession, SessionIds.local(terms.sessionId()));
         if (terms.timeInForce() == TimeInForce.GTD.wireValue()) {
             goodTillDate.add(ctx);
         }
@@ -107,7 +109,7 @@ public final class ReadBackInstaller {
 
     /// Counts an order that reached the matching engine against its session, as when it was accepted.
     private void count(final OrderContext terms, final long counted) {
-        int session = (int) (terms.orderId() >>> 48);
+        int session = terms.sessionId(); // T-0522: the order's own session, not its id's top bits
         if (exposure != null && counted > 0) {
             exposure.installOrder(session, terms.orderId(), counted);
         }

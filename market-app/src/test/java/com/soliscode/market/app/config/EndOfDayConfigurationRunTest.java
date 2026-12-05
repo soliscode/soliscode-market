@@ -66,7 +66,8 @@ class EndOfDayConfigurationRunTest {
                 new EndOfDayLedger(null), beans.getBeanProvider(EodController.class),
                 beans.getBeanProvider(EodProperties.class), beans.getBeanProvider(
                         com.soliscode.market.session.ArtioOutboundEventPoller.class),
-                beans.getBeanProvider(TestResetService.class), beans, rfqTransport);
+                beans.getBeanProvider(TestResetService.class), beans, rfqTransport,
+                beans.getBeanProvider(MatchingChannelCluster.class));
     }
 
     @Test

@@ -337,6 +337,8 @@ scopes:
     applies: "Bound in every main venue process, but no component reads it."
   - prefix: market.session.cold-spare
     applies: "Every topology's session-active role; read only when market.session.mode=COLD_SPARE."
+  - prefix: market.session.gateways
+    applies: "Every main venue process: the start-up checks of the sessions' gateways, and the membership API in the admin process (T-0522, ADR 057)."
   - prefix: market.session.read-back
     applies: "The session-active role on a matching cluster (market.transport.matching-channel.type=CLUSTER): a gateway reads its state back from an aggregation replica at every start and at a takeover (ADR 056)."
   - prefix: market.session.after-gateway-loss

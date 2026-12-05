@@ -87,6 +87,20 @@ class FixpEstablishmentTest {
     }
 
     @Test
+    @DisplayName("T-0522: on a cluster, a Negotiate of a session another gateway serves is refused, naming it")
+    void anotherGatewaysSession() {
+        fixture.acceptor.ownGateway(2);
+        TestClient client = negotiateWith(TIMESTAMP, FlowType.Idempotent, CLIENT);
+        assertRejected(client.negotiationReject(), NegotiationRejectCode.Unspecified,
+                "Session " + CLIENT + " is served by gateway 1, not by this gateway (2): negotiate with gateway 1");
+        assertClosed(client);
+
+        fixture.acceptor.ownGateway(1);
+        assertThat(negotiateWith(TIMESTAMP, FlowType.Idempotent, CLIENT).negotiationResponse().serverFlow())
+                .as("its own gateway").isEqualTo(FlowType.Recoverable);
+    }
+
+    @Test
     @DisplayName("Negotiate naming no configured session, or empty credentials: Credentials, closed")
     void unknownSession() {
         TestClient client = negotiateWith(TIMESTAMP, FlowType.Idempotent, "NOBODY");

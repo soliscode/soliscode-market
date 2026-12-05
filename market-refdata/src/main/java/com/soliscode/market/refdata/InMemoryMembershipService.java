@@ -29,6 +29,7 @@ import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SessionUpdate;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
@@ -59,6 +60,11 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
 
     private static final Logger LOG = LoggerFactory.getLogger(InMemoryMembershipService.class);
 
+    /// T-0522: the gateways of client CompIDs whose sessions were removed before this process started.
+    private final ConcurrentHashMap<String, Integer> removedGateways =
+            new ConcurrentHashMap<>();
+    /// T-0522: the number of gateways (`market.session.gateways`).
+    private volatile int gatewayCount = 1;
     private volatile Predicate<String> reservedClientCompIds = compId -> false;
     private final ConcurrentHashMap<Integer, Firm> firms = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Account> accounts = new ConcurrentHashMap<>();
@@ -784,7 +790,51 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
             return new IllegalStateException("client CompID " + request.targetCompId() + " is a FIXP session's; "
                     + "a session added at runtime is FIX and may not share it (Feature 042 SET-1)");
         }
+        return gatewayProblem(request);
+    }
+
+    /// T-0522 (ADR 057, section 5): a session's gateway must be one of the venue's, and a client
+    /// CompID's gateway never changes, its removed sessions included: a client moves to another
+    /// gateway only with a new CompID.
+    private @Nullable Throwable gatewayProblem(final NewSessionRequest request) {
+        if (request.gateway() > gatewayCount) {
+            return new IllegalArgumentException("session " + request.targetCompId() + " names gateway "
+                    + request.gateway() + "; the venue has " + gatewayCount + " (market.session.gateways)");
+        }
+        for (final Session other : sessions.values()) {
+            if (other.targetCompId().equals(request.targetCompId()) && other.gateway() != request.gateway()) {
+                return movedGateway(request, other.gateway(), other.removed());
+            }
+        }
+        Integer removed = removedGateways.get(request.targetCompId());
+        if (removed != null && removed != request.gateway()) {
+            return movedGateway(request, removed, true);
+        }
         return null;
+    }
+
+    private static Throwable movedGateway(final NewSessionRequest request, final int gateway, final boolean removed) {
+        return new IllegalStateException("client CompID " + request.targetCompId() + " is gateway " + gateway
+                + "'s" + (removed ? " (a removed session)" : "")
+                + ", and a CompID's gateway never changes: use a new CompID to move it (ADR 057)");
+    }
+
+    @Override
+    public void noteRemovedGateway(final String clientCompId, final int gateway) {
+        removedGateways.put(clientCompId, Math.max(1, gateway));
+    }
+
+    /// T-0522 (ADR 057, section 5): sets the number of gateways, the highest gateway a session
+    /// added at runtime may name (1 until set).
+    ///
+    /// @param count the number of gateways, at least 1
+    public void setGatewayCount(final int count) {
+        this.gatewayCount = Math.max(1, count);
+    }
+
+    @Override
+    public int gatewayCount() {
+        return gatewayCount;
     }
 
     /// T-0439 (Feature 042 Rule SET-1): sets the client CompIDs a session added at runtime may not
@@ -940,7 +990,8 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
                 request.targetCompId(), request.senderCompId(),
                 request.firmId(), request.sessionType(),
                 request.allowedInstrumentIds(), request.cancelOnDisconnect(),
-                false, nowNanos, nowNanos, request.rfqRole(), request.rfqCancelOnDisconnect());
+                false, nowNanos, nowNanos, request.rfqRole(), request.rfqCancelOnDisconnect(),
+                SessionProtocol.FIX, request.gateway());
     }
 
     /// Apply a `SessionUpdate` to an existing session, returning the
@@ -964,7 +1015,9 @@ public class InMemoryMembershipService implements VenueClockAware, MembershipSto
                 update.rfqCancelOnDisconnect() != null
                         ? update.rfqCancelOnDisconnect() : existing.rfqCancelOnDisconnect(),
                 // T-0439: a session's protocol is configuration, never changed at run time.
-                existing.protocol());
+                existing.protocol(),
+                // T-0522 (ADR 057, section 5): nor its gateway.
+                existing.gateway());
     }
 
     // ------------------------------------------------------------------

@@ -128,7 +128,8 @@ class FixpWiringTest {
         Runnable readBack = mock(Runnable.class);
 
         List<String> stopped = new ArrayList<>();
-        SessionColdSpareConfiguration.takeOver(readBack, oe, fixpProvider, stopped::add).run();
+        assertThat(SessionColdSpareConfiguration.takeOver(readBack, oe, fixpProvider, stopped::add).getAsBoolean())
+                .isTrue();
         assertThat(stopped).isEmpty();
 
         InOrder order = inOrder(readBack, oe, fixp);
@@ -139,7 +140,7 @@ class FixpWiringTest {
         ObjectProvider<FixpConfiguration.FixpBinder> noFixp = mock(ObjectProvider.class);
         SessionArtioLibraryConfiguration.EngineBinder oeOnly =
                 mock(SessionArtioLibraryConfiguration.EngineBinder.class);
-        SessionColdSpareConfiguration.takeOver(() -> { }, oeOnly, noFixp, stopped::add).run();
+        SessionColdSpareConfiguration.takeOver(() -> { }, oeOnly, noFixp, stopped::add).getAsBoolean();
         verify(oeOnly).bindWhenLibraryConnected();
 
         // T-0513: a read-back that fails stops the process, and nothing is bound.
@@ -147,9 +148,19 @@ class FixpWiringTest {
                 mock(SessionArtioLibraryConfiguration.EngineBinder.class);
         SessionColdSpareConfiguration.takeOver(() -> {
             throw new IllegalStateException("no tail");
-        }, unbound, fixpProvider, stopped::add).run();
+        }, unbound, fixpProvider, stopped::add).getAsBoolean();
         assertThat(stopped).containsExactly("the read-back of a takeover failed: no tail");
         verify(unbound, never()).bindWhenLibraryConnected();
         verify(fixp).bind(); // once, from the first takeover
+
+        // T-0522: a read-back that finds the binding moved before its epochs binds nothing and stops
+        // nothing: the process waits as a spare.
+        SessionArtioLibraryConfiguration.EngineBinder notNamed =
+                mock(SessionArtioLibraryConfiguration.EngineBinder.class);
+        assertThat(SessionColdSpareConfiguration.takeOver(() -> {
+            throw new GatewayReadBack.NotNamed("moved");
+        }, notNamed, fixpProvider, stopped::add).getAsBoolean()).isFalse();
+        assertThat(stopped).hasSize(1);
+        verify(notNamed, never()).bindWhenLibraryConnected();
     }
 }

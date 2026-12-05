@@ -158,6 +158,9 @@ public record SessionsProperties(
     /// @param protocol T-0439 (Feature 042 Rule SET-1): the wire protocol the session logs on with, `FIX`
     ///        on the order-entry FIX port or `FIXP` on the binary port (`market.order-entry.fixp.port`);
     ///        null = `FIX`
+    /// @param gateway T-0522 (ADR 057, section 5): the gateway that serves the session, the producer id
+    ///        of that gateway on a matching cluster; null = 1. It never changes for a client CompID: an
+    ///        operator who edits it between deploys moves the session, and keeps that rule.
     public record SessionConfig(
             @Nullable String senderCompId,
             String targetCompId,
@@ -170,12 +173,38 @@ public record SessionsProperties(
             @Nullable RfqRole rfqRole,
             @Nullable Boolean rfqCancelOnDisconnect,
             @Nullable SessionRateLimitProperties rateLimit,
-            @Nullable SessionProtocol protocol
+            @Nullable SessionProtocol protocol,
+            @Nullable Integer gateway
     ) {
         /// Canonical constructor — `@ConstructorBinding` is required because the record has a
         /// convenience constructor (see `PropertiesBindingTest`).
         @ConstructorBinding
         public SessionConfig { }
+
+        /// Pre-T-0522 convenience constructor (served by gateway 1).
+        ///
+        /// @param senderCompIdArg acceptor CompID (sender side)
+        /// @param targetCompIdArg initiator CompID (target side)
+        /// @param heartbeatIntervalArg heartbeat interval in seconds
+        /// @param cancelOnDisconnectArg whether to cancel orders on disconnect
+        /// @param allowedInstrumentsArg comma-separated allowed instrument IDs
+        /// @param sessionTypeArg session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+        /// @param conflationIntervalMillisArg the session's conflation interval, or null
+        /// @param marketDataSlotArg the session's market-data slot, or null
+        /// @param rfqRoleArg the session's RFQ role, or null
+        /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn on disconnect, or null
+        /// @param rateLimitArg the session's throttle overrides, or null
+        /// @param protocolArg the session's wire protocol, or null
+        public SessionConfig(final @Nullable String senderCompIdArg, final String targetCompIdArg,
+                final int heartbeatIntervalArg, final boolean cancelOnDisconnectArg,
+                final @Nullable String allowedInstrumentsArg, final @Nullable String sessionTypeArg,
+                final @Nullable Long conflationIntervalMillisArg, final @Nullable Integer marketDataSlotArg,
+                final @Nullable RfqRole rfqRoleArg, final @Nullable Boolean rfqCancelOnDisconnectArg,
+                final @Nullable SessionRateLimitProperties rateLimitArg, final @Nullable SessionProtocol protocolArg) {
+            this(senderCompIdArg, targetCompIdArg, heartbeatIntervalArg, cancelOnDisconnectArg,
+                    allowedInstrumentsArg, sessionTypeArg, conflationIntervalMillisArg, marketDataSlotArg, rfqRoleArg,
+                    rfqCancelOnDisconnectArg, rateLimitArg, protocolArg, null);
+        }
 
         /// Pre-T-0439 convenience constructor (a FIX session).
         ///
@@ -307,6 +336,13 @@ public record SessionsProperties(
         /// @return the protocol
         public SessionProtocol protocolOrDefault() {
             return protocol != null ? protocol : SessionProtocol.FIX;
+        }
+
+        /// The gateway that serves the session, 1 when not set (T-0522).
+        ///
+        /// @return the gateway
+        public int gatewayOrDefault() {
+            return gateway != null && gateway > 0 ? gateway : 1;
         }
 
         /// The session's RFQ role, `BOTH` when not set.

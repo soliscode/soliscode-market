@@ -449,12 +449,26 @@ public class AdminMembershipRestController {
         RfqRole rfqRole = rfqRoleStr != null ? rfqRole(rfqRoleStr) : RfqRole.BOTH;
         // T-0303: whether the session's RFQ quotes are withdrawn when it disconnects (default true).
         boolean rfqCancelOnDisconnect = !Boolean.FALSE.equals(optBoolean(body, "rfqCancelOnDisconnect"));
+        int gateway = gateway(body);
         try {
             return new NewSessionRequest(targetCompId, senderCompId, firmId,
-                    sessionType, Set.of(), cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect);
+                    sessionType, Set.of(), cancelOnDisconnect, rfqRole, rfqCancelOnDisconnect, gateway);
         } catch (final IllegalArgumentException ex) {
             throw new Refusal("INVALID", String.valueOf(ex.getMessage()));
         }
+    }
+
+    /// T-0522 (ADR 057, section 5): the gateway that serves the new session, 1 when absent; anything
+    /// but a positive integer is refused. Whether the venue has it is the membership service's check.
+    private static int gateway(final JsonNode body) {
+        if (!body.hasNonNull("gateway")) {
+            return 1;
+        }
+        JsonNode value = body.get("gateway");
+        if (!value.isIntegralNumber() || value.asLong() < 1 || value.asLong() > Integer.MAX_VALUE) {
+            throw new Refusal("INVALID", "gateway must be a positive integer");
+        }
+        return value.asInt();
     }
 
     /// A CompID field, refused when absent, null or blank.

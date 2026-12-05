@@ -50,8 +50,9 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// is read. Thread safety: static methods over a file; the caller keeps writers apart.
 public final class CheckpointFile {
 
-    /// The format that this release writes and reads.
-    public static final int FORMAT_VERSION = 2;
+    /// The format that this release writes and reads. T-0522 (ADR 057): 3, whose sessions are
+    /// 32-bit (`(producer << 16) | local number`) and whose order ids carry the producer.
+    public static final int FORMAT_VERSION = 3;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;

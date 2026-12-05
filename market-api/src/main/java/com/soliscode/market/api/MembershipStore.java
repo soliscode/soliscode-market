@@ -87,4 +87,20 @@ public interface MembershipStore extends MembershipService {
     /// @param by      the principal recorded on listener notifications
     /// @param reason  the operator-supplied reason
     void applySessionRemoved(Session session, Principal by, String reason);
+
+    /// T-0522 (ADR 057, section 5): notes the gateway of a client CompID whose session was removed
+    /// before this process started (its stored row), so that the CompID cannot be added again on
+    /// another gateway. Does nothing by default.
+    ///
+    /// @param clientCompId the removed session's client CompID
+    /// @param gateway      its gateway
+    default void noteRemovedGateway(final String clientCompId, final int gateway) {
+    }
+
+    /// T-0522 (ADR 057, section 5): the number of gateways, the highest a session may name.
+    ///
+    /// @return the number of gateways; no bound by default
+    default int gatewayCount() {
+        return Integer.MAX_VALUE;
+    }
 }

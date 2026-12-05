@@ -47,8 +47,9 @@ final class KeptEvents {
     private static final int SIDE = 108;
     private static final int ACCOUNT = 112;
     private static final int REPLACE_FILL = 116;
-    private static final int CL_ORD_ID_LENGTH = 117;
-    private static final int CL_ORD_ID = 118;
+    private static final int SESSION = 117; // T-0522
+    private static final int CL_ORD_ID_LENGTH = 121;
+    private static final int CL_ORD_ID = 122;
     private static final int CL_ORD_ID_MAX = SLOT - CL_ORD_ID;
 
     private final ArrayDeque<UnsafeBuffer> chunks = new ArrayDeque<>();
@@ -104,6 +105,7 @@ final class KeptEvents {
         chunk.putInt(at + SIDE, event.side());
         chunk.putInt(at + ACCOUNT, event.accountId());
         chunk.putByte(at + REPLACE_FILL, (byte) (event.isReplaceFill() ? 1 : 0));
+        chunk.putInt(at + SESSION, event.sessionId());
         String clOrdId = event.clOrdId();
         int length = clOrdId == null ? 0 : Math.min(clOrdId.length(), CL_ORD_ID_MAX);
         chunk.putByte(at + CL_ORD_ID_LENGTH, (byte) length);
@@ -161,6 +163,7 @@ final class KeptEvents {
                 .streamEventId(shardTag | chunk.getLong(at + NUMBER))
                 .logIncarnation(chunk.getLong(at + INCARNATION))
                 .replaceFill(chunk.getByte(at + REPLACE_FILL) != 0)
+                .sessionId(chunk.getInt(at + SESSION))
                 .attribution(chunk.getInt(at + INSTRUMENT), chunk.getInt(at + SIDE), chunk.getInt(at + ACCOUNT));
         drop();
     }

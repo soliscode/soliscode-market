@@ -57,8 +57,9 @@ public final class ReadBackProtocol {
     /// The stream on which a replica takes gateways' requests.
     public static final int STREAM_ID = 4212;
     /// The version of this protocol. It also covers the client block's version and the output
-    /// record's format, as a checkpoint's version does.
-    public static final int VERSION = 1;
+    /// record's format, as a checkpoint's version does. T-0522 (ADR 057): 2, with 32-bit sessions
+    /// and order ids that carry the producer.
+    public static final int VERSION = 2;
     /// A message's type: a request.
     public static final int REQUEST = 1;
     /// A message's type: a part of an answer.

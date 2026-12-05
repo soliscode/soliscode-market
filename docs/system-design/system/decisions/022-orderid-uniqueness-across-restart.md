@@ -1,6 +1,6 @@
 # Decision 022 — orderId Uniqueness Across Process Restart
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes the saved order-id bound, which the design removes. How order ids stay unique across several gateways is open (the review's section 13), and is settled in the design of step 4 (T-0522). Until that merges, this ADR describes the venue as it is.
+> **Changed on a matching cluster by [ADR 057](057-several-gateways.md) (T-0522, built 2026-12-04).** There an order id is `[producer:16][count:48]`, the count raised above the producer's highest in a replica's answer, and the watermark file of this ADR is not used. Outside a matching cluster (Topologies A, B and C) this ADR stands as written.
 
 ## Decision
 

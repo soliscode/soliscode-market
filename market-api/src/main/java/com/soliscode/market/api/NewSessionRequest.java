@@ -18,6 +18,7 @@ import java.util.Set;
 /// @param cancelOnDisconnect  cancel-on-disconnect flag
 /// @param rfqRole             what the session may do in RFQ (T-0301); `null` = `BOTH`
 /// @param rfqCancelOnDisconnect whether its RFQ quotes are withdrawn when it disconnects (T-0303)
+/// @param gateway             the gateway that serves it (T-0522, ADR 057 section 5); 0 or less = 1
 public record NewSessionRequest(
         String targetCompId,
         String senderCompId,
@@ -26,8 +27,26 @@ public record NewSessionRequest(
         Set<Integer> allowedInstrumentIds,
         boolean cancelOnDisconnect,
         RfqRole rfqRole,
-        boolean rfqCancelOnDisconnect
+        boolean rfqCancelOnDisconnect,
+        int gateway
 ) {
+
+    /// A request as before T-0522: served by gateway 1.
+    ///
+    /// @param targetCompIdArg the client CompID
+    /// @param senderCompIdArg the acceptor CompID
+    /// @param firmIdArg the owning firm
+    /// @param sessionTypeArg the session's classification
+    /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+    /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+    /// @param rfqRoleArg what it may do in RFQ
+    /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn when it disconnects
+    public NewSessionRequest(final String targetCompIdArg, final String senderCompIdArg, final int firmIdArg,
+            final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+            final boolean cancelOnDisconnectArg, final RfqRole rfqRoleArg, final boolean rfqCancelOnDisconnectArg) {
+        this(targetCompIdArg, senderCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                cancelOnDisconnectArg, rfqRoleArg, rfqCancelOnDisconnectArg, 1);
+    }
 
     /// A request as before T-0303: its RFQ quotes are withdrawn when it disconnects.
     ///
@@ -79,6 +98,9 @@ public record NewSessionRequest(
                 ? Set.copyOf(allowedInstrumentIds) : Set.of();
         if (rfqRole == null) {
             rfqRole = RfqRole.BOTH;
+        }
+        if (gateway <= 0) {
+            gateway = 1;
         }
     }
 }

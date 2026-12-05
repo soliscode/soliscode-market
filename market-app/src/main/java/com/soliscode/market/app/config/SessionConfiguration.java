@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Primary;
@@ -105,6 +106,7 @@ import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
+import com.soliscode.market.session.SessionIds;
 import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
@@ -761,7 +763,18 @@ public class SessionConfiguration {
         // T-0513 (ADR 056, section 1): with the matching cluster, the order ids' count starts above
         // the highest count of this producer in the shards' logs, which the gateway's read-back gives
         // (GatewayReadBack), and no longer above the start time.
+        // T-0522 (ADR 057, sections 2 and 3): and its sessions and order ids carry the producer.
+        acceptor.setSessionIds(sessionIds(matchingCluster.getIfAvailable()));
         return acceptor;
+    }
+
+    /// T-0522 (ADR 057, sections 1 to 3): how a gateway numbers its sessions and orders: by its
+    /// producer on a matching cluster, as before outside one.
+    ///
+    /// @param cluster the matching cluster's channel, or `null`
+    /// @return the layout
+    static SessionIds sessionIds(final @Nullable MatchingChannelCluster cluster) {
+        return cluster == null ? SessionIds.SINGLE : SessionIds.cluster(cluster.settings().producerId());
     }
 
     /// T-0041: the mass-cancel `TotalAffectedOrders` semantics, `DISPATCHED` when not set.
@@ -1059,7 +1072,7 @@ public class SessionConfiguration {
             final @Autowired(required = false) FixpAcceptor fixpAcceptor) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
-        ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
+        final ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
                 matchingTransport,
                 orderContextStore,
                 artioExecutionReportBuilder,
@@ -1073,6 +1086,9 @@ public class SessionConfiguration {
                 // T-0148 / ADR-020: restart-stable routing fallback.
                 acceptor::sessionForParticipant,
                 oeOutboundSender);
+        // T-0522 (ADR 057, section 4): it reads an event's session as the acceptor numbers them, and
+        // keeps only its own producer's.
+        poller.setSessionIds(acceptor.sessionIds());
         // T-0230: the poller tells the monitor of each order's events and reports its expiries.
         poller.setGtdExpiryMonitor(gtdExpiryMonitor);
         // T-0237 (the exchange model): a logged-off participant's reports are kept for its resend
@@ -1259,6 +1275,7 @@ public class SessionConfiguration {
     /// @return opened allocator
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
+    @Conditional(NotMatchingCluster.class)
     public OrderIdAllocator orderIdAllocator(final PersistenceProperties persistence) {
         String path = persistence.eventLogPath() + "-orderid-watermark";
         var allocator = new OrderIdAllocator(path);

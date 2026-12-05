@@ -54,6 +54,13 @@ public class FlyweightMatchingEvent implements MatchingEvent {
         return v == MatchingEventDecoder.accountIdNullValue() ? 0 : v;
     }
 
+    /// T-0522 (ADR 057, section 2): the session of the order the event belongs to.
+    @Override
+    public int sessionId() {
+        int v = decoder.sessionId();
+        return v == MatchingEventDecoder.sessionIdNullValue() ? 0 : v;
+    }
+
     @Override
     public boolean isReplaceFill() {
         short v = decoder.replaceFill();

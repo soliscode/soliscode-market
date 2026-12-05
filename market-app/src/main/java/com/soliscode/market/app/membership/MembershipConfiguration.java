@@ -18,6 +18,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.MembershipService;
@@ -25,6 +26,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.GatewayCountCheck;
 import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.ArtioMarketAcceptor;
@@ -57,10 +59,14 @@ public class MembershipConfiguration {
     /// the primary-side `CommandLogMembershipService` wraps this and
     /// the relay-side `MembershipBroadcastTailer` applies to it.
     ///
+    /// @param environment the venue's configuration (T-0522: `market.session.gateways`, the highest
+    ///        gateway a session added at runtime may name)
     /// @return the in-memory overlay
     @Bean
-    public InMemoryMembershipService inMemoryMembershipService() {
-        return new InMemoryMembershipService();
+    public InMemoryMembershipService inMemoryMembershipService(final Environment environment) {
+        InMemoryMembershipService membership = new InMemoryMembershipService();
+        membership.setGatewayCount(GatewayCountCheck.gateways(environment));
+        return membership;
     }
 
     /// Topology B/C primary — wraps the in-memory service with the
@@ -257,7 +263,7 @@ public class MembershipConfiguration {
                         Set.of(),  // allowed instruments — YAML "*" = all
                         sc.cancelOnDisconnect(),
                         false, 0L, 0L, sc.rfqRoleOrDefault(), sc.rfqCancelOnDisconnectOrDefault(),
-                        sc.protocolOrDefault());
+                        sc.protocolOrDefault(), sc.gatewayOrDefault()); // T-0522
                 overlay.applySessionAdded(session, Principal.SYSTEM);
             }
         }
@@ -275,7 +281,8 @@ public class MembershipConfiguration {
                     session.cancelOnDisconnect(),
                     session.rfqRole(),
                     session.rfqCancelOnDisconnect(),
-                    session.protocol());
+                    session.protocol(),
+                    session.gateway()); // T-0522
         }
 
         private static SessionType resolveSessionType(final SessionsProperties.SessionConfig session) {

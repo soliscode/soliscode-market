@@ -14,6 +14,9 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.orchestrator.audit.AuditMirror;
 import com.soliscode.market.orchestrator.audit.AuditRecord;
+import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
+import com.soliscode.market.orchestrator.manifest.HostSpec;
+import com.soliscode.market.orchestrator.manifest.RoleSpec;
 import com.soliscode.market.orchestrator.session.SessionBindingStore.BindingWithRevision;
 
 /// Orchestrator-side policy that owns the per-region session binding.
@@ -120,12 +123,25 @@ public final class SessionFailoverPolicy {
     public SessionBinding requestBind(final String region,
                                         final String newActiveHostId,
                                         final String operator) {
-        Optional<BindingWithRevision> existing = store.read(region);
+        return requestBind(region, 1, newActiveHostId, operator);
+    }
+
+    /// T-0522 (ADR 057, section 6): writes the binding of one gateway of `region`.
+    ///
+    /// @param region the region to bind
+    /// @param gateway the gateway, from 1
+    /// @param newActiveHostId the host to make active for the gateway
+    /// @param operator the operator or policy initiating the bind
+    /// @return the binding that was written
+    public SessionBinding requestBind(final String region, final int gateway,
+                                        final String newActiveHostId,
+                                        final String operator) {
+        Optional<BindingWithRevision> existing = store.read(region, gateway);
         long expectedRev = existing.map(BindingWithRevision::modRevision).orElse(0L);
         SessionBinding next = new SessionBinding(
             region, newActiveHostId, System.currentTimeMillis(), operator);
 
-        Optional<Long> rev = store.compareAndWrite(next, expectedRev);
+        Optional<Long> rev = store.compareAndWrite(next, expectedRev, gateway);
         if (rev.isEmpty()) {
             emitAudit(next, AuditRecord.Outcome.FAILED,
                 "CAS conflict — another coordinator wrote the binding concurrently");
@@ -139,12 +155,70 @@ public final class SessionFailoverPolicy {
         return next;
     }
 
+    /// T-0522 (ADR 057, section 6): at a deploy, replaces a gateway's binding that names a host that
+    /// is no longer one of that gateway's session hosts with one that names the gateway's active (a
+    /// compare-and-set), so that a manifest that swaps a spare's host does not leave order entry
+    /// waiting for an operator. A binding that names one of the gateway's hosts, or none, is left.
+    ///
+    /// @param region the region
+    /// @param gateway the gateway, from 1
+    /// @param hosts the gateway's session hosts in the new manifest
+    /// @param activeHost the gateway's `session-active` host
+    /// @return whether the binding was replaced
+    public boolean replaceIfStale(final String region, final int gateway, final java.util.Set<String> hosts,
+            final String activeHost) {
+        Optional<BindingWithRevision> existing = store.read(region, gateway);
+        if (existing.isEmpty() || hosts.contains(existing.get().binding().activeHostId())) {
+            return false;
+        }
+        SessionBinding next = new SessionBinding(region, activeHost, System.currentTimeMillis(), "deploy");
+        boolean replaced = store.compareAndWrite(next, existing.get().modRevision(), gateway).isPresent();
+        emitAudit(next, replaced ? AuditRecord.Outcome.OK : AuditRecord.Outcome.FAILED, replaced ? null
+            : "CAS conflict replacing the stale binding of " + existing.get().binding().activeHostId());
+        LOG.info("Session binding of region {} gateway {} named {}, no longer one of its hosts: {}", region, gateway,
+            existing.get().binding().activeHostId(), replaced ? "now " + activeHost : "not replaced (CAS conflict)");
+        return replaced;
+    }
+
+    /// T-0522 (ADR 057, section 6): at a manifest's apply, each gateway's binding that names a host no
+    /// longer among its session hosts is replaced with its active ([#replaceIfStale]).
+    ///
+    /// @param manifest the manifest being applied
+    public void replaceStaleBindings(final DeploymentManifest manifest) {
+        for (int gateway = 1; gateway <= manifest.gateways(); gateway++) {
+            java.util.Set<String> hosts = new java.util.HashSet<>();
+            String active = null;
+            for (final HostSpec host : manifest.hosts()) {
+                boolean spare = host.hasRole(RoleSpec.SESSION_COLD_SPARE);
+                boolean own = host.gatewayOrDefault() == gateway;
+                if (own && host.hasRole(RoleSpec.SESSION_ACTIVE)) {
+                    active = host.id();
+                }
+                if (own && (spare || host.hasRole(RoleSpec.SESSION_ACTIVE))) {
+                    hosts.add(host.id());
+                }
+            }
+            if (active != null) {
+                replaceIfStale(manifest.region(), gateway, hosts, active);
+            }
+        }
+    }
+
     /// Returns the current binding for the region.
     ///
     /// @param region the region to query
     /// @return the region's current binding, or empty if none exists
     public Optional<SessionBinding> currentBinding(final String region) {
-        return store.read(region).map(BindingWithRevision::binding);
+        return currentBinding(region, 1);
+    }
+
+    /// T-0522: returns the current binding of one gateway of the region.
+    ///
+    /// @param region the region to query
+    /// @param gateway the gateway, from 1
+    /// @return the gateway's current binding, or empty if none exists
+    public Optional<SessionBinding> currentBinding(final String region, final int gateway) {
+        return store.read(region, gateway).map(BindingWithRevision::binding);
     }
 
     private void emitAudit(final SessionBinding b, final AuditRecord.Outcome outcome,

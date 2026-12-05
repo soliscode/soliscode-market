@@ -83,7 +83,7 @@ class ClusterFormatAuthenticatorTest {
     @DisplayName("T-0543: a session with the credentials of format 2, the release before, is rejected")
     void aSessionOfTheFormatBeforeIsRejected() {
         byte[] before = {'M', 'K', 'T', 2};
-        assertThat(ClusterProtocol.FORMAT_VERSION).isEqualTo(3);
+        assertThat(ClusterProtocol.FORMAT_VERSION).isEqualTo(4);
         assertThat(ClusterFormatCredentials.matches(before)).isFalse();
         authenticator.onConnectRequest(7L, before, 1_000L);
         Proxy old = new Proxy(7L);

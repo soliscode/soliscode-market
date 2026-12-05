@@ -99,9 +99,9 @@ import com.soliscode.market.orchestrator.manifest.TopologyKind;
 /// every member's host, the cluster's ports (from `aeronBasePort + 500`: member `i` uses
 /// `+ 10 i + 1..5`), its directory, and the output stream's consumers (each session-side process's
 /// +1 port). The session-side processes send to the cluster's ingress instead of the matching
-/// channel (`--market.transport.matching-channel.type=CLUSTER`), each as a producer: the session
-/// process and its cold spare share producer 1 (a cold spare that takes over starts a newer epoch),
-/// the admin process is producer 2.
+/// channel (`--market.transport.matching-channel.type=CLUSTER`), each as a producer: a gateway's
+/// session process and its cold spare share its producer id, the gateway's number (T-0522; a cold
+/// spare that takes over starts a newer epoch), the admin process is producer 4095.
 ///
 /// **Market-data layer** (T-0266): a manifest with a `marketData` section runs `actives + spares`
 /// market-data processes on its `market-data` hosts ([MarketDataSpec]), supervised as
@@ -126,6 +126,9 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
 
     /// Where the matching cluster's ports start, from the Aeron base port (past every role's block).
     static final int CLUSTER_PORT_OFFSET = 500;
+
+    /// T-0522 (ADR 057, section 1): the admin process's producer id.
+    static final int ADMIN_PRODUCER_ID = 4095;
 
     /// Roles that send commands to the matching engine and receive its events: the session layer,
     /// and the admin process (its trading scheduler sends the schedule's transitions).
@@ -178,6 +181,12 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final int SHARD_PORT_STRIDE = 100;
     /// The start of the block of session-side endpoints for shards 1 and up.
     private static final int SHARD_OUTPUT_OFFSET = 1_000;
+    /// T-0522: where the port blocks of the session processes of gateway 2 and more start.
+    private static final int GATEWAY_PORT_OFFSET = 4_000;
+    /// T-0522: where their shard outputs start.
+    private static final int GATEWAY_SHARD_OUTPUT_OFFSET = 5_000;
+    /// The highest UDP port.
+    private static final int MAX_PORT = 65_535;
     /// Shards per session-side process in that block.
     private static final int MAX_SHARDS = 16;
     /// T-0266: the start of the market-data processes' endpoint blocks.
@@ -331,17 +340,29 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("-jar");
         cmd.add(artifact.jar());
         cmd.add("--spring.config.additional-location=file:" + artifact.configOverlay());
-        if (role == RoleSpec.SESSION_COLD_SPARE) {
+        if (role == RoleSpec.SESSION_COLD_SPARE || bindsByName(m, role)) {
             // T-0092 (Feature 036 §7): a session process, its acceptor unbound until the
-            // orchestrator names this host active.
+            // orchestrator names this host active. T-0522 (ADR 057, section 6): on a matching cluster
+            // with etcd the manifest's active starts so too, and binds only if its gateway's binding
+            // names it; it creates the binding, naming itself, only if none exists.
             cmd.add("--spring.profiles.active=" + RoleSpec.SESSION_ACTIVE.wire());
             cmd.add("--market.session.mode=COLD_SPARE");
             cmd.add("--market.session.cold-spare.host-id=" + host.id());
             cmd.add("--market.session.cold-spare.region=" + m.region());
             cmd.add("--market.session.cold-spare.etcd-endpoints=" + etcdEndpoints);
             cmd.add("--market.session.cold-spare.key-prefix=" + sessionBindingsKeyPrefix);
+            cmd.add("--market.session.cold-spare.gateway=" + host.gatewayOrDefault());
+            if (role == RoleSpec.SESSION_ACTIVE) {
+                cmd.add("--market.session.cold-spare.creates-binding=true");
+            }
         } else {
             cmd.add("--spring.profiles.active=" + role.wire());
+        }
+        // T-0522 (ADR 057, section 5): the number of gateways, which every venue process's start-up
+        // check of the sessions' gateways and the admin process's membership API read.
+        cmd.add("--market.session.gateways=" + m.gateways());
+        if ((role == RoleSpec.SESSION_ACTIVE || role == RoleSpec.SESSION_COLD_SPARE) && host.orderEntryPort() != null) {
+            cmd.add("--market.order-entry.port=" + host.orderEntryPort());
         }
         cmd.add("--market.topology=ROLE_DRIVEN");
         if (isCluster(m)) {
@@ -412,6 +433,9 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("-jar");
         cmd.add(m.artifact().jar());
         cmd.add("--spring.config.additional-location=file:" + m.artifact().configOverlay());
+        // T-0522: every venue process checks the sessions' gateways against the number of gateways (a
+        // Spring argument, after the jar: before it the java launcher would take it for a JVM option).
+        cmd.add("--market.session.gateways=" + m.gateways());
         cmd.add("--spring.profiles.active=" + RoleSpec.MARKET_DATA_PRIMARY.wire());
         cmd.add("--market.topology=ROLE_DRIVEN");
         cmd.add("--market.market-data.port=" + (processBasePort(layer) + n));
@@ -482,6 +506,12 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     }
 
     /// Whether the manifest runs its matching layer as a cluster (ADR 041).
+    /// T-0522 (ADR 057, section 6): whether a session role binds by name: on a matching cluster with
+    /// the orchestrator's etcd, every session process does, whatever its role.
+    private boolean bindsByName(final DeploymentManifest m, final RoleSpec role) {
+        return role == RoleSpec.SESSION_ACTIVE && isCluster(m) && !etcdEndpoints.isBlank();
+    }
+
     private static boolean isCluster(final DeploymentManifest m) {
         return !processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER)).isEmpty();
     }
@@ -519,8 +549,13 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
                 cmd.add(key + "output-channel=" + shardOutput(host, role, shard));
             }
             cmd.add(MATCHING_CLUSTER + "egress-channel=aeron:udp?endpoint=" + host.address() + ":0");
-            cmd.add(MATCHING_CLUSTER + "producer-id=" + (role == RoleSpec.ADMIN_ACTIVE ? 2 : 1));
-            if (shards > 1 && role == RoleSpec.SESSION_ACTIVE && !etcdEndpoints.isBlank()) {
+            // T-0522 (ADR 057, section 1): a session process is its gateway's producer (its cold spare
+            // shares it); the admin process is producer 4095.
+            cmd.add(MATCHING_CLUSTER + "producer-id=" + (role == RoleSpec.ADMIN_ACTIVE ? ADMIN_PRODUCER_ID
+                : host.gatewayOrDefault()));
+            // T-0522 (ADR 057, section 5): with several gateways no gateway follows migrations, and the
+            // coordinator refuses a live move until T-0525 removes it.
+            if (shards > 1 && role == RoleSpec.SESSION_ACTIVE && !etcdEndpoints.isBlank() && m.gateways() == 1) {
                 // ADR 041 "Migration": the session's agent moves instruments between the shards,
                 // following the coordinator's migration records.
                 cmd.add("--market.migration.etcd-endpoints=" + etcdEndpoints);
@@ -606,8 +641,10 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         if (shard == 0) {
             return endpoint(host, role, 1);
         }
-        return "aeron:udp?endpoint=" + host.address() + ":"
-            + (aeronBasePort + SHARD_OUTPUT_OFFSET + MAX_SHARDS * role.ordinal() + shard);
+        int gatewayBlock = gatewayBlock(host, role);
+        return "aeron:udp?endpoint=" + host.address() + ":" + (gatewayBlock < 0
+            ? aeronBasePort + SHARD_OUTPUT_OFFSET + MAX_SHARDS * role.ordinal() + shard
+            : aeronBasePort + GATEWAY_SHARD_OUTPUT_OFFSET + MAX_SHARDS * gatewayBlock + shard);
     }
 
     /// Every session-side process's endpoint of a shard's output stream, and (T-0266) every
@@ -663,7 +700,58 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// `aeron:udp?endpoint=<host address>:<port>` of one of a process's four ports.
     @SuppressWarnings("EnumOrdinal")
     private String endpoint(final HostSpec host, final RoleSpec role, final int offset) {
-        return UDP_ENDPOINT + host.address() + ":" + (aeronBasePort + 4 * role.ordinal() + offset);
+        int gatewayBlock = gatewayBlock(host, role);
+        int port = gatewayBlock < 0 ? aeronBasePort + 4 * role.ordinal() + offset
+            : aeronBasePort + GATEWAY_PORT_OFFSET + 4 * gatewayBlock + offset;
+        return UDP_ENDPOINT + host.address() + ":" + port;
+    }
+
+    /// T-0522: the ports a manifest's gateways of 2 and more would get are valid, and no two of their
+    /// processes on one address share one (the gateways' blocks run into each other past 125 gateways
+    /// on one address, and past the port range sooner from a high base port).
+    @Override
+    public List<String> problems(final DeploymentManifest m) {
+        List<String> problems = new ArrayList<>();
+        java.util.Map<String, String> owners = new java.util.HashMap<>();
+        for (final HostRole process : processes(m, EnumSet.of(RoleSpec.SESSION_ACTIVE, RoleSpec.SESSION_COLD_SPARE))) {
+            if (gatewayBlock(process.host(), process.role()) < 0) {
+                continue;
+            }
+            // The endpoints a session process listens on: its events (+1) and the admin broadcast (+2); +0 is
+            // a matching role's, +3 the admin process's.
+            List<String> endpoints = new ArrayList<>();
+            endpoints.add(endpoint(process.host(), process.role(), 1));
+            endpoints.add(endpoint(process.host(), process.role(), 2));
+            for (int shard = 1; shard < m.matchingShards(); shard++) {
+                endpoints.add(shardOutput(process.host(), process.role(), shard));
+            }
+            String name = process.host().id() + ":" + process.role().wire();
+            for (final String endpoint : endpoints) {
+                String address = endpoint.substring(endpoint.indexOf("endpoint=") + "endpoint=".length());
+                int port = Integer.parseInt(address.substring(address.lastIndexOf(':') + 1));
+                String owner = owners.putIfAbsent(address, name);
+                if (port > MAX_PORT) {
+                    problems.add(name + " (gateway " + process.host().gatewayOrDefault() + ") would get port " + port
+                        + ", past " + MAX_PORT + ": fewer gateways, or a lower aeron-base-port");
+                } else if (owner != null && !owner.equals(name)) {
+                    problems.add(name + " and " + owner + " would share " + address
+                        + ": put gateways on more addresses");
+                }
+            }
+        }
+        return problems;
+    }
+
+    /// T-0522 (ADR 057, section 5): a session process of gateway 2 or more has a port block of its own
+    /// (its active's, then its spare's), from `aeronBasePort + 4000`, and its shard outputs from
+    /// `aeronBasePort + 5000`, so that gateways on one address do not share ports (gateway 1 keeps
+    /// the role's block); -1 for any other process.
+    private static int gatewayBlock(final HostSpec host, final RoleSpec role) {
+        boolean spare = role == RoleSpec.SESSION_COLD_SPARE;
+        if ((!spare && role != RoleSpec.SESSION_ACTIVE) || host.gatewayOrDefault() <= 1) {
+            return -1;
+        }
+        return 2 * (host.gatewayOrDefault() - 2) + (spare ? 1 : 0);
     }
 
     /// The endpoints, at `offset`, of every process of the deployment that runs one of `roles`,

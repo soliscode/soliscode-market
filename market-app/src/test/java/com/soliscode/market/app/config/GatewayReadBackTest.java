@@ -78,6 +78,26 @@ class GatewayReadBackTest {
     }
 
     @Test
+    @DisplayName("T-0522: a binding that no longer names this host, read after the replica is chosen, stops the "
+            + "read-back before any epoch is opened, and it can run again")
+    void aBindingThatMovedStopsBeforeTheEpochs() {
+        FakeShard shard = new FakeShard("s0", 10L);
+        replica("r1").headings.add(heading(true, false, 0L));
+        replica("r1").headings.add(heading(true, false, 0L));
+        replica("r1").states.add(new Answer<>(Status.OK, state(10L)));
+        GatewayReadBack readBack = readBack(List.of(shard), List.of("r1"), new FakeInstaller(), false);
+        java.util.concurrent.atomic.AtomicBoolean named = new java.util.concurrent.atomic.AtomicBoolean();
+        readBack.checkBeforeEpochs(named::get);
+
+        assertThatThrownBy(readBack::run).isInstanceOf(GatewayReadBack.NotNamed.class);
+        assertThat(steps).as("no epoch opened").doesNotContain("s0.openEpoch");
+
+        named.set(true);
+        assertThat(readBack.run().replica()).isEqualTo("r1");
+        assertThat(steps).contains("s0.openEpoch");
+    }
+
+    @Test
     @DisplayName("a second run does nothing and returns the first one's result")
     void aSecondRunReturnsTheFirstResult() {
         FakeShard shard = new FakeShard("s0", 10L);

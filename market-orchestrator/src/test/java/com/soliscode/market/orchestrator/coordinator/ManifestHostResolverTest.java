@@ -459,6 +459,80 @@ class ManifestHostResolverTest {
             new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null));
     }
 
+    /// T-0522: two gateways, each with its cold spare, on three members' hosts with two shards.
+    private static DeploymentManifest twoGateways() {
+        return new DeploymentManifest(1, TopologyKind.D, "us-test", new ArtifactSpec(JAR, OVERLAY),
+            List.of(
+                new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ADMIN_ACTIVE,
+                    RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.SESSION_COLD_SPARE, RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-3", "10.0.0.3", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_MEMBER), 2),
+                new HostSpec("host-4", "10.0.0.4", List.of(RoleSpec.SESSION_COLD_SPARE), 2)),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 2);
+    }
+
+    @Test
+    @DisplayName("T-0522: each gateway's processes are its producer and bind by name; the admin is 4095; no gateway "
+            + "follows migrations when there are several")
+    void eachGatewayIsItsProducerAndBindsByName() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(twoGateways()), TRANSPORT_ROOT,
+            41000, "http://etcd:2379", "/market/orchestrator/session/");
+        String m = "market.transport.matching-channel.cluster.";
+        var one = args(resolver, "host-1:session-active");
+        var oneSpare = args(resolver, "host-2:session-cold-spare");
+        var two = args(resolver, "host-3:session-active");
+        var twoSpare = args(resolver, "host-4:session-cold-spare");
+        var admin = args(resolver, "host-1:admin-active");
+
+        assertThat(one).containsEntry(m + "producer-id", "1").containsEntry("market.session.mode", "COLD_SPARE")
+            .containsEntry("market.session.cold-spare.gateway", "1")
+            .containsEntry("market.session.cold-spare.creates-binding", "true")
+            .containsEntry("spring.profiles.active", "session-active")
+            .containsEntry("market.session.gateways", "2")
+            .doesNotContainKey("market.migration.etcd-endpoints");
+        assertThat(oneSpare).containsEntry(m + "producer-id", "1")
+            .containsEntry("market.session.cold-spare.gateway", "1")
+            .doesNotContainKey("market.session.cold-spare.creates-binding");
+        assertThat(two).containsEntry(m + "producer-id", "2").containsEntry("market.session.cold-spare.gateway", "2")
+            .containsEntry("market.session.cold-spare.creates-binding", "true");
+        assertThat(twoSpare).containsEntry(m + "producer-id", "2");
+        assertThat(admin).containsEntry(m + "producer-id", "4095").containsEntry("market.session.gateways", "2");
+        assertThat(two.get(m + "output-channel")).as("gateway 2 has a port block of its own")
+            .isNotEqualTo(one.get(m + "output-channel")).isEqualTo("aeron:udp?endpoint=10.0.0.3:45001");
+        assertThat(twoSpare.get(m + "output-channel")).isEqualTo("aeron:udp?endpoint=10.0.0.4:45005");
+        assertThat(one.get(m + "shard-1.output-channel")).isNotEqualTo(two.get(m + "shard-1.output-channel"));
+        assertThat(two.get(m + "shard-1.output-channel")).isEqualTo("aeron:udp?endpoint=10.0.0.3:46001");
+        assertThat(twoGateways().gateways()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("T-0522: the gateways' ports are checked: past 65535, or shared on one address, the manifest is "
+            + "refused")
+    void theGatewaysPortsAreChecked() {
+        assertThat(new ManifestHostResolver(() -> Optional.empty(), TRANSPORT_ROOT, 41000).problems(twoGateways()))
+            .isEmpty();
+        assertThat(new ManifestHostResolver(() -> Optional.empty(), TRANSPORT_ROOT, 61000).problems(twoGateways()))
+            .as("from a base of 61000 gateway 2's shard output is past 65535")
+            .anyMatch(p -> p.contains("past 65535"));
+        DeploymentManifest crowded = new DeploymentManifest(1, TopologyKind.C, "us-test",
+            new ArtifactSpec(JAR, OVERLAY),
+            List.of(
+                new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "10.0.0.9", List.of(RoleSpec.SESSION_ACTIVE), 2),
+                new HostSpec("host-3", "10.0.0.9", List.of(RoleSpec.SESSION_ACTIVE), 127)),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 2);
+        DeploymentManifest oneShard = new DeploymentManifest(1, TopologyKind.C, "us-test",
+            new ArtifactSpec(JAR, OVERLAY), List.of(
+                new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.MATCHING_MEMBER)),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.SESSION_ACTIVE), 2)),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 1);
+        assertThat(new ManifestHostResolver(() -> Optional.empty(), TRANSPORT_ROOT, 61533).problems(oneShard))
+            .as("gateway 2's +3 (65536) is the admin process's offset, which a gateway never uses").isEmpty();
+        assertThat(new ManifestHostResolver(() -> Optional.empty(), TRANSPORT_ROOT, 41000).problems(crowded))
+            .as("gateway 127's block runs into gateway 2's shard outputs on one address")
+            .anyMatch(p -> p.contains("would share 10.0.0.9:"));
+    }
+
     @Test
     @DisplayName("each member gets its id every members host the clusters ports and its own directory")
     void eachMemberGetsItsIdEveryMembersHostTheClustersPortsAndItsOwnDirectory() {
@@ -498,7 +572,7 @@ class ManifestHostResolverTest {
         assertThat(session).containsEntry(m + "producer-id", "1");
         assertThat(spare).as("a cold spare replaces the session process: same producer, newer epoch")
             .containsEntry(m + "producer-id", "1");
-        assertThat(admin).containsEntry(m + "producer-id", "2");
+        assertThat(admin).as("T-0522: the admin process is producer 4095").containsEntry(m + "producer-id", "4095");
         assertThat(spare.get(m + "egress-channel")).isEqualTo("aeron:udp?endpoint=10.0.0.2:0");
 
         List<String> destinations = List.of(args(resolver, "host-3:matching-member")

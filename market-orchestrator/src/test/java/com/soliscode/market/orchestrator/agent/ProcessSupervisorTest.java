@@ -137,6 +137,35 @@ class ProcessSupervisorTest {
         }
     }
 
+    @Test
+    @DisplayName("T-0522: fenced exits (status 71) restart the role without opening its breaker")
+    void fencedExitsAreNotCounted() throws IOException {
+        supervisor = supervisor(2);
+        Path count = dir.resolve("count");
+        Path script = dir.resolve("fenced.sh");
+        // Exits 71 on its first three runs (more than the breaker's limit of 2), then stays up.
+        Files.writeString(script, "#!/bin/sh\necho x >> \"" + count + "\"\n"
+            + "if [ \"$(wc -l < \"" + count + "\")\" -le 3 ]; then exit 71; fi\nexec sleep 30\n");
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
+        supervisor.start("gateway", List.of(script.toString()));
+        awaitTrue(() -> events.stream().filter("gateway:STARTED"::equals).count() == 4);
+        assertThat(events).containsExactlyInAnyOrder("gateway:STARTED", "gateway:RESTARTING_AFTER_FENCE",
+            "gateway:STARTED", "gateway:RESTARTING_AFTER_FENCE", "gateway:STARTED",
+            "gateway:RESTARTING_AFTER_FENCE", "gateway:STARTED");
+        assertThat(supervisor.breaker("gateway").orElseThrow().isOpen()).isFalse();
+        assertThat(supervisor.get("gateway").orElseThrow().isRunning()).isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0522: an exit's status is recorded, and any status but 71 counts as a crash")
+    void anExitStatusIsRecordedAndCounted() {
+        supervisor = supervisor(1);
+        supervisor.start("failing", List.of("sh", "-c", "exit 72"));
+        awaitTrue(() -> events.contains("failing:CIRCUIT_OPEN"));
+        assertThat(events).containsExactly("failing:STARTED", "failing:CIRCUIT_OPEN");
+        assertThat(supervisor.get("failing").orElseThrow().lastExitCode()).contains(72);
+    }
+
     private ProcessSupervisor supervisor(final int breakerThreshold) {
         return new ProcessSupervisor(Duration.ofSeconds(2),
             () -> new CircuitBreaker(breakerThreshold, Duration.ofMinutes(5)),

@@ -97,7 +97,15 @@ class ManifestHostResolverMarketDataTest {
             .containsEntry("market.artio.market-data.outbound-library-stream", "6013")
             .doesNotContainKey("market.md-sbe.enabled");
         assertThat(args(resolver, "host-1:market-data-0")).containsEntry("market.market-data.port", "9900")
-            .containsEntry(cluster + "output-channel", "aeron:udp?endpoint=10.0.0.1:43000");
+            .containsEntry(cluster + "output-channel", "aeron:udp?endpoint=10.0.0.1:43000")
+            .as("T-0522: every venue process checks the sessions' gateways")
+            .containsEntry("market.session.gateways", "1");
+        for (final String process : List.of("host-1:market-data-0", "host-1:session-active")) {
+            List<String> command = resolver.resolve(process).command();
+            int jar = command.indexOf("-jar");
+            assertThat(command.subList(0, jar)).as("%s: no Spring argument before -jar, where java would refuse it",
+                process).noneMatch(arg -> arg.startsWith("--market.") || arg.startsWith("--spring."));
+        }
     }
 
     @Test

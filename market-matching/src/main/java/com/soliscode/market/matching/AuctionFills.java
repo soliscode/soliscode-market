@@ -49,6 +49,7 @@ final class AuctionFills {
         OrderState state = orders.getState(orderId);
         int side = state != null ? state.side() : 0;
         int accountId = state != null ? state.accountId() : 0;
+        int sessionId = state != null ? state.sessionId() : 0;
         long leaves = orders.applyAuctionFill(orderId, qty, book, processor.matchingEngine.orderEntryPool(),
                 processor.matchingEngine.clock().nanos());
         event.reset();
@@ -64,6 +65,7 @@ final class AuctionFills {
                 .executionTimestampNs(processor.matchingEngine.clock().nanos())
                 .clOrdId("")
                 .fillId(fillId)
+                .sessionId(sessionId) // T-0522
                 .attribution(0, side, accountId); // T-0271
         processor.routeEvent(event);
     }

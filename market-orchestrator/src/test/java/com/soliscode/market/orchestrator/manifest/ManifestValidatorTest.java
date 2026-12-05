@@ -301,6 +301,61 @@ class ManifestValidatorTest {
 
     /// Topology D as ADR 027 and ADR 041 have it, with an aggregation replica on each host that does
     /// not hold the active session (T-0513, ADR 056): the gateways read their state back from one.
+    @Test
+    @DisplayName("T-0522: several gateways need one active and, in D, one spare each, numbered 1 to N, and refuse RFQ")
+    void severalGatewaysAreChecked() {
+        DeploymentManifest base = canonicalTopologyD();
+        List<HostSpec> hosts = new java.util.ArrayList<>();
+        for (final HostSpec host : base.hosts()) {
+            hosts.add(new HostSpec(host.id(), host.address(), host.roles().stream()
+                .filter(r -> r != RoleSpec.RFQ_ACTIVE && r != RoleSpec.RFQ_STANDBY).toList()));
+        }
+        hosts.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ORCHESTRATOR_AGENT),
+            2));
+        DeploymentManifest noSpare = with(base, hosts);
+        assertThat(validator.validate(noSpare).errors())
+            .anyMatch(e -> e.contains("gateway 2 needs exactly 1 session-cold-spare"));
+
+        hosts.add(new HostSpec("host-5", "10.1.0.14", List.of(RoleSpec.SESSION_COLD_SPARE,
+            RoleSpec.ORCHESTRATOR_AGENT), 2));
+        assertThat(validator.validate(with(base, hosts)).errors()).noneMatch(e -> e.contains("gateway"));
+
+        List<HostSpec> withRfq = new java.util.ArrayList<>(base.hosts());
+        withRfq.addAll(hosts.subList(3, 5));
+        assertThat(validator.validate(with(base, withRfq)).errors())
+            .anyMatch(e -> e.contains("RFQ cannot run with several gateways"));
+
+        List<HostSpec> gap = new java.util.ArrayList<>(hosts.subList(0, 3));
+        gap.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ORCHESTRATOR_AGENT),
+            3));
+        gap.add(new HostSpec("host-5", "10.1.0.14", List.of(RoleSpec.SESSION_COLD_SPARE,
+            RoleSpec.ORCHESTRATOR_AGENT), 3));
+        gap.add(new HostSpec("host-6", "10.1.0.15", List.of(RoleSpec.ORCHESTRATOR_AGENT), 2));
+        assertThat(validator.validate(with(base, gap)).errors())
+            .anyMatch(e -> e.contains("gateway 2 needs exactly 1 session-active host (got 0)"))
+            .anyMatch(e -> e.contains("Host host-6 names gateway 2 but has no session role"));
+
+        List<HostSpec> tooMany = new java.util.ArrayList<>(hosts.subList(0, 3));
+        tooMany.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE), 4095));
+        assertThat(validator.validate(with(base, tooMany)).errors())
+            .anyMatch(e -> e.contains("gateways go up to 4094"));
+
+        List<HostSpec> zero = new java.util.ArrayList<>(hosts);
+        zero.add(new HostSpec("host-8", "10.1.0.17", List.of(RoleSpec.SESSION_COLD_SPARE), 0));
+        assertThat(validator.validate(with(base, zero)).errors()).anyMatch(e -> e.contains("gateways start at 1"));
+
+        DeploymentManifest b = new DeploymentManifest(1, TopologyKind.B, "r", base.artifact(), List.of(
+            new HostSpec("b-1", "10.2.0.1", List.of(RoleSpec.SESSION_ACTIVE)),
+            new HostSpec("b-2", "10.2.0.2", List.of(RoleSpec.SESSION_ACTIVE), 2)), base.secrets(),
+            base.observability());
+        assertThat(validator.validate(b).errors()).anyMatch(e -> e.contains("Topology B has none"));
+    }
+
+    private static DeploymentManifest with(final DeploymentManifest base, final List<HostSpec> hosts) {
+        return new DeploymentManifest(base.version(), base.topology(), base.region(), base.artifact(), hosts,
+            base.secrets(), base.observability(), base.eventFeed(), base.matchingShards(), base.marketData());
+    }
+
     private static DeploymentManifest canonicalTopologyD() {
         return new DeploymentManifest(
             1,

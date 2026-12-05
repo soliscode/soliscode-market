@@ -60,7 +60,22 @@ class MatchingChannelSettingsTest {
         while (exits.isEmpty() && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(5);
         }
-        assertThat(exits).containsExactly(AeronClientTerminationGuard.FENCED_EXIT_CODE);
+        assertThat(exits).as("T-0522: a restored log is a stop to read back, and the first stop wins")
+                .containsExactly(AeronClientTerminationGuard.READ_BACK_EXIT_CODE);
+
+        // T-0522 (ADR 057, section 7): a newer epoch, and only that, stops with the fenced status.
+        List<Integer> fencedExits = new CopyOnWriteArrayList<>();
+        AeronClientTerminationGuard fencedGuard =
+                new AeronClientTerminationGuard(60_000L, 60_000L, fencedExits::add, code -> { });
+        ClusterSessionTransport fencedShard = mock(ClusterSessionTransport.class);
+        MatchingChannelCluster.watch(new ClusterSessionTransport[] {fencedShard}, gateway, fencedGuard, "session");
+        verify(fencedShard).onFenced(listener.capture());
+        listener.getValue().onFenced(ClusterCommandClient.Fenced.NEWER_EPOCH);
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (fencedExits.isEmpty() && System.nanoTime() < deadline) {
+            TimeUnit.MILLISECONDS.sleep(5);
+        }
+        assertThat(fencedExits).containsExactly(AeronClientTerminationGuard.FENCED_EXIT_CODE);
 
         // Any other producer (the admin process): fenced the same way, but no alive entry, and it
         // opens its epoch again after a restore. With no guard a fence is only logged.
@@ -104,8 +119,8 @@ class MatchingChannelSettingsTest {
         while (exits.isEmpty() && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(5);
         }
-        assertThat(exits).as("it stops as a fenced gateway does, and reads back at its next start")
-                .containsExactly(AeronClientTerminationGuard.FENCED_EXIT_CODE);
+        assertThat(exits).as("it stops to read back at its next start (T-0522: status 72, counted)")
+                .containsExactly(AeronClientTerminationGuard.READ_BACK_EXIT_CODE);
 
         // With no guard the loss is only logged.
         ClusterSessionTransport unguarded = mock(ClusterSessionTransport.class);
@@ -140,6 +155,37 @@ class MatchingChannelSettingsTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("market.transport.matching-channel.cluster.epoch")
                 .hasMessageContaining("removed");
+    }
+
+    @Test
+    @DisplayName("T-0522: a producer id is 0 to 4095, and a session process's is a gateway's, 1 to 4094")
+    void theProducerIdIsChecked() {
+        Map<String, Object> settings = new java.util.HashMap<>();
+        settings.put("market.transport.matching-channel.cluster.ingress-endpoints", "0=localhost:9002");
+        settings.put("market.transport.matching-channel.cluster.output-channel", "aeron:udp?endpoint=localhost:9100");
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("test", settings));
+
+        for (final String ok : List.of("0", "1", "4095")) {
+            settings.put("market.transport.matching-channel.cluster.producer-id", ok);
+            assertThat(MatchingChannelCluster.Settings.of(environment).producerId()).isEqualTo(Integer.parseInt(ok));
+        }
+        for (final String bad : List.of("-1", "4096", "x")) {
+            settings.put("market.transport.matching-channel.cluster.producer-id", bad);
+            assertThatThrownBy(() -> MatchingChannelCluster.Settings.of(environment))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("market.transport.matching-channel.cluster.producer-id");
+        }
+
+        environment.setActiveProfiles("session-active");
+        settings.put("market.transport.matching-channel.cluster.producer-id", "4094");
+        assertThat(MatchingChannelCluster.Settings.of(environment).producerId()).isEqualTo(4094);
+        for (final String bad : List.of("0", "4095")) {
+            settings.put("market.transport.matching-channel.cluster.producer-id", bad);
+            assertThatThrownBy(() -> MatchingChannelCluster.Settings.of(environment))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("from 1 to 4094 in a session process");
+        }
     }
 
     @Test

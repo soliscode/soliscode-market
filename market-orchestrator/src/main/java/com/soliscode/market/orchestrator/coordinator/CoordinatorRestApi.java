@@ -8,12 +8,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.soliscode.market.orchestrator.deploy.DeployDriver;
@@ -147,7 +149,8 @@ public final class CoordinatorRestApi {
         // T-0266: a scale-down of the market-data layer must not leave a participant without its slot.
         DeploymentManifest previous = manifestStore.read().map(EtcdManifestStore.ManifestWithRevision::manifest)
             .orElse(null);
-        List<String> refusals = marketDataLayer.refusals(previous, body.manifest());
+        List<String> refusals = new java.util.ArrayList<>(marketDataLayer.refusals(previous, body.manifest()));
+        refusals.addAll(deployDriver.problems(body.manifest())); // T-0522: the ports it would give
         if (!refusals.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of(
                 "error", "manifest_invalid",
@@ -173,6 +176,7 @@ public final class CoordinatorRestApi {
             DeployHandle handle = deployDriver.startDeploy(body.manifest(), body.operator(), only, added::contains);
             return ResponseEntity.ok(Map.of("deployId", handle.deployId(), "stopped", stopped));
         }
+        sessionPolicy.replaceStaleBindings(body.manifest());
         DeployHandle handle = deployDriver.startDeploy(body.manifest(), body.operator(), only);
         return ResponseEntity.ok(Map.of(
             "deployId", handle.deployId()));
@@ -230,6 +234,14 @@ public final class CoordinatorRestApi {
     /// @return 200 with the `instrumentId`, or 409 if a migration conflicts
     @PostMapping("/migrations")
     public ResponseEntity<Map<String, Object>> startMigration(final @RequestBody MigrationRequest body) {
+        // T-0522 (ADR 057, section 5): each gateway's route is moved by its own migration follower, so
+        // with several gateways a live move is refused until T-0525 removes it.
+        int gateways = manifestStore.read().map(recorded -> recorded.manifest().gateways()).orElse(1);
+        if (gateways > 1) {
+            return ResponseEntity.status(409).body(Map.of(
+                "error", "migration_refused",
+                "message", "a live move cannot run with " + gateways + " gateways (T-0525)"));
+        }
         try {
             MigrationHandle handle = migrator.migrate(
                 body.instrumentId(),
@@ -275,9 +287,10 @@ public final class CoordinatorRestApi {
     public ResponseEntity<Map<String, Object>> bindSession(final @RequestBody SessionBindRequest body) {
         try {
             SessionBinding bound = sessionPolicy.requestBind(
-                body.region(), body.activeHostId(), body.operator());
+                body.region(), body.gatewayOrDefault(), body.activeHostId(), body.operator());
             return ResponseEntity.ok(Map.of(
                 "region", bound.region(),
+                "gateway", body.gatewayOrDefault(),
                 "activeHostId", bound.activeHostId(),
                 "boundAtEpochMillis", bound.boundAtEpochMillis()));
         } catch (final IllegalStateException e) {
@@ -322,10 +335,12 @@ public final class CoordinatorRestApi {
     /// Returns the current session binding for a region.
     ///
     /// @param region the region to query
+    /// @param gateway T-0522: the gateway, default 1
     /// @return 200 with the current binding, or 404 if none exists
     @GetMapping("/session/{region}/binding")
-    public ResponseEntity<Object> sessionBinding(final @PathVariable String region) {
-        return sessionPolicy.currentBinding(region)
+    public ResponseEntity<Object> sessionBinding(final @PathVariable String region,
+            final @RequestParam(name = "gateway", defaultValue = "1") int gateway) {
+        return sessionPolicy.currentBinding(region, gateway)
             .<ResponseEntity<Object>>map(b -> ResponseEntity.ok((Object) b))
             .orElse(ResponseEntity.status(404).body(Map.of(
                 "error", "session_binding_not_found",
@@ -419,7 +434,10 @@ public final class CoordinatorRestApi {
     /// @param region the region to bind (required)
     /// @param activeHostId the host to make active for the region (required)
     /// @param operator the operator performing the bind (required)
-    public record SessionBindRequest(String region, String activeHostId, String operator) {
+    /// @param gateway T-0522: the gateway whose binding is written; null = 1
+    public record SessionBindRequest(String region, String activeHostId, String operator,
+            @Nullable Integer gateway) {
+
         /// Validates that region, active host, and operator are present.
         public SessionBindRequest {
             if (region == null || region.isBlank()) {
@@ -431,6 +449,22 @@ public final class CoordinatorRestApi {
             if (operator == null || operator.isBlank()) {
                 throw new IllegalArgumentException("operator required");
             }
+        }
+
+        /// A request as before T-0522: gateway 1's binding.
+        ///
+        /// @param regionArg the region to bind
+        /// @param activeHostIdArg the host to make active
+        /// @param operatorArg the operator performing the bind
+        public SessionBindRequest(final String regionArg, final String activeHostIdArg, final String operatorArg) {
+            this(regionArg, activeHostIdArg, operatorArg, null);
+        }
+
+        /// The gateway, 1 when not given.
+        ///
+        /// @return the gateway
+        public int gatewayOrDefault() {
+            return gateway != null && gateway > 0 ? gateway : 1;
         }
     }
 

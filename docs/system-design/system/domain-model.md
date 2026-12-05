@@ -10,7 +10,7 @@
 
 | Field | Type | Description |
 |-------|------|-------------|
-| Order identity | Signed 64-bit integer | Monotonic integer; upper 16 bits encode session identity, lower 48 bits encode per-session counter |
+| Order identity | Signed 64-bit integer | Monotonic integer; upper 16 bits encode session identity, lower 48 bits encode per-session counter (on a matching cluster, T-0522: upper 16 bits the producer, the gateway that took the order) |
 | Instrument identity | Integer | Integer identifier mapped from symbol at startup |
 | Side | Enum | Buy or sell |
 | Order type | Enum | Limit, market, IOC, FOK, stop, stop-limit (see Order Types table below) |
@@ -22,7 +22,7 @@
 | Status | Enum | Working, filled, cancelled (maintained by matching layer) |
 | Leaves quantity | Integer | Remaining open quantity (maintained by matching layer) |
 | Cumulative quantity | Integer | Total filled quantity to date (maintained by matching layer) |
-| Session identity | Integer | Encoded in the upper 16 bits of the order identity; assigned at logon |
+| Session identity | Integer | Encoded in the upper 16 bits of the order identity; assigned at logon (on a matching cluster, T-0522: 32 bits, `(producer << 16) \| local number`, carried in commands and events) |
 
 A request to buy or sell a quantity of an instrument at a price (limit) or at market.
 
@@ -59,7 +59,7 @@ The collection of all resting stop and stop-limit orders for one instrument, ind
 
 | Field | Type | Description |
 |-------|------|-------------|
-| Session identity | Unsigned 16-bit integer | Assigned at logon; encoded in the upper 16 bits of order identities |
+| Session identity | Unsigned 16-bit integer | Assigned at logon; encoded in the upper 16 bits of order identities (on a matching cluster, T-0522: 32 bits, a field of its own) |
 | Sender/target identity pair | String pair | FIX sender and target CompID identifying the session |
 
 A stateful FIX connection identified by a sender/target identity pair.
@@ -150,7 +150,7 @@ The server-side state of a single active RFQ: its state, the collected quotes, a
 
 Session-layer record (keyed on order identity) holding all non-matching fields needed to construct FIX execution reports.
 
-**Order identity encoding:** The upper 16 bits of the order identity encode the session identity (assigned at logon); the lower 48 bits are a per-session monotonic counter. This allows the matching layer to recover the session identity from any order identity without extra metadata.
+**Order identity encoding:** The upper 16 bits of the order identity encode the session identity (assigned at logon); the lower 48 bits are a per-session monotonic counter. This allows the matching layer to recover the session identity from any order identity without extra metadata. **On a matching cluster (T-0522, ADR 057)** an order identity is `[producer:16][count:48]`, the producer being the gateway that took the order and its count raised above the producer's highest in the logs; the session is 32 bits, `(producer << 16) | local number`, and travels in commands and events as a field of its own. Topologies A, B and C keep the layout above.
 
 **`pendingReplace` flag:** When the session layer forwards a `CancelReplaceRequest` to the matching queue, it sets `pendingReplace=true` on the `OrderContext`. A subsequent `CancelReplaceRequest` or `CancelRequest` arriving while the flag is set is immediately rejected with `OrderCancelReject` (`CxlRejReason=3, OrderAlreadyInPendingStatus`); the command is **not** forwarded to the matching queue. The flag is cleared when any resolution event arrives from the matching layer: `ExecType=Replace` (replace confirmed), `ExecType=Fill` (order fully filled before replace processed), `ExecType=Cancelled` (cancel processed), or `ExecType=Rejected`. If a fill event (`ExecType=PartialFill`) arrives while `pendingReplace=true`, the fill is processed normally; the flag remains set until the replace result arrives.
 
@@ -489,8 +489,8 @@ An event sent from the matching layer to each session's inbound queue whenever t
 |------|---------------|-------------|
 | Price | 64-bit signed integer fixed-point (price × 10⁹) | Eliminates floating-point rounding; e.g. $1.23 = 1,230,000,000 |
 | Stop price | 64-bit signed integer fixed-point (× 10⁹) | Trigger price on a stop or stop-limit order; activates when the last trade price crosses it |
-| Order identity | Signed 64-bit integer | Upper 16 bits = session identity, lower 48 bits = per-session counter |
-| Session identity | Unsigned 16-bit integer | Assigned at logon; encoded in the upper 16 bits of order identities |
+| Order identity | Signed 64-bit integer | Upper 16 bits = session identity, lower 48 bits = per-session counter (on a matching cluster: upper 16 bits = the producer) |
+| Session identity | Unsigned 16-bit integer | Assigned at logon; encoded in the upper 16 bits of order identities (on a matching cluster, T-0522: 32 bits, a field of its own) |
 | Instrument identity | Signed 32-bit integer | Integer symbol mapping from config |
 | Account identity | Signed 32-bit integer | Compact ID mapped from FIX Account string; 0 = no account |
 | Side | Enum | Buy or Sell (matching layer); Buy, Sell, or TwoWay (RFQ layer) |

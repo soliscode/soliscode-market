@@ -488,6 +488,36 @@ class EndOfDayRunTest {
         assertThat(status.lastOutcome()).startsWith("COMPLETED for 2026-01-05");
     }
 
+    @Test
+    @DisplayName("T-0522: a gateway other than gateway 1 sends nothing: its triggers do nothing, an operator's run is "
+            + "refused, and at gateway 1's cut it resets its daily volumes and records the date, once")
+    void aFollowerRunsOnlyTheLocalStepsAtTheCut() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.follow();
+        assertThat(run.isFollower()).isTrue();
+        volumes.onFill(1, EQUITY, 100L, 1_000L);
+
+        assertThat(run.catchUp()).isNull();
+        assertThat(run.onAdminCutCheck()).isNull();
+        run.onInstrumentClosed(EQUITY);
+        assertThat(run.run(LocalDate.of(2026, 1, 5), "ops", "test").outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(transport.commands).as("a follower sends no command").isEmpty();
+        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).isEqualTo(100L);
+
+        run.onCut(LocalDate.of(2026, 1, 5));
+        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).as("reset at the cut").isZero();
+        assertThat(ledger.isCompleted(LocalDate.of(2026, 1, 5))).isTrue();
+        volumes.onFill(1, EQUITY, 7L, 70L);
+        run.onCut(LocalDate.of(2026, 1, 5));
+        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).as("the same cut seen again changes nothing")
+                .isEqualTo(7L);
+
+        EndOfDayRun gatewayOne = endOfDay(Trigger.SCHEDULE);
+        gatewayOne.onCut(LocalDate.of(2026, 1, 6));
+        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).as("gateway 1's run resets; its cut does nothing")
+                .isEqualTo(7L);
+    }
+
     // ---- helpers ----
 
     private EndOfDayRun endOfDay(final Trigger trigger) {

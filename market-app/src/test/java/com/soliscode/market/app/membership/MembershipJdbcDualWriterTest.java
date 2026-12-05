@@ -85,6 +85,7 @@ class MembershipJdbcDualWriterTest {
                         rfq_role               VARCHAR(16)   DEFAULT 'BOTH' NOT NULL,
                         rfq_cancel_on_disconnect BOOLEAN     DEFAULT TRUE NOT NULL,
                         protocol               VARCHAR(8)  DEFAULT 'FIX' NOT NULL,
+                        gateway                INTEGER     DEFAULT 1 NOT NULL,
                         PRIMARY KEY (sender_comp_id, target_comp_id)
                     )""");
         }

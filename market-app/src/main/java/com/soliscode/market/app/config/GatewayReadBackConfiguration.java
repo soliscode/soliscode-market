@@ -44,6 +44,7 @@ import com.soliscode.market.cluster.ClusterSessionTransport;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ExecIdGenerator;
+import com.soliscode.market.session.GatewayAssignment;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
@@ -163,8 +164,22 @@ public class GatewayReadBackConfiguration {
         OrderEntryLogonAuthenticationStrategy authentication = logonAuthentication.get();
         if (authentication != null) {
             authentication.setGatewayLogons(logons);
+            // T-0522 (ADR 057, section 5): the sessions of this gateway, its producer id.
+            authentication.setGatewayAssignment(assignment(sessionRegistry, cluster.settings().producerId()));
         }
         return readBack;
+    }
+
+    /// T-0522 (ADR 057, section 5): the sessions that gateway `gateway` serves, from reference data.
+    ///
+    /// @param sessions the session registry
+    /// @param gateway the gateway's number, its producer id
+    /// @return the assignment
+    static GatewayAssignment assignment(final SessionRegistry sessions, final int gateway) {
+        return new GatewayAssignment(gateway, compId -> {
+            SessionRegistry.SessionInfo info = sessions.findByTargetCompId(compId);
+            return info == null ? 0 : info.gateway();
+        });
     }
 
     /// Logs a participant's session out, with a text, if it is still the session of that connection:

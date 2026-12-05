@@ -73,6 +73,41 @@ class InMemoryMembershipServiceTest {
     }
 
     @Test
+    @DisplayName("T-0522: a session's gateway is one of the venue's, never changes for a client CompID, and is kept "
+            + "by an update")
+    void aSessionsGatewayNeverChanges() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.setGatewayCount(2);
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "onboarding").get();
+        NewSessionRequest onTwo = new NewSessionRequest("C2", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(), true,
+                RfqRole.BOTH, true, 2);
+        Session added = svc.addSession(onTwo, operator, "add").get();
+        assertThat(added.gateway()).isEqualTo(2);
+        assertThat(InMemoryMembershipService.applyUpdate(added, new SessionUpdate(Set.of(3), false), 2L).gateway())
+                .isEqualTo(2);
+
+        assertThat(svc.validateAddSession(new NewSessionRequest("C3", "MARKET", 1, SessionType.ORDER_ENTRY,
+                Set.of(), true, RfqRole.BOTH, true, 3), operator, "add"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("the venue has 2");
+
+        svc.removeSession("MARKET", "C2", operator, "move").get();
+        NewSessionRequest backOnOne = new NewSessionRequest("C2", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(),
+                true, RfqRole.BOTH, true, 1);
+        assertThat(svc.validateAddSession(backOnOne, operator, "add")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("is gateway 2's (a removed session)");
+        assertThat(svc.validateAddSession(onTwo, operator, "add")).as("back on its own gateway").isNull();
+
+        InMemoryMembershipService restarted = new InMemoryMembershipService();
+        restarted.setGatewayCount(2);
+        restarted.createFirm(new NewFirmRequest(1, "alpha", false), operator, "onboarding").get();
+        restarted.noteRemovedGateway("C2", 2); // its stored row, removed before this start
+        assertThat(restarted.validateAddSession(backOnOne, operator, "add")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("is gateway 2's");
+        assertThat(new NewSessionRequest("C4", "MARKET", 1, SessionType.ORDER_ENTRY, Set.of(), true).gateway())
+                .as("a request from before T-0522 is gateway 1's").isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("create firm applies and fires listener")
     void createFirmAppliesAndFiresListener() throws Exception {
         InMemoryMembershipService svc = new InMemoryMembershipService();

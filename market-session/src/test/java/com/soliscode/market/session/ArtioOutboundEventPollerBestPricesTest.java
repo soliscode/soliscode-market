@@ -60,6 +60,32 @@ class ArtioOutboundEventPollerBestPricesTest {
     }
 
     @Test
+    @DisplayName("T-0522: on a cluster another gateway's events are dropped before any lookup; its own and those of no "
+            + "session are handled")
+    void anotherGatewaysEventsAreDropped() {
+        ArtioOutboundEventPoller poller = poller();
+        poller.setSessionIds(SessionIds.cluster(1));
+
+        MatchingEvent other = mock(MatchingEvent.class);
+        when(other.eventType()).thenReturn(1);
+        when(other.orderId()).thenReturn(2L << 48 | 5L);
+        when(other.sessionId()).thenReturn(2 << 16 | 3);
+        when(other.execType()).thenReturn(com.soliscode.market.api.ExecType.CANCELLED.wireValue());
+        poller.route(other);
+        verifyNoInteractions(orders);
+
+        MatchingEvent own = mock(MatchingEvent.class);
+        when(own.eventType()).thenReturn(1);
+        when(own.orderId()).thenReturn(1L << 48 | 5L);
+        when(own.sessionId()).thenReturn(1 << 16 | 3);
+        poller.route(own);
+        org.mockito.Mockito.verify(orders).get(1L << 48 | 5L);
+
+        poller.route(bestPrices(7, 1L, 2L));
+        assertThat(cache.getBestBid(7)).as("an event of no session").isEqualTo(1L);
+    }
+
+    @Test
     @DisplayName("without a cache the event is still not an order event")
     void withoutACacheTheEventIsStillNotAnOrderEvent() {
         @SuppressWarnings("unchecked")

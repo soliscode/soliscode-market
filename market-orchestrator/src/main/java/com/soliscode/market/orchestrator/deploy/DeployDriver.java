@@ -265,6 +265,18 @@ public final class DeployDriver {
     /// @param deployId the deploy to query
     /// @return the deploy's current overall status
     public DeployStatus status(final String deployId) {
+        return statusOf(deployId);
+    }
+
+    /// T-0522: why `manifest` cannot be resolved ([HostResolver#problems]), empty when it can.
+    ///
+    /// @param manifest the manifest
+    /// @return the problems
+    public List<String> problems(final DeploymentManifest manifest) {
+        return hostResolver.problems(manifest);
+    }
+
+    private DeployStatus statusOf(final String deployId) {
         List<DeployStepRecord> steps = stateStore.readAll(deployId);
         return buildStatus(deployId, steps);
     }
@@ -437,6 +449,15 @@ public final class DeployDriver {
         /// @param processId the `<hostId>:<role>` process id to resolve
         /// @return the process's host, role, and launch command
         ProcessRef resolve(String processId);
+
+        /// T-0522: why a manifest cannot be resolved, before it is recorded (ports out of range, or two
+        /// processes on one address with one port); empty when it can.
+        ///
+        /// @param manifest the manifest
+        /// @return the problems, empty for none
+        default List<String> problems(final DeploymentManifest manifest) {
+            return List.of();
+        }
     }
 
     /// A resolved process: the host it runs on, its role, and its launch command.

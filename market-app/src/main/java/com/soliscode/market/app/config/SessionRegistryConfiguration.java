@@ -138,6 +138,7 @@ public class SessionRegistryConfiguration {
                 session.cancelOnDisconnect(),
                 session.rfqRoleOrDefault(),
                 session.rfqCancelOnDisconnectOrDefault(),
-                session.protocolOrDefault()));
+                session.protocolOrDefault(),
+                session.gatewayOrDefault())); // T-0522
     }
 }

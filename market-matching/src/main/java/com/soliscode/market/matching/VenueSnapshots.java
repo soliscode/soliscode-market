@@ -31,9 +31,11 @@ public final class VenueSnapshots {
     static final int MAGIC = 0x5653_4E50;
     /// Format version. T-0271: 2 adds each indexed fill's instrument and accounts. T-0290 (ADR 046):
     /// 3 is the layout of 2 with every price at the scale of 10⁹; 1 and 2 (prices at 10⁴) are refused.
-    static final int VERSION = 3;
-    /// The oldest version read: 3, the first at the price scale of 10⁹.
-    private static final int OLDEST_READ = 3;
+    /// T-0522 (ADR 057): 4 adds each book entry's session and each indexed fill's two sessions.
+    static final int VERSION = 4;
+    /// The oldest version read: 4. Version 3 has no sessions in its book entries, whose fills
+    /// would then reach no gateway; it is refused, never misread.
+    private static final int OLDEST_READ = 4;
     private static final int END = 0x0E4D_E4D0;
 
     private VenueSnapshots() {
@@ -113,6 +115,10 @@ public final class VenueSnapshots {
         int version = in.getInt();
         if (magic != MAGIC) {
             throw new IllegalStateException("Not a venue snapshot (magic " + Integer.toHexString(magic) + ")");
+        }
+        if (version == OLDEST_READ - 1) {
+            throw new IllegalStateException("Venue snapshot version " + version + " has no sessions in its book"
+                    + " entries (T-0522, ADR 057). Start without it: move or delete the snapshot directory.");
         }
         if (version >= 1 && version < OLDEST_READ) {
             throw new IllegalStateException("Venue snapshot version " + version + " holds prices at 4 decimals;"

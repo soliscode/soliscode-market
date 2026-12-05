@@ -464,6 +464,7 @@ final class GatewayLogons implements SessionReports {
                     .streamEventId((long) (entry.shard() + 1) << 48 | report.recordNumber())
                     .logIncarnation(report.incarnation())
                     .replaceFill(decoded.isReplaceFill())
+                    .sessionId(decoded.sessionId())
                     .attribution(decoded.instrumentId(), decoded.side(), decoded.accountId());
             reports.add(new WaitingReports.Report(entry.shard(), report.recordNumber(), event,
                     orderAfter(report.after(), symbolOf)));

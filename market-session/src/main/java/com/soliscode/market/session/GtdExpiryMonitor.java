@@ -329,7 +329,7 @@ public final class GtdExpiryMonitor implements Runnable {
             // an expiry that this monitor's thread has already taken stays a suspended order's,
             // whatever happens to the order meanwhile.
             synchronized (lock) {
-                expiryQueue.add(new GtdEntry(ctx.gtdExpireAt(), ctx.orderId(), (int) (ctx.orderId() >>> 48),
+                expiryQueue.add(new GtdEntry(ctx.gtdExpireAt(), ctx.orderId(), ctx.sessionId(),
                         ctx.instrumentId(), ctx.isSuspended()));
                 lock.notifyAll();
             }
@@ -359,7 +359,7 @@ public final class GtdExpiryMonitor implements Runnable {
         if (!expiring.remove(orderId) || !stillOpen || ctx == null) {
             return;
         }
-        register(clock.getAsLong() + RETRY_MILLIS, orderId, (int) (orderId >>> 48), ctx.instrumentId());
+        register(clock.getAsLong() + RETRY_MILLIS, orderId, ctx.sessionId(), ctx.instrumentId());
     }
 
     /// For tests: returns the number of entries currently scheduled for expiry.

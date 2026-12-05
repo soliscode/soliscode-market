@@ -60,6 +60,9 @@ public final class MatchingChannelCluster implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingChannelCluster.class);
     private static final String PREFIX = "market.transport.matching-channel.cluster.";
+    /// T-0522 (ADR 057, section 1): the highest producer id, the admin process's.
+    private static final int MAX_PRODUCER_ID = 4095;
+    private static final String SESSION_PROFILE = "session-active";
     /// T-0543: how long a gateway sends a shard nothing before it sends it an alive entry.
     private static final String ALIVE_INTERVAL = "market.session.alive-interval";
     /// T-0513: the most events of a shard's output that a gateway keeps while it reads its state back.
@@ -174,9 +177,12 @@ public final class MatchingChannelCluster implements AutoCloseable {
             LOG.error("Matching channel ({}): the producer is fenced ({}), and sends nothing more", name, reason);
             return;
         }
-        guard.stopFenced(name + ": " + (reason == ClusterCommandClient.Fenced.LOG_RESTORED
-                ? "the shard's log was restored under this process"
-                : "another process of this producer has opened a newer epoch"));
+        // T-0522 (ADR 057, section 7): 71 for a fence only; a restored log is a stop to read back (72).
+        if (reason == ClusterCommandClient.Fenced.LOG_RESTORED) {
+            guard.stopToReadBack(name + ": the shard's log was restored under this process");
+        } else {
+            guard.stopFenced(name + ": another process of this producer has opened a newer epoch");
+        }
     }
 
     /// T-0513 (ADR 056, section 4, step 5): a gateway that has fallen so far behind a shard's output
@@ -188,7 +194,7 @@ public final class MatchingChannelCluster implements AutoCloseable {
             LOG.error("Matching channel ({}): the leader no longer holds the output that this gateway lacks", name);
             return;
         }
-        guard.stopFenced(name + ": the leader no longer holds the output that this gateway lacks");
+        guard.stopToReadBack(name + ": the leader no longer holds the output that this gateway lacks");
     }
 
     /// Whether this process's producer is fenced in a shard (T-0543): it then serves nothing more,
@@ -286,8 +292,31 @@ public final class MatchingChannelCluster implements AutoCloseable {
                     environment.getProperty(PREFIX + "output-stream-id", Integer.class,
                             ClusterProtocol.OUTPUT_STREAM_ID),
                     environment.getProperty(PREFIX + "egress-channel", "aeron:udp?endpoint=localhost:0"),
-                    Integer.parseInt(required(environment, "producer-id")),
+                    producerId(environment),
                     environment.getProperty(PREFIX + "resend-after-ms", Long.class, 2_000L));
+        }
+
+        /// T-0522 (ADR 057, section 1): the producer id, 0 to 4095 (0: a process that sends no
+        /// commands, a market-data process); a session process is a gateway, 1 to 4094 (4095 is the
+        /// admin process's).
+        static int producerId(final Environment environment) {
+            String text = required(environment, "producer-id").strip();
+            int id;
+            try {
+                id = Integer.parseInt(text);
+            } catch (final NumberFormatException e) {
+                throw new IllegalStateException(PREFIX + "producer-id must be a number from 0 to "
+                        + MAX_PRODUCER_ID + ", not " + text, e);
+            }
+            boolean gateway = environment.matchesProfiles(SESSION_PROFILE);
+            int low = gateway ? 1 : 0;
+            int high = gateway ? MAX_PRODUCER_ID - 1 : MAX_PRODUCER_ID;
+            if (id < low || id > high) {
+                throw new IllegalStateException(PREFIX + "producer-id is " + id + "; it must be from " + low
+                        + " to " + high + (gateway ? " in a session process (a gateway's number; "
+                        + MAX_PRODUCER_ID + " is the admin process's)" : ""));
+            }
+            return id;
         }
 
         private static String required(final Environment environment, final String key) {

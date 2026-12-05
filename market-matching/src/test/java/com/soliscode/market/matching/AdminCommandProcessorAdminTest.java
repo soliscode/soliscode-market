@@ -134,7 +134,7 @@ class AdminCommandProcessorAdminTest {
     void theBustWindowComesBackFromASnapshotWithEachFillsInstrumentAndAccounts() {
         AdminCommandProcessor source = new AdminCommandProcessor(
                 new InstrumentStateStore[0], new InstrumentProcessor[0], new FillEntryPool(4), 16);
-        source.recordFill(7L, 100L, 200L, PX, 10L, 3, 11, 12);
+        source.recordFill(7L, 100L, 200L, PX, 10L, 3, 11, 12, 0x10001, 0x20002);
         SnapshotBuffer out = SnapshotBuffer.forWriting().reset(true);
         source.writeFillIndex(out);
         byte[] bytes = out.toByteArray();
@@ -149,6 +149,8 @@ class AdminCommandProcessorAdminTest {
         assertThat(entry.instrumentId()).isEqualTo(3);
         assertThat(entry.buyAccountId()).isEqualTo(11);
         assertThat(entry.sellAccountId()).isEqualTo(12);
+        assertThat(entry.buySessionId()).as("T-0522: the sessions survive a snapshot").isEqualTo(0x10001);
+        assertThat(entry.sellSessionId()).isEqualTo(0x20002);
         assertThat(entry.busted()).isFalse();
     }
 
@@ -177,7 +179,7 @@ class AdminCommandProcessorAdminTest {
     void aSnapshotsFillsAreNotRestoredWhileFillsAreNotRecorded() {
         AdminCommandProcessor source = new AdminCommandProcessor(
                 new InstrumentStateStore[0], new InstrumentProcessor[0], new FillEntryPool(4), 16);
-        source.recordFill(7L, 100L, 200L, PX, 10L, 3, 11, 12);
+        source.recordFill(7L, 100L, 200L, PX, 10L, 3, 11, 12, 0x10001, 0x20002);
         SnapshotBuffer out = SnapshotBuffer.forWriting().reset(true);
         source.writeFillIndex(out);
         byte[] bytes = out.toByteArray();

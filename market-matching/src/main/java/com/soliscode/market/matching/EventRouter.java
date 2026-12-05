@@ -18,7 +18,10 @@ import com.soliscode.market.api.Transport;
 /// in Topology A) the event is appended to it and nothing else: the session layer reads the
 /// journal. Without one (the cluster topology, whose session transport is the shard's output
 /// stream, or a channel that pushes events) the event is written to the event log, if there is
-/// one, and handed to its session's transport, which encodes it at once.
+/// one, and handed to the shard's one output transport, which encodes it at once. T-0522 (ADR
+/// 057, section 2): every event goes to that one output, whatever its session; each gateway
+/// keeps its own sessions' events. (It was an array of 256 transports, all the same one, indexed
+/// by the order id's top 16 bits, which dropped an event of a session number of 256 or more.)
 ///
 /// The event is first copied (with the instrument, T-0271) into a stable entry: the engine's own
 /// event objects are reused on the next command.
@@ -30,7 +33,7 @@ final class EventRouter {
 
     private final int instrumentId;
     private final @Nullable EventLogWriter eventLogWriter;
-    private final Transport<MatchingCommand, MatchingEvent>[] sessionTransports;
+    private final @Nullable Transport<MatchingCommand, MatchingEvent> output;
     private final ClobMatchingEngine.MutableMatchingEventImpl[] copies =
             new ClobMatchingEngine.MutableMatchingEventImpl[COPY_RING_SIZE];
     private int next;
@@ -40,7 +43,7 @@ final class EventRouter {
             final Transport<MatchingCommand, MatchingEvent>[] sessionTransportsArg) {
         this.instrumentId = instrumentIdArg;
         this.eventLogWriter = eventLogWriterArg;
-        this.sessionTransports = sessionTransportsArg;
+        this.output = firstOf(sessionTransportsArg);
         for (int i = 0; i < COPY_RING_SIZE; i++) {
             copies[i] = new ClobMatchingEngine.MutableMatchingEventImpl();
         }
@@ -67,13 +70,25 @@ final class EventRouter {
         if (eventLogWriter != null) {
             eventLogWriter.append(copy); // Rule P-04: persisted before it is routed
         }
-        int sessionId = (int) (copy.orderId() >>> 48);
-        if (sessionId >= 0 && sessionId < sessionTransports.length && sessionTransports[sessionId] != null) {
+        Transport<MatchingCommand, MatchingEvent> out = output;
+        if (out != null) {
             @SuppressWarnings("unchecked")
             Transport<MatchingEvent, MatchingCommand> sessionTransport =
-                    (Transport<MatchingEvent, MatchingCommand>) (Transport<?, ?>) sessionTransports[sessionId];
+                    (Transport<MatchingEvent, MatchingCommand>) (Transport<?, ?>) out;
             sessionTransport.send(copy);
         }
+    }
+
+    /// The shard's output: the first transport given (the composition gives the same one in
+    /// every slot).
+    private static @Nullable Transport<MatchingCommand, MatchingEvent> firstOf(
+            final Transport<MatchingCommand, MatchingEvent>[] transports) {
+        for (final Transport<MatchingCommand, MatchingEvent> transport : transports) {
+            if (transport != null) {
+                return transport;
+            }
+        }
+        return null;
     }
 
     private ClobMatchingEngine.MutableMatchingEventImpl copy(final MatchingEvent src) {
@@ -93,6 +108,7 @@ final class EventRouter {
             .executionTimestampNs(src.executionTimestampNs())
             .clOrdId(src.clOrdId())
             .replaceFill(src.isReplaceFill())
+            .sessionId(src.sessionId())
             .attribution(src.instrumentId() != 0 ? src.instrumentId() : instrumentId, src.side(), src.accountId());
         return copy;
     }

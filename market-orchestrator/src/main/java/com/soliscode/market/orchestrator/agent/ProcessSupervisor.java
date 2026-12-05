@@ -47,6 +47,13 @@ import org.slf4j.LoggerFactory;
 /// single `ProcessSupervisor`. All public methods are thread-safe.
 public final class ProcessSupervisor {
 
+    /// T-0522 (ADR 057 section 7): the exit status of a venue process that a shard fenced (a newer
+    /// epoch of its producer). It is restarted and not counted towards the circuit breaker.
+    public static final int FENCED_EXIT_STATUS = 71;
+
+    /// The exit status recorded when it is not known (a process the agent re-attached to).
+    public static final int UNKNOWN_EXIT_STATUS = -1;
+
     private static final Logger LOG = LoggerFactory.getLogger(ProcessSupervisor.class);
 
     private final Duration gracefulShutdownTimeout;
@@ -160,7 +167,7 @@ public final class ProcessSupervisor {
         SupervisedProcess sp = new SupervisedProcess(role, command).withHandle(handle, startedAtNs);
         processes.put(role, sp);
         stopRequested.put(role, false);
-        wireOnExit(role, handle);
+        wireOnExit(role, process);
 
         LOG.info("Started role={} pid={} cmd={}", role, handle.pid(), command);
         auditSink.accept(role, AgentEvent.STARTED);
@@ -171,21 +178,21 @@ public final class ProcessSupervisor {
     // report. (Not kept in a variable: ErrorProne asks for `_`, which Checkstyle refuses as a name.)
     @SuppressWarnings("FutureReturnValueIgnored")
     private void wireOnExit(final String role, final ProcessHandle handle) {
-        handle.onExit().whenComplete((_, err) -> onProcessExit(role, err));
+        handle.onExit().whenComplete((_, err) -> onProcessExit(role, UNKNOWN_EXIT_STATUS, err));
     }
 
-    private void onProcessExit(final String role, final @Nullable Throwable err) {
+    /// T-0522: a process the agent started is watched through its `Process`, which has its exit
+    /// status (a `ProcessHandle` has none).
+    // See the overload above for why the stage is not kept.
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private void wireOnExit(final String role, final Process process) {
+        process.onExit().whenComplete((p, err) ->
+                onProcessExit(role, p != null ? p.exitValue() : UNKNOWN_EXIT_STATUS, err));
+    }
+
+    private void onProcessExit(final String role, final int exitCode, final @Nullable Throwable err) {
         if (err != null) {
             LOG.warn("onExit completed with throwable for role={}: {}", role, err.getMessage());
-        }
-        int exitCode = -1;
-        try {
-            // ProcessHandle does not expose exitValue; only the Process does.
-            // We retain the Process internally? — for simplicity we record -1 and
-            // let the OS report the exit elsewhere (lsof / pid file).
-            exitCode = -1;
-        } catch (final Exception ignored) {
-            // ignored
         }
 
         SupervisedProcess prior = processes.get(role);
@@ -200,7 +207,18 @@ public final class ProcessSupervisor {
             return;
         }
 
+        // T-0522 (ADR 057 section 7): a fenced process is restarted and not counted. Started again,
+        // it reads its gateway's binding, and waits as a spare unless the binding names it.
+        if (exitCode == FENCED_EXIT_STATUS) {
+            LOG.info("Role {} exited fenced (status {}); restarting, not counted towards the circuit breaker",
+                role, exitCode);
+            auditSink.accept(role, AgentEvent.RESTARTING_AFTER_FENCE);
+            restartAfterCrash(role, prior);
+            return;
+        }
+
         // Unexpected exit → consult breaker
+        LOG.warn("Role {} exited unexpectedly (status {})", role, exitCode);
         if (recordCrash(role)) {
             LOG.warn("Circuit OPEN for role {} — auto-restart disabled until operator reset",
                 role);
@@ -313,6 +331,8 @@ public final class ProcessSupervisor {
         START_FAILED,
         /// A process is being restarted after a crash.
         RESTARTING_AFTER_CRASH,
+        /// T-0522: a process is being restarted after a fenced exit (status 71), not counted.
+        RESTARTING_AFTER_FENCE,
         /// A role's circuit breaker opened.
         CIRCUIT_OPEN,
         /// A role's circuit breaker was reset.

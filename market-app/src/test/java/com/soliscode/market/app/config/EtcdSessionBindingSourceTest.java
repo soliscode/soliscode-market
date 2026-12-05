@@ -29,6 +29,13 @@ class EtcdSessionBindingSourceTest {
     }
 
     @Test
+    @DisplayName("T-0522: gateway 1's binding is the region's key from before; the others' have the gateway in it")
+    void eachGatewayHasItsKey() {
+        assertThat(EtcdSessionBindingSource.key("/p/", "r", 1)).isEqualTo("/p/r/active-binding");
+        assertThat(EtcdSessionBindingSource.key("/p/", "r", 3)).isEqualTo("/p/r/gateway-3/active-binding");
+    }
+
+    @Test
     @DisplayName("a record without an active host names none")
     void aRecordWithoutAnActiveHostNamesNone() {
         assertThat(EtcdSessionBindingSource.activeHost(ByteSequence.from("{}", StandardCharsets.UTF_8))).isNull();

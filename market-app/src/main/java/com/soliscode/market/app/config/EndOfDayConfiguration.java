@@ -84,6 +84,7 @@ public class EndOfDayConfiguration {
     /// @param testReset the test reset, where it is enabled: it starts end of day afresh
     /// @param beans the bean definitions: whether the RFQ engine runs here (T-0307)
     /// @param rfqTransport the RFQ engine's inbound transport (T-0307)
+    /// @param matchingCluster the matching cluster's channel, where the matching channel is one (T-0522)
     /// @return the end-of-day run
     @Bean(destroyMethod = "stop")
     public EndOfDayRun endOfDayRun(
@@ -98,7 +99,8 @@ public class EndOfDayConfiguration {
             final ObjectProvider<ArtioOutboundEventPoller> poller,
             final ObjectProvider<TestResetService> testReset,
             final ListableBeanFactory beans,
-            final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport) {
+            final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport,
+            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
         List<Integer> instrumentIds = instrumentIds(instrumentsProps);
         EodController controller = eodController.getIfAvailable();
         Consumer<LocalDate> settlement = controller == null ? null : controller::settle;
@@ -106,6 +108,13 @@ public class EndOfDayConfiguration {
         EndOfDayRun run = new EndOfDayRun(matchingTransport, dailyVolumeStore, instrumentIds, tradingSessions,
                 venueClock, endOfDayLedger, settlement, trigger, adminCutTime(eod.getIfAvailable(), trigger));
         poller.ifAvailable(p -> p.setInstrumentClosedListener(run::onInstrumentClosed));
+        // T-0522 (ADR 057, section 5): on a matching cluster gateway 1 sends the end of day; every
+        // other gateway follows its cut.
+        MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
+        if (cluster != null && cluster.settings().producerId() != 1) {
+            run.follow();
+            poller.ifAvailable(p -> p.setCutFollower(run::onCut));
+        }
         // T-0307 (ADR 049): where the RFQ engine runs, the end of each day is cut in its journal too.
         // Whether the RFQ engine runs here, from the bean definitions (creating it now would bring its
         // beans forward, before the configuration database is migrated); its transport when the cut is sent.

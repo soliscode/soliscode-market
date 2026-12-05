@@ -55,10 +55,15 @@ public final class AeronClientTerminationGuard {
 
     /// Exit status of a venue process stopped by this guard (`EX_SOFTWARE` from `sysexits.h`).
     public static final int EXIT_CODE = 70;
-    /// T-0543 (ADR 056, section 1): exit status of a venue process that stopped because its producer
-    /// is fenced in a matching shard, or because a shard's log was restored under it. It has a
-    /// status of its own, so that what started the process can tell it from a fault.
+    /// T-0543 (ADR 056, section 1), T-0522 (ADR 057, section 7): exit status of a venue process that
+    /// stopped because its producer is fenced in a matching shard (another process of the producer
+    /// opened a newer epoch), and for nothing else. The orchestrator's supervisor restarts it without
+    /// counting the exit towards its circuit breaker.
     public static final int FENCED_EXIT_CODE = 71;
+    /// T-0522 (ADR 057, section 7): exit status of a venue process that stopped in an orderly way
+    /// because it must start again and read its state back: a shard's log was restored under it, it
+    /// lost the shard's output, or a takeover's read-back failed. Counted as a crash.
+    public static final int READ_BACK_EXIT_CODE = 72;
 
     private static final Logger LOG = LoggerFactory.getLogger(AeronClientTerminationGuard.class);
     private static final long HOLD_PARK_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
@@ -217,15 +222,28 @@ public final class AeronClientTerminationGuard {
     ///
     /// @param cause what fenced the producer, for the log
     public void stopFenced(final String cause) {
+        stopOrderly("fenced", cause, FENCED_EXIT_CODE);
+    }
+
+    /// T-0522 (ADR 057, section 7): stops the process as [#stopFenced] does, with
+    /// [#READ_BACK_EXIT_CODE]: it must start again and read its state back (a shard's log restored
+    /// under it, the shard's output lost, a takeover's read-back failed).
+    ///
+    /// @param cause why, for the log
+    public void stopToReadBack(final String cause) {
+        stopOrderly("unable to go on", cause, READ_BACK_EXIT_CODE);
+    }
+
+    private void stopOrderly(final String what, final String cause, final int status) {
         // Its own flag: the Aeron clients are alive, so the shutdown closes the FIX engine and its
         // library in the ordinary way, which logs the sessions out ([#closeUnlessTerminating]).
         if (shuttingDown || terminating.get() || !fencedStop.compareAndSet(false, true)) {
             return;
         }
-        LOG.error("This process is fenced ({}). It serves nothing more: it is stopping now, in an orderly way, "
-                + "with exit code {}.", cause, FENCED_EXIT_CODE);
-        start("cluster-fence-exit", () -> exit.accept(FENCED_EXIT_CODE));
-        start("cluster-fence-watchdog", () -> haltAfterTimeout(FENCED_EXIT_CODE));
+        LOG.error("This process is {} ({}). It serves nothing more: it is stopping now, in an orderly way, "
+                + "with exit code {}.", what, cause, status);
+        start("cluster-fence-exit", () -> exit.accept(status));
+        start("cluster-fence-watchdog", () -> haltAfterTimeout(status));
     }
 
     /// Starts stopping the process, once. Returns `false` when the context is already closing.

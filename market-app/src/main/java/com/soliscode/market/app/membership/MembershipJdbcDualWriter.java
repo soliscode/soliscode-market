@@ -57,7 +57,7 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
             List.of("sender_comp_id", "target_comp_id"),
             List.of("sender_comp_id", "target_comp_id", "firm_id", "session_type", "allowed_instrument_ids",
                     "cancel_on_disconnect", "removed", "created_at_nanos", "updated_at_nanos", "rfq_role",
-                    "rfq_cancel_on_disconnect", "protocol"));
+                    "rfq_cancel_on_disconnect", "protocol", "gateway"));
 
     private final DataSource dataSource;
     private final Executor executor;
@@ -236,7 +236,7 @@ public final class MembershipJdbcDualWriter implements AutoCloseable {
                     Value.bool(session.cancelOnDisconnect()), Value.bool(session.removed()),
                     Value.bigint(session.createdAtNanos()), Value.bigint(session.updatedAtNanos()),
                     Value.text(session.rfqRole().name()), Value.bool(session.rfqCancelOnDisconnect()),
-                    Value.text(session.protocol().name())));
+                    Value.text(session.protocol().name()), Value.integer(session.gateway())));
         } catch (final SQLException ex) {
             LOG.error("membership.jdbc.dual-writer.session-failed key={}",
                     session.senderCompId() + "/" + session.targetCompId(), ex);

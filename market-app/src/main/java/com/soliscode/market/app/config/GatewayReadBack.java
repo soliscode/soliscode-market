@@ -173,6 +173,7 @@ public final class GatewayReadBack {
     private final BooleanSupplier stopping;
     private final LongSupplier nanoTime;
     private volatile @Nullable Result result;
+    private volatile BooleanSupplier beforeEpochs = () -> true;
     private volatile @Nullable Replica chosen;
     private volatile String chosenEndpoint = "";
     private volatile List<RecordId> fences = List.of();
@@ -236,6 +237,11 @@ public final class GatewayReadBack {
         }
         long started = nanoTime.getAsLong();
         choose();
+        // T-0522 (ADR 057, section 6): the binding is read again, from etcd, before any epoch is
+        // opened. Nothing is opened or bound yet, so a process that is no longer named waits again.
+        if (!beforeEpochs.getAsBoolean()) {
+            throw new NotNamed("the session binding no longer names this host: no epoch opened");
+        }
         List<RecordId> opened = new ArrayList<>();
         for (int shard = 0; shard < shards.size(); shard++) {
             Shard output = shards.get(shard);
@@ -262,6 +268,28 @@ public final class GatewayReadBack {
                 return done;
             }
             LOG.warn("Read-back: a shard's kept output was lost while the state was built; reading back again");
+        }
+    }
+
+    /// T-0522 (ADR 057, section 6): sets what is checked after a replica is chosen and before any
+    /// epoch is opened: that the gateway's binding still names this host (read from etcd itself).
+    ///
+    /// @param check returns whether the read-back may go on
+    public void checkBeforeEpochs(final BooleanSupplier check) {
+        this.beforeEpochs = check;
+    }
+
+    /// T-0522: the read-back stopped before it opened any epoch, because the binding no longer names
+    /// this host. It may run again.
+    public static final class NotNamed extends IllegalStateException {
+
+        private static final long serialVersionUID = 1L;
+
+        /// Creates the exception.
+        ///
+        /// @param message why
+        public NotNamed(final String message) {
+            super(message);
         }
     }
 

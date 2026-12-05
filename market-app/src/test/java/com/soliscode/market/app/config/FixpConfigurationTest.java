@@ -90,6 +90,7 @@ class FixpConfigurationTest {
 
     private static ArtioMarketAcceptor fixAcceptor() {
         ArtioMarketAcceptor fix = mock(ArtioMarketAcceptor.class);
+        when(fix.sessionIds()).thenReturn(com.soliscode.market.session.SessionIds.SINGLE);
         when(fix.orderEntryCore()).thenReturn(mock(OrderEntryCore.class));
         when(fix.orderEntrySessions()).thenReturn(mock(OrderEntrySessions.class));
         when(fix.logonGates()).thenReturn(new LogonGates(true, new PendingCancelAllRegistry(),

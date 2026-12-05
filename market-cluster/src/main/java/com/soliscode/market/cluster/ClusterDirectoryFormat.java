@@ -40,8 +40,9 @@ final class ClusterDirectoryFormat {
     /// 3 is T-0520's, with the client block in the entry; 4 is T-0539's, whose engine reports each
     /// order of a cancel of all once, so a log of format 3 replays to other output than it recorded;
     /// 5 is T-0543's, whose log has the epochs that the shard gives, a longer entry header and new
-    /// kinds of entry and record, with version 6 of the service's snapshot.
-    static final int DIRECTORY_FORMAT = 5;
+    /// kinds of entry and record, with version 6 of the service's snapshot; 6 is T-0522's, with
+    /// 32-bit sessions in commands, output events and snapshots (version 7; ADR 057).
+    static final int DIRECTORY_FORMAT = 6;
 
     private static final String CONTENT = "market-cluster-format=" + DIRECTORY_FORMAT + "\n";
 

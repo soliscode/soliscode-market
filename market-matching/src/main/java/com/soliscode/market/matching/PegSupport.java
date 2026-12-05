@@ -516,6 +516,7 @@ final class PegSupport {
             }
             entry.orderId(orderId)
                  .accountId(state.accountId())
+                 .sessionId(state.sessionId())
                  .firmId(state.firmId())
                  .quantity(state.leavesQty())
                  .displayQty(state.displayQty())

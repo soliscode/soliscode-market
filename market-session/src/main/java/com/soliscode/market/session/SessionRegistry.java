@@ -307,6 +307,7 @@ public final class SessionRegistry {
     ///        Feature 011 Rule DC-2)
     /// @param protocol the wire protocol it logs on with (T-0439, Feature 042 Rule SET-1); `null` is
     ///        read as `FIX`
+    /// @param gateway the gateway that serves it (T-0522, ADR 057 section 5); 0 or less is read as 1
     public record SessionInfo(
             String senderCompId,
             String targetCompId,
@@ -317,14 +318,37 @@ public final class SessionRegistry {
             boolean cancelOnDisconnect,
             RfqRole rfqRole,
             boolean rfqCancelOnDisconnect,
-            SessionProtocol protocol
+            SessionProtocol protocol,
+            int gateway
     ) {
 
-        /// Reads a missing protocol as FIX.
+        /// Reads a missing protocol as FIX, and a missing gateway as 1.
         public SessionInfo {
             if (protocol == null) {
                 protocol = SessionProtocol.FIX;
             }
+            if (gateway <= 0) {
+                gateway = 1;
+            }
+        }
+
+        /// A session as before T-0522: served by gateway 1.
+        ///
+        /// @param senderCompIdArg the acceptor CompID
+        /// @param targetCompIdArg the client CompID
+        /// @param firmIdArg the owning firm
+        /// @param sessionTypeArg the session's function
+        /// @param allowedInstrumentIdsArg the instruments it may trade; empty = all
+        /// @param cancelOnDisconnectArg whether its orders are cancelled on disconnect
+        /// @param rfqRoleArg what it may do in RFQ
+        /// @param rfqCancelOnDisconnectArg whether its RFQ quotes are withdrawn when it disconnects
+        /// @param protocolArg the wire protocol it logs on with
+        public SessionInfo(final String senderCompIdArg, final String targetCompIdArg, final int firmIdArg,
+                final SessionType sessionTypeArg, final Set<Integer> allowedInstrumentIdsArg,
+                final boolean cancelOnDisconnectArg, final RfqRole rfqRoleArg,
+                final boolean rfqCancelOnDisconnectArg, final SessionProtocol protocolArg) {
+            this(senderCompIdArg, targetCompIdArg, firmIdArg, sessionTypeArg, allowedInstrumentIdsArg,
+                    cancelOnDisconnectArg, rfqRoleArg, rfqCancelOnDisconnectArg, protocolArg, 1);
         }
 
         /// A session as before T-0439: a FIX session.

@@ -50,7 +50,11 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         wrapBuffer.wrap(buffer, offset, buffer.capacity() - offset);
         commandEncoder.wrap(wrapBuffer, 0);
         commandEncoder.commandType((short) command.commandType());
-        commandEncoder.sessionId(command.sessionId());
+        // T-0522 (ADR 057, section 2): the 32-bit session in its own field; the 16-bit one too when it
+        // fits (outside a matching cluster), so that the old field never holds a cut session.
+        int session = command.sessionId();
+        commandEncoder.fullSession(session);
+        commandEncoder.sessionId(session >= 0 && session <= 0xFFFF ? session : 0);
         commandEncoder.instrumentId(command.instrumentId());
         commandEncoder.orderId(command.orderId());
         commandEncoder.side((short) command.side());
@@ -104,6 +108,7 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         eventEncoder.accountId(event.accountId());
         eventEncoder.side((short) event.side());
         eventEncoder.replaceFill((short) (event.isReplaceFill() ? 1 : 0)); // T-0387
+        eventEncoder.sessionId(event.sessionId()); // T-0522
         return eventEncoder.encodedLength();
     }
 

@@ -61,6 +61,44 @@ class SessionColdSpareControllerTest {
     }
 
     @Test
+    @DisplayName("T-0522: a process that may start the deployment creates the binding only if none exists")
+    void theFirstStartCreatesTheBindingOnlyIfNoneExists() {
+        SessionColdSpareController first = new SessionColdSpareController("host-2", source, () -> {
+            binds.incrementAndGet();
+            return true;
+        }, true);
+        first.start();
+        assertThat(source.created).isEqualTo(1);
+        assertThat(binds).as("the binding it created names it").hasValue(1);
+
+        FakeSource taken = new FakeSource();
+        taken.current = "host-3"; // a takeover named host-3 before this old active started again
+        AtomicInteger oldBinds = new AtomicInteger();
+        new SessionColdSpareController("host-2", taken, () -> {
+            oldBinds.incrementAndGet();
+            return true;
+        }, true).start();
+        assertThat(taken.current).as("an existing binding is not changed").isEqualTo("host-3");
+        assertThat(oldBinds).as("the old active waits as a spare").hasValue(0);
+    }
+
+    @Test
+    @DisplayName("T-0522: a takeover that finds the binding moved before its epochs stays unbound, and tries again "
+            + "when named")
+    void aTakeoverThatIsNoLongerNamedWaits() {
+        AtomicInteger attempts = new AtomicInteger();
+        SessionColdSpareController spare = new SessionColdSpareController("host-2", source,
+                () -> attempts.incrementAndGet() > 1, false);
+        spare.start();
+
+        source.deliver("host-2");
+        assertThat(spare.isBound()).as("the binding moved before the epochs: not bound").isFalse();
+        source.deliver("host-2");
+        assertThat(spare.isBound()).isTrue();
+        assertThat(attempts).hasValue(2);
+    }
+
+    @Test
     @DisplayName("closing stops the watch")
     void closingStopsTheWatch() {
         controller.start();
@@ -73,6 +111,7 @@ class SessionColdSpareControllerTest {
         private @Nullable Consumer<@Nullable String> listener;
         private @Nullable String current;
         private boolean closed;
+        private int created;
 
         @Override
         public void watch(final Consumer<@Nullable String> listenerArg) {
@@ -84,6 +123,19 @@ class SessionColdSpareControllerTest {
             Consumer<@Nullable String> l = listener;
             assertThat(l).isNotNull();
             l.accept(activeHostId);
+        }
+
+        @Override
+        public @Nullable String read() {
+            return current;
+        }
+
+        @Override
+        public void createIfAbsent(final String hostId) {
+            if (current == null) {
+                current = hostId;
+            }
+            created++;
         }
 
         @Override

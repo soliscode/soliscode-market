@@ -4,9 +4,10 @@
 **Sections 1 to 3, and what a replica answers (section 4, step 3), are built** (T-0543, #543: "As
 built: sections 1 to 3"). **Sections 4, 5 and 7 are built** (T-0513, #513: "As built: sections 4,
 5 and 7"): a gateway reads its state back, its sessions start again at 1, and ADR 043's journal
-and the spare's replay are gone. **Section 6 is not built** (T-0547, #547, split off by the user
-on 2026-12-03): a takeover still goes through the binding as it was, one record with the active
-host's name.
+and the spare's replay are gone. **Section 6 is built in part** (T-0522, ADR 057 section 6; #547 was
+closed unbuilt into #522 on 2026-12-04): a session process binds only if its gateway's binding names
+it, and a fenced exit is not counted by the supervisor. The request protocol is dropped (the user's
+decision on #547).
 This is the second design. The first, with session marks, was withdrawn by the user on 2026-12-03
 ("History", at the end). The user's decisions are marked *(user)* and listed under "The choices,
 and who made them".
@@ -392,6 +393,23 @@ Today the binding is one record with the active host's name, and a spare acts on
   short time would keep the old host from coming back as a spare. The process exits with a status
   of its own for it, which the supervisor reads. The token of the first design excluded this
   race, at the cost of a second store to agree with.
+
+#### Section 6 as built (T-0522)
+
+- **Built:** a session process on a matching cluster with etcd binds only if its gateway's binding
+  names it, read from etcd itself at its start and again before it opens its epochs; the manifest's
+  `session-active` creates the binding only if none exists; one that is not named waits as a spare,
+  whatever its role; etcd out of reach is waited for. One binding for each gateway (ADR 057): gateway
+  1's is the key of this section. At a deploy the coordinator replaces a binding that names a host no
+  longer among its gateway's session hosts. **Status 71 means fenced and nothing else** (a newer epoch);
+  a restored log, a lost output and a failed takeover read-back stop with **72**. The orchestrator's
+  supervisor reads the exit status (it recorded `-1` before), restarts a process that exited 71 without
+  counting it towards its circuit breaker, and counts every other unrequested exit.
+- **Dropped** *(user, 2026-12-04, closing #547: "close it and fold those items into #522")*: the
+  takeover request with an id, its answer and result, supersede and cancel, the 30-day results and the
+  audit record of a request. The fence and the read-back make a takeover safe without them; a binding's
+  write keeps its audit record, as before. The race this section describes (a read from before the
+  takeover, then a slow start) is left: it drops the sessions once more and loses nothing.
 
 ### 7. What is removed
 

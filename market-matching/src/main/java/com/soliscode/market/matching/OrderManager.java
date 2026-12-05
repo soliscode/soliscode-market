@@ -272,7 +272,8 @@ public final class OrderManager {
         OrderState state = existing != null ? existing : statePool.claim();
         if (state == null) {
             // Pool exhausted — emit rejected event
-            emitRejected(command.orderId(), command.quantity(), RefusalReason.ORDER_CAPACITY, results);
+            emitRejected(command.orderId(), command.sessionId(), command.quantity(), RefusalReason.ORDER_CAPACITY,
+                    results);
             return;
         }
         initState(state, command, orderType);
@@ -294,7 +295,7 @@ public final class OrderManager {
         }
 
         // Emit ExecType=New before matching (acknowledgement)
-        emitNew(command.orderId(), command.quantity(), results);
+        emitNew(command.orderId(), command.sessionId(), command.quantity(), results);
 
         // Submit to engine for matching (counted form — allocation-free, T-0142)
         int engineEventCount = engine.submitCounted(command);
@@ -321,9 +322,9 @@ public final class OrderManager {
         }
         if (existing != null) {
             releaseState(existing);
-            emitCancelledEvent(command.orderId(), 0, 0, noRoom, results);
+            emitCancelledEvent(command.orderId(), command.sessionId(), 0, 0, noRoom, results);
         } else {
-            emitRejected(command.orderId(), command.quantity(), noRoom, results);
+            emitRejected(command.orderId(), command.sessionId(), command.quantity(), noRoom, results);
         }
         return true;
     }
@@ -372,7 +373,7 @@ public final class OrderManager {
             // Pool exhausted — clean up and reject
             unregister(state, command.orderId());
             statePool.release(state);
-            emitRejected(command.orderId(), command.quantity(),
+            emitRejected(command.orderId(), command.sessionId(), command.quantity(),
                     stopList.canAdd(command.side(), command.stopPrice())
                             ? RefusalReason.ORDER_CAPACITY : RefusalReason.PRICE_LEVEL_LIMIT, results);
             return;
@@ -392,7 +393,7 @@ public final class OrderManager {
                  .minQty(command.minQuantity());
         stopList.add(stopEntry);
         // Emit ExecType=New for the stop order ack
-        emitNew(command.orderId(), command.quantity(), results);
+        emitNew(command.orderId(), command.sessionId(), command.quantity(), results);
     }
 
     /// The fill-or-kill and all-or-none checks before an order is matched. A FOK order the book
@@ -418,14 +419,14 @@ public final class OrderManager {
             unregister(state, command.orderId());
             state.status(OrderState.CANCELLED);
             statePool.release(state);
-            emitCancelledEvent(command.orderId(), 0, 0, results);
+            emitCancelledEvent(command.orderId(), command.sessionId(), 0, 0, results);
             return true;
         }
         // DAY / GTC / GTD — park off-ladder. Emit only the New ack.
         state.aonResting(true);
         restingAonByOrderId.put(command.orderId(), state);
         aonFifo.addLong(command.orderId());
-        emitNew(command.orderId(), command.quantity(), results);
+        emitNew(command.orderId(), command.sessionId(), command.quantity(), results);
         return true;
     }
 
@@ -480,7 +481,7 @@ public final class OrderManager {
             OrderBook book = state.side() == Side.BUY.wireValue() ? engine.bids() : engine.asks();
             if (book.updateQuantityInPlace(command.orderId(), state.price(), newLeavesQty)) {
                 state.leavesQty(newLeavesQty);
-                emitReplaceEvent(command.orderId(), newLeavesQty, state.cumQty(), results);
+                emitReplaceEvent(command.orderId(), state.sessionId(), newLeavesQty, state.cumQty(), results);
                 return;
             }
         }
@@ -536,6 +537,7 @@ public final class OrderManager {
         syntheticEvent.reset();
         syntheticEvent.eventType(1)
                       .orderId(orderId)
+                      .sessionId(state.sessionId())
                       .execType(ExecType.CANCELLED.wireValue())
                       .fillPrice(0)
                       .fillQuantity(0)
@@ -576,7 +578,7 @@ public final class OrderManager {
 
         if (results != null) {
             // Per FIX 4.4: LeavesQty=0 on cancel (nothing remains open)
-            emitCancelledEvent(orderId, 0, state.cumQty(), results);
+            emitCancelledEvent(orderId, state.sessionId(), 0, state.cumQty(), results);
         }
     }
 
@@ -738,9 +740,10 @@ public final class OrderManager {
         return eventPoolGrowth;
     }
 
-    private void emitNew(final long orderId, final long quantity, final List<MatchingEvent> results) {
+    private void emitNew(final long orderId, final int sessionId, final long quantity,
+                         final List<MatchingEvent> results) {
         ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
-        event.eventType(1).orderId(orderId).execType(ExecType.NEW.wireValue())
+        event.eventType(1).orderId(orderId).sessionId(sessionId).execType(ExecType.NEW.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
         results.add(event);
@@ -790,10 +793,10 @@ public final class OrderManager {
 
     /// Reports a new order the venue turned away, with the reason (T-0222). Not a request
     /// refusal: the refused command type stays 0, so the event ends the order.
-    private void emitRejected(final long orderId, final long quantity, final RefusalReason reason,
-                              final List<MatchingEvent> results) {
+    private void emitRejected(final long orderId, final int sessionId, final long quantity,
+                              final RefusalReason reason, final List<MatchingEvent> results) {
         ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
-        event.eventType(1).orderId(orderId).execType(ExecType.REJECTED.wireValue())
+        event.eventType(1).orderId(orderId).sessionId(sessionId).execType(ExecType.REJECTED.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("")
              .refusal(0, reason.wireValue());
@@ -897,33 +900,35 @@ public final class OrderManager {
     private void emitRefusedEvent(final MatchingCommand command, final RefusalReason reason,
                                   final List<MatchingEvent> results) {
         ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
-        event.eventType(1).orderId(command.orderId()).execType(ExecType.REJECTED.wireValue())
+        event.eventType(1).orderId(command.orderId()).sessionId(command.sessionId())
+             .execType(ExecType.REJECTED.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(0).cumulativeQuantity(0)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("")
              .refusal(command.commandType(), reason.wireValue());
         results.add(event);
     }
 
-    private void emitReplaceEvent(final long orderId, final long leavesQty, final long cumQty,
-                                  final List<MatchingEvent> results) {
+    private void emitReplaceEvent(final long orderId, final int sessionId, final long leavesQty,
+                                  final long cumQty, final List<MatchingEvent> results) {
         ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
-        event.eventType(1).orderId(orderId).execType(ExecType.REPLACE.wireValue())
+        event.eventType(1).orderId(orderId).sessionId(sessionId).execType(ExecType.REPLACE.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
         results.add(event);
     }
 
-    private void emitCancelledEvent(final long orderId, final long leavesQty, final long cumQty,
-                                    final RefusalReason reason, final List<MatchingEvent> results) {
-        emitCancelledEvent(orderId, leavesQty, cumQty, results);
+    private void emitCancelledEvent(final long orderId, final int sessionId, final long leavesQty,
+                                    final long cumQty, final RefusalReason reason,
+                                    final List<MatchingEvent> results) {
+        emitCancelledEvent(orderId, sessionId, leavesQty, cumQty, results);
         ((ClobMatchingEngine.MutableMatchingEventImpl) results.get(results.size() - 1))
                 .refusal(0, reason.wireValue());
     }
 
-    private void emitCancelledEvent(final long orderId, final long leavesQty, final long cumQty,
-                                    final List<MatchingEvent> results) {
+    private void emitCancelledEvent(final long orderId, final int sessionId, final long leavesQty,
+                                    final long cumQty, final List<MatchingEvent> results) {
         ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
-        event.eventType(1).orderId(orderId).execType(ExecType.CANCELLED.wireValue())
+        event.eventType(1).orderId(orderId).sessionId(sessionId).execType(ExecType.CANCELLED.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
         results.add(event);

@@ -49,6 +49,7 @@ import com.soliscode.market.api.RfqQuoteLife;
 import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.SecurityIdSource;
+import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.TakesEffect;
@@ -108,7 +109,7 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("22");
+                .getVersion().getVersion()).isEqualTo("23");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -127,7 +128,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("22");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("23");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -183,6 +184,67 @@ abstract class JdbcSchemaContract {
                     assertThat(s.rfqCancelOnDisconnect()).as("T-0303: V12").isFalse();
                 });
         assertThat(after.findSession("MARKET", "CLIENT-3")).as("removed").isEmpty();
+    }
+
+    /// T-0522 (V23, ADR 057 section 5): a session's gateway is written and loaded, and a removed
+    /// session's row keeps it, so that its client CompID cannot come back on another gateway.
+    @Test
+    @DisplayName("a session's gateway is written and loaded, and a removed one's is kept")
+    void aSessionsGatewayIsWrittenAndKept() throws Exception {
+        InMemoryMembershipService before = new InMemoryMembershipService();
+        before.setGatewayCount(2);
+        try (MembershipJdbcDualWriter writer = new MembershipJdbcDualWriter(ds, Runnable::run, false)) {
+            writer.register(before);
+            before.createFirm(new NewFirmRequest(5, "Echo", false), OPERATOR, "onboard").get();
+            before.addSession(new NewSessionRequest("GW-2", "MARKET", 5, SessionType.ORDER_ENTRY, Set.of(), true,
+                    RfqRole.BOTH, true, 2), OPERATOR, "onboard").get();
+            before.addSession(new NewSessionRequest("GONE", "MARKET", 5, SessionType.ORDER_ENTRY, Set.of(), true,
+                    RfqRole.BOTH, true, 2), OPERATOR, "onboard").get();
+            before.removeSession("MARKET", "GONE", OPERATOR, "off").get();
+        }
+        assertThat(text("SELECT gateway FROM market_sessions WHERE target_comp_id = 'GW-2'")).isEqualTo("2");
+
+        InMemoryMembershipService after = new InMemoryMembershipService();
+        after.setGatewayCount(2);
+        try (Connection conn = ds.getConnection()) {
+            new FirmConfigLoader(after, new SessionRegistry()).loadFromJdbc(conn);
+        }
+        assertThat(after.findSession("MARKET", "GW-2")).map(Session::gateway).contains(2);
+        assertThat(after.validateAddSession(new NewSessionRequest("GONE", "MARKET", 5, SessionType.ORDER_ENTRY,
+                Set.of(), true), OPERATOR, "back")).as("a removed CompID stays on its gateway")
+                .hasMessageContaining("is gateway 2's");
+
+        // An infrastructure session (firm 0) keeps its gateway too; a gateway the venue lacks, or a client
+        // CompID on two gateways, refuses the start.
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO market_sessions (sender_comp_id, target_comp_id, firm_id, session_type, "
+                    + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, gateway) "
+                    + "VALUES ('MARKET', 'INFRA-2', 0, 'ORDER_ENTRY', TRUE, 0, 0, 2)");
+        }
+        SessionRegistry registry = new SessionRegistry();
+        InMemoryMembershipService again = new InMemoryMembershipService();
+        again.setGatewayCount(2);
+        try (Connection conn = ds.getConnection()) {
+            new FirmConfigLoader(again, registry).loadFromJdbc(conn);
+        }
+        assertThat(registry.findByTargetCompId("INFRA-2")).isNotNull()
+                .extracting(SessionRegistry.SessionInfo::gateway).isEqualTo(2);
+        InMemoryMembershipService one = new InMemoryMembershipService();
+        try (Connection conn = ds.getConnection()) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new FirmConfigLoader(one, new SessionRegistry())
+                    .loadFromJdbc(conn)).hasMessageContaining("names gateway 2; the venue has gateways 1 to 1");
+        }
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO market_sessions (sender_comp_id, target_comp_id, firm_id, session_type, "
+                    + "cancel_on_disconnect, created_at_nanos, updated_at_nanos, gateway) "
+                    + "VALUES ('OTHER', 'GW-2', 5, 'ORDER_ENTRY', TRUE, 0, 0, 1)");
+        }
+        InMemoryMembershipService split = new InMemoryMembershipService();
+        split.setGatewayCount(2);
+        try (Connection conn = ds.getConnection()) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new FirmConfigLoader(split, new SessionRegistry())
+                    .loadFromJdbc(conn)).hasMessageContaining("client CompID GW-2 is on gateways");
+        }
     }
 
     /// T-0439 (V22, Feature 042 Rule SET-1): a session is written FIX, the default, and one the

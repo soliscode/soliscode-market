@@ -63,6 +63,15 @@ class SbeCodecMatchingEventTest {
     }
 
     @Test
+    @DisplayName("T-0522: an event's session survives the wire")
+    void anEventsSessionSurvivesTheWire() {
+        codec.encodeEvent(partialFillEvent(777L).sessionId((4094 << 16) | 65535), buffer, 0);
+        assertThat(codec.decode(buffer, 0).sessionId()).isEqualTo((4094 << 16) | 65535);
+        codec.encodeEvent(partialFillEvent(778L), buffer, 0);
+        assertThat(codec.decode(buffer, 0).sessionId()).as("an event of no session").isZero();
+    }
+
+    @Test
     @DisplayName("should encode and decode full fill when leaves qty zero")
     void shouldEncodeAndDecodeFullFillWhenLeavesQtyZero() {
         MutableMatchingEvent evt = new MutableMatchingEvent()

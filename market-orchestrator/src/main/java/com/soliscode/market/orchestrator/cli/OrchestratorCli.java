@@ -285,12 +285,15 @@ public final class OrchestratorCli implements Runnable {
         String hostId = "";
         @Option(names = "--operator", required = true, description = "Operator identity")
         String operator = "";
+        @Option(names = "--gateway", defaultValue = "1", description = "Gateway (T-0522), default 1")
+        int gateway = 1;
         @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
             String body = "{\"region\":\"" + escape(region) + "\""
                 + ",\"activeHostId\":\"" + escape(hostId) + "\""
-                + ",\"operator\":\"" + escape(operator) + "\"}";
+                + ",\"operator\":\"" + escape(operator) + "\""
+                + ",\"gateway\":" + gateway + "}";
             HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
                 .post("/coordinator/v1/session/bind", body);
             printResponse(injected(spec), resp);
@@ -302,11 +305,13 @@ public final class OrchestratorCli implements Runnable {
     static final class SessionBindingCommand implements Callable<Integer> {
         @Parameters(index = "0", description = "Region")
         String region = "";
+        @Option(names = "--gateway", defaultValue = "1", description = "Gateway (T-0522), default 1")
+        int gateway = 1;
         @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
         @Override
         public Integer call() {
             HttpResponse<String> resp = root(injected(spec)).client(injected(spec))
-                .get("/coordinator/v1/session/" + region + "/binding");
+                .get("/coordinator/v1/session/" + region + "/binding?gateway=" + gateway);
             printResponse(injected(spec), resp);
             return exitFor(resp);
         }

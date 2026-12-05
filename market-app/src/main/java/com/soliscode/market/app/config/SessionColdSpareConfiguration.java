@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.app.config;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import org.slf4j.Logger;
@@ -30,7 +31,13 @@ import com.soliscode.market.session.SessionColdSpareController;
 /// | `market.session.cold-spare.etcd-endpoints` | the orchestrator's etcd (required) |
 /// | `market.session.cold-spare.key-prefix` | the binding records' prefix; default `/market/orchestrator/session/` |
 ///
-/// The orchestrator's `ManifestHostResolver` sets them for the `session-cold-spare` role.
+/// | `market.session.cold-spare.gateway` | T-0522: the gateway whose binding this process reads; default 1 |
+/// | `market.session.cold-spare.creates-binding` | T-0522: whether it creates its gateway's binding, naming |
+/// |  | itself, if none exists (a deployment's first start); default `false` |
+///
+/// The orchestrator's `ManifestHostResolver` sets them for the `session-cold-spare` role, and, on a
+/// matching cluster (T-0522, ADR 057 section 6), for `session-active` too, with `creates-binding`:
+/// every session process there binds only if its gateway's binding names it, whatever its role.
 @Configuration
 @Profile("session-active")
 @ConditionalOnProperty(name = "market.session.mode", havingValue = "COLD_SPARE")
@@ -47,13 +54,15 @@ public class SessionColdSpareConfiguration {
     /// @param endpoints etcd endpoints
     /// @param keyPrefix the binding records' prefix
     /// @param region the venue's region
+    /// @param gateway T-0522: the gateway whose binding is read
     /// @return the binding source
     @Bean(destroyMethod = "")
     public SessionBindingSource sessionBindingSource(
             final @Value("${market.session.cold-spare.etcd-endpoints}") String endpoints,
             final @Value("${market.session.cold-spare.key-prefix:/market/orchestrator/session/}") String keyPrefix,
-            final @Value("${market.session.cold-spare.region}") String region) {
-        return new EtcdSessionBindingSource(endpoints, keyPrefix, region);
+            final @Value("${market.session.cold-spare.region}") String region,
+            final @Value("${market.session.cold-spare.gateway:1}") int gateway) {
+        return new EtcdSessionBindingSource(endpoints, keyPrefix, region, gateway);
     }
 
     /// The controller: binds the order-entry acceptor when this host is named active. It closes
@@ -66,6 +75,7 @@ public class SessionColdSpareConfiguration {
     ///        it is enabled, bound in the same step as the FIX order-entry acceptor
     /// @param readBack the gateway's read-back, on a matching cluster (T-0513)
     /// @param guard stops the process when a takeover's read-back fails, on a matching cluster
+    /// @param createsBinding T-0522: whether this process creates its gateway's binding if none exists
     /// @return the controller
     @Bean(initMethod = "start", destroyMethod = "close")
     public SessionColdSpareController sessionColdSpareController(
@@ -74,10 +84,13 @@ public class SessionColdSpareConfiguration {
             final @Qualifier("artioOeEngineBinder") SessionArtioLibraryConfiguration.EngineBinder oeBinder,
             final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder,
             final ObjectProvider<GatewayReadBack> readBack,
-            final ObjectProvider<AeronClientTerminationGuard> guard) {
+            final ObjectProvider<AeronClientTerminationGuard> guard,
+            final @Value("${market.session.cold-spare.creates-binding:false}") boolean createsBinding) {
+        // T-0522 (ADR 057, section 6): before its epochs, the binding is read again from etcd itself.
+        readBack.ifAvailable(back -> back.checkBeforeEpochs(() -> hostId.equals(source.read())));
         return new SessionColdSpareController(hostId, source,
                 takeOver(() -> readBack.ifAvailable(GatewayReadBack::run), oeBinder, fixpBinder,
-                        cause -> guard.ifAvailable(stop -> stop.stopFenced(cause))));
+                        cause -> guard.ifAvailable(stop -> stop.stopToReadBack(cause))), createsBinding);
     }
 
     /// What a cold spare does when named active: on a matching cluster it reads its state back,
@@ -93,23 +106,29 @@ public class SessionColdSpareConfiguration {
     /// @param fixpBinder the binary order-entry acceptor's binder, where it is enabled
     /// @param stop stops the process, with a cause for the log
     /// @return the action
-    static Runnable takeOver(final Runnable readBack,
+    /// T-0522: returns `false`, binding nothing, when the read-back stopped before its epochs because
+    /// the binding no longer names this host ([GatewayReadBack.NotNamed]); the process goes on waiting.
+    static BooleanSupplier takeOver(final Runnable readBack,
             final SessionArtioLibraryConfiguration.EngineBinder oeBinder,
             final ObjectProvider<FixpConfiguration.FixpBinder> fixpBinder, final Consumer<String> stop) {
         return () -> {
             try {
                 readBack.run();
+            } catch (final GatewayReadBack.NotNamed e) {
+                LOG.warn("Takeover not made: {}", e.getMessage());
+                return false;
             } catch (final RuntimeException e) {
                 LOG.error("The read-back of this spare's takeover failed: the process stops, and reads back "
                         + "again at its next start", e);
                 stop.accept("the read-back of a takeover failed: " + e.getMessage());
-                return;
+                return true;
             }
             oeBinder.bindWhenLibraryConnected();
             FixpConfiguration.FixpBinder fixp = fixpBinder.getIfAvailable();
             if (fixp != null) {
                 fixp.bind();
             }
+            return true;
         };
     }
 }

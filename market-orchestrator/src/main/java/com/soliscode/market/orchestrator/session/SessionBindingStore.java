@@ -28,7 +28,16 @@ public interface SessionBindingStore {
     ///
     /// @param region the region to read
     /// @return the region's current binding with its revision, or empty if none exists
-    Optional<BindingWithRevision> read(String region);
+    default Optional<BindingWithRevision> read(final String region) {
+        return read(region, 1);
+    }
+
+    /// T-0522 (ADR 057, section 6): reads the binding of one gateway of `region`.
+    ///
+    /// @param region the region to read
+    /// @param gateway the gateway, from 1
+    /// @return the gateway's current binding with its revision, or empty if none exists
+    Optional<BindingWithRevision> read(String region, int gateway);
 
     /// Writes a new binding conditional on the current revision being
     /// `expectedModRevision`. `expectedModRevision == 0` creates the
@@ -37,7 +46,17 @@ public interface SessionBindingStore {
     /// @param next the binding to write
     /// @param expectedModRevision the expected current revision, or 0 to create
     /// @return the new revision on success, or empty if the CAS failed
-    Optional<Long> compareAndWrite(SessionBinding next, long expectedModRevision);
+    default Optional<Long> compareAndWrite(final SessionBinding next, final long expectedModRevision) {
+        return compareAndWrite(next, expectedModRevision, 1);
+    }
+
+    /// T-0522 (ADR 057, section 6): as [#compareAndWrite(SessionBinding, long)], for one gateway.
+    ///
+    /// @param next the binding to write
+    /// @param expectedModRevision the expected current revision, or 0 to create
+    /// @param gateway the gateway, from 1
+    /// @return the new revision on success, or empty if the CAS failed
+    Optional<Long> compareAndWrite(SessionBinding next, long expectedModRevision, int gateway);
 
     /// Test-only: removes the binding for cleanup.
     ///

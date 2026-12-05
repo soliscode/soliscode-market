@@ -143,6 +143,52 @@ class SessionFailoverPolicyTest {
         assertThat(auto.onHostLost("host-1", "us-east-prod")).isEmpty();
     }
 
+    @Test
+    @DisplayName("T-0522: each gateway has its own binding, and a stale one is replaced at a deploy")
+    void eachGatewayHasItsOwnBindingAndAStaleOneIsReplaced() {
+        InMemorySessionBindingStore gateways = new InMemorySessionBindingStore();
+        SessionFailoverPolicy perGateway = new SessionFailoverPolicy(gateways, new InMemoryAuditMirror(),
+            region -> Optional.empty());
+        perGateway.requestBind("r", 1, "host-1", "alice");
+        perGateway.requestBind("r", 2, "host-2", "alice");
+        assertThat(perGateway.currentBinding("r", 1)).map(SessionBinding::activeHostId).contains("host-1");
+        assertThat(perGateway.currentBinding("r", 2)).map(SessionBinding::activeHostId).contains("host-2");
+        assertThat(perGateway.currentBinding("r")).as("gateway 1's is the region's").map(SessionBinding::activeHostId)
+            .contains("host-1");
+
+        assertThat(perGateway.replaceIfStale("r", 2, java.util.Set.of("host-2", "host-4"), "host-2"))
+            .as("a binding that names one of the gateway's hosts is left").isFalse();
+        assertThat(perGateway.replaceIfStale("r", 2, java.util.Set.of("host-3", "host-4"), "host-3"))
+            .as("host-2 is no longer one of gateway 2's hosts").isTrue();
+        assertThat(perGateway.currentBinding("r", 2)).map(SessionBinding::activeHostId).contains("host-3");
+        assertThat(perGateway.replaceIfStale("r", 3, java.util.Set.of("host-5"), "host-5"))
+            .as("no binding yet: nothing to replace").isFalse();
+
+        // At a manifest's apply: gateway 2's spare host moved from host-3 to host-6, its active is host-4.
+        com.soliscode.market.orchestrator.manifest.DeploymentManifest manifest =
+            new com.soliscode.market.orchestrator.manifest.DeploymentManifest(1,
+                com.soliscode.market.orchestrator.manifest.TopologyKind.D, "r",
+                new com.soliscode.market.orchestrator.manifest.ArtifactSpec("a.jar", "o.yml"), List.of(
+                    host("host-1", null, com.soliscode.market.orchestrator.manifest.RoleSpec.SESSION_ACTIVE),
+                    host("host-4", 2, com.soliscode.market.orchestrator.manifest.RoleSpec.SESSION_ACTIVE),
+                    host("host-6", 2, com.soliscode.market.orchestrator.manifest.RoleSpec.SESSION_COLD_SPARE),
+                    host("host-7", null, com.soliscode.market.orchestrator.manifest.RoleSpec.ETCD)),
+                new com.soliscode.market.orchestrator.manifest.SecretsSpec(
+                    com.soliscode.market.orchestrator.manifest.SecretsSpec.Source.FILE, "/tmp/s"),
+                new com.soliscode.market.orchestrator.manifest.ObservabilitySpec(15, null));
+        perGateway.replaceStaleBindings(manifest);
+        assertThat(perGateway.currentBinding("r", 2)).as("host-3 is gone: gateway 2's active")
+            .map(SessionBinding::activeHostId).contains("host-4");
+        assertThat(perGateway.currentBinding("r", 1)).as("gateway 1's names its active already")
+            .map(SessionBinding::activeHostId).contains("host-1");
+    }
+
+    private static com.soliscode.market.orchestrator.manifest.HostSpec host(final String id,
+            final @org.jspecify.annotations.Nullable Integer gateway,
+            final com.soliscode.market.orchestrator.manifest.RoleSpec role) {
+        return new com.soliscode.market.orchestrator.manifest.HostSpec(id, "10.0.0.1", List.of(role), gateway);
+    }
+
     /// In-memory MigrationStore-style substitute for SessionBindingStore.
     /// Supports `setFailNextWrite(true)` to simulate CAS conflicts the
     /// policy will surface.
@@ -155,33 +201,34 @@ class SessionFailoverPolicyTest {
         void setFailNextWrite(final boolean fail) { this.failNextWrite = fail; }
 
         @Override
-        public Optional<BindingWithRevision> read(final String region) {
+        public Optional<BindingWithRevision> read(final String region, final int gateway) {
             synchronized (lock) {
-                return Optional.ofNullable(bindings.get(region));
+                return Optional.ofNullable(bindings.get(region + "/" + gateway));
             }
         }
 
         @Override
-        public Optional<Long> compareAndWrite(final SessionBinding next, final long expectedModRevision) {
+        public Optional<Long> compareAndWrite(final SessionBinding next, final long expectedModRevision,
+                final int gateway) {
             synchronized (lock) {
                 if (failNextWrite) {
                     failNextWrite = false;
                     return Optional.empty();
                 }
-                BindingWithRevision existing = bindings.get(next.region());
+                BindingWithRevision existing = bindings.get(next.region() + "/" + gateway);
                 long currentRev = existing == null ? 0 : existing.modRevision();
                 if (currentRev != expectedModRevision) {
                     return Optional.empty();
                 }
                 long newRev = rev.incrementAndGet();
-                bindings.put(next.region(), new BindingWithRevision(next, newRev));
+                bindings.put(next.region() + "/" + gateway, new BindingWithRevision(next, newRev));
                 return Optional.of(newRev);
             }
         }
 
         @Override
         public void deleteForTest(final String region) {
-            synchronized (lock) { bindings.remove(region); }
+            synchronized (lock) { bindings.remove(region + "/1"); }
         }
     }
 
