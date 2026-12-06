@@ -604,6 +604,22 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         if (!peers.isEmpty()) {
             cmd.add(AGGREGATION + "peers=" + String.join(",", peers));
         }
+        addDeciderArgs(cmd, m, host, replicas);
+    }
+
+    /// T-0588 (ADR 060, section 1): the deciding replica. With etcd every replica campaigns for the
+    /// lease; without it the first replica, in the manifest's order, decides with no lease (`always`)
+    /// and the others never do.
+    private void addDeciderArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
+            final List<HostRole> replicas) {
+        if (!etcdEndpoints.isBlank()) {
+            cmd.add(AGGREGATION + "decider.mode=lease");
+            cmd.add(AGGREGATION + "decider.etcd-endpoints=" + etcdEndpoints);
+            cmd.add(AGGREGATION + "decider.region=" + m.region());
+            cmd.add(AGGREGATION + "decider.holder-id=" + host.id());
+        } else if (replicas.get(0).host().id().equals(host.id())) {
+            cmd.add(AGGREGATION + "decider.mode=always");
+        }
     }
 
     /// One of the three ports of the replica at `index` among the deployment's replicas, as `host:port`.

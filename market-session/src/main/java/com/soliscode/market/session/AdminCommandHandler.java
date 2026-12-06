@@ -175,11 +175,15 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
         BreachReleases.Outcome outcome = breachReleases.release(command.firmId(), limit);
         if (!outcome.served()) {
             LOG.warn("BREACH_RELEASE of firm {} {} refused: {}", command.firmId(), limit, outcome.text());
-            return response(AdminResponseStatus.INVALID_STATE.wireValue(), command.correlationId(), outcome.text());
+            int status = outcome.queued() ? AdminResponseStatus.UNAVAILABLE.wireValue()
+                    : AdminResponseStatus.INVALID_STATE.wireValue();
+            return response(status, command.correlationId(), outcome.text());
         }
         LOG.warn("BREACH_RELEASE of firm {} {}: {}", command.firmId(), limit, outcome.text());
-        return ok(command.correlationId(), "{\"firmId\":" + command.firmId() + ",\"limit\":\"" + limit
-                + "\",\"detail\":\"" + outcome.text().replace("\\", "\\\\").replace("\"", "\\\"") + "\"}");
+        String body = "{\"firmId\":" + command.firmId() + ",\"limit\":\"" + limit
+                + "\",\"detail\":\"" + outcome.text().replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+        return outcome.queued() ? response(AdminResponseStatus.ACCEPTED.wireValue(), command.correlationId(), body)
+                : ok(command.correlationId(), body);
     }
 
     /// T-0190: `QUERY_BLOCKED` — the current kill-switch blocks, as

@@ -178,6 +178,39 @@
       "description": "How often this replica publishes the changes of its totals to the gateways that subscribe (a duration; ADR 058): each firm's open exposure and resting orders, and each account's positions and daily volumes, split by gateway, each publication with the place of every shard it covers. A publication goes every interval even when nothing changed, so that a gateway sees a lost one at once. Several gateways' copies are kept fresh by it: keep it several times smaller than their market.session.firm-totals.max-age. Read only with the aggregation-replica profile and market.aggregation.gateway-endpoint set."
     },
     {
+      "name": "market.aggregation.decider.mode",
+      "type": "java.lang.String",
+      "defaultValue": "off",
+      "description": "Whether this aggregation replica decides the venue's breach levels (ADR 060): off (never), lease (it campaigns for the deciding lease in etcd; requires market.aggregation.decider.etcd-endpoints and market.aggregation.decider.region) or always (it decides with no lease: a matching cluster without etcd, on one replica only; a fenced one stops deciding until restarted). The holder is producer 4094 to every shard, and a new holder's epoch, opened under a higher lease token, fences the old one. The orchestrator sets lease on every replica of a deployment with etcd, and always on the first replica without it. With breach levels set (market.risk.breach-levels) and no deciding replica, no level is set or released on a cluster. Read only with the aggregation-replica profile."
+    },
+    {
+      "name": "market.aggregation.decider.etcd-endpoints",
+      "type": "java.lang.String",
+      "description": "The orchestrator's etcd endpoints, separated by commas, where the deciding lease is kept (ADR 060). Required with market.aggregation.decider.mode=lease. If etcd is restored from a backup, its revisions can fall below the lease tokens the shards hold: no replica can then decide until the cluster directories are made new."
+    },
+    {
+      "name": "market.aggregation.decider.key-prefix",
+      "type": "java.lang.String",
+      "defaultValue": "/market/orchestrator/",
+      "description": "The prefix of the deciding lease's etcd key, <prefix><region>/breach-decider (ADR 060). Read with market.aggregation.decider.mode=lease."
+    },
+    {
+      "name": "market.aggregation.decider.region",
+      "type": "java.lang.String",
+      "description": "The venue's region, part of the deciding lease's etcd key (ADR 060). Required with market.aggregation.decider.mode=lease."
+    },
+    {
+      "name": "market.aggregation.decider.holder-id",
+      "type": "java.lang.String",
+      "description": "This replica's name in the deciding lease's value, for operators (ADR 060); by default the host's name. The orchestrator gives the host's id. Read with market.aggregation.decider.mode=lease."
+    },
+    {
+      "name": "market.aggregation.decider.lease-ttl",
+      "type": "java.time.Duration",
+      "defaultValue": "5s",
+      "description": "The deciding lease's time to live in etcd (a duration, at least 2s; ADR 060): the holder renews it every third of it, and another replica takes it once it ends. A holder that has not renewed it for this long stops deciding; the shards' fence, not this timing, is what refuses an old holder's commands. Read with market.aggregation.decider.mode=lease."
+    },
+    {
       "name": "market.cluster.member-id",
       "type": "java.lang.Integer",
       "description": "This process's member id in the matching cluster, 0 to n-1. Required with the matching-member profile; start-up fails if it is unset."
@@ -505,7 +538,7 @@
       "name": "market.session.gateways",
       "type": "java.lang.Integer",
       "defaultValue": 1,
-      "description": "T-0522 (ADR 057 section 5): the number of gateways, 1 to 4094, passed by the orchestrator. Above 1 it needs a matching cluster and refuses drop copy (until T-0524) and settlement files (until T-0523); every session's gateway must be 1 to this; the membership API refuses a new session outside it."
+      "description": "T-0522 (ADR 057 section 5): the number of gateways, 1 to 4093 (T-0588: 4094 is the deciding replica's producer id), passed by the orchestrator. Above 1 it needs a matching cluster and refuses drop copy (until T-0524) and settlement files (until T-0523); every session's gateway must be 1 to this; the membership API refuses a new session outside it."
     },
     {
       "name": "market.session.cold-spare.key-prefix",

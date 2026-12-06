@@ -230,7 +230,8 @@ public class AdminCommandRouter {
         if (commandType == AdminCommandType.END_OF_DAY.wireValue()) {
             return endOfDayTransport;
         }
-        // T-0587: an operator's release of a firm's breach levels, served by the deciding gateway
+        // T-0587: an operator's release of a firm's breach levels, served by the session process (off a cluster
+        // its decider; on a matching cluster, T-0588, queued for shard 0 and the deciding replica)
         if (commandType == AdminCommandType.BREACH_RELEASE.wireValue()) {
             return sessionTransport;
         }

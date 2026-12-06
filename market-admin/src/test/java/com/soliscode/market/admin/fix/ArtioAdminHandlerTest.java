@@ -29,6 +29,7 @@ import com.soliscode.market.admin.artiogen.builder.SecurityStatusEncoder;
 import com.soliscode.market.admin.artiogen.builder.UserResponseEncoder;
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
@@ -301,6 +302,36 @@ class ArtioAdminHandlerTest {
         assertThat(cmd.commandType()).isEqualTo(AdminCommandType.BREACH_RELEASE.wireValue());
         assertThat(cmd.firmId()).isEqualTo(7);
         assertThat(cmd.parameter()).isEqualTo(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+    }
+
+    @Test
+    @DisplayName("T-0588: a release queued for the deciding replica is answered accepted (UserStatus 1); one not "
+            + "queued, 7")
+    void aQueuedBreachReleaseIsAccepted() {
+        when(translator.fromUserRequestType(14)).thenReturn(AdminCommandType.BREACH_RELEASE.wireValue());
+        when(translator.breachRelease("7:2")).thenReturn(
+                new AdminFIXTranslator.BreachTarget(7, BreachLimit.FIRM_RESTING_ORDERS));
+        ArgumentCaptor<uk.co.real_logic.artio.builder.Encoder> sent =
+                ArgumentCaptor.forClass(uk.co.real_logic.artio.builder.Encoder.class);
+
+        when(router.route(any(), anyString())).thenReturn(new SimpleAdminResponse(
+                AdminResponseStatus.ACCEPTED.wireValue(), 1L, 0L,
+                "{\"firmId\":7,\"limit\":\"FIRM_RESTING_ORDERS\",\"detail\":\"queued for shard 0; the deciding "
+                        + "replica applies it\"}"));
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=BE|923=REQ-4|924=14|553=7:2|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0, MSG_TYPE_USER_REQUEST, 0L, 0L,
+                mock(OnMessageInfo.class));
+        when(router.route(any(), anyString())).thenReturn(new SimpleAdminResponse(
+                AdminResponseStatus.UNAVAILABLE.wireValue(), 1L, 0L, "not queued"));
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0, MSG_TYPE_USER_REQUEST, 0L, 0L,
+                mock(OnMessageInfo.class));
+
+        verify(session, org.mockito.Mockito.times(2)).trySend(sent.capture());
+        assertThat(sent.getAllValues()).extracting(e -> ((UserResponseEncoder) e).userStatus()).containsExactly(1, 7);
+        assertThat(sent.getAllValues()).extracting(e -> ((UserResponseEncoder) e).userStatusTextAsString())
+                .as("UserStatusText says queued or not").containsExactly(
+                        "queued for shard 0; the deciding replica applies it", "not queued");
+        assertThat(ArtioAdminHandler.detail("{\"detail\":\"a \\\"quoted\\\" one\"}")).isEqualTo("a \"quoted\" one");
     }
 
     // ------------------------------------------------------------------

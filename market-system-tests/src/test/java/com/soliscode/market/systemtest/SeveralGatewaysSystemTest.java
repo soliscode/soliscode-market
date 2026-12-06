@@ -25,8 +25,13 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.aggregation.ShardSource;
+import com.soliscode.market.api.BreachLimit;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.orchestrator.OrchestratorProcessFixture;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import io.aeron.driver.MediaDriver;
 
@@ -85,6 +90,9 @@ class SeveralGatewaysSystemTest {
         + "      firm-resting-orders:\n"
         + "        - { at: 100, action: reject-new, release: operator }\n"
         + "        - { at: 160, action: cancel-all, release: operator }\n";
+
+    /// T-0588: the producer id of the test's own release (no gateway of the deployment has it).
+    private static final int RELEASE_PRODUCER = 3_000;
 
     private final Path workDir = Path.of("/tmp/several-gateways-orchestrated");
     /// T-0584: the firm's open-exposure limit, in orders of 10 at 50; 0 for the overlay's own.
@@ -319,10 +327,10 @@ class SeveralGatewaysSystemTest {
     /// firm past both: both replicas are paused (SIGSTOP), so that each gateway admits its own
     /// [#FIRM_HELD] orders, counting the other's as the last publication had them; the firm rests 6 of 3.
     ///
-    /// - While the copies are behind, gateway 1 (the decider) counts 3 of 3 (100 %, not above it): no level.
-    /// - Once the replicas go on, it sets both: on both gateways the firm is at `cancel-all`, every one of
-    ///   its resting orders is cancelled, and a new order is refused for the breach level although the firm
-    ///   rests nothing (an operator level outlives the fall).
+    /// - While the replicas are paused, the deciding replica (T-0588) reads nothing: no level.
+    /// - Once the replicas go on, it reads 6 of 3 and sets both: on both gateways the firm is at `cancel-all`,
+    ///   every one of its resting orders is cancelled, and a new order is refused for the breach level
+    ///   although the firm rests nothing (an operator level outlives the fall).
     /// - Gateway 2 is killed and started again: it reads the level back and still refuses.
     @Test
     @DisplayName("a firm past its breach levels by R6's overshoot is cancelled and refused on both gateways, "
@@ -372,7 +380,7 @@ class SeveralGatewaysSystemTest {
             one.report("F1-" + i, '4');
             two.report("F2-" + i, '4');
         }
-        assertThat(logSince(1, marks[0])).as("the decider's levels")
+        assertThat(logSince(awaitHolder(), 0L)).as("the deciding replica's levels (T-0588)")
             .contains("Breach level set: firm 1 ", "(above 100 %, REJECT_NEW", "(above 160 %, CANCEL_ALL");
         assertThat(firstAnswerNotStale(one, "R1-")).as("on gateway 1").isEqualTo(REFUSED);
         assertThat(firstAnswerNotStale(two, "R2-")).as("on gateway 2").isEqualTo(REFUSED);
@@ -388,6 +396,129 @@ class SeveralGatewaysSystemTest {
         RawFixClient again = logOn(TWO, portTwo);
         assertThat(firstAnswerNotStale(again, "A2-")).as("on gateway 2, started again").isEqualTo(REFUSED);
         assertThat(firstAnswerNotStale(one, "A1-")).as("on gateway 1, the firm resting nothing").isEqualTo(REFUSED);
+    }
+
+    /// T-0588 (ADR 060, acceptance box 1, end to end): the deciding replica's lease moves, the new holder
+    /// decides, and an operator's release reaches it through shard 0's log.
+    ///
+    /// - One replica takes the lease. It is paused (SIGSTOP) for longer than the lease's time to live: the
+    ///   other replica takes the lease, fences it in each shard (a higher token) and takes up the shards'
+    ///   states. Let go, the old holder learns that it lost the lease, or was fenced, and decides no more.
+    /// - R6's overshoot, as in [#aFirmPastItsBreachLevelsIsCancelledAndRefusedOnBothGateways]: the new
+    ///   holder sets both levels, and the old one sets none.
+    /// - A `BREACH_RELEASE` is put in shard 0's log, as a gateway's admin sends it (an orchestrated cluster
+    ///   has no admin path to a gateway yet, #594; the gateway's part is `BreachDecisionTest`'s). The new
+    ///   holder applies it: the firm, whose orders the level cancelled, rests nothing, so both levels end on
+    ///   both gateways, and the firm trades again.
+    @Test
+    @DisplayName("T-0588: the deciding lease moves to the other replica, which fences the old holder and decides; "
+            + "a release in shard 0's log reaches it")
+    void theDecidingLeaseMovesAndTheNewHolderDecides() throws Exception {
+        firmRestingLimit = FIRM_HELD;
+        int portOne = SharedPortAllocator.allocate();
+        int portTwo = SharedPortAllocator.allocate();
+        OrchestratorProcessFixture fixture = deploy("topology-c-two-gateways.yaml", "gatewayTwoPort", portOne,
+            portTwo, TWO_GATEWAYS);
+        OrchestratedVenue.awaitListening(portTwo, BIND_TIMEOUT);
+        RawFixClient one = logOn(ONE, portOne);
+        RawFixClient two = logOn(TWO, portTwo);
+        awaitFresh(one, "W1-");
+        awaitFresh(two, "W2-");
+
+        int holder = awaitHolder();
+        int other = holder == 2 ? 3 : 2;
+        long[] marks = {logSize(holder), logSize(other)};
+        long holderPid = OrchestratedVenue.pids(fixture, List.of("host-" + holder + ":aggregation-replica"))
+            .get("host-" + holder + ":aggregation-replica");
+        signal(holderPid, "STOP");
+        try {
+            awaitLogLine(other, marks[1], "took the deciding lease");
+            awaitLogLine(other, marks[1], "this replica decides (holding");
+        } finally {
+            signal(holderPid, "CONT");
+        }
+        awaitLogLine(holder, marks[0], "as the decider has ended");
+        assertThat(logSince(holder, marks[0])).as("the old holder lost the lease, a shard fenced it, or its steps "
+                + "stalled while it was paused: whichever its decider's thread saw first")
+            .containsAnyOf("was not renewed", "has ended (lease", "fenced this replica", "has stopped stepping");
+
+        // R6's overshoot: the new holder sets both levels.
+        awaitFresh(one, "V1-");
+        awaitFresh(two, "V2-");
+        LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
+        List<Long> replicas = new ArrayList<>(OrchestratedVenue.pids(fixture,
+            List.of("host-2:aggregation-replica", "host-3:aggregation-replica")).values());
+        long[] gateways = {logSize(1), logSize(2)};
+        long[] deciders = {logSize(holder), logSize(other)};
+        replicas.forEach(pid -> signal(pid, "STOP"));
+        try {
+            for (int i = 0; i < FIRM_HELD; i++) {
+                newOrder(one, "F1-" + i, '1', 10, "50");
+                newOrder(two, "F2-" + i, '1', 10, "50");
+            }
+            for (int i = 0; i < FIRM_HELD; i++) {
+                one.report("F1-" + i, '0');
+                two.report("F2-" + i, '0');
+            }
+        } finally {
+            replicas.forEach(pid -> signal(pid, "CONT"));
+        }
+        awaitLogLine(1, gateways[0], "Breach level: firm 1 is now at CANCEL_ALL ");
+        awaitLogLine(2, gateways[1], "Breach level: firm 1 is now at CANCEL_ALL ");
+        assertThat(logSince(other, deciders[1])).as("the new holder decided")
+            .contains("Breach level set: firm 1 ", "(above 160 %, CANCEL_ALL");
+        assertThat(logSince(holder, deciders[0])).as("the old holder decides no more")
+            .doesNotContain("Breach level set: firm 1 ");
+        for (int i = 0; i < FIRM_HELD; i++) {
+            one.report("F1-" + i, '4');
+            two.report("F2-" + i, '4');
+        }
+        assertThat(firstAnswerNotStale(one, "R1-")).isEqualTo(REFUSED);
+
+        // An operator's release in shard 0's log: the firm rests nothing, so both levels end everywhere.
+        long[] released = {logSize(1), logSize(2), logSize(other)};
+        releaseThroughShardZero();
+        awaitLogLine(other, released[2], "the operator's release of shard 0's record");
+        awaitLogLine(1, released[0], "Breach level: firm 1 is now at NONE");
+        awaitLogLine(2, released[1], "Breach level: firm 1 is now at NONE");
+        awaitFresh(one, "N1-");
+        awaitFresh(two, "N2-");
+    }
+
+    /// T-0588: which replica's host holds the deciding lease: the first whose log says it took it.
+    private int awaitHolder() throws IOException {
+        long deadline = System.nanoTime() + ACTION_TIMEOUT.toNanos();
+        while (true) {
+            for (final int host : new int[] {2, 3}) {
+                if (logSince(host, 0L).contains("this replica decides (holding")) {
+                    return host;
+                }
+            }
+            assertThat(System.nanoTime()).as("a replica holds the deciding lease").isLessThan(deadline);
+            LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+        }
+    }
+
+    /// T-0588: a `BREACH_RELEASE` of firm 1's resting-orders levels, put in shard 0's log by a producer of
+    /// the test's own (as a gateway's admin sends it), on a media driver of its own.
+    private void releaseThroughShardZero() {
+        MediaDriver driver = OrchestratedVenue.launchDriver("several-gateways-release");
+        drivers.add(driver);
+        String ingress = new ShardSource(List.of("127.0.0.1", "127.0.0.1", "127.0.0.1"),
+            OrchestratedVenue.aeronBasePort() + 500).ingressEndpoints();
+        try (ClusterCommandClient client = ClusterCommandClient.connect(driver.aeronDirectoryName(), ingress,
+                "aeron:udp?endpoint=localhost:0", 4270, RELEASE_PRODUCER, 16, 1_000_000_000L,
+                (request, outcome, command) -> { })) {
+            client.send(new MutableMatchingCommand().commandType(CommandType.BREACH_RELEASE.wireValue())
+                .instrumentId(-1).firmId(1).side(BreachLimit.FIRM_RESTING_ORDERS.wireValue()).clOrdId(""));
+            long deadline = System.nanoTime() + ACTION_TIMEOUT.toNanos();
+            while (client.unacknowledged() > 0) {
+                assertThat(System.nanoTime()).as("the release applied in shard 0").isLessThan(deadline);
+                if (client.poll() == 0) {
+                    LockSupport.parkNanos(Duration.ofMillis(1).toNanos());
+                }
+            }
+        }
     }
 
     /// T-0587: the overlay with the firm's resting-orders limit and the levels of [#BREACH_LEVELS] on it.

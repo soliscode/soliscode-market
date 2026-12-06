@@ -94,6 +94,11 @@ user's rule: take the safest option and report it), and is listed under "The cho
 
 ### 2. Who decides, until T-0588
 
+*Changed by T-0588 ([ADR 060](060-deciding-replica-lease.md)): on a matching cluster the decider is the aggregation
+replica that holds the deciding lease, as producer 4094, fenced in each shard; it reads the totals and the shards'
+states from the replica, and the limits and lists from its own start. Off a cluster this section stands. The
+take-up below is the same, from the replica's tables.*
+
 - **A level is entered and left by one process, the decider,** in each venue:
   - on a matching cluster, gateway 1, as for the end of day (ADR 057); a spare that takes producer 1
     over becomes the decider with it;
@@ -187,6 +192,9 @@ user's rule: take the safest option and report it), and is listed under "The cho
   020's first step), there is one gateway and one path into matching, and no sweep is needed.
 
 ### 4. Releases
+
+*Changed by T-0588 ([ADR 060](060-deciding-replica-lease.md), section 4) on a matching cluster: every gateway
+queues a `BREACH_RELEASE` command for shard 0, and the deciding replica applies it; the answer says it was queued.*
 
 - **`auto`:** the decider clears the level when the total is at or below `release-below`, and sends the
   new bit set.

@@ -307,8 +307,8 @@ public final class MatchingChannelCluster implements AutoCloseable {
         }
 
         /// T-0522 (ADR 057, section 1): the producer id, 0 to 4095 (0: a process that sends no
-        /// commands, a market-data process); a session process is a gateway, 1 to 4094 (4095 is the
-        /// admin process's).
+        /// commands, a market-data process); a session process is a gateway, 1 to 4093 (4095 is the
+        /// admin process's, and, T-0588, 4094 the deciding replica's).
         static int producerId(final Environment environment) {
             String text = required(environment, "producer-id").strip();
             int id;
@@ -320,11 +320,12 @@ public final class MatchingChannelCluster implements AutoCloseable {
             }
             boolean gateway = environment.matchesProfiles(SESSION_PROFILE);
             int low = gateway ? 1 : 0;
-            int high = gateway ? MAX_PRODUCER_ID - 1 : MAX_PRODUCER_ID;
+            int high = gateway ? MAX_PRODUCER_ID - 2 : MAX_PRODUCER_ID;
             if (id < low || id > high) {
                 throw new IllegalStateException(PREFIX + "producer-id is " + id + "; it must be from " + low
                         + " to " + high + (gateway ? " in a session process (a gateway's number; "
-                        + MAX_PRODUCER_ID + " is the admin process's)" : ""));
+                        + (MAX_PRODUCER_ID - 1) + " is the deciding replica's, " + MAX_PRODUCER_ID
+                        + " the admin process's)" : ""));
             }
             return id;
         }

@@ -56,10 +56,11 @@ class GatewayCountCheckTest {
     }
 
     @Test
-    @DisplayName("the count is 1 to 4094, and a firm's sessions are bounded too")
+    @DisplayName("the count is 1 to 4093 (T-0588: 4094 is the deciding replica's), and a firm's sessions are "
+            + "bounded too")
     void theCountIsBounded() {
-        settings.put(GatewayCountCheck.GATEWAYS, "4095");
-        assertThat(errors(sessions(1), false)).singleElement().asString().contains("from 1 to 4094");
+        settings.put(GatewayCountCheck.GATEWAYS, "4094");
+        assertThat(errors(sessions(1), false)).singleElement().asString().contains("from 1 to 4093");
 
         settings.put(GatewayCountCheck.GATEWAYS, "1");
         settings.put("market.firms[0].name", "alpha");

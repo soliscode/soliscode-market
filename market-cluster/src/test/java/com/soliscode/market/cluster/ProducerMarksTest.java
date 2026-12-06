@@ -160,4 +160,30 @@ class ProducerMarksTest {
         assertThat(again.toByteArray()).as("written in producer order, so the same marks give the same bytes")
                 .isEqualTo(bytes);
     }
+
+    @Test
+    @DisplayName("T-0588: an open under a lower lease token is refused and changes nothing; it survives a snapshot")
+    void anOpenUnderALowerLeaseTokenIsRefused() {
+        int first = marks.open(4094, 0L, 7L);
+        marks.admit(4094, first, 1);
+
+        assertThat(marks.refuses(4094, 6L)).isTrue();
+        assertThat(marks.open(4094, 0L, 6L)).as("refused").isZero();
+        assertThat(marks.epoch(4094)).as("the epoch is unchanged").isEqualTo(first);
+        assertThat(marks.mark(4094)).as("and the mark").isEqualTo(1);
+        assertThat(marks.refuses(4094, 7L)).as("an equal token is the same holder's").isFalse();
+        assertThat(marks.refuses(1, 0L)).as("a producer with no lease").isFalse();
+
+        int later = marks.open(4094, 0L, 12L);
+        assertThat(later).isGreaterThan(first);
+        assertThat(marks.leaseToken(4094)).isEqualTo(12L);
+
+        SnapshotBuffer out = SnapshotBuffer.forWriting().reset(false);
+        marks.write(out);
+        byte[] bytes = out.toByteArray();
+        ProducerMarks restored = new ProducerMarks();
+        restored.read(SnapshotBuffer.forReading(bytes, 0, bytes.length));
+        assertThat(restored.leaseToken(4094)).isEqualTo(12L);
+        assertThat(restored.refuses(4094, 11L)).isTrue();
+    }
 }

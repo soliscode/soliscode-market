@@ -309,8 +309,7 @@ public final class MatchingInstruments {
     private void dispatchCommand(final long seqNo, final MatchingCommand command) {
         int commandType = command.commandType();
         int instrumentId = command.instrumentId();
-        if (commandType == CommandType.EOD_CUT.wireValue()) {
-            emitEodCut(seqNo, command);
+        if (appliedWithoutInstruments(seqNo, command)) {
             return;
         }
         if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
@@ -589,6 +588,18 @@ public final class MatchingInstruments {
                 .clOrdId("");
         first.routeEvent(eodCut);
         LOG.info("EOD_CUT seqNo={} businessDate={}: marker emitted", seqNo, command.price());
+    }
+
+    /// The commands that no instrument applies: the end of a business day, one marker; and (T-0588,
+    /// ADR 060, section 4) a breach level's release, which is for the deciding replica through the
+    /// shard's output, echoed by the clustered service (nothing sends it off a cluster).
+    private boolean appliedWithoutInstruments(final long seqNo, final MatchingCommand command) {
+        int commandType = command.commandType();
+        if (commandType == CommandType.EOD_CUT.wireValue()) {
+            emitEodCut(seqNo, command);
+            return true;
+        }
+        return commandType == CommandType.BREACH_RELEASE.wireValue();
     }
 
     private static boolean isFanOut(final int commandType) {

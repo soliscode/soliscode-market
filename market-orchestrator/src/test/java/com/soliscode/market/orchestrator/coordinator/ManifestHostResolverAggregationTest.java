@@ -34,6 +34,10 @@ class ManifestHostResolverAggregationTest {
     private static final String ROOT = "/tmp/test-transport";
 
     private static ManifestHostResolver resolver(final int replicas) {
+        return resolver(replicas, "http://127.0.0.1:2379");
+    }
+
+    private static ManifestHostResolver resolver(final int replicas, final String etcd) {
         List<RoleSpec> member = List.of(RoleSpec.MATCHING_MEMBER);
         List<RoleSpec> both = List.of(RoleSpec.SESSION_COLD_SPARE, RoleSpec.MATCHING_MEMBER,
             RoleSpec.AGGREGATION_REPLICA);
@@ -45,7 +49,7 @@ class ManifestHostResolverAggregationTest {
                 new HostSpec("host-2", "10.0.0.2", replicas >= 1 ? both : member),
                 new HostSpec("host-3", "10.0.0.3", replicas >= 2 ? both.subList(1, 3) : member)),
             new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null), null, 2, null);
-        return new ManifestHostResolver(() -> Optional.of(manifest), ROOT, 41000, "http://127.0.0.1:2379",
+        return new ManifestHostResolver(() -> Optional.of(manifest), ROOT, 41000, etcd,
             "/market/orchestrator/session/", "/market/orchestrator/migrations/");
     }
 
@@ -71,6 +75,26 @@ class ManifestHostResolverAggregationTest {
             .containsEntry("market.aggregation.shards", "2")
             .containsEntry("market.aggregation.base-port", "41500")
             .containsEntry("market.aggregation.shard-1.base-port", "41600");
+    }
+
+    @Test
+    @DisplayName("T-0588: with etcd every replica campaigns for the deciding lease; without it the first decides")
+    void theDecidingReplica() {
+        ManifestHostResolver resolver = resolver(2);
+        assertThat(args(resolver, "host-2:aggregation-replica"))
+            .containsEntry("market.aggregation.decider.mode", "lease")
+            .containsEntry("market.aggregation.decider.etcd-endpoints", "http://127.0.0.1:2379")
+            .containsEntry("market.aggregation.decider.region", "us-test")
+            .containsEntry("market.aggregation.decider.holder-id", "host-2");
+        assertThat(args(resolver, "host-3:aggregation-replica"))
+            .containsEntry("market.aggregation.decider.mode", "lease")
+            .containsEntry("market.aggregation.decider.holder-id", "host-3");
+
+        ManifestHostResolver noEtcd = resolver(2, "");
+        assertThat(args(noEtcd, "host-2:aggregation-replica")).as("the first replica, in the manifest's order")
+            .containsEntry("market.aggregation.decider.mode", "always")
+            .doesNotContainKey("market.aggregation.decider.etcd-endpoints");
+        assertThat(args(noEtcd, "host-3:aggregation-replica")).doesNotContainKey("market.aggregation.decider.mode");
     }
 
     @Test

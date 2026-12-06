@@ -36,8 +36,9 @@ import java.util.Set;
 ///   - Whether secrets are readable (deploy-time concern)
 public final class ManifestValidator {
 
-    /// T-0522: the highest gateway; 4095 is the admin process's producer id.
-    private static final int MAX_GATEWAYS = 4094;
+    /// T-0522: the highest gateway; 4095 is the admin process's producer id, and (T-0588) 4094 the
+    /// deciding replica's.
+    private static final int MAX_GATEWAYS = 4093;
 
     /// ADR 041: the shards a fill id can tell apart.
     private static final int MAX_MATCHING_SHARDS = 16;
@@ -225,14 +226,14 @@ public final class ManifestValidator {
     }
 
     /// T-0522 (ADR 057, section 5): the gateways named on the session hosts are 1 to N, none missing,
-    /// N at most 4094, with exactly one `session-active` each and, in Topology D, one
+    /// N at most 4093, with exactly one `session-active` each and, in Topology D, one
     /// `session-cold-spare` each. With more than one, the matching layer is a cluster, and RFQ is
     /// refused until it has its own cluster (T-0310).
     private static void validateGateways(final DeploymentManifest m, final List<String> errors) {
         int gateways = m.gateways();
         if (gateways > MAX_GATEWAYS) {
-            errors.add("gateways go up to " + MAX_GATEWAYS + " (4095 is the admin process's producer id); got "
-                + gateways);
+            errors.add("gateways go up to " + MAX_GATEWAYS
+                + " (4094 is the deciding replica's producer id, 4095 the admin process's); got " + gateways);
             return;
         }
         for (final HostSpec host : m.hosts()) {

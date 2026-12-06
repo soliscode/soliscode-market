@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.DisplayName;
@@ -71,6 +72,12 @@ class BlockStatesRecordsTest {
         return new MutableMatchingEvent().eventType(EventType.BREACH_LEVEL_ACK.wireValue()).orderId(firm)
                 .execType(limit.wireValue()).fillPrice(action.wireValue()).fillQuantity(bits)
                 .cumulativeQuantity(gap).receiptTimestampNs(operatorLimit).fillId(digest).clOrdId("");
+    }
+
+    /// T-0588: an operator's release's record, as the clustered service echoes it.
+    private static MutableMatchingEvent release(final int firm, final BreachLimit limit) {
+        return new MutableMatchingEvent().eventType(EventType.BREACH_RELEASE_ACK.wireValue()).orderId(firm)
+                .execType(limit.wireValue()).clOrdId("");
     }
 
     private long apply(final int shard, final MutableMatchingEvent event) {
@@ -196,6 +203,45 @@ class BlockStatesRecordsTest {
         apply(0, breach(FIRM, BreachLimit.FIRM_RESTING_ORDERS, BreachAction.THROTTLE, 1, 10, 0, 5));
         long fresh = apply(0, breach(FIRM, BreachLimit.FIRM_OPEN_EXPOSURE, BreachAction.CANCEL_ALL, 1, 0, 0, 5));
         assertThat(states().breaches().get(exposureKey).refusingSince()).isEqualTo(fresh);
+    }
+
+    @Test
+    @DisplayName("T-0588: shard 0's release is pending until a state of shard 0 names it; a checkpoint keeps it")
+    void aReleaseIsPendingUntilAStateOfShardZeroNamesIt() throws Exception {
+        BlockStates.ReleaseKey key = new BlockStates.ReleaseKey(FIRM, BreachLimit.FIRM_RESTING_ORDERS);
+        apply(1, release(FIRM, BreachLimit.FIRM_RESTING_ORDERS));
+        assertThat(states().pendingReleases()).as("another shard's release record is passed by").isEmpty();
+
+        long released = apply(0, release(FIRM, BreachLimit.FIRM_RESTING_ORDERS));
+        assertThat(states().pendingReleases()).containsExactly(Map.entry(key, released));
+        apply(0, breach(FIRM, BreachLimit.FIRM_RESTING_ORDERS, BreachAction.ALERT, 1, 0, 0, 5));
+        assertThat(states().pendingReleases()).as("a state that names no release").containsKey(key);
+        apply(1, breach(FIRM, BreachLimit.FIRM_RESTING_ORDERS, BreachAction.ALERT, 1, 0, 0, 5)
+                .executionTimestampNs(released));
+        assertThat(states().pendingReleases()).as("another shard's state").containsKey(key);
+        apply(0, breach(FIRM, BreachLimit.FIRM_OPEN_EXPOSURE, BreachAction.ALERT, 1, 0, 0, 5)
+                .executionTimestampNs(released));
+        assertThat(states().pendingReleases()).as("another limit's state").containsKey(key);
+
+        Path file = dir.resolve("pending.ckpt");
+        CheckpointFile.write(feed.records(), file);
+        assertThat(CheckpointFile.read(file, 2).blockStates().pendingReleases()).as("kept by a checkpoint")
+                .containsExactly(Map.entry(key, released));
+
+        long none = apply(0, breach(FIRM, BreachLimit.FIRM_RESTING_ORDERS, BreachAction.NONE, 0, 0, 0, 5)
+                .executionTimestampNs(released));
+        assertThat(states().pendingReleases()).as("the answer, a \"none\" state, ends it").isEmpty();
+        assertThat(states().lastBreachRecord(RESTING_ON_0)).as("its record counts though its row is gone")
+                .isEqualTo(none);
+        assertThat(states().lastReleaseReflected(RESTING_ON_0)).as("and the release it names").isEqualTo(released);
+        assertThat(states().lastReleaseReflected(new BreachKey(1, FIRM, BreachLimit.FIRM_OPEN_EXPOSURE))).isZero();
+        assertThat(states().breaches()).doesNotContainKey(RESTING_ON_0);
+
+        long again = apply(0, release(FIRM, BreachLimit.FIRM_RESTING_ORDERS));
+        apply(0, breach(FIRM, BreachLimit.FIRM_RESTING_ORDERS, BreachAction.ALERT, 1, 0, 0, 5)
+                .executionTimestampNs(released));
+        assertThat(states().pendingReleases()).as("an answer to an earlier release does not end a later one")
+                .containsExactly(Map.entry(key, again));
     }
 
     @Test

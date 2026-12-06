@@ -290,7 +290,7 @@ class MatchingClusteredServiceTest {
         long eventsBefore = restored.service.eventNumber();
         assertThatThrownBy(() -> restored.service.restoreState(out.toByteArray(), restored.venue))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("version 2").hasMessageContaining("reads version 7 only");
+                .hasMessageContaining("version 2").hasMessageContaining("reads version 8 only");
         assertThat(restored.service.commandNumber()).as("nothing of it was read").isEqualTo(commandsBefore);
         assertThat(restored.service.eventNumber()).isEqualTo(eventsBefore);
     }
@@ -303,7 +303,9 @@ class MatchingClusteredServiceTest {
         byte[] wrongMagic = good.clone();
         wrongMagic[0] ^= 1;
         byte[] newer = good.clone();
-        new UnsafeBuffer(newer).putInt(4, 8);
+        new UnsafeBuffer(newer).putInt(4, 9);
+        byte[] beforeTokens = good.clone();
+        new UnsafeBuffer(beforeTokens).putInt(4, 7); // T-0522's: no lease tokens in its marks (T-0588)
         byte[] beforeSessions = good.clone();
         new UnsafeBuffer(beforeSessions).putInt(4, 6); // T-0543's: no sessions in its book entries (T-0522)
         byte[] beforeGivenEpochs = good.clone();
@@ -314,7 +316,7 @@ class MatchingClusteredServiceTest {
         new UnsafeBuffer(beforeRecording).putInt(4, 4); // T-0511's: no fork record numbers (T-0533)
         byte[] laterCommand = good.clone();
         new UnsafeBuffer(laterCommand).putLong(8, 5L);
-        for (final byte[] bytes : List.of(wrongMagic, newer, beforeSessions, beforeGivenEpochs, older,
+        for (final byte[] bytes : List.of(wrongMagic, newer, beforeTokens, beforeSessions, beforeGivenEpochs, older,
                 beforeRecording)) {
             Member member = new Member(new int[] {MOVING});
             assertThatThrownBy(() -> member.service.restoreState(bytes, member.venue))
@@ -324,7 +326,7 @@ class MatchingClusteredServiceTest {
         assertThatThrownBy(() -> previous.service.restoreState(beforeGivenEpochs, previous.venue))
                 .as("T-0543: a snapshot of version 5, whose marks hold the producers' own epochs")
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("version 5")
-                .hasMessageContaining("reads version 7 only");
+                .hasMessageContaining("reads version 8 only");
         Member member = new Member(new int[] {MOVING});
         assertThatThrownBy(() -> member.service.restoreState(laterCommand, member.venue))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("venue at command 1, service at 5");
@@ -1046,7 +1048,8 @@ class MatchingClusteredServiceTest {
             {ClusterProtocol.REPLAY, 15}, {ClusterProtocol.BOOK_REFRESH, 7}, {ClusterProtocol.INCARNATION, 7},
             {ClusterProtocol.ADD_OUTPUT_DESTINATION, 3}, {ClusterProtocol.OPEN_EPOCH, 7},
             // T-0543: a request for an epoch has one length, and a fork is not numbered any more
-            {ClusterProtocol.OPEN_EPOCH, 9}, {ClusterProtocol.OPEN_EPOCH, 16}, {ClusterProtocol.FORK, 15},
+            // T-0588: its body is the asker's token and the lease token, 16 bytes
+            {ClusterProtocol.OPEN_EPOCH, 15}, {ClusterProtocol.OPEN_EPOCH, 17}, {ClusterProtocol.FORK, 15},
         };
         for (final int[] entry : unnumbered) {
             member.control(entry[0], entry[1]);
@@ -1090,7 +1093,7 @@ class MatchingClusteredServiceTest {
                 .isEqualTo(ClusterProtocol.COMMAND_LENGTH);
         assertThat(ClusterProtocol.HEADER_LENGTH + ClusterProtocol.COMMAND_LENGTH + ClientBlock.MAX_LENGTH)
                 .isEqualTo(ClusterProtocol.MAX_MESSAGE_LENGTH);
-        assertThat(ClusterProtocol.FORMAT_VERSION).as("T-0522's formats").isEqualTo(4);
+        assertThat(ClusterProtocol.FORMAT_VERSION).as("T-0588's formats").isEqualTo(5);
         assertThat(ClusterProtocol.MAX_BLOCK_LENGTH).as("the header grew by the client's sequence number")
                 .isEqualTo(1856);
         assertThat(ClusterProtocol.HEADER_LENGTH).isEqualTo(28);
@@ -1112,7 +1115,7 @@ class MatchingClusteredServiceTest {
         long events = member.service.eventNumber();
 
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 99L);
-        member.control(ClusterProtocol.OPEN_EPOCH, Long.BYTES);
+        member.controlOpen();
         assertThat(session.grantOffers).as("a shard with no incarnation writes no record, and so gives no epoch")
                 .isZero();
         assertThat(member.service.commandNumber()).isZero();
@@ -1206,10 +1209,10 @@ class MatchingClusteredServiceTest {
         long canonical = canonicalDigest(member);
 
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x3333L);
-        member.control(ClusterProtocol.OPEN_EPOCH, Long.BYTES); // does not throw on the service's thread
+        member.controlOpen(); // does not throw on the service's thread
         member.logNanos = -1L;
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x4444L);
-        member.control(ClusterProtocol.OPEN_EPOCH, Long.BYTES);
+        member.controlOpen();
 
         assertThat(session.grantOffers).as("no answer").isEqualTo(grantOffers);
         assertThat(member.service.commandNumber()).as("no command number").isEqualTo(commands);
@@ -1224,7 +1227,7 @@ class MatchingClusteredServiceTest {
         restored.service.restoreState(member.service.snapshotState(), restored.venue);
         int offers = session.grantOffers;
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x5555L);
-        restored.control(ClusterProtocol.OPEN_EPOCH, Long.BYTES);
+        restored.controlOpen();
         assertThat(session.grantOffers).as("a member restored from a snapshot refuses it alike").isEqualTo(offers);
     }
 
@@ -1271,7 +1274,7 @@ class MatchingClusteredServiceTest {
 
         session.result = Publication.BACK_PRESSURED; // the answer does not reach the producer
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x1111L);
-        member.control(ClusterProtocol.OPEN_EPOCH, Long.BYTES);
+        member.controlOpen();
         assertThat(session.grantOffers).as("offered three times, then left to the producer's asking again")
                 .isEqualTo(offered + 3);
         assertThat(session.grants).isEqualTo(grants);
@@ -1281,7 +1284,7 @@ class MatchingClusteredServiceTest {
 
         session.result = 64L;
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x2222L);
-        member.control(ClusterProtocol.OPEN_EPOCH, Long.BYTES);
+        member.controlOpen();
         assertThat(session.grants).isEqualTo(grants + 1);
         assertThat(session.grantToken).as("the answer repeats the token of the request it answers").isEqualTo(0x2222L);
         assertThat(session.grantEpoch).as("one more grant: a higher epoch").isGreaterThan(lost);
@@ -1777,10 +1780,16 @@ class MatchingClusteredServiceTest {
         /// Asks the member for an epoch for a producer; the member's own requests use the epoch
         /// that was given to the test's producer.
         int open(final int producer) {
+            return open(producer, 0L);
+        }
+
+        /// T-0588: asks the member for an epoch for a producer under a lease token, which is granted.
+        int open(final int producer, final long leaseToken) {
             long token = ++tokens;
             int grants = session.grants;
             ingress.putLong(ClusterProtocol.HEADER_LENGTH, token);
-            sendKindField(ClusterProtocol.versioned(ClusterProtocol.OPEN_EPOCH), producer, 0, 0L, Long.BYTES);
+            ingress.putLong(ClusterProtocol.HEADER_LENGTH + Long.BYTES, leaseToken);
+            sendKindField(ClusterProtocol.versioned(ClusterProtocol.OPEN_EPOCH), producer, 0, 0L, 2 * Long.BYTES);
             assertThat(session.grants).as("the request for an epoch was answered").isEqualTo(grants + 1);
             assertThat(session.grantToken).as("the answer repeats the request's token").isEqualTo(token);
             assertThat(session.grantProducer).isEqualTo(producer);
@@ -1801,6 +1810,12 @@ class MatchingClusteredServiceTest {
         }
 
         /// A request that is not numbered: no epoch, no request number.
+        /// A request for an epoch of the test's producer, with no lease (token 0), whatever is answered.
+        void controlOpen() {
+            ingress.putLong(ClusterProtocol.HEADER_LENGTH + Long.BYTES, 0L);
+            control(ClusterProtocol.OPEN_EPOCH, 2 * Long.BYTES);
+        }
+
         void control(final int kind, final int bodyLength) {
             sendKindField(ClusterProtocol.versioned(kind), PRODUCER, 0, 0L, bodyLength);
         }

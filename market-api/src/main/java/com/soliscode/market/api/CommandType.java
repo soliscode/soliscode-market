@@ -47,12 +47,20 @@ public enum CommandType {
     ///   - `minQuantity`: the digest of the list the bits index
     ///   - `stopPrice`: the throttle's gap in nanoseconds (0 if none)
     ///   - `price`: the highest limit under which an active `operator` level of the limit was set
+    ///   - `orderId`: T-0588 (ADR 060, section 4): the shard-0 record number of the last
+    ///     [#BREACH_RELEASE] its decider has applied for the firm and limit (0 if none)
     ///
     /// Venue-wide: it reaches every instrument of every shard. When the action
     /// [cancels][BreachAction#isCancelling()], each instrument cancels the firm's orders, as a
     /// firm's kill switch does; otherwise no order changes. The matching layer keeps no state of
     /// it, and acknowledges it once per shard with an [EventType#BREACH_LEVEL_ACK].
-    BREACH_LEVEL(13);
+    BREACH_LEVEL(13),
+    /// T-0588 (ADR 060, section 4): an operator's release of one firm-wide limit's `operator`
+    /// levels of one firm, on a matching cluster, sent by any gateway to shard 0 for the deciding
+    /// replica, which applies it. It adds no field to the command: `firmId` the firm, `side` the
+    /// limit (a [BreachLimit] wire value), `instrumentId` -1. The engine does nothing with it; the
+    /// clustered service echoes it as an [EventType#BREACH_RELEASE_ACK] and keeps nothing.
+    BREACH_RELEASE(14);
 
     private final int wireValue;
 

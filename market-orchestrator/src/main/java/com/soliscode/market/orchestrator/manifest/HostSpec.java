@@ -22,7 +22,7 @@ import org.jspecify.annotations.Nullable;
 ///   coordinator and other agents
 /// @param roles the roles the agent on this host supervises
 /// @param gateway T-0522 (ADR 057, section 5): for a host with a session role, the gateway its session
-///   process is (1 to 4094, and its producer id); null = 1. Named on the host so that a gateway's number
+///   process is (1 to 4093, and its producer id); null = 1. Named on the host so that a gateway's number
 ///   does not change when hosts are reordered or added.
 /// @param orderEntryPort T-0522: for a host with a session role, the FIX order-entry port of its session
 ///   process, in place of the overlay's `market.order-entry.port`; null = the overlay's. Each gateway's

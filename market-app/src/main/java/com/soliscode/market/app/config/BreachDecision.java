@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.app.config;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -164,7 +163,21 @@ public final class BreachDecision implements AutoCloseable {
     /// @param state the whole state
     /// @return the command
     static MutableMatchingCommand command(final int firm, final BreachLimit limit, final BreachState state) {
+        return command(firm, limit, state, 0L);
+    }
+
+    /// T-0588 (ADR 060, section 4): the `BREACH_LEVEL` command, naming the last release its decider
+    /// has applied for the firm and limit (in `orderId`).
+    ///
+    /// @param firm the firm
+    /// @param limit the limit
+    /// @param state the whole state
+    /// @param releaseReflected the shard-0 record number of the last release applied; 0 if none
+    /// @return the command
+    static MutableMatchingCommand command(final int firm, final BreachLimit limit, final BreachState state,
+            final long releaseReflected) {
         return new MutableMatchingCommand()
+                .orderId(releaseReflected)
                 .commandType(CommandType.BREACH_LEVEL.wireValue())
                 .instrumentId(-1)
                 .firmId(firm)
@@ -176,12 +189,18 @@ public final class BreachDecision implements AutoCloseable {
                 .price(state.operatorLimit());
     }
 
-    /// Sends to one transport for each shard (a matching cluster's).
+    /// T-0588 (ADR 060, section 4): an operator's `BREACH_RELEASE` of a firm's limit, which a gateway
+    /// on a matching cluster sends to shard 0 for the deciding replica.
     ///
-    /// @param shards each shard's transport, by shard index
-    /// @return the sender
-    static BreachDecider.Sender perShard(final List<? extends Transport<MatchingCommand, MatchingEvent>> shards) {
-        return (shard, firm, limit, state) -> shards.get(shard).send(command(firm, limit, state));
+    /// @param firm the firm
+    /// @param limit the limit
+    /// @return the command
+    static MutableMatchingCommand releaseCommand(final int firm, final BreachLimit limit) {
+        return new MutableMatchingCommand()
+                .commandType(CommandType.BREACH_RELEASE.wireValue())
+                .instrumentId(-1)
+                .firmId(firm)
+                .side(limit.wireValue());
     }
 
     /// Sends to the one matching transport (off a cluster).

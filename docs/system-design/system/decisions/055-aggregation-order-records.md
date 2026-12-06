@@ -3,7 +3,9 @@
 **Status:** Accepted and built (T-0539, the second half of step 2 of
 [ADR 054](054-shard-log-only-truth.md); merged 2026-12-03). The design below was reviewed before it
 was built (the stand-in three times, Codex twice). Where the build differs, "As built" at the end
-says so.
+says so. *Since T-0588 ([ADR 060](060-deciding-replica-lease.md)) one replica, which holds a lease, also decides
+the venue's breach levels and sends them to the shards as producer 4094; the checkpoint is format 6, with shard 0's
+pending breach releases.*
 
 ADR 054's decision 4 says: an aggregation cluster reads every shard's output, keeps each client
 order's record and the totals for risk limits, and its checkpoints are a store. This ADR designs

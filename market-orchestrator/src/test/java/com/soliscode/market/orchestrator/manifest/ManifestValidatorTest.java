@@ -336,9 +336,9 @@ class ManifestValidatorTest {
             .anyMatch(e -> e.contains("Host host-6 names gateway 2 but has no session role"));
 
         List<HostSpec> tooMany = new java.util.ArrayList<>(hosts.subList(0, 3));
-        tooMany.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE), 4095));
+        tooMany.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE), 4094));
         assertThat(validator.validate(with(base, tooMany)).errors())
-            .anyMatch(e -> e.contains("gateways go up to 4094"));
+            .anyMatch(e -> e.contains("gateways go up to 4093 (4094 is the deciding replica's producer id"));
 
         List<HostSpec> zero = new java.util.ArrayList<>(hosts);
         zero.add(new HostSpec("host-8", "10.1.0.17", List.of(RoleSpec.SESSION_COLD_SPARE), 0));

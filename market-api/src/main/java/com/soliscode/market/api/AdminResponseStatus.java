@@ -38,7 +38,16 @@ public enum AdminResponseStatus {
 
     /// The per-connection admin command rate limit has been exceeded for state-mutating commands.
     /// The caller should back off and retry. Mapped to HTTP 429.
-    RATE_LIMITED(8);
+    RATE_LIMITED(8),
+
+    /// T-0588 (ADR 060, section 4): the command was queued for another process, which applies it;
+    /// whether it did shows elsewhere (a gateway's `BREACH_RELEASE` on a matching cluster, queued for
+    /// shard 0 and the deciding replica). Mapped to HTTP 202.
+    ACCEPTED(9),
+
+    /// T-0588: the command could not be queued for the process that applies it (the gateway's
+    /// dispatch refused it); the caller may try again. Mapped to HTTP 503.
+    UNAVAILABLE(10);
 
     private final int wireValue;
 

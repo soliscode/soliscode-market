@@ -51,7 +51,7 @@ class SessionIdsTest {
         assertThat(ids.isOwn(own)).isTrue();
         assertThat(ids.isOwn(event(1L, (4 << 16) | 7))).isFalse();
         assertThat(ids.isOwn(event(1L, 0))).as("an event of no session").isTrue();
-        assertThat(SessionIds.cluster(4094).session(65535)).as("stays below the dealer ids").isLessThan(0x1000_0000);
+        assertThat(SessionIds.cluster(4093).session(65535)).as("stays below the dealer ids").isLessThan(0x1000_0000);
     }
 
     private static MatchingEvent event(final long orderId, final int sessionId) {
@@ -62,9 +62,10 @@ class SessionIdsTest {
     }
 
     @Test
-    @DisplayName("a gateway's producer id is 1 to 4094")
+    @DisplayName("a gateway's producer id is 1 to 4093 (T-0588: 4094 is the deciding replica's)")
     void theProducerIdIsChecked() {
         assertThatThrownBy(() -> SessionIds.cluster(0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SessionIds.cluster(4094)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SessionIds.cluster(4095)).isInstanceOf(IllegalArgumentException.class);
     }
 }

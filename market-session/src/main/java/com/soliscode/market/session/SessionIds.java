@@ -9,7 +9,8 @@ import com.soliscode.market.api.MatchingEvent;
 /// T-0522 (ADR 057, sections 1 to 4): how a gateway numbers its sessions and its orders, by the
 /// deployment's layout.
 ///
-/// - **On a matching cluster** the gateway is a producer (1 to 4094). A session is
+/// - **On a matching cluster** the gateway is a producer (1 to 4093; T-0588: 4094 is the deciding
+///   replica's). A session is
 ///   `(producer << 16) | local number`, carried in commands and events as a field of its own, and
 ///   an order id is `[producer:16][count:48]`. A gateway keeps only the events of its own
 ///   producer's sessions.
@@ -34,12 +35,12 @@ public final class SessionIds {
 
     /// The layout of a gateway that is producer `producerId` of a matching cluster.
     ///
-    /// @param producerId the gateway's producer id, 1 to 4094
+    /// @param producerId the gateway's producer id, 1 to 4093
     /// @return the layout
     /// @throws IllegalArgumentException if the id is out of range
     public static SessionIds cluster(final int producerId) {
-        if (producerId < 1 || producerId > 4094) {
-            throw new IllegalArgumentException("a gateway's producer id is 1 to 4094, not " + producerId);
+        if (producerId < 1 || producerId > 4093) {
+            throw new IllegalArgumentException("a gateway's producer id is 1 to 4093, not " + producerId);
         }
         return new SessionIds(producerId);
     }

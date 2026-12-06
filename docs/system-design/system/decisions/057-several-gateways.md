@@ -39,7 +39,8 @@ and in fact reads no exit status at all (it keeps only a `ProcessHandle`, and re
   range, or missing on a cluster, refuses the start and names the setting
   (`market.transport.matching-channel.cluster.producer-id`). A market-data process sends no
   commands and keeps 0.
-- **Gateway `g` is producer `g`** (1 to 4094; 4095 is reserved). Its cold spare shares the id, as today, so that its
+- **Gateway `g` is producer `g`** (1 to 4094; 4095 is reserved; *since T-0588, ADR 060: 1 to 4093, and 4094 is
+  the deciding replica's*). Its cold spare shares the id, as today, so that its
   takeover fences it. **The admin process is producer 4095.**
 - Why 4095: a session (section 2) then stays below `0x1000_0000`, where RFQ dealer ids start
   (`DEALER_ID_BASE`), and order ids and sessions stay positive.

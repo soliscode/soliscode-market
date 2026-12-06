@@ -37,6 +37,20 @@ class AdminResponseConverterTest {
     }
 
     @Test
+    @DisplayName("T-0588: a release queued for the deciding replica is 202 with its JSON; one not queued is 503")
+    void acceptedIs202AndUnavailable503() {
+        ResponseEntity<?> accepted = converter.toQueryResponseEntity(new SimpleAdminResponse(
+                AdminResponseStatus.ACCEPTED.wireValue(), 1L, 0L, "{\"detail\":\"queued\"}"), "breach-release");
+        assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(accepted.getBody()).isEqualTo("{\"detail\":\"queued\"}");
+
+        ResponseEntity<?> unavailable = converter.toQueryResponseEntity(new SimpleAdminResponse(
+                AdminResponseStatus.UNAVAILABLE.wireValue(), 1L, 0L, "not queued"), "breach-release");
+        assertThat(unavailable.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(((AdminErrorBody) unavailable.getBody()).status()).isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
     @DisplayName("ok null instrument body has null instrument")
     void okNullInstrumentBodyHasNullInstrument() {
         SimpleAdminResponse response = SimpleAdminResponse.ok(1L, 0L);

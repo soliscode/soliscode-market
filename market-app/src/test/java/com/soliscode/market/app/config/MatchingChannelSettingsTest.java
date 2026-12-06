@@ -158,7 +158,7 @@ class MatchingChannelSettingsTest {
     }
 
     @Test
-    @DisplayName("T-0522: a producer id is 0 to 4095, and a session process's is a gateway's, 1 to 4094")
+    @DisplayName("T-0522: a producer id is 0 to 4095, and a session process's is a gateway's, 1 to 4093 (T-0588)")
     void theProducerIdIsChecked() {
         Map<String, Object> settings = new java.util.HashMap<>();
         settings.put("market.transport.matching-channel.cluster.ingress-endpoints", "0=localhost:9002");
@@ -178,13 +178,14 @@ class MatchingChannelSettingsTest {
         }
 
         environment.setActiveProfiles("session-active");
-        settings.put("market.transport.matching-channel.cluster.producer-id", "4094");
-        assertThat(MatchingChannelCluster.Settings.of(environment).producerId()).isEqualTo(4094);
-        for (final String bad : List.of("0", "4095")) {
+        settings.put("market.transport.matching-channel.cluster.producer-id", "4093");
+        assertThat(MatchingChannelCluster.Settings.of(environment).producerId()).isEqualTo(4093);
+        for (final String bad : List.of("0", "4094", "4095")) {
             settings.put("market.transport.matching-channel.cluster.producer-id", bad);
             assertThatThrownBy(() -> MatchingChannelCluster.Settings.of(environment))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("from 1 to 4094 in a session process");
+                    .hasMessageContaining("from 1 to 4093 in a session process")
+                    .hasMessageContaining("4094 is the deciding replica's");
         }
     }
 

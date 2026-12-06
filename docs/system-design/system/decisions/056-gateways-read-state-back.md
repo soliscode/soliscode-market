@@ -532,6 +532,12 @@ protocol with a replica is new (version 1). Each of the older ones is refused, n
 
 ### Section 1 as built
 
+*Since T-0588 ([ADR 060](060-deciding-replica-lease.md), section 2): an `OPEN_EPOCH`'s body is the asker's token and
+then a lease token (0 for a producer that holds no lease; the deciding replica's etcd create revision). A shard
+keeps, with each producer's marks, the highest lease token it has granted under (snapshot version 8), and answers
+an open under a lower one with an `EPOCH_GRANT` of epoch 0, writing nothing and taking no command number; the asker
+is then fenced (`SUPERSEDED`). The cluster protocol's format version is 5.*
+
 - **`OPEN_EPOCH` (ingress kind 14)** is not a numbered request. Its body is a token. The service
   gives the producer the higher of its last epoch plus one and the log's time in seconds since
   2026-01-01, sets its request mark to 0, takes a command number, writes the fence record

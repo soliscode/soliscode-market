@@ -372,6 +372,16 @@ A replica of the aggregation cluster (ADR 055) reports nine gauges of its own, a
 - `aggregation.replica.shard.moves`: how often the reader moved to another member.
 - `aggregation.replica.shard.reports-passed-by`: reports that named an order without a record: the resting side of an order older than the replica's start, the reports of an order that has ended, and those of a moved instrument. `aggregation.replica.shard.clashes`: orders that had the key or the order id of an open record when they were met; both records are kept.
 
+### The Deciding Replica (T-0588)
+
+A replica whose `market.aggregation.decider.mode` is `lease` or `always` (ADR 060) also registers:
+
+- `aggregation.decider.holder`: 1 while this replica holds the deciding lease, has opened its epochs in every shard and decides; else 0. **Alert when no replica of a venue with breach levels reports 1 for longer than a few lease times to live:** no level is set or released meanwhile.
+- `aggregation.decider.fenced`: holdings this replica ended: a shard fenced it (a later holder opened its epochs), it lost the lease, or its connections to the shards failed. Each is one log line at WARN or ERROR.
+- `aggregation.decider.take-ups`: times it took up the shards' states as the decider.
+- `aggregation.decider.wrong-version`: 1 once a shard answered `WRONG_VERSION` (it runs another release of the cluster protocol): the replica gave the lease up and decides no more until restarted. **Alert on 1.**
+- `aggregation.decider.decided{action,change}`: the levels it set and released while it decided, by the level's action (`change` is `set` or `released`); on a gateway off a cluster the same counter is `session.breach-levels.decided`.
+
 ### Gateway's Copy of the Published Totals (T-0584)
 
 On a matching cluster with more than one gateway, each gateway keeps a copy of the other gateways' totals (ADR 058) and registers:

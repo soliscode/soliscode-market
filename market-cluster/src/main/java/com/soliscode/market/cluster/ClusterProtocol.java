@@ -180,6 +180,8 @@ public final class ClusterProtocol {
     public static final int INCARNATION_REPLY = 11;
     /// Egress kind: the answer to an [#OPEN_EPOCH] (T-0543): the header's epoch is the one given and
     /// its request field the asker's token, then the fence record's number and its incarnation.
+    /// T-0588 (ADR 060, section 2): an epoch of 0 is a refusal: the open's lease token is lower
+    /// than one the shard has granted the producer under; the asker is fenced.
     public static final int EPOCH_GRANT = 26;
     /// Egress kind: the leader's ring no longer holds the first record of a [#REPLAY] request
     /// (T-0543): the first record asked for, and the oldest that the ring holds. Nothing is
@@ -189,9 +191,10 @@ public final class ClusterProtocol {
     /// The version of the formats of this class. 0 is every release before T-0511, 1 is T-0511's
     /// and T-0533's, 2 is T-0520's (the client block, the entry limit, the suspended order), and 3
     /// is T-0543's (the epoch that the shard gives, the client's sequence number in the header, the
-    /// session, alive and suspended-end entries), and 4 is T-0522's (a command's 32-bit session, a
-    /// longer output event with the session; ADR 057).
-    public static final int FORMAT_VERSION = 4;
+    /// session, alive and suspended-end entries), 4 is T-0522's (a command's 32-bit session, a
+    /// longer output event with the session; ADR 057), and 5 is T-0588's (the lease token in an
+    /// [#OPEN_EPOCH]; ADR 060).
+    public static final int FORMAT_VERSION = 5;
 
     /// Outcome: applied, with a new command number.
     public static final int APPLIED = 0;
@@ -417,7 +420,8 @@ public final class ClusterProtocol {
             case COLLAR, MIGRATE_ACTIVATE -> 12;
             case SUSPENDED_END -> Long.BYTES + Integer.BYTES + Short.BYTES;
             case FORK, REPLAY -> 16;
-            case BOOK_REFRESH, INCARNATION, OPEN_EPOCH -> 8;
+            case BOOK_REFRESH, INCARNATION -> 8;
+            case OPEN_EPOCH -> 16; // T-0588: the asker's token, then the lease token
             case SESSION_LOGON, SESSION_LOGOFF -> Integer.BYTES + Short.BYTES;
             case ADD_OUTPUT_DESTINATION, MIGRATE_BEGIN, MIGRATE_FENCE, MIGRATE_CANCEL -> 4;
             case MIGRATE_LOAD -> 20;

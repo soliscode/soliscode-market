@@ -15,7 +15,8 @@ import org.springframework.core.env.Environment;
 /// T-0522 (ADR 057, section 5): the start-up checks of `market.session.gateways`, the number of
 /// gateways the orchestrator gives the session and admin processes.
 ///
-/// - It is 1 to 4094, and above 1 only on a matching cluster.
+/// - It is 1 to 4093 (T-0588: 4094 is the deciding replica's producer id), and above 1 only on a
+///   matching cluster.
 /// - Above 1, what runs inside a gateway on the assumption that it sees every execution of the
 ///   venue is refused, until its own step builds it from the output: drop copy (T-0524) and
 ///   settlement files (T-0523).
@@ -24,7 +25,7 @@ public final class GatewayCountCheck {
 
     /// The setting.
     public static final String GATEWAYS = "market.session.gateways";
-    private static final int MAX_GATEWAYS = 4094;
+    private static final int MAX_GATEWAYS = 4093;
 
     private GatewayCountCheck() {
     }

@@ -86,16 +86,9 @@ class BreachDecisionTest {
     }
 
     @Test
-    @DisplayName("a cluster's sender sends to the shard's transport; off a cluster to the one transport")
+    @DisplayName("off a cluster the sender sends to the one transport")
     @SuppressWarnings("unchecked")
     void theSenders() {
-        ClusterSessionTransport zero = mock(ClusterSessionTransport.class);
-        ClusterSessionTransport one = mock(ClusterSessionTransport.class);
-        when(one.send(any(MatchingCommand.class))).thenReturn(true);
-        BreachDecider.Sender perShard = BreachDecision.perShard(List.of(zero, one));
-        assertThat(perShard.send(1, 7, BreachLimit.FIRM_OPEN_EXPOSURE, BreachState.NONE)).isTrue();
-        verify(zero, never()).send(any(MatchingCommand.class));
-
         Transport<MatchingCommand, MatchingEvent> transport = mock(Transport.class);
         when(transport.send(any(MatchingCommand.class))).thenReturn(true);
         assertThat(BreachDecision.single(transport).send(0, 7, BreachLimit.FIRM_OPEN_EXPOSURE, BreachState.NONE))
@@ -177,20 +170,32 @@ class BreachDecisionTest {
     }
 
     @Test
-    @DisplayName("on a matching cluster gateway 1 decides, levels or none, and any other gateway does not")
-    void onAClusterGatewayOneDecides() {
-        AdminCommandHandler admin = mock(AdminCommandHandler.class);
-        BreachDecision two = decision(env(rejectAt(50)), cluster(2), admin);
-        assertThat(two.decider()).isNull();
-        verify(admin, never()).setBreachReleases(any());
+    @DisplayName("T-0588: on a matching cluster no gateway decides; each queues a release for shard 0, and says if "
+            + "it could not")
+    void onAClusterEveryGatewayQueuesAReleaseForShardZero() {
+        for (final int gateway : new int[] {1, 2}) {
+            AdminCommandHandler admin = mock(AdminCommandHandler.class);
+            MatchingChannelCluster cluster = cluster(gateway);
+            ClusterSessionTransport shardZero = (ClusterSessionTransport) cluster.shardTransports().get(0);
+            BreachDecision decision = decision(env(rejectAt(50)), cluster, admin);
+            assertThat(decision.decider()).isNull();
+            ArgumentCaptor<BreachReleases> releases = ArgumentCaptor.forClass(BreachReleases.class);
+            verify(admin).setBreachReleases(releases.capture());
 
-        BreachDecision one = decision(env(Map.of()), cluster(1), admin);
-        BreachDecider decider = Objects.requireNonNull(one.decider(),
-                "gateway 1 decides with no level set: it can release what the shards hold");
-        verify(admin).setBreachReleases(decider);
-        one.tick(0L);
-        assertThat(decider.started()).as("not before the read-back").isFalse();
-        one.close();
+            when(shardZero.send(any(MatchingCommand.class))).thenReturn(true);
+            BreachReleases.Outcome queued = releases.getValue().release(3, BreachLimit.FIRM_RESTING_ORDERS);
+            assertThat(queued).isEqualTo(new BreachReleases.Outcome(true, BreachLevelConfiguration.QUEUED_TEXT, true));
+            ArgumentCaptor<MatchingCommand> sent = ArgumentCaptor.forClass(MatchingCommand.class);
+            verify(shardZero).send(sent.capture());
+            assertThat(sent.getValue().commandType()).isEqualTo(CommandType.BREACH_RELEASE.wireValue());
+            assertThat(sent.getValue().firmId()).isEqualTo(3);
+            assertThat(sent.getValue().side()).isEqualTo(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+            assertThat(sent.getValue().instrumentId()).isEqualTo(-1);
+
+            when(shardZero.send(any(MatchingCommand.class))).thenReturn(false);
+            assertThat(releases.getValue().release(3, BreachLimit.FIRM_RESTING_ORDERS)).isEqualTo(
+                    new BreachReleases.Outcome(false, BreachLevelConfiguration.NOT_QUEUED_TEXT, true));
+        }
     }
 
     @Test

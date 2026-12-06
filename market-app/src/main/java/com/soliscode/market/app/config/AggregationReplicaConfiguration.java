@@ -64,13 +64,19 @@ public class AggregationReplicaConfiguration {
     }
 
     /// The replica, started. A newest checkpoint that is refused fails the start of the process.
+    /// T-0588 (ADR 060): the deciding replica's step runs on its applying thread, set before it
+    /// starts, and the decider's thread starts with it.
     ///
     /// @param environment the venue's configuration
+    /// @param deciding the decider's parts ([BreachDeciderReplicaConfiguration])
     /// @return the running replica
     @Bean(destroyMethod = "close")
-    public Replica aggregationReplica(final Environment environment) {
+    Replica aggregationReplica(final Environment environment,
+            final BreachDeciderReplicaConfiguration.ReplicaDeciding deciding) {
         Replica replica = new Replica(settings(environment));
+        replica.onStep(deciding.step());
         replica.start();
+        deciding.start();
         return replica;
     }
 

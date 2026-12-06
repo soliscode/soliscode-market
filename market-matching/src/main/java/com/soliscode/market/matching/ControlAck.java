@@ -38,8 +38,8 @@ public final class ControlAck implements MatchingEvent {
         // fields start at 0
     }
 
-    /// Whether a command type is acknowledged by a [ControlAck]: a kill switch, its release or a
-    /// breach level.
+    /// Whether a command type is acknowledged by a [ControlAck]: a kill switch, its release, a
+    /// breach level or (T-0588) a breach level's release.
     ///
     /// @param commandType a [CommandType] wire value
     /// @return `true` if it is acknowledged
@@ -48,7 +48,8 @@ public final class ControlAck implements MatchingEvent {
                 || commandType == CommandType.KILL_SWITCH_FIRM.wireValue()
                 || commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()
                 || commandType == CommandType.KILL_SWITCH_RELEASE.wireValue()
-                || commandType == CommandType.BREACH_LEVEL.wireValue();
+                || commandType == CommandType.BREACH_LEVEL.wireValue()
+                || commandType == CommandType.BREACH_RELEASE.wireValue();
     }
 
     /// Sets this event to the acknowledgement of `command`.
@@ -60,7 +61,11 @@ public final class ControlAck implements MatchingEvent {
     ///         not one of [#isAcknowledged]'s, or it is a release without a valid scope
     public boolean set(final MatchingCommand command, final long seqNo, final long timestampNs) {
         int commandType = command.commandType();
-        if (commandType == CommandType.BREACH_LEVEL.wireValue()) {
+        long executionField = timestampNs;
+        if (commandType == CommandType.BREACH_RELEASE.wireValue()) {
+            clear(EventType.BREACH_RELEASE_ACK, command.firmId()); // T-0588 (ADR 060, section 4)
+            execType = command.side();
+        } else if (commandType == CommandType.BREACH_LEVEL.wireValue()) {
             clear(EventType.BREACH_LEVEL_ACK, command.firmId());
             execType = command.side();
             fillPrice = command.orderType();
@@ -68,6 +73,7 @@ public final class ControlAck implements MatchingEvent {
             cumulativeQuantity = command.stopPrice();
             receiptTimestampNs = command.price();
             fillId = command.minQuantity();
+            executionField = command.orderId(); // T-0588: the last release it reflects, not a time
         } else {
             KillSwitchScope scope = killSwitchScope(command);
             if (scope == null) {
@@ -83,7 +89,7 @@ public final class ControlAck implements MatchingEvent {
             fillPrice = commandType == CommandType.KILL_SWITCH_RELEASE.wireValue() ? 0L : 1L;
         }
         leavesQuantity = seqNo;
-        executionTimestampNs = timestampNs;
+        executionTimestampNs = executionField;
         return true;
     }
 

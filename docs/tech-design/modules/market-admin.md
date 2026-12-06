@@ -287,7 +287,8 @@ ResponseEntity<?> unblockAccount(@PathVariable String accountId);
 ResponseEntity<?> queryBlocked();
 
 // T-0587 (ADR 059): BREACH_RELEASE (72) of a firm's limit, firm-open-exposure or firm-resting-orders;
-// 400 for an unknown limit or a firm id that is not positive; 409 on a gateway that is not the decider
+// 400 for an unknown limit or a firm id that is not positive; 409 where it is not served; on a matching
+// cluster (T-0588) 202 when queued for the deciding replica, 503 when it could not be queued
 @PostMapping("/breach-levels/firm/{firmId}/{limit}/release")
 ResponseEntity<?> releaseBreachLevels(@PathVariable int firmId, @PathVariable String limit);
 

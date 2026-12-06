@@ -7,6 +7,7 @@ package com.soliscode.market.aggregation;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
@@ -32,6 +33,12 @@ import com.soliscode.market.api.KillSwitchScope;
 /// move it; it ends when neither limit refuses, and a limit that is not refusing holds 0. A breach
 /// record with no bits and [BreachAction#NONE] removes the row. That record is what a gateway's
 /// sweep compares an order's origin with (ADR 059, section 3).
+///
+/// T-0588 (ADR 060, section 4): the **pending releases**, for each firm and limit, of shard 0 alone:
+/// the number of a `BREACH_RELEASE_ACK` record, set by it and cleared by a `BREACH_LEVEL_ACK` of
+/// shard 0 for the same firm and limit that names that release or a later one (the last release
+/// its decider had applied). Kept apart from the breach rows, which a "none" state removes. The
+/// deciding replica applies each of them; a checkpoint holds them, a read-back's answer does not.
 ///
 /// The tables are a function of the records applied, held in maps ordered by their keys, so that
 /// two replicas at the same places hold the same tables and write the same bytes.
@@ -93,8 +100,30 @@ public final class BlockStates {
             long latestRecord, long refusingSince) {
     }
 
+    /// T-0588: a firm's limit, the key of the pending releases.
+    ///
+    /// @param firm the firm
+    /// @param limit the limit
+    public record ReleaseKey(int firm, BreachLimit limit) implements Comparable<ReleaseKey> {
+        @Override
+        public int compareTo(final ReleaseKey other) {
+            int c = Integer.compare(firm, other.firm);
+            return c != 0 ? c : Integer.compare(limit.wireValue(), other.limit.wireValue());
+        }
+    }
+
+    /// The shard whose release records are read: the gateways send `BREACH_RELEASE` there.
+    public static final int RELEASE_SHARD = 0;
+
     private final NavigableMap<BlockKey, Block> blocks = new TreeMap<>();
     private final NavigableMap<BreachKey, Breach> breaches = new TreeMap<>();
+    private final NavigableMap<ReleaseKey, Long> pendingReleases = new TreeMap<>();
+    /// T-0588: the number of the last breach record of each shard, firm and limit that was applied, a
+    /// "none" state's too; for the deciding replica's resend rule (R1). Held in memory only: not in a
+    /// checkpoint, so not compared between replicas, and empty again after a start.
+    private final Map<BreachKey, Long> lastBreachRecords = new HashMap<>();
+    /// T-0588: the release that each shard, firm and limit's last breach record names; in memory only, as above.
+    private final Map<BreachKey, Long> lastReleasesReflected = new HashMap<>();
 
     /// Creates empty tables.
     public BlockStates() {
@@ -123,8 +152,19 @@ public final class BlockStates {
     /// @param operatorLimit the highest limit of the active `operator` levels
     /// @param digest the list's digest
     /// @param recordNumber the record's number
+    /// @param releaseReflected T-0588: the shard-0 record number of the last release that the state's
+    ///        decider had applied (0 if none); in shard 0, it clears a pending release at or below it
     public void breach(final BreachKey key, final long bits, final BreachAction action, final long gapNanos,
-            final long operatorLimit, final long digest, final long recordNumber) {
+            final long operatorLimit, final long digest, final long recordNumber, final long releaseReflected) {
+        lastBreachRecords.put(key, recordNumber);
+        lastReleasesReflected.put(key, releaseReflected);
+        if (key.shard() == RELEASE_SHARD && releaseReflected != 0L) {
+            ReleaseKey release = new ReleaseKey(key.firm(), key.limit());
+            Long pending = pendingReleases.get(release);
+            if (pending != null && pending <= releaseReflected) {
+                pendingReleases.remove(release);
+            }
+        }
         if (bits == 0L && action == BreachAction.NONE) {
             breaches.remove(key);
             return;
@@ -147,6 +187,63 @@ public final class BlockStates {
             }
         }
         return since != 0L ? since : recordNumber;
+    }
+
+    /// T-0588 (ADR 060, section 4): shard 0's record of an operator's release of a firm's limit: it is
+    /// pending until a state of that firm and limit names it. Records of other shards are passed by.
+    ///
+    /// @param shard the shard whose record it is
+    /// @param firm the firm
+    /// @param limit the limit
+    /// @param recordNumber the record's number
+    public void release(final int shard, final int firm, final BreachLimit limit, final long recordNumber) {
+        if (shard == RELEASE_SHARD) {
+            pendingReleases.put(new ReleaseKey(firm, limit), recordNumber);
+        }
+    }
+
+    /// T-0588: the number of the last breach record of a shard, firm and limit applied since this
+    /// replica started (a "none" state's too); 0 if none.
+    ///
+    /// @param key the shard, firm and limit
+    /// @return the record number
+    public long lastBreachRecord(final BreachKey key) {
+        Long last = lastBreachRecords.get(key);
+        return last == null ? 0L : last;
+    }
+
+    /// T-0588: the release that the last breach record of a shard, firm and limit applied since this replica
+    /// started names (its decider's last applied release); 0 if none.
+    ///
+    /// @param key the shard, firm and limit
+    /// @return the release's shard-0 record number
+    public long lastReleaseReflected(final BreachKey key) {
+        Long last = lastReleasesReflected.get(key);
+        return last == null ? 0L : last;
+    }
+
+    /// T-0588: the pending releases, in key order: each firm and limit's release record in shard 0 that
+    /// no state has named yet.
+    ///
+    /// @return a read-only view
+    public NavigableMap<ReleaseKey, Long> pendingReleases() {
+        return Collections.unmodifiableNavigableMap(pendingReleases);
+    }
+
+    /// T-0588: writes the pending releases, as a checkpoint holds them (not a read-back's answer):
+    /// a count, then each firm, limit's wire value as a byte, and record number, in key order.
+    void writePendingReleases(final DataOutputStream out) throws IOException {
+        out.writeInt(pendingReleases.size());
+        for (final Map.Entry<ReleaseKey, Long> row : pendingReleases.entrySet()) {
+            out.writeInt(row.getKey().firm());
+            out.writeByte(row.getKey().limit().wireValue());
+            out.writeLong(row.getValue());
+        }
+    }
+
+    /// T-0588: puts back a pending release that a checkpoint held.
+    void restorePendingRelease(final ReleaseKey key, final long recordNumber) {
+        pendingReleases.put(key, recordNumber);
     }
 
     /// The kill switches' table, in key order: only blocked targets.

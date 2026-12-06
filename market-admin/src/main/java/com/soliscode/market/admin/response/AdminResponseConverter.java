@@ -94,6 +94,10 @@ public class AdminResponseConverter implements VenueClockAware {
         if (response.status() == AdminResponseStatus.OK.wireValue() && !response.payload().isBlank()) {
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(response.payload());
         }
+        if (response.status() == AdminResponseStatus.ACCEPTED.wireValue() && !response.payload().isBlank()) {
+            // T-0588: queued for the process that applies it
+            return ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON).body(response.payload());
+        }
         return toResponseEntity(response, commandName, null);
     }
 
@@ -107,6 +111,8 @@ public class AdminResponseConverter implements VenueClockAware {
             case 6 -> HttpStatus.UNAUTHORIZED;             // UNAUTHORIZED
             case 7 -> HttpStatus.BAD_REQUEST;              // BAD_REQUEST
             case 8 -> HttpStatus.TOO_MANY_REQUESTS;        // RATE_LIMITED
+            case 9 -> HttpStatus.ACCEPTED;                 // ACCEPTED (T-0588)
+            case 10 -> HttpStatus.SERVICE_UNAVAILABLE;     // UNAVAILABLE (T-0588)
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };
     }

@@ -31,16 +31,20 @@ import io.micrometer.core.instrument.MeterRegistry;
 
 /// T-0587 (ADR 059, section 2) — the breach levels' decider in a session process.
 ///
-/// - **On a matching cluster** gateway 1 decides (producer id 1, as for the end of day, ADR 057; a
-///   spare that takes producer 1 over decides with it), even with no level set: it takes up and can
-///   release a state that the shards hold from an earlier start. It starts once the gateway has read
-///   its state back, and runs on the totals thread with several gateways ([GatewayReadBackConfiguration]),
-///   else on its own. Any other gateway refuses `BREACH_RELEASE` with a text that names gateway 1.
+/// - **On a matching cluster** no gateway decides (T-0588, ADR 060): the deciding replica does
+///   ([BreachDeciderReplicaConfiguration]). Every gateway applies what the shards report, and queues
+///   an operator's `BREACH_RELEASE` for shard 0, where the deciding replica reads it; the answer says
+///   it was queued (202), or that it could not be (503).
 /// - **Off a cluster** the one session process decides, when a level is set (blocks start empty at
 ///   a restart, Rule KS-13), on a thread of its own, from its start.
 @Configuration
 @Profile("session-active")
 public class BreachLevelConfiguration {
+
+    /// T-0588: the answer to a release queued for the deciding replica.
+    static final String QUEUED_TEXT = "queued for shard 0; the deciding replica applies it";
+    /// T-0588: the answer to a release that the gateway could not queue.
+    static final String NOT_QUEUED_TEXT = "not queued: the gateway could not take it; try again";
 
     private static final Logger LOG = LoggerFactory.getLogger(BreachLevelConfiguration.class);
 
@@ -75,39 +79,46 @@ public class BreachLevelConfiguration {
         BreachLevelLists lists = BreachLevelSettings.resolve(environment);
         MatchingChannelCluster channel = cluster.getIfAvailable();
         AdminCommandHandler admin = adminHandler.getIfAvailable();
-        if (channel != null && channel.settings().producerId() != 1) {
-            LOG.info("Breach levels: gateway 1 decides them; this gateway {} applies what the shards report",
-                    channel.settings().producerId());
-            return BreachDecision.none(); // the admin handler refuses BREACH_RELEASE by default
+        if (channel != null) {
+            if (admin != null) {
+                admin.setBreachReleases(queuedToShardZero(channel));
+            }
+            LOG.info("Breach levels: the deciding replica decides them (ADR 060); this gateway {} applies what the "
+                    + "shards report, and queues operators' releases for shard 0", channel.settings().producerId());
+            return BreachDecision.none();
         }
-        if (channel == null && lists.isOff()) {
+        if (lists.isOff()) {
             adminHandler.ifAvailable(handler -> handler.setBreachReleases((firm, limit) -> new BreachReleases.Outcome(
                     true, "no breach levels are set (" + BreachLevelSettings.PREFIX + "): nothing to release")));
             return BreachDecision.none();
         }
         BreachTotals totals = new BreachTotals(firmExposure, resting, limitResolver);
-        BreachDecider decider = channel != null
-                ? new BreachDecider(lists, killSwitchRegistry.logBlocks(), channel.shardTransports().size(),
-                        BreachDecision.perShard(channel.shardTransports()), false, totals,
-                        BreachDecision.firms(sessionRegistry, lists.firmsWithOwnLists()), System::nanoTime,
-                        BreachDecider.DEFAULT_RESEND_NANOS)
-                : new BreachDecider(lists, killSwitchRegistry.logBlocks(), 1,
-                        BreachDecision.single(matchingTransport.getObject()), true, totals,
-                        BreachDecision.firms(sessionRegistry, lists.firmsWithOwnLists()), System::nanoTime,
-                        BreachDecider.DEFAULT_RESEND_NANOS);
+        BreachDecider decider = new BreachDecider(lists, killSwitchRegistry.logBlocks(), 1,
+                BreachDecision.single(matchingTransport.getObject()), true, totals,
+                BreachDecision.firms(sessionRegistry, lists.firmsWithOwnLists()), System::nanoTime,
+                BreachDecider.DEFAULT_RESEND_NANOS);
         if (admin != null) {
             admin.setBreachReleases(decider);
         }
         meters.ifAvailable(registry -> BreachDecision.meters(registry, decider));
         testReset.ifAvailable(reset -> reset.setBreachDecisionReset(decider::reset));
-        // On a cluster the read-back says when it may start; elsewhere the blocks start empty.
-        BreachDecision decision = new BreachDecision(decider, totals, () -> channel == null);
-        if (channel == null) {
-            BreachDecision.followSuspended(decider, poller.getIfAvailable());
-            decision.startOwnThread();
-        }
-        LOG.info("Breach levels: this process decides them ({}); lists: {}", channel == null ? "the session process"
-                : "gateway 1", lists.isOff() ? "none" : lists);
+        // Off a cluster the blocks start empty (Rule KS-13): the decider starts at once.
+        BreachDecision decision = new BreachDecision(decider, totals, () -> true);
+        BreachDecision.followSuspended(decider, poller.getIfAvailable());
+        decision.startOwnThread();
+        LOG.info("Breach levels: this process decides them (the session process); lists: {}", lists);
         return decision;
+    }
+
+    /// T-0588 (ADR 060, section 4): on a matching cluster, an operator's release is queued for shard 0,
+    /// where the deciding replica reads it; the answer says only whether it was queued.
+    ///
+    /// @param channel the matching cluster's channel
+    /// @return the releases
+    static BreachReleases queuedToShardZero(final MatchingChannelCluster channel) {
+        return (firm, limit) -> channel.shardTransports().get(BreachDecider.RELEASE_SHARD)
+                .send(BreachDecision.releaseCommand(firm, limit))
+                ? new BreachReleases.Outcome(true, QUEUED_TEXT, true)
+                : new BreachReleases.Outcome(false, NOT_QUEUED_TEXT, true);
     }
 }

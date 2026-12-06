@@ -162,13 +162,13 @@ class AdminCommandHandlerTest {
     // ------------------------------------------------------------------
 
     @Test
-    @DisplayName("T-0587: BREACH_RELEASE is refused, naming the decider, where this process does not decide")
+    @DisplayName("T-0587: BREACH_RELEASE is refused where this process neither decides nor queues releases")
     void breachReleaseIsRefusedWhereThisProcessDoesNotDecide() {
         AdminResponse resp = handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 7, 0, 1L,
                 BreachLimit.FIRM_OPEN_EXPOSURE.wireValue()));
 
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.INVALID_STATE.wireValue());
-        assertThat(resp.payload()).isEqualTo(BreachReleases.NOT_DECIDER_TEXT).contains("gateway 1");
+        assertThat(resp.payload()).isEqualTo(BreachReleases.NOT_DECIDER_TEXT);
     }
 
     @Test
@@ -188,6 +188,23 @@ class AdminCommandHandlerTest {
         assertThat(asked).containsExactly(7, BreachLimit.FIRM_RESTING_ORDERS.wireValue());
         assertThat(resp.payload()).isEqualTo(
                 "{\"firmId\":7,\"limit\":\"FIRM_RESTING_ORDERS\",\"detail\":\"released \\\"all\\\"\"}");
+    }
+
+    @Test
+    @DisplayName("T-0588: a release queued for the deciding replica is accepted (202); one not queued is unavailable")
+    void aQueuedReleaseIsAcceptedAndOneNotQueuedUnavailable() {
+        handler.setBreachReleases((firm, limit) -> new BreachReleases.Outcome(true, "queued", true));
+        AdminResponse queued = handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 7, 0, 1L,
+                BreachLimit.FIRM_OPEN_EXPOSURE.wireValue()));
+        assertThat(queued.status()).isEqualTo(AdminResponseStatus.ACCEPTED.wireValue());
+        assertThat(queued.payload()).isEqualTo(
+                "{\"firmId\":7,\"limit\":\"FIRM_OPEN_EXPOSURE\",\"detail\":\"queued\"}");
+
+        handler.setBreachReleases((firm, limit) -> new BreachReleases.Outcome(false, "not queued", true));
+        AdminResponse refused = handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 7, 0, 1L,
+                BreachLimit.FIRM_OPEN_EXPOSURE.wireValue()));
+        assertThat(refused.status()).isEqualTo(AdminResponseStatus.UNAVAILABLE.wireValue());
+        assertThat(refused.payload()).isEqualTo("not queued");
     }
 
     @Test

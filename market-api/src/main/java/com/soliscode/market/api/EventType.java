@@ -49,9 +49,17 @@ public enum EventType {
     ///   - `cumulativeQuantity`: the throttle's gap in nanoseconds (0 if none)
     ///   - `receiptTimestampNs`: the highest limit under which an active `operator` level was set
     ///   - `fillId`: the digest of the list the bits index
+    ///   - `executionTimestampNs`: T-0588 (ADR 060, section 4): the command's `orderId`, the shard-0
+    ///     record number of the last [#BREACH_RELEASE_ACK] its decider has applied for the firm and
+    ///     limit (0 if none); not a time
     ///
     /// `eventSeqNo` is 0 (it is the duplicate filter's key), and `clOrdId` is empty.
-    BREACH_LEVEL_ACK(9);
+    BREACH_LEVEL_ACK(9),
+    /// T-0588 (ADR 060, section 4): the echo of a [CommandType#BREACH_RELEASE], on a matching
+    /// cluster only, as an output record with session 0: `orderId` the firm id, `execType` the
+    /// limit (a [BreachLimit] wire value), `leavesQuantity` the command's sequence number. Its own
+    /// record number names the release. `eventSeqNo` is 0, and `clOrdId` is empty.
+    BREACH_RELEASE_ACK(10);
 
     private final int wireValue;
 
@@ -69,7 +77,7 @@ public enum EventType {
     /// Returns whether an event-log / matching-event `eventType` is an execution report: an order
     /// ack, fill, cancel, reject, replace, expire, bust or correction (T-0190). Readers that act on
     /// orders (session catch-up, audit) must skip every other type — `PHASE_CHANGE`,
-    /// `KILL_SWITCH_ACK`, `BREACH_LEVEL_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, `BEST_PRICES`, the
+    /// `KILL_SWITCH_ACK`, `BREACH_LEVEL_ACK`, `BREACH_RELEASE_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, `BEST_PRICES`, the
     /// recovery fence — whose `orderId` / `execType` fields carry other data. `0` is accepted as an unset legacy value.
     ///
     /// @param eventType the event's type discriminator

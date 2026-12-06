@@ -677,6 +677,44 @@ without a copy (one gateway) and with the gateway's `TotalsCopy` holding another
 **To run them again:** the cluster as for T-0533 below; the checks with `java -cp
 market-perf-tests/target/classes:<its classpath> org.openjdk.jmh.Main FirmTotalsCheckBenchmark -prof gc`.
 
+### The deciding replica — T-0588 measurements
+
+T-0588 (#588) is the last part of step 4b of architecture 1 (ADR 060). On the matching hop it adds one type check
+for each command in `MatchingInstruments`' dispatch (a `BREACH_RELEASE` touches no instrument) and one branch in the
+control acknowledgement; a request for an epoch carries a lease token, which the order path never sends. The
+gateway's order path is unchanged (its checks and step 0 are T-0587's), and the decider runs in a replica, which is
+off the order path. Measured on the development laptop (MacBook Pro M5 Pro; not the production target) on
+2026-12-06, the same way as T-0587's and T-0519's baseline: `MatchingClusterLatencyBenchmark` with
+`-Dspike.idle=busy`, three members as three processes, from a new order's scheduled send to its `New` event;
+`master` (`d07ed7bb`, T-0587's merge and the branch's base, in a worktree, built there with `-am`) against the
+branch, four runs on each tree taken in turn.
+
+| The cluster's path | `master` (4 runs) | The branch (4 runs) |
+|---|---|---|
+| 1,000 orders/s, p50 | 298–303 µs | 299–303 µs |
+| 1,000 orders/s, p90 | 467–470 µs | 463–472 µs |
+| 1,000 orders/s, p99 | 522–534 µs | 513–527 µs, and one run 2.9 ms |
+| 1,000 orders/s, p99.9 | 2.7–3.6 ms | 0.9–12.6 ms |
+| 5,000 orders/s, p50 | 109–111 µs | 109–110 µs |
+| 5,000 orders/s, p90 | 134–137 µs | 134–135 µs |
+| 5,000 orders/s, p99 | 204–524 µs | 352–487 µs |
+| 5,000 orders/s, p99.9 | 0.9–7.7 ms | 2.1–28.0 ms |
+| Bytes allocated for a command on the matching thread, 1,000 · 5,000 orders/s | 2 · 0 | 1–2 · 0 |
+
+- **No wait is added on the order path:** p50 and p90 are within 3 µs of `master` at both rates, and nothing more
+  is allocated. At 5,000 orders/s the p99 ranges overlap; after two runs on each tree the branch's were the higher
+  (396–407 µs against 262–333 µs), and the two runs more on each tree put `master` at 204 and 524 µs and the branch
+  at 352 and 487 µs.
+- **One branch run's p99 at 1,000 orders/s was 2.9 ms** (its p99.9 12.6 ms); the other three were 513–527 µs.
+  p99.9 and the maximum vary from run to run on both trees by more than any difference between them, as for
+  T-0587; nothing is concluded from them.
+- **What was not measured:** the matching hop with breach-level or release commands in the load (rare by design,
+  one more output event each); the deciding replica's evaluation with many firms (on the replica's applying thread,
+  not the order path); a lease move's time (about the lease's 5 s time to live, then a connection and an epoch in
+  each shard); the production target.
+
+**To run them again:** as T-0587's, below.
+
 ### Breach levels — T-0587 measurements
 
 T-0587 (#587) is the second part of step 4b of architecture 1 (ADR 059). On the matching hop it adds a

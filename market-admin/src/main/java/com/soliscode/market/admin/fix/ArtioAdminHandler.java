@@ -14,6 +14,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
@@ -33,6 +35,7 @@ import com.soliscode.market.admin.config.JsonValueCoercer;
 import com.soliscode.market.admin.features.AdminMsgTypeFeatureMap;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
@@ -90,6 +93,8 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
     // UserStatus 1 = LoggedIn (success), 7 = Other (failure).
     private static final int USER_STATUS_LOGGED_IN = 1;
     private static final int USER_STATUS_OTHER = 7;
+    /// T-0588: the `detail` of a breach release's JSON answer.
+    private static final Pattern DETAIL = Pattern.compile("\"detail\":\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     // TradSesStatus 1 = Halted, 2 = Open, 3 = Closed, ... — the QFJ side hard-coded 1 ("open")
     // which is incorrect FIX-wise but established. Preserve the wire value for parity.
@@ -308,8 +313,14 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
             command.withFirmId(target.firmId()).withParameter(target.limit().wireValue());
         }
         AdminResponse response = router.route(command, operatorId);
+        // T-0588: a release queued for the deciding replica (ACCEPTED) is accepted too
+        boolean accepted = response.status() == AdminResponseStatus.OK.wireValue()
+                || response.status() == AdminResponseStatus.ACCEPTED.wireValue();
+        // T-0588: a release queued for the deciding replica, or not queued, says which in UserStatusText (927)
+        boolean queuing = response.status() == AdminResponseStatus.ACCEPTED.wireValue()
+                || response.status() == AdminResponseStatus.UNAVAILABLE.wireValue();
         sendUserResponse(session, a.userRequestId, a.username,
-                response.status() == 0 ? USER_STATUS_LOGGED_IN : USER_STATUS_OTHER);
+                accepted ? USER_STATUS_LOGGED_IN : USER_STATUS_OTHER, queuing ? detail(response.payload()) : null);
     }
 
     private void handleConfigCommand(final int commandType, final UserRequestAcceptor a,
@@ -441,9 +452,25 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
         trySend(session, enc, "35=f SecurityStatus");
     }
 
+    /// T-0588: the text of a breach release's answer: its `detail` when the payload is the JSON body of a queued
+    /// release, else the payload itself (a refusal's text).
+    static String detail(final String payload) {
+        Matcher matcher = DETAIL.matcher(payload);
+        return matcher.find() ? matcher.group(1).replace("\\\"", "\"").replace("\\\\", "\\") : payload;
+    }
+
     private void sendUserResponse(final Session session, final @Nullable String userRequestId,
                                    final @Nullable String username, final int userStatus) {
+        sendUserResponse(session, userRequestId, username, userStatus, null);
+    }
+
+    private void sendUserResponse(final Session session, final @Nullable String userRequestId,
+                                   final @Nullable String username, final int userStatus,
+                                   final @Nullable String statusText) {
         UserResponseEncoder enc = new UserResponseEncoder();
+        if (statusText != null && !statusText.isBlank()) {
+            enc.userStatusText(statusText);
+        }
         // UserRequestID (923) is required by FIX 4.4 dict; echo the inbound value or
         // synthesise one when absent.
         enc.userRequestID(userRequestId == null || userRequestId.isBlank()

@@ -18,6 +18,10 @@ import com.soliscode.market.matching.SnapshotBuffer;
 /// epoch of a producer is given twice in a log's history. A request in an epoch that was not
 /// given (a producer that never opened one, or a number above the one given) is stale too.
 ///
+/// T-0588 (ADR 060, section 2): each producer also keeps the highest lease token it has been
+/// given an epoch under; an open with a lower token is refused ([#open] answers 0). Producers that
+/// hold no lease (gateways, admin) send 0 and are never refused.
+///
 /// Thread safety: the service thread only.
 final class ProducerMarks {
 
@@ -61,23 +65,60 @@ final class ProducerMarks {
     /// given to a producer is higher than every one given to it before, whatever the log's time
     /// does.
     ///
+    /// Gives a producer that holds no lease (token 0) a new epoch, as [#open(int, long, long)].
+    ///
     /// @param producerId the producer
     /// @param logSeconds the log's time, in seconds since [ClusterProtocol#EPOCH_ORIGIN_SECONDS]
-    /// @return the epoch given
+    /// @return the epoch given, or 0 if refused
     int open(final int producerId, final long logSeconds) {
+        return open(producerId, logSeconds, 0L);
+    }
+
+    /// T-0588: an open whose lease token is lower than the highest the producer was given an epoch
+    /// under is refused: nothing changes, and 0 is answered.
+    ///
+    /// @param producerId the producer
+    /// @param logSeconds the log's time, in seconds since [ClusterProtocol#EPOCH_ORIGIN_SECONDS]
+    /// @param leaseToken the asker's lease token, 0 for a producer that holds no lease
+    /// @return the epoch given, or 0 if refused
+    int open(final int producerId, final long logSeconds, final long leaseToken) {
         long[] mark = marks.get(producerId);
+        if (mark != null && leaseToken < mark[2]) {
+            return 0;
+        }
         long last = mark == null ? 0L : mark[0];
         long given = Math.min(Integer.MAX_VALUE, Math.max(last + 1, logSeconds));
         if (given <= last) {
             throw new IllegalStateException("producer " + producerId + " has used every epoch up to " + last);
         }
         if (mark == null) {
-            marks.put(producerId, new long[] {given, 0L});
+            marks.put(producerId, new long[] {given, 0L, leaseToken});
         } else {
             mark[0] = given;
             mark[1] = 0L;
+            mark[2] = leaseToken;
         }
         return (int) given;
+    }
+
+    /// T-0588 (ADR 060, section 2): whether an open under a lease token is refused: the token is
+    /// lower than the one the producer was last given an epoch under.
+    ///
+    /// @param producerId the producer
+    /// @param leaseToken the open's lease token
+    /// @return `true` if refused
+    boolean refuses(final int producerId, final long leaseToken) {
+        long[] mark = marks.get(producerId);
+        return mark != null && leaseToken < mark[2];
+    }
+
+    /// T-0588: the lease token a producer was last given an epoch under.
+    ///
+    /// @param producerId the producer
+    /// @return the token, 0 if none
+    long leaseToken(final int producerId) {
+        long[] mark = marks.get(producerId);
+        return mark == null ? 0L : mark[2];
     }
 
     /// Whether a producer can be given another epoch: not once it has the last one that an int holds.
@@ -115,7 +156,7 @@ final class ProducerMarks {
         out.putInt(producers.length);
         for (final int producer : producers) {
             long[] mark = marks.get(producer);
-            out.putInt(producer).putLong(mark[0]).putLong(mark[1]);
+            out.putInt(producer).putLong(mark[0]).putLong(mark[1]).putLong(mark[2]);
         }
     }
 
@@ -129,7 +170,8 @@ final class ProducerMarks {
             int producer = in.getInt();
             long epoch = in.getLong();
             long request = in.getLong();
-            marks.put(producer, new long[] {epoch, request});
+            long token = in.getLong(); // T-0588: snapshot version 8
+            marks.put(producer, new long[] {epoch, request, token});
         }
     }
 }

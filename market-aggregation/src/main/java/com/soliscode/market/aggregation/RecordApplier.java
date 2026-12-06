@@ -135,6 +135,8 @@ public final class RecordApplier {
             killSwitch(shard, place, event);
         } else if (event.eventType() == EventType.BREACH_LEVEL_ACK.wireValue()) {
             breach(shard, place, event);
+        } else if (event.eventType() == EventType.BREACH_RELEASE_ACK.wireValue()) {
+            release(shard, place, event);
         }
     }
 
@@ -163,7 +165,18 @@ public final class RecordApplier {
         }
         records.blockStates().breach(new BlockStates.BreachKey(shard, (int) event.orderId(), limit),
                 event.fillQuantity(), action, event.cumulativeQuantity(), event.receiptTimestampNs(), event.fillId(),
-                place.recordNumber());
+                place.recordNumber(), event.executionTimestampNs());
+    }
+
+    /// T-0588 (ADR 060, section 4): an operator's release of a firm's limit: the firm in the order id
+    /// and the limit in the exec type. Pending until a state of shard 0 names it.
+    private void release(final int shard, final Place place, final MatchingEvent event) {
+        BreachLimit limit = BreachLimit.fromWireValue(event.execType());
+        if (limit == null) {
+            throw new AggregationException(Reason.BAD_RECORD, "the breach release's record " + place.recordNumber()
+                    + " of shard " + shard + " has limit " + event.execType());
+        }
+        records.blockStates().release(shard, (int) event.orderId(), limit, place.recordNumber());
     }
 
     /// T-0543: a replace's own `ClOrdID` is a used one, whether the engine applies the replace or

@@ -41,7 +41,7 @@ import com.soliscode.market.api.KillSwitchScope;
 ///
 /// Thread safety: the writers (the outbound poller's thread, and a read-back's thread before the
 /// gateway serves) are serialised on this object; any thread reads.
-public final class LogBlocks {
+public final class LogBlocks implements BreachReports {
 
     /// [View#killSwitchSince] and [View#refusingSince] when the shard does not hold the target blocked.
     public static final long NOT_BLOCKED = -1L;
@@ -211,6 +211,7 @@ public final class LogBlocks {
     /// @param firm the firm
     /// @param limit the limit
     /// @return the record's values, or `null` when the shard holds no level of it
+    @Override
     public synchronized @Nullable Breach breachOf(final int shard, final int firm, final BreachLimit limit) {
         return breaches.get(new BreachKey(shard, firm, limit));
     }
@@ -223,6 +224,7 @@ public final class LogBlocks {
     /// @param firm the firm
     /// @param limit the limit
     /// @return the count
+    @Override
     public synchronized long breachRecords(final int shard, final int firm, final BreachLimit limit) {
         Long count = breachRecords.get(new BreachKey(shard, firm, limit));
         return count == null ? 0L : count;
@@ -231,6 +233,7 @@ public final class LogBlocks {
     /// Every shard's breach states, as the decider takes them up at its start (a copy).
     ///
     /// @return the states, each with its shard, firm and limit
+    @Override
     public synchronized List<ShardBreach> breaches() {
         List<ShardBreach> all = new ArrayList<>(breaches.size());
         for (final Map.Entry<BreachKey, Breach> row : breaches.entrySet()) {

@@ -36,7 +36,8 @@
 | `PersistenceConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")` | Persistence enabled (Topology B/C only) | Wires `SnapshotWriter`, `SnapshotLoader`, `SequencerLogReplayer`, `WatermarkStore`, `EventLogWriter`, `BookChangedLogWriter`, `AuditEventLogWatermark`, `SequenceNumberStore` |
 | ~~`LeaseConfiguration`~~ | ~~`@Configuration`~~ | — | **Removed** — lease beans are distributed: `LeaseManager` in `TopologyAConfiguration`/`TopologyBCConfiguration`; `LeaseHolder` in `MatchingConfiguration`; `RfqLeaseHolder` in `RfqConfiguration`; `MarketDataLeaseHolder` in `MarketDataConfiguration` |
 | `GatewayReadBackConfiguration` | `@Configuration` | A session process on a matching cluster (T-0513) | Wires the gateway's read-back from an aggregation replica (`GatewayReadBack`, `GatewayStateInstaller`, `GatewayLogons`) and binds `market.session.read-back.*` and `market.session.after-gateway-loss`. §10.8 |
-| `BreachLevelConfiguration` | `@Configuration` | A session process (T-0587) | Makes `BreachDecision`: the breach levels' decider where this process decides (gateway 1 on a matching cluster, even with no level set; the session process elsewhere when a level is set), else none. §10.9 |
+| `BreachLevelConfiguration` | `@Configuration` | A session process (T-0587) | Makes `BreachDecision`: the breach levels' decider off a matching cluster, when a level is set; on a cluster none, and `BREACH_RELEASE` is queued for shard 0 (T-0588). §10.9 |
+| `BreachDeciderReplicaConfiguration` | `@Configuration` | `aggregation-replica` (T-0588) | The deciding replica: `market.aggregation.decider.*`, the lease, `DeciderWorker` and `ReplicaDecider`, the firms' limits, the gauges. §10.10 |
 | `SchedulingConfiguration` | `@Configuration` `@EnableScheduling` | Always | Enables Spring `@Scheduled` support; gate for `MetricsReporter`, `SnapshotScheduler`, `TradingScheduler` |
 | `DatabaseConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")` | JDBC config source | Creates `DataSource`, runs Flyway migrations, creates `JdbcTemplate`, `MarketConfigRepository` |
 | `ReferencePriceConfiguration` | `@Configuration` | Always | Wires `ReferencePriceStore` implementation based on `market.session.reference-price.store-type`: `NONE` (no-op), `FILE` (`FileReferencePriceStore`), `JDBC` (`JdbcReferencePriceStore`) |
@@ -2216,7 +2217,7 @@ ADR 059, with its "As built (T-0587)"; the session layer's classes are in `marke
 |---|---|
 | `BreachLevelsProperties` | Binds `market.risk.breach-levels.*`: the venue's list for `firm-open-exposure` and `firm-resting-orders`, and `firms.<firmId>.<limit>`. Off by default |
 | `BreachLevelSettings` | The start checks (at most 8 levels; `at` 1 to 1,000, ascending and distinct; the action; `gap` 1 ms to 60 s on `throttle` only; `auto` on `alert` and `throttle` only; `release-below` below `at`; a firm id positive), run by `MarketConfigValidator` in every main venue process; `resolve` gives the `BreachLevelLists` |
-| `BreachLevelConfiguration` | The decider's bean: on a cluster, gateway 1 (producer 1) gets a `BreachDecider` sending to each shard's transport, any other gateway none (the admin handler refuses `BREACH_RELEASE`); off a cluster, a decider that applies locally when a level is set, else `BREACH_RELEASE` answers that nothing is set. Registers the decider as the admin handler's `BreachReleases`, its meters, and its reset for `TestResetService` |
+| `BreachLevelConfiguration` | The decider's bean, off a cluster: a decider that applies locally when a level is set, else `BREACH_RELEASE` answers that nothing is set; registers the decider as the admin handler's `BreachReleases`, its meters, and its reset for `TestResetService`. On a cluster (T-0588) no gateway decides: `queuedToShardZero` sends a `BREACH_RELEASE` command to shard 0's transport and answers queued or not |
 | `BreachDecision` | The decider's thread: the totals thread's tick with several gateways (`GatewayTotals`, which also gives it the copy), else a thread of its own, `breach-decider`, every 10 ms. On a cluster it starts once the read-back is done (`setReady`); elsewhere at once. The counter `session.breach-levels.decided{action,change}` |
 | `SessionConfiguration` | `blockSweep`: the `BlockSweep` over the registry's `LogBlocks`, its venue cancels and suspended-order ends through the dispatcher; `followReleases` on a cluster; the gauge `session.breach-levels.firms{action}` and the counter `session.breach-levels.refused{action}`; the sweep set on the outbound poller |
 | `GatewayStateInstaller` | Installs every shard's blocks and breach states from the answer into `LogBlocks`, then sweeps the open orders read back and ends suspended orders of a firm at `cancel-all` or `halt`, before the acceptor opens |
@@ -2224,6 +2225,20 @@ ADR 059, with its "As built (T-0587)"; the session layer's classes are in `marke
 | `TestResetService` | Also makes the decider forget its states |
 
 Tests: `BreachLevelSettingsTest`, `BreachDecisionTest`, `GatewayStateInstallerTest`, `GatewayReadBackConfigurationTest`, `GatewayTotalsTest`, `TestResetServiceTest`.
+
+### 10.10 The deciding replica (T-0588)
+
+ADR 060, with its "As built". Profile `aggregation-replica`.
+
+| Class | Responsibility |
+|---|---|
+| `BreachDeciderReplicaConfiguration` | Reads `market.aggregation.decider.*` (`mode` off, lease or always; the etcd settings and `lease-ttl` with `lease`); in mode off logs a WARN if levels are set, and makes nothing. Builds the firms' limits as a gateway resolves them at its start (a `LimitResolver` over `market.risk.*` and the membership; `market.pre-trade.max-firm-resting-orders`), the `DeciderWorker` (shard clients on answer streams 4280 + shard) and the `ReplicaDecider`. The gauges `aggregation.decider.holder`, `.wrong-version` and the counters `.fenced`, `.take-ups`, `.decided{action,change}` |
+| `DeciderLease`, `EtcdDeciderLease` | The lease: etcd key `<prefix><region>/breach-decider`, created only if absent under an etcd lease of `lease-ttl` (a transaction on create revision 0), its create revision the token; renewed with `keepAliveOnce` every third of the TTL; lost once not renewed for the TTL; given up by revoking. `DeciderLease.always()`: token 0, never taken again once given up |
+| `DeciderWorker` | The thread `breach-decider`: campaigns every 0.5 s while the replica is ready; connects a `ClusterCommandClient` as producer 4094 to each shard (`stopAtRestore`, `leaseToken`, `openEpoch`); publishes the holding once every shard has given an epoch, and each shard's fence record; sends what the applying thread queued under the holding in force (a bounded queue); gives everything up on a fence, a lost lease or any error, and for good on `WRONG_VERSION` |
+| `ReplicaDecider` | The replica's `Step` on its applying thread: hands readiness and producer 4094's fence epochs to the worker; once the holding has every epoch and the replica's place is at or past each fence record, a new `BreachDecider` over the replica's `BlockStates` (`BreachReports`) and `Totals` (summed over producers) takes up; each step applies the pending releases newer than those it applied, and ticks |
+| `AggregationReplicaConfiguration` | Sets the step on the `Replica` before it starts, and starts the worker |
+
+Tests: `BreachDeciderReplicaConfigurationTest`, `DeciderWorkerTest`, `EtcdDeciderLeaseTest`, `ReplicaDeciderTest`, `BreachDecisionTest`.
 
 ---
 

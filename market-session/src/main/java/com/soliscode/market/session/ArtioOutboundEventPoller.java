@@ -832,7 +832,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
             routeControlAck(event);
             return true;
         }
-        return false;
+        // T-0588 (ADR 060, section 4): an operator's breach release is for the deciding replica; a
+        // gateway learns its effect from the state records that follow.
+        return event.eventType() == EventType.BREACH_RELEASE_ACK.wireValue();
     }
 
     /// T-0587 (ADR 059, section 5): a shard's record of a kill switch, its release, or a firm's

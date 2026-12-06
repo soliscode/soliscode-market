@@ -270,7 +270,7 @@ scopes:
   - prefix: market.persistence.session-path
     applies: "Every topology's session-active role; not used on a matching cluster (market.transport.matching-channel.type=CLUSTER), where a gateway keeps its sessions in working files."
   - prefix: market.pre-trade
-    applies: "Every topology's session-active role."
+    applies: "Every topology's session-active role; on a matching cluster also the aggregation-replica role, whose deciding replica reads market.pre-trade.max-firm-resting-orders at start (ADR 060)."
   - prefix: market.pre-trade.price-band
     applies: "Validated at start-up by every main venue process; no component reads it (instrument price bands come from market.instruments)."
   - prefix: market.pre-trade.trading-hours
@@ -318,9 +318,9 @@ scopes:
   - prefix: market.rfq.quote-presentation
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.risk
-    applies: "Every topology's session-active role."
+    applies: "Every topology's session-active role; on a matching cluster also the aggregation-replica role, whose deciding replica reads the firms' limits at start (ADR 060)."
   - prefix: market.risk.breach-levels
-    applies: "The session-active role, read at start (ADR 059): checked at start in every main venue process, acted on by the deciding gateway only (gateway 1, producer id 1, on a matching cluster; the one session process elsewhere)."
+    applies: "Read at start (ADR 059): checked at start in every main venue process, acted on by the decider only: on a matching cluster the deciding aggregation replica (ADR 060), elsewhere the one session process."
   - prefix: market.risk.persist
     applies: "Bound in every main venue process, but no component reads it."
 

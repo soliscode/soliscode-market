@@ -201,17 +201,18 @@ Rule PT-1's design, in the session layer and around it:
 - **The age** comes from each shard's `ShardFreshness` (`market-cluster`), kept by the cluster transport: when records reached the gateway, and when its own entries were sent and acknowledged, both in 1 ms slots on the gateway's monotonic clock, tied to the publication's place. With several gateways a gateway sends an alive entry to each shard at least every quarter of `max-age`.
 - **Read-back** (`GatewayStateInstaller`, `ReadBackInstaller`) seeds the firm tracker, the suspended orders' resting counts and the own positions and daily volumes (Rule PT-2).
 
-## Breach Levels (T-0587, ADR 059)
+## Breach Levels (T-0587, ADR 059; the deciding replica, T-0588, ADR 060)
 
-Rule BL-1's design. [ADR 059](../../system/decisions/059-breach-levels.md) has the decision; its "As built" section lists where the build departs from it. The Java classes are in the module documents (`market-session`, `market-app`, `market-aggregation`).
+Rule BL-1's design. [ADR 059](../../system/decisions/059-breach-levels.md) has the decision, and [ADR 060](../../system/decisions/060-deciding-replica-lease.md) who decides on a matching cluster; their "As built" sections list where the build departs from them. The Java classes are in the module documents (`market-session`, `market-app`, `market-aggregation`, `market-cluster`).
 
 ```mermaid
 sequenceDiagram
-    participant D as Decider (gateway 1)
+    participant D as Decider (the deciding replica)
     participant S as Each shard
     participant G as Every gateway
     participant R as Aggregation replica
-    Note over D: every 10 ms and after each publication - evaluate each firm's limits
+    Note over D: holds the lease, producer 4094, epochs opened under its token
+    Note over D: every 10 ms - evaluate each firm's limits from the log's totals
     D->>S: BREACH_LEVEL (firm, limit, bits, action, gap, operator limit, digest)
     Note over S: cancel-all or halt - each instrument cancels the firm's orders
     S->>G: breach record (session 0)
@@ -221,13 +222,13 @@ sequenceDiagram
     Note over D: no record from a shard in 1 s - send it again
 ```
 
-- **The decider** evaluates each firm with levels on a thread that is never the order path: on a matching cluster with several gateways the totals thread, after each step; on a one-gateway cluster and off a cluster a thread of its own, every 10 ms. The firm's total is the gateway's own count plus the copy's other producers' shares, the sum N-2F and R-2 read; the limit is the resolved one (CFG-2, with CFG-3's runtime changes). The comparison is exact (`total × 100` against `percent × limit`).
+- **The decider** evaluates each firm with levels on a thread that is never the order path. **On a matching cluster** it is the deciding aggregation replica (T-0588, ADR 060): one replica holds an etcd lease (`<prefix><region>/breach-decider`, its create revision the token); it opens its epochs in every shard as producer 4094 under that token, which fences any earlier holder, and a shard refuses an open under a lower token. It evaluates on the replica's applying thread every 10 ms, from the replica's totals (every producer's share, in log order) and the limits it read at its start (CFG-2; CFG-3's runtime changes do not reach it, #594); a thread of its own sends to the shards. **Off a cluster** it is the one session process, on a thread of its own every 10 ms, with its own count and CFG-3's changes. The comparison is exact (`total × 100` against `percent × limit`).
 - **The command** states the whole state of one limit, so a repeat changes nothing but its cancels. It adds no field to the matching command; the fields it reuses are in [api-contracts.md](../../system/api-contracts.md) and the tech design.
 - **Until reported.** The decider keeps, for each firm and limit, the state it last sent and which shards have reported it (a record of the shard stating it, taken after the send). A shard that has not reported it within 1 s is sent it again. A newer state replaces an older one for the shards still pending.
-- **At its start** the decider reads back each shard's breach states and merges them: the union of the bits, the highest operator limit, the largest gap, when every shard's state is under its own list's digest. A state under another digest is held unchanged, the strongest one, until an operator releases it, and logged at WARN. On a cluster gateway 1 runs the decider even with no levels set, so that it takes up, and can release, states the shards still hold from an earlier start.
+- **At its start** the decider reads back each shard's breach states and merges them: the union of the bits, the highest operator limit, the largest gap, when every shard's state is under its own list's digest. A state under another digest is held unchanged, the strongest one, until an operator releases it, and logged at WARN. On a cluster a holder takes up only once the replica has read, in every shard, past the fence record its own epoch opened: every state an earlier holder had applied is before it. A replica decides even with no levels set, so that it takes up, and can release, states the shards still hold from an earlier start.
 - **Every gateway** keeps each shard's last breach record for each firm and limit, and applies the strongest action: Feature 020's step 0 gains one lock-free lookup of the firm's state. A firm at `cancel-all` or `halt` has the gateway's own suspended orders ended; one at `reject-new` or stronger is swept as a kill switch is (Feature 020, Rule KS-14).
 - **The replica** keeps the breach states by shard in its state and checkpoint (format 5), and the read-back (protocol 4) carries them.
-- **`BREACH_RELEASE`** goes to the session process. The decider clears the limit's `operator` levels and sends the new state; any other gateway refuses it with a text that names gateway 1. Off a cluster with no level set, it answers that there is nothing to release.
+- **`BREACH_RELEASE`** goes to the session process. Off a cluster the decider there clears the limit's `operator` levels and sends the new state; with no level set it answers that there is nothing to release. **On a matching cluster** (T-0588) any gateway sends a `BREACH_RELEASE` command to shard 0 and answers that it was queued (202), or not (503). The shard echoes it (`BREACH_RELEASE_ACK`); the replica keeps it as shard 0's pending release for that firm and limit until a breach record of shard 0 names it; the holder applies each pending release once, and answers it with a state sent to shard 0 even when nothing changed. Every state it sends names the last release it applied (the command's `orderId`), so a new holder applies at its take-up exactly the releases no holder answered.
 
 ## Error Handling
 

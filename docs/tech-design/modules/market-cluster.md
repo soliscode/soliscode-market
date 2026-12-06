@@ -190,3 +190,16 @@ No new record kind and no directory-format change: the records are events of exi
 
 **Tests:** `MatchingClusteredServiceTest` (one record for each kill switch, release and breach level, with the command's values and session 0).
 
+## The deciding replica's fence and an operator's release (T-0588)
+
+ADR 060, sections 2 and 4.
+
+| Class | Responsibility |
+|---|---|
+| `ClusterProtocol` | Format version 5: an `OPEN_EPOCH`'s body is 16 bytes, the asker's token and the lease token; an `EPOCH_GRANT` of epoch 0 is a refusal |
+| `ProducerMarks` | Keeps each producer's highest lease token with its epoch and mark (snapshot version 8); `refuses` an open under a lower one; `open(…, leaseToken)` |
+| `MatchingClusteredService` | `openEpoch`: an open under a lower lease token is answered with epoch 0, writing nothing and taking no command number. `applyCommand` also echoes a `BREACH_RELEASE` as `BREACH_RELEASE_ACK` (the engine applies nothing) |
+| `ClusterCommandClient` | `leaseToken(token)`: the token each open carries; an epoch-0 answer fences the client (`Fenced.SUPERSEDED`) |
+
+**Tests:** `ProducerMarksTest`, `ClusterLeaseTokenTest` (a real cluster: the old holder refused, its late open fenced without a grant, a repeated cancelling state cancelling once, a release echoed), `ClusterFormatAuthenticatorTest`.
+

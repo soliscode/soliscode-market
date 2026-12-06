@@ -59,8 +59,9 @@ public final class CheckpointFile {
     /// The format that this release writes and reads. T-0522 (ADR 057): 3, whose sessions are
     /// 32-bit (`(producer << 16) | local number`) and whose order ids carry the producer. T-0584
     /// (ADR 058): 4, with the totals after the read-back state, and client blocks of version 3.
-    /// T-0587 (ADR 059): 5, with the blocks and breach states after the totals.
-    public static final int FORMAT_VERSION = 5;
+    /// T-0587 (ADR 059): 5, with the blocks and breach states after the totals. T-0588 (ADR 060): 6,
+    /// with shard 0's pending breach releases after them.
+    public static final int FORMAT_VERSION = 6;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;
@@ -134,6 +135,7 @@ public final class CheckpointFile {
         writeReadBack(records.readBack(), out);
         writeTotals(records.totals(), out);
         records.blockStates().write(out); // T-0587
+        records.blockStates().writePendingReleases(out); // T-0588
         out.flush();
     }
 
@@ -165,6 +167,19 @@ public final class CheckpointFile {
             long latest = in.readLong();
             states.restoreBreach(new BlockStates.BreachKey(shard, firm, limit),
                     new BlockStates.Breach(bits, action, gap, operatorLimit, digest, latest, in.readLong()));
+        }
+    }
+
+    /// T-0588 (format 6): shard 0's pending breach releases, after the blocks and breach states.
+    private static void readPendingReleases(final DataInputStream in, final BlockStates states) throws IOException {
+        int pending = in.readInt();
+        for (int i = 0; i < pending; i++) {
+            int firm = in.readInt();
+            BreachLimit limit = BreachLimit.fromWireValue(in.readByte());
+            if (limit == null) {
+                throw new IOException("a pending breach release of an unknown limit");
+            }
+            states.restorePendingRelease(new BlockStates.ReleaseKey(firm, limit), in.readLong());
         }
     }
 
@@ -568,6 +583,7 @@ public final class CheckpointFile {
         readReadBack(in, records.readBack(), heading.places().size());
         readTotals(in, records.totals());
         readBlockStates(in, records.blockStates());
+        readPendingReleases(in, records.blockStates());
         return records;
     }
 

@@ -52,6 +52,13 @@ import com.soliscode.market.api.BreachLimit;
 /// holds, unchanged, the reported state with the strongest action, logs it at WARN, and evaluates the
 /// firm's limit by its own list only after an operator's release.
 ///
+/// **On a matching cluster** (T-0588, ADR 060) the decider is the deciding replica's, and reads the
+/// shards' reports from the replica's tables ([BreachReports]). An operator's release reaches it as a
+/// record of shard 0 ([#applyRelease]); it applies each once, and answers each with a state sent to
+/// shard 0 even when the state did not change, so that the replica's pending release ends. Every
+/// state it sends names the last release it has applied for the firm and limit
+/// ([Sender#send(int, int, BreachLimit, BreachState, long)]).
+///
 /// Thread safety: every method holds the decider's lock; the admin thread's [#release] waits for a
 /// tick at most.
 public final class BreachDecider implements BreachReleases {
@@ -60,6 +67,8 @@ public final class BreachDecider implements BreachReleases {
     public static final long EVALUATE_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
     /// How long a shard is given to report a state before it is sent it again, by default.
     public static final long DEFAULT_RESEND_NANOS = TimeUnit.SECONDS.toNanos(1);
+    /// T-0588: the shard whose records carry operators' releases on a matching cluster.
+    public static final int RELEASE_SHARD = 0;
 
     private static final Logger LOG = LoggerFactory.getLogger(BreachDecider.class);
     private static final long NEVER = Long.MIN_VALUE;
@@ -94,10 +103,27 @@ public final class BreachDecider implements BreachReleases {
         /// @param state the whole state
         /// @return `true` if the transport took it
         boolean send(int shard, int firm, BreachLimit limit, BreachState state);
+
+        /// T-0588 (ADR 060, section 4): sends a firm's state of one limit to one shard, naming the last
+        /// release the decider has applied for the firm and limit. By default the release is not sent
+        /// (off a cluster there is none).
+        ///
+        /// @param shard the shard
+        /// @param firm the firm
+        /// @param limit the limit
+        /// @param state the whole state
+        /// @param releaseReflected the shard-0 record number of the last release applied; 0 if none
+        /// @return `true` if the transport took it
+        default boolean send(final int shard, final int firm, final BreachLimit limit, final BreachState state,
+                final long releaseReflected) {
+            return send(shard, firm, limit, state);
+        }
     }
 
     private final BreachLevelLists lists;
-    private final LogBlocks blocks;
+    private final BreachReports reports;
+    /// Off a cluster: the gateway's blocks, to which each state is applied before it is sent.
+    private final @Nullable LogBlocks localBlocks;
     private final int shards;
     private final Sender sender;
     private final boolean localApply;
@@ -106,6 +132,12 @@ public final class BreachDecider implements BreachReleases {
     private final LongSupplier clock;
     private final long resendNanos;
     private final Map<Key, Entry> entries = new LinkedHashMap<>();
+    /// T-0588: the shard-0 record number of the last release applied, for each firm and limit; kept
+    /// while the decider runs (an entry with no level is removed, this is not).
+    private final Map<Key, Long> releasesApplied = new HashMap<>();
+    /// T-0588: set while a release is applied, so that every state it produces goes to shard 0 (its answer),
+    /// even when shard 0 states it already.
+    private boolean answering;
     /// The levels set and released, by the level's action: `action * 2` set, `+ 1` released.
     private final AtomicLongArray decided = new AtomicLongArray(ACTIONS * 2);
     /// Off a cluster: told of a firm whose applied state cancels (`cancel-all` or `halt`).
@@ -130,14 +162,40 @@ public final class BreachDecider implements BreachReleases {
     public BreachDecider(final BreachLevelLists listsArg, final LogBlocks blocksArg, final int shardsArg,
             final Sender senderArg, final boolean localApplyArg, final Totals totalsArg, final Supplier<int[]> firmsArg,
             final LongSupplier clockArg, final long resendNanosArg) {
+        this(listsArg, blocksArg, localApplyArg ? blocksArg : null, shardsArg, senderArg, totalsArg, firmsArg, clockArg,
+                resendNanosArg);
+    }
+
+    /// T-0588 (ADR 060) — creates the decider of a matching cluster's deciding replica, which reads the
+    /// shards' reports from the replica's tables; it decides nothing before [#start].
+    ///
+    /// @param listsArg the levels' lists
+    /// @param reportsArg the shards' reports
+    /// @param shardsArg the number of shards
+    /// @param senderArg sends a state to a shard
+    /// @param totalsArg the firms' totals and limits
+    /// @param firmsArg the firms to evaluate; the decider adds those it holds a state of
+    /// @param clockArg the monotonic clock (`System::nanoTime`)
+    /// @param resendNanosArg how long a shard is given to report a state before it is sent it again
+    public BreachDecider(final BreachLevelLists listsArg, final BreachReports reportsArg, final int shardsArg,
+            final Sender senderArg, final Totals totalsArg, final Supplier<int[]> firmsArg,
+            final LongSupplier clockArg, final long resendNanosArg) {
+        this(listsArg, reportsArg, null, shardsArg, senderArg, totalsArg, firmsArg, clockArg, resendNanosArg);
+    }
+
+    private BreachDecider(final BreachLevelLists listsArg, final BreachReports reportsArg,
+            final @Nullable LogBlocks localBlocksArg, final int shardsArg, final Sender senderArg,
+            final Totals totalsArg, final Supplier<int[]> firmsArg, final LongSupplier clockArg,
+            final long resendNanosArg) {
         if (shardsArg < 1) {
             throw new IllegalArgumentException("no shards");
         }
         this.lists = listsArg;
-        this.blocks = blocksArg;
+        this.reports = reportsArg;
+        this.localBlocks = localBlocksArg;
         this.shards = shardsArg;
         this.sender = senderArg;
-        this.localApply = localApplyArg;
+        this.localApply = localBlocksArg != null;
         this.totals = totalsArg;
         this.firms = firmsArg;
         this.clock = clockArg;
@@ -170,7 +228,7 @@ public final class BreachDecider implements BreachReleases {
         started = true;
         long now = clock.getAsLong();
         Map<Key, List<LogBlocks.ShardBreach>> reported = new HashMap<>();
-        for (final LogBlocks.ShardBreach breach : blocks.breaches()) {
+        for (final LogBlocks.ShardBreach breach : reports.breaches()) {
             reported.computeIfAbsent(new Key(breach.firm(), breach.limit()), k -> new ArrayList<>()).add(breach);
         }
         for (final Map.Entry<Key, List<LogBlocks.ShardBreach>> row : reported.entrySet()) {
@@ -217,7 +275,7 @@ public final class BreachDecider implements BreachReleases {
                     entry.state);
         }
         entries.put(key, entry);
-        entry.pending = new Pending(entry.state, shards, null);
+        entry.pending = pending(key, entry.state, null);
         push(key, entry, now);
     }
 
@@ -318,15 +376,24 @@ public final class BreachDecider implements BreachReleases {
     /// Sets a new state and sends it.
     private void change(final Key key, final Entry entry, final BreachState after, final long now) {
         entry.state = after;
-        entry.pending = new Pending(after, shards, entry.pending);
-        if (localApply) {
-            blocks.breach(0, key.firm(), key.limit(), after.bits(), after.action(), after.gapNanos(),
+        entry.pending = pending(key, after, entry.pending);
+        LogBlocks local = localBlocks;
+        if (local != null) {
+            local.breach(0, key.firm(), key.limit(), after.bits(), after.action(), after.gapNanos(),
                     after.operatorLimit(), after.digest(), 0L);
-            if (blocks.view().firmAction(key.firm()).isCancelling()) {
+            if (local.view().firmAction(key.firm()).isCancelling()) {
                 cancelling.accept(key.firm()); // the firm's suspended orders end (section 5)
             }
         }
         push(key, entry, now);
+    }
+
+    /// A state on its way, naming the last release applied for its firm and limit.
+    private Pending pending(final Key key, final BreachState state, final @Nullable Pending older) {
+        Long release = releasesApplied.get(key);
+        Pending made = new Pending(state, shards, older, release == null ? 0L : release);
+        made.answer[RELEASE_SHARD] |= answering;
+        return made;
     }
 
     /// Sends the pending state to each shard that has not reported it, as is due.
@@ -348,19 +415,20 @@ public final class BreachDecider implements BreachReleases {
         if (localApply) {
             return sender.send(shard, key.firm(), key.limit(), pending.state);
         }
-        LogBlocks.Breach reported = blocks.breachOf(shard, key.firm(), key.limit());
-        long records = blocks.breachRecords(shard, key.firm(), key.limit());
+        LogBlocks.Breach reported = reports.breachOf(shard, key.firm(), key.limit());
+        long records = reports.breachRecords(shard, key.firm(), key.limit());
         if (pending.sentAt[shard] != NEVER) {
-            if (pending.state.reportedBy(reported) && records > pending.recordsAtSend[shard]) {
+            if (pending.state.reportedBy(reported) && records > pending.recordsAtSend[shard]
+                    && answered(key, pending, shard)) {
                 return true;
             }
             if (now - pending.sentAt[shard] < resendNanos) {
                 return false;
             }
-        } else if (!pending.inFlight[shard] && pending.state.reportedBy(reported)) {
+        } else if (!pending.inFlight[shard] && !pending.answer[shard] && pending.state.reportedBy(reported)) {
             return true; // the shard states it already, and nothing older is on its way to it
         }
-        if (sender.send(shard, key.firm(), key.limit(), pending.state)) {
+        if (sender.send(shard, key.firm(), key.limit(), pending.state, pending.releaseReflected)) {
             if (pending.sentAt[shard] != NEVER) {
                 LOG.warn("Breach level: firm {} {}: shard {} has not reported {} in {} ms; sent again", key.firm(),
                         key.limit(), shard, pending.state, TimeUnit.NANOSECONDS.toMillis(now - pending.sentAt[shard]));
@@ -369,6 +437,13 @@ public final class BreachDecider implements BreachReleases {
             pending.recordsAtSend[shard] = records;
         }
         return false;
+    }
+
+    /// T-0588: whether a shard's record answers the pending state's release, where it is a release's answer: an
+    /// older identical state still on its way must not count as the answer (Codex's branch review).
+    private boolean answered(final Key key, final Pending pending, final int shard) {
+        return !pending.answer[shard]
+                || reports.releaseReflected(shard, key.firm(), key.limit()) >= pending.releaseReflected;
     }
 
     /// Logs and counts each level set and released.
@@ -400,12 +475,67 @@ public final class BreachDecider implements BreachReleases {
             return new Outcome(false, "the deciding gateway has not yet taken up the shards' breach levels; "
                     + "try again once it serves");
         }
+        return releaseLevels(firm, limit, clock.getAsLong());
+    }
+
+    /// T-0588 (ADR 060, section 4): applies an operator's release that shard 0 recorded, on a matching
+    /// cluster's deciding replica: once for each record (a record at or below the last one applied for
+    /// the firm and limit changes nothing), as [#release] does, and answers it with the firm's state of
+    /// that limit, sent to shard 0 even when it did not change, naming the release; the replica's pending
+    /// release ends when shard 0 records the answer.
+    ///
+    /// @param firm the firm
+    /// @param limit the limit
+    /// @param recordNumber the release's record number in shard 0
+    /// @return `false` if not applied because the decider has not started (it is applied once it has)
+    public synchronized boolean applyRelease(final int firm, final BreachLimit limit, final long recordNumber) {
+        if (!started) {
+            return false;
+        }
+        Key key = new Key(firm, limit);
+        Long applied = releasesApplied.get(key);
+        if (applied != null && recordNumber <= applied) {
+            return true;
+        }
+        long now = clock.getAsLong();
+        releasesApplied.put(key, recordNumber);
+        Entry before = entries.get(key);
+        Pending sending = before == null ? null : before.pending;
+        Outcome outcome;
+        answering = true;
+        try {
+            outcome = releaseLevels(firm, limit, now);
+        } finally {
+            answering = false;
+        }
+        LOG.warn("Breach level: firm {} {}: the operator's release of shard 0's record {} applied: {}", firm, limit,
+                recordNumber, outcome.text());
+        Entry entry = entries.computeIfAbsent(key, k -> new Entry());
+        if (entry.pending == null || entry.pending == sending) {
+            // The state did not change, so nothing names the release yet: answer it to shard 0.
+            entry.pending = pending(key, entry.state, entry.pending);
+            entry.pending.answer[RELEASE_SHARD] = true;
+            push(key, entry, now);
+        }
+        return true;
+    }
+
+    /// T-0588: the shard-0 record number of the last release applied for a firm and limit.
+    ///
+    /// @param firm the firm
+    /// @param limit the limit
+    /// @return the record number; 0 if none
+    public synchronized long releaseApplied(final int firm, final BreachLimit limit) {
+        Long applied = releasesApplied.get(new Key(firm, limit));
+        return applied == null ? 0L : applied;
+    }
+
+    private Outcome releaseLevels(final int firm, final BreachLimit limit, final long now) {
         Key key = new Key(firm, limit);
         Entry entry = entries.get(key);
         if (entry == null || entry.state.isNone()) {
             return new Outcome(true, "firm " + firm + " " + limit + ": no breach level to release");
         }
-        long now = clock.getAsLong();
         BreachLevelList list = lists.listFor(firm, limit);
         BreachState from;
         String what;
@@ -520,6 +650,11 @@ public final class BreachDecider implements BreachReleases {
     /// A state on its way to the shards.
     private static final class Pending {
         private final BreachState state;
+        /// T-0588: the last release applied for the firm and limit, which the state names.
+        private final long releaseReflected;
+        /// T-0588: the shards that are sent the state even if they state it already: shard 0, when it
+        /// answers a release.
+        private final boolean[] answer;
         private final boolean[] done;
         private final long[] sentAt;
         private final long[] recordsAtSend;
@@ -527,8 +662,11 @@ public final class BreachDecider implements BreachReleases {
         /// their last record says.
         private final boolean[] inFlight;
 
-        Pending(final BreachState stateArg, final int shards, final @Nullable Pending older) {
+        Pending(final BreachState stateArg, final int shards, final @Nullable Pending older,
+                final long releaseReflectedArg) {
             this.state = stateArg;
+            this.releaseReflected = releaseReflectedArg;
+            this.answer = new boolean[shards];
             this.done = new boolean[shards];
             this.sentAt = new long[shards];
             this.recordsAtSend = new long[shards];
@@ -537,6 +675,8 @@ public final class BreachDecider implements BreachReleases {
             if (older != null) {
                 for (int shard = 0; shard < shards; shard++) {
                     inFlight[shard] = older.inFlight[shard] || (older.sentAt[shard] != NEVER && !older.done[shard]);
+                    // T-0588: a release's answer not yet sent is carried by the state that replaces it.
+                    answer[shard] = older.answer[shard] && older.sentAt[shard] == NEVER;
                 }
             }
         }

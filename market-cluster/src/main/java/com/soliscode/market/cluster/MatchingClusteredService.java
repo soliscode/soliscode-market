@@ -107,7 +107,8 @@ public final class MatchingClusteredService implements ClusteredService {
 
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
     /// T-0522 (ADR 057): 7, with each book entry's and indexed fill's session (venue snapshot 4).
-    private static final int SNAPSHOT_VERSION = 7;
+    /// T-0588 (ADR 060): 8, with each producer's highest lease token.
+    private static final int SNAPSHOT_VERSION = 8;
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     /// T-0511: the command number at which the member warns that the fill id's range runs out.
     private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;
@@ -511,6 +512,10 @@ public final class MatchingClusteredService implements ClusteredService {
     /// record: every request of the producer that was applied in an earlier epoch has its records
     /// before that one, and none is applied after it. A shard with no incarnation writes no record,
     /// and so gives no epoch: the producer asks again once the incarnation is set.
+    ///
+    /// T-0588 (ADR 060, section 2): the open carries a lease token (0 from a producer that holds no
+    /// lease). One lower than the producer was last given an epoch under is refused, alike on every
+    /// member: no command number, no record, and an answer with epoch 0, which fences the asker.
     private void openEpoch(final ClientSession session, final DirectBuffer buffer, final int offset,
             final long timestamp, final long position) {
         if (incarnations.isEmpty()) {
@@ -523,17 +528,32 @@ public final class MatchingClusteredService implements ClusteredService {
                     + "another producer id.", shard, producer);
             return;
         }
+        long leaseToken = buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH + Long.BYTES);
+        if (marks.refuses(producer, leaseToken)) {
+            LOG.warn("Shard {}: producer {} asked for an epoch under lease token {}, below the one it was last "
+                    + "given an epoch under ({}): refused; a later holder of its lease has opened", shard, producer,
+                    leaseToken, marks.leaseToken(producer));
+            replyGrant(session, producer, 0, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH), 0L);
+            return;
+        }
         long number = nextCommandNumber();
         output.beginEntry(number, position);
-        int epoch = marks.open(producer, timestamp / NANOS_PER_SECOND - ClusterProtocol.EPOCH_ORIGIN_SECONDS);
+        int epoch = marks.open(producer, timestamp / NANOS_PER_SECOND - ClusterProtocol.EPOCH_ORIGIN_SECONDS,
+                leaseToken);
         output.fence(producer, epoch);
         LOG.info("Shard {}: producer {} was given epoch {} at command {} (fence record {})", shard, producer, epoch,
                 number, output.eventNumber());
+        replyGrant(session, producer, epoch, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH),
+                output.eventNumber());
+    }
+
+    private void replyGrant(final ClientSession session, final int producer, final int epoch, final long token,
+            final long fenceRecord) {
         replyBuffer.putInt(ClusterProtocol.KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.EPOCH_GRANT));
         replyBuffer.putInt(ClusterProtocol.PRODUCER_OFFSET, producer);
         replyBuffer.putInt(ClusterProtocol.EPOCH_OFFSET, epoch);
-        replyBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH));
-        replyBuffer.putLong(ClusterProtocol.GRANT_RECORD_OFFSET, output.eventNumber());
+        replyBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, token);
+        replyBuffer.putLong(ClusterProtocol.GRANT_RECORD_OFFSET, fenceRecord);
         replyBuffer.putLong(ClusterProtocol.GRANT_INCARNATION_OFFSET, incarnation);
         offerReply(session, ClusterProtocol.GRANT_LENGTH);
     }

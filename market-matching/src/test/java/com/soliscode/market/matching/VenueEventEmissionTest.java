@@ -179,6 +179,38 @@ class VenueEventEmissionTest {
     }
 
     @Test
+    @DisplayName("T-0588: a breach level's ack names the last release its decider applied, from the command's order id")
+    void aBreachLevelsAckNamesTheReleaseItReflects() {
+        dispatch(breachLevel(BreachAction.ALERT).orderId(4_242L));
+
+        assertThat(logged(EventType.BREACH_LEVEL_ACK)).extracting(MatchingEvent::executionTimestampNs)
+                .containsExactly(4_242L);
+    }
+
+    @Test
+    @DisplayName("T-0588: a breach release changes no order and writes nothing here; the clustered service echoes it")
+    void aBreachReleaseChangesNoOrder() {
+        dispatch(buy(101, AAPL, PRICE));
+        MutableMatchingCommand release = new MutableMatchingCommand()
+                .commandType(CommandType.BREACH_RELEASE.wireValue()).instrumentId(-1).firmId(1)
+                .side(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+
+        dispatch(release);
+
+        assertThat(session.execTypes(101)).doesNotContain(ExecType.CANCELLED.wireValue());
+        assertThat(logged(EventType.BREACH_RELEASE_ACK)).isEmpty();
+        assertThat(logged(EventType.BREACH_LEVEL_ACK)).isEmpty();
+        ControlAck echo = new ControlAck();
+        assertThat(ControlAck.isAcknowledged(CommandType.BREACH_RELEASE.wireValue())).isTrue();
+        assertThat(echo.set(release, 12L, 99L)).as("the clustered service's echo").isTrue();
+        assertThat(echo.eventType()).isEqualTo(EventType.BREACH_RELEASE_ACK.wireValue());
+        assertThat(echo.orderId()).as("firm").isEqualTo(1L);
+        assertThat(echo.execType()).as("limit").isEqualTo(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+        assertThat(echo.leavesQuantity()).as("command number").isEqualTo(12L);
+        assertThat(echo.executionTimestampNs()).isEqualTo(99L);
+    }
+
+    @Test
     @DisplayName("a breach level with an action this build does not know changes no order")
     void aBreachLevelWithAnUnknownActionChangesNoOrder() {
         dispatch(buy(101, AAPL, PRICE));

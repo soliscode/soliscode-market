@@ -90,6 +90,9 @@ public final class ClusterCommandClient implements AutoCloseable {
     private long epochBase;
     private boolean openPending;
     private long openToken;
+    /// T-0588 (ADR 060, section 2): the lease token each open carries; 0 for a producer that holds no
+    /// lease.
+    private volatile long leaseToken;
     private long lastOpenNanos;
     /// T-0543: the number of the fence record of this producer's epoch, 0 until it is given.
     private volatile long fenceRecord;
@@ -595,6 +598,16 @@ public final class ClusterCommandClient implements AutoCloseable {
         lastOpenNanos = System.nanoTime() - OPEN_INTERVAL_NANOS;
     }
 
+    /// T-0588 (ADR 060, section 2): sets the lease token that each [#openEpoch] carries: the etcd
+    /// create revision of the lease a deciding replica holds. A shard refuses an open with a lower
+    /// token than it has given this producer an epoch under, and the client is then fenced
+    /// ([Fenced#SUPERSEDED]). 0, the default, is for a producer that holds no lease.
+    ///
+    /// @param token the token, 0 or more
+    public void leaseToken(final long token) {
+        this.leaseToken = token;
+    }
+
     /// This producer's epoch, as the shard gave it. May be read from any thread.
     ///
     /// @return the epoch, or 0 while none is given
@@ -785,7 +798,8 @@ public final class ClusterCommandClient implements AutoCloseable {
         controlBuffer.putLong(ClusterProtocol.REQUEST_OFFSET, 0L);
         controlBuffer.putLong(ClusterProtocol.CLIENT_SEQUENCE_OFFSET, 0L);
         controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH, token);
-        if (cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + Long.BYTES) <= 0) {
+        controlBuffer.putLong(ClusterProtocol.HEADER_LENGTH + Long.BYTES, leaseToken);
+        if (cluster.offer(controlBuffer, 0, ClusterProtocol.HEADER_LENGTH + 2 * Long.BYTES) <= 0) {
             return 0;
         }
         openToken = token; // only the answer to this request is used
@@ -800,6 +814,11 @@ public final class ClusterCommandClient implements AutoCloseable {
         }
         openPending = false;
         int given = buffer.getInt(offset + ClusterProtocol.EPOCH_OFFSET);
+        if (given == 0) {
+            // T-0588 (ADR 060, section 2): refused: a later holder of this producer's lease has opened.
+            fence(Fenced.SUPERSEDED);
+            return;
+        }
         // The requests not yet acknowledged are sent in the new epoch, numbered from 1.
         epochBase = ackedThrough;
         sentThrough = ackedThrough;
@@ -1088,7 +1107,10 @@ public final class ClusterCommandClient implements AutoCloseable {
         /// Another process of the producer has opened a newer epoch in the shard.
         NEWER_EPOCH,
         /// The shard's log was restored under a client that holds state made from its output.
-        LOG_RESTORED
+        LOG_RESTORED,
+        /// T-0588 (ADR 060, section 2): the shard refused this producer's open: its lease token is
+        /// lower than one the shard has given the producer an epoch under.
+        SUPERSEDED
     }
 
     /// T-0543: is told that this producer is fenced.

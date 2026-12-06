@@ -59,6 +59,9 @@ public final class Replica implements AutoCloseable {
     private volatile @Nullable CheckpointServer server;
     private volatile @Nullable ReadBackServer readBackServer;
     private volatile @Nullable TotalsPublisher totalsPublisher;
+    /// T-0588 (ADR 060, section 3): what runs on the applying thread after each turn: the deciding
+    /// replica's evaluation.
+    private volatile @Nullable Step step;
     private long nextTotals;
     private volatile boolean stopping;
     private volatile @Nullable String stoppedBecause;
@@ -251,6 +254,7 @@ public final class Replica implements AutoCloseable {
         // Every turn: a record that waited for its entry is applied on a poll that reads nothing new.
         publish(state);
         publishTotals(state, now);
+        runStep(state, now);
         Inspection asked = inspection.getAndSet(null);
         if (asked != null) {
             try {
@@ -264,6 +268,40 @@ public final class Replica implements AutoCloseable {
             }
         }
         return work;
+    }
+
+    /// T-0588: the step, if any; its fault is logged, and the replica reads on.
+    private void runStep(final OrderRecords state, final long now) {
+        Step s = step;
+        if (s == null) {
+            return;
+        }
+        try {
+            s.step(state, now, ready);
+        } catch (final RuntimeException e) {
+            LOG.warn("A step on the applying thread failed; the replica reads on", e);
+        }
+    }
+
+    /// T-0588 (ADR 060, section 3): sets what runs on the applying thread after each turn (once every
+    /// shard's reader has applied what it read, and the totals are published): the deciding replica's
+    /// evaluation, which reads the records' tables there, where no lock is needed. Set before
+    /// [#start]; a step's fault is logged and the replica reads on.
+    ///
+    /// @param stepArg the step, or `null` for none
+    public void onStep(final @Nullable Step stepArg) {
+        this.step = stepArg;
+    }
+
+    /// T-0588: what runs on the applying thread after each turn.
+    @FunctionalInterface
+    public interface Step {
+        /// One turn's step.
+        ///
+        /// @param state the records, read on the applying thread only
+        /// @param now the turn's time, from `System.nanoTime()`
+        /// @param ready whether the replica is ready (it has read every shard up to a recent place)
+        void step(OrderRecords state, long now, boolean ready);
     }
 
     /// T-0584 (ADR 058, section 3): each interval, the totals' changes (and a whole snapshot when a

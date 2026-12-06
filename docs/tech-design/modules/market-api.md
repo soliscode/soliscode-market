@@ -727,7 +727,8 @@ public enum CommandType {
 | 6 | KILL_SWITCH_SESSION | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for a session |
 | 7 | KILL_SWITCH_FIRM | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for a firm |
 | 8 | KILL_SWITCH_ACCOUNT | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for an account |
-| 13 | BREACH_LEVEL | The breach-level decider (session layer) | Every instrument of every shard | T-0587 (ADR 059): the whole breach state of one firm's limit, in reused fields (`firmId`; `side` the `BreachLimit`; `quantity` the bit set; `orderType` the `BreachAction`; `minQuantity` the list's digest; `stopPrice` the gap in ns; `price` the operator limit). Cancels the firm's orders when the action `isCancelling()`; acknowledged by `BREACH_LEVEL_ACK` |
+| 13 | BREACH_LEVEL | The breach-level decider (the deciding replica on a matching cluster, T-0588; the session process elsewhere) | Every instrument of every shard | T-0587 (ADR 059): the whole breach state of one firm's limit, in reused fields (`firmId`; `side` the `BreachLimit`; `quantity` the bit set; `orderType` the `BreachAction`; `minQuantity` the list's digest; `stopPrice` the gap in ns; `price` the operator limit; T-0588: `orderId` the last release applied). Cancels the firm's orders when the action `isCancelling()`; acknowledged by `BREACH_LEVEL_ACK` (the release in `executionTimestampNs`) |
+| 14 | BREACH_RELEASE | A gateway on a matching cluster (T-0588, ADR 060) | Shard 0 | An operator's release of a firm's limit (`firmId`, `side` the `BreachLimit`). No instrument applies it; the clustered service echoes it as `BREACH_RELEASE_ACK` (10), which the deciding replica reads |
 
 ### 3.7 EventType
 
@@ -772,7 +773,8 @@ all three via `EventType.isExecutionReport`. The market event feed projects them
 | `PHASE_CHANGE` | instrumentId | `TradingState` wire value | `AuctionSubPhase` wire value | `fillQuantity` = phase deadline; `leavesQuantity` = admin transition token (0 if none) |
 | `PRICE_REFERENCE` | instrumentId | source: 1 = with a phase change (last trade price), 2 = auction uncross (execution price) | the price | emitted only when the price is > 0 |
 | `KILL_SWITCH_ACK` | target id (session / firm / account) | `KillSwitchScope` wire value (1 session, 2 firm, 3 account) | 1 = blocked, 0 = released | `leavesQuantity` = the command's sequence number |
-| `BREACH_LEVEL_ACK` (9, T-0587) | firm id | `BreachLimit` wire value (1 open exposure, 2 resting orders) | `BreachAction` wire value | `fillQuantity` = bit set; `cumulativeQuantity` = gap in ns; `receiptTimestampNs` = operator limit; `fillId` = list digest; `leavesQuantity` = the command's sequence number; `eventSeqNo` = 0 |
+| `BREACH_LEVEL_ACK` (9, T-0587) | firm id | `BreachLimit` wire value (1 open exposure, 2 resting orders) | `BreachAction` wire value | `fillQuantity` = bit set; `cumulativeQuantity` = gap in ns; `receiptTimestampNs` = operator limit; `fillId` = list digest; `leavesQuantity` = the command's sequence number; `executionTimestampNs` = the last release its decider applied (T-0588); `eventSeqNo` = 0 |
+| `BREACH_RELEASE_ACK` (10, T-0588) | firm id | `BreachLimit` wire value | — | `leavesQuantity` = the command's number; on a matching cluster only; its record number names the release |
 
 **On a matching cluster (T-0587, ADR 059)** a member has no event log: the clustered service writes each
 `KILL_SWITCH_ACK` and `BREACH_LEVEL_ACK` to the shard's output with session 0 (`ControlAck` in
@@ -1036,7 +1038,12 @@ public enum AdminResponseStatus {
     INVALID_STATE(2),
     NOT_FOUND(3),
     TIMEOUT(4),
-    NOT_LEADER(5);
+    NOT_LEADER(5),
+    UNAUTHORIZED(6),
+    BAD_REQUEST(7),
+    RATE_LIMITED(8),
+    ACCEPTED(9),     // T-0588: queued for the process that applies it (HTTP 202)
+    UNAVAILABLE(10); // T-0588: could not be queued (HTTP 503)
 
     private final int wireValue;
 
