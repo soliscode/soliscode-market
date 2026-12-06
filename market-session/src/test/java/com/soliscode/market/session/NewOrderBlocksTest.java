@@ -6,7 +6,13 @@ package com.soliscode.market.session;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -29,6 +35,9 @@ import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /// T-0520 — the client block of a new order on its way to the matching shard: a new order's command
@@ -287,6 +296,43 @@ class NewOrderBlocksTest {
     }
 
     @Test
+    @DisplayName("T-0587 review: the checks are told when the command or suspended entry they accepted cannot be "
+            + "dispatched, and only then")
+    void theChecksAreToldOfACommandThatCannotBeDispatched() {
+        NewOrderBlocks blocks = new NewOrderBlocks();
+        blocks.via(dispatcher, () -> new MatchingDispatchFailureHandler(store));
+        PreTradeValidator checks = mock(PreTradeValidator.class);
+        when(checks.notionalBasis(1)).thenReturn(NotionalBasis.DEFAULT);
+
+        assertThat(blocks.make(order(11L, "CL-11", 1, 0), null, "SENDER", null)).isTrue();
+        blocks.accepted(11L, 1, checks);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.NEW_ORDER, 1, 11L))).isTrue();
+        verify(checks, never()).notDispatched();
+
+        shard0.closed = true;
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.CANCEL, 1, 11L)))
+                .as("a command the checks did not accept").isFalse();
+        verify(checks, never()).notDispatched();
+
+        assertThat(blocks.make(order(12L, "CL-12", 1, 0), null, "SENDER", null)).isTrue();
+        blocks.accepted(12L, 1, checks);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.NEW_ORDER, 1, 12L))).isFalse();
+        verify(checks, times(1)).notDispatched();
+
+        assertThat(replace(blocks, order(11L, "CL-13", 1, 0), null, null)).isTrue();
+        blocks.acceptedReplace(11L, 1, checks);
+        assertThat(blocks.dispatch(dispatcher, command(CommandType.CANCEL_REPLACE, 1, 11L))).isFalse();
+        verify(checks, times(2)).notDispatched();
+
+        OrderContext suspended = order(14L, "CL-14", 1, ExecInstFlags.SUSPEND);
+        MutableOrderContext ctx = context(suspended);
+        store.put(ctx);
+        assertThat(blocks.make(suspended, null, "SENDER", "S")).isTrue();
+        assertThat(blocks.sendSuspended(ctx, checks, sink)).isFalse();
+        verify(checks, times(3)).notDispatched();
+    }
+
+    @Test
     @DisplayName("T-0584: a block made after one with firm counts does not keep them")
     void aNewBlockDoesNotKeepTheLastOnesFirmCounts() {
         NewOrderBlocks blocks = new NewOrderBlocks();
@@ -478,6 +524,8 @@ class NewOrderBlocksTest {
         assertThat(ctx.clOrdId()).as("it keeps its ClOrdID").isEqualTo("CL-22");
         assertThat(store.lookupByClOrdId("CL-22")).isEqualTo(22L);
         assertThat(store.lookupByClOrdId("CXL-A")).as("the cancel's ClOrdID names nothing").isNull();
+        assertThat(ctx.suspendedEndClaim()).as("T-0587 review: the claim is given back")
+                .isEqualTo(MutableOrderContext.END_UNCLAIMED);
 
         shard1.closed = false;
         blocks.clientSequence(61L);
@@ -488,6 +536,7 @@ class NewOrderBlocksTest {
         assertThat(ended).as("told once").containsExactly(22L);
         assertThat(toldCancelled).containsExactly(22L);
         assertThat(store.lookupByClOrdId("CXL-B")).isEqualTo(22L);
+        assertThat(ctx.suspendedEndClaim()).isEqualTo(MutableOrderContext.END_BY_CLIENT);
     }
 
     @Test
@@ -509,6 +558,78 @@ class NewOrderBlocksTest {
         assertThat(ctx.clOrdId()).isEqualTo("CL-23");
         assertThat(store.lookupByClOrdId("CL-23")).isEqualTo(23L);
         assertThat(store.lookupByClOrdId("CXL-A")).isNull();
+        assertThat(ctx.suspendedEndClaim()).as("T-0587 review: the claim is given back")
+                .isEqualTo(MutableOrderContext.END_UNCLAIMED);
+    }
+
+    @Test
+    @DisplayName("T-0587 review: a cancel of a suspended order whose end the venue's sweep has claimed sends nothing, "
+            + "keeps the order's ClOrdID and is refused as too late")
+    void aCancelThatFindsTheVenuesClaimSendsNothing() {
+        NewOrderBlocks blocks = new NewOrderBlocks();
+        blocks.via(dispatcher, () -> new MatchingDispatchFailureHandler(store));
+        List<Long> ended = new ArrayList<>();
+        blocks.suspendedExpiry(ctx -> { }, ended::add);
+        MutableOrderContext ctx = suspendedInStore(24L, "CL-24");
+        assertThat(ctx.claimSuspendedEnd(MutableOrderContext.END_BY_VENUE)).isTrue();
+
+        assertThat(blocks.endCancelled(ctx, "CXL-A", store, sink)).as("none is due").isTrue();
+        ctx.setCancelRequested(true); // the sweep's end is taken
+        assertThat(blocks.endCancelled(ctx, "CXL-B", store, sink)).isTrue();
+
+        assertThat(shard1.ends).isEmpty();
+        assertThat(rejects).containsExactly("CANCEL:Order already terminal", "CANCEL:Order already terminal");
+        assertThat(toldCancelled).isEmpty();
+        assertThat(ended).isEmpty();
+        assertThat(ctx.clOrdId()).isEqualTo("CL-24");
+        assertThat(store.lookupByClOrdId("CXL-A")).as("not a used ClOrdID").isNull();
+        assertThat(store.lookupByClOrdId("CXL-B")).isNull();
+    }
+
+    @Test
+    @DisplayName("T-0587 review: a client's cancel and the sweep's end of the same suspended order at once send one "
+            + "end; the loser changes nothing")
+    void aClientCancelAndTheSweepsEndAtOnceSendOneEnd() throws Exception {
+        NewOrderBlocks blocks = new NewOrderBlocks();
+        blocks.via(dispatcher, () -> new MatchingDispatchFailureHandler(store));
+        List<Long> sweepEnds = Collections.synchronizedList(new ArrayList<>());
+        BlockSweep sweep = new BlockSweep(new LogBlocks(), store, (session, instrument, order) -> true,
+                (instrument, order) -> sweepEnds.add(order), System::nanoTime);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        int clientWins = 0;
+        try {
+            for (long id = 1_000L; id < 1_300L; id++) {
+                MutableOrderContext ctx = suspendedInStore(id, "CL-" + id);
+                ctx.markSuspendedEntrySent();
+                String cancel = "CXL-" + id;
+                CyclicBarrier start = new CyclicBarrier(2);
+                Future<?> client = pool.submit(() -> {
+                    start.await();
+                    return blocks.endCancelled(ctx, cancel, store, sink);
+                });
+                Future<?> venue = pool.submit(() -> {
+                    start.await();
+                    return sweep.endSuspended(1);
+                });
+                client.get(10, TimeUnit.SECONDS);
+                venue.get(10, TimeUnit.SECONDS);
+                final long orderId = id;
+                long byClient = shard1.ends.stream().filter(e -> e.orderId() == orderId).count();
+                long byVenue = sweepEnds.stream().filter(e -> e == orderId).count();
+                assertThat(byClient + byVenue).as("order %d: one end", id).isEqualTo(1L);
+                if (byClient == 1L) {
+                    clientWins++;
+                    assertThat(ctx.clOrdId()).isEqualTo(cancel);
+                } else {
+                    assertThat(ctx.clOrdId()).as("the loser's ClOrdID is not the order's").isEqualTo("CL-" + id);
+                    assertThat(store.lookupByClOrdId(cancel)).as("nor a used one").isNull();
+                }
+                store.remove(id);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(clientWins + sweepEnds.size()).isEqualTo(300);
     }
 
     @Test
@@ -643,6 +764,30 @@ class NewOrderBlocksTest {
 
         assertThat(accepted).as("the order that was dropped and refused is not followed").containsExactly(sent);
         assertThat(rejects).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("T-0587 review: a suspended order is marked as sent, then the sweep's check is told of it, only "
+            + "when its entry was dispatched")
+    void sendSuspendedMarksTheEntryThenTellsTheSweep() {
+        NewOrderBlocks blocks = new NewOrderBlocks();
+        blocks.via(dispatcher, () -> new MatchingDispatchFailureHandler(store));
+        List<Boolean> markedWhenTold = new ArrayList<>();
+        blocks.afterSuspendedSent(ctx -> markedWhenTold.add(ctx.isSuspendedEntrySent()));
+        OrderContext sentOrder = order(31L, "CL-31", 1, ExecInstFlags.SUSPEND);
+        MutableOrderContext sent = context(sentOrder);
+        assertThat(blocks.make(sentOrder, null, "SENDER", "S")).isTrue();
+        assertThat(blocks.sendSuspended(sent, 0L, sink)).isTrue();
+        assertThat(markedWhenTold).containsExactly(true);
+
+        OrderContext lostOrder = order(32L, "CL-32", 1, ExecInstFlags.SUSPEND);
+        MutableOrderContext lost = context(lostOrder);
+        store.put(lost);
+        assertThat(blocks.make(lostOrder, null, "SENDER", "S")).isTrue();
+        shard0.closed = true;
+        assertThat(blocks.sendSuspended(lost, 0L, sink)).isFalse();
+        assertThat(lost.isSuspendedEntrySent()).isFalse();
+        assertThat(markedWhenTold).as("not told of an entry not dispatched").containsExactly(true);
     }
 
     @Test

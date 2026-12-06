@@ -230,6 +230,15 @@ public class AdminCommandRouter {
         if (commandType == AdminCommandType.END_OF_DAY.wireValue()) {
             return endOfDayTransport;
         }
+        // T-0587: an operator's release of a firm's breach levels, served by the deciding gateway
+        if (commandType == AdminCommandType.BREACH_RELEASE.wireValue()) {
+            return sessionTransport;
+        }
+        return selectByRange(commandType);
+    }
+
+    /// The target of a command by its wire value's range.
+    private @Nullable AdminTransport selectByRange(final int commandType) {
         // Instrument state transitions + other sequenced commands (1–9)
         if (commandType >= 1 && commandType <= 9) {
             return sequencerTransport;

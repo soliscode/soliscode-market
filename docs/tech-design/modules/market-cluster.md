@@ -177,3 +177,16 @@ ADR 056, section 4 ("Section 4 as built"). A gateway's transport of each shard r
 | `ClusterCommandClient` | `fenceIncarnation()`: the grant's incarnation of the fence record |
 
 **Tests:** `KeptEventsTest`, `OutputStreamReaderTest` (the start that waits, after a record, at the next record), `ClusterSessionEntriesTest` (a hold and its release over real clusters, kept events that are lost).
+
+## The shards' records of blocks (T-0587)
+
+ADR 059, section 3, with its "As built". A member has no event log, so the engine's acknowledgement of a kill switch, a release or a breach level, which goes to the event log elsewhere, would not reach any gateway.
+
+| Class | Responsibility |
+|---|---|
+| `MatchingClusteredService` | `applyCommand`: after a `KILL_SWITCH_*`, `KILL_SWITCH_RELEASE` or `BREACH_LEVEL` has been applied, writes its acknowledgement (`ControlAck` from `market-matching`, reused) to the output once, as an ordinary event (`KILL_SWITCH_ACK` or `BREACH_LEVEL_ACK`) with session 0, so every gateway and replica keeps it. An echo of the command: the service keeps nothing of it, and its snapshot does not change |
+
+No new record kind and no directory-format change: the records are events of existing kinds. `OutputStreamReader` delivers them as any event; the session layer's poller takes them off the order path (`market-session`, "Breach levels and blocks from the log").
+
+**Tests:** `MatchingClusteredServiceTest` (one record for each kill switch, release and breach level, with the command's values and session 0).
+

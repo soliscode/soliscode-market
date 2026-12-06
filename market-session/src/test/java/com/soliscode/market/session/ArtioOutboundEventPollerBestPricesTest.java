@@ -101,6 +101,23 @@ class ArtioOutboundEventPollerBestPricesTest {
         verifyNoInteractions(orders);
     }
 
+    @Test
+    @DisplayName("T-0587: a cluster's kill-switch and breach-level acks of no session are not order events")
+    void killSwitchAndBreachLevelAcksAreNotOrderEvents() {
+        ArtioOutboundEventPoller poller = poller();
+        poller.setSessionIds(SessionIds.cluster(1));
+
+        for (final EventType type : new EventType[] {EventType.KILL_SWITCH_ACK, EventType.BREACH_LEVEL_ACK}) {
+            MatchingEvent ack = mock(MatchingEvent.class);
+            when(ack.eventType()).thenReturn(type.wireValue());
+            when(ack.orderId()).thenReturn(1L);
+            when(ack.execType()).thenReturn(2);
+            poller.route(ack);
+        }
+
+        verifyNoInteractions(orders);
+    }
+
     private static MatchingEvent bestPrices(final int instrumentId, final long bid, final long ask) {
         MatchingEvent event = mock(MatchingEvent.class);
         when(event.eventType()).thenReturn(EventType.BEST_PRICES.wireValue());

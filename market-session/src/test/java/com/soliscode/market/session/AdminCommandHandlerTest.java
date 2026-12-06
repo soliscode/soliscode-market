@@ -17,6 +17,7 @@ import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.Principal;
@@ -159,6 +160,46 @@ class AdminCommandHandlerTest {
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("T-0587: BREACH_RELEASE is refused, naming the decider, where this process does not decide")
+    void breachReleaseIsRefusedWhereThisProcessDoesNotDecide() {
+        AdminResponse resp = handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 7, 0, 1L,
+                BreachLimit.FIRM_OPEN_EXPOSURE.wireValue()));
+
+        assertThat(resp.status()).isEqualTo(AdminResponseStatus.INVALID_STATE.wireValue());
+        assertThat(resp.payload()).isEqualTo(BreachReleases.NOT_DECIDER_TEXT).contains("gateway 1");
+    }
+
+    @Test
+    @DisplayName("T-0587: BREACH_RELEASE goes to the decider with its firm and limit, and answers what it did")
+    void breachReleaseGoesToTheDecider() {
+        int[] asked = new int[2];
+        handler.setBreachReleases((firm, limit) -> {
+            asked[0] = firm;
+            asked[1] = limit.wireValue();
+            return new BreachReleases.Outcome(true, "released \"all\"");
+        });
+
+        AdminResponse resp = handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 7, 0, 1L,
+                BreachLimit.FIRM_RESTING_ORDERS.wireValue()));
+
+        assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
+        assertThat(asked).containsExactly(7, BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+        assertThat(resp.payload()).isEqualTo(
+                "{\"firmId\":7,\"limit\":\"FIRM_RESTING_ORDERS\",\"detail\":\"released \\\"all\\\"\"}");
+    }
+
+    @Test
+    @DisplayName("T-0587: BREACH_RELEASE without a limit or a firm is a bad request")
+    void breachReleaseWithoutALimitOrAFirmIsABadRequest() {
+        handler.setBreachReleases((firm, limit) -> new BreachReleases.Outcome(true, "released"));
+
+        assertThat(handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 7, 0, 1L, 9L)).status())
+                .isEqualTo(AdminResponseStatus.BAD_REQUEST.wireValue());
+        assertThat(handler.handle(command(AdminCommandType.BREACH_RELEASE.wireValue(), 0, 0, 0, 1L, 1L)).status())
+                .isEqualTo(AdminResponseStatus.BAD_REQUEST.wireValue());
+    }
 
     private static AdminCommand command(final int type, final int sessionId, final int firmId, final int accountId,
                                         final long correlationId) {

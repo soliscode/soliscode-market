@@ -5,10 +5,12 @@
 package com.soliscode.market.session;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+
+import com.soliscode.market.api.KillSwitchScope;
 
 /// Thread-safe sets of blocked sessions, firms, and accounts.
 ///
@@ -16,15 +18,44 @@ import java.util.concurrent.ConcurrentHashMap;
 /// Initialized empty on every process start with a WARN (per design: kill-switch state is
 /// not persisted across restarts and must be explicitly re-applied by the operator).
 ///
-/// Thread safety: all operations are thread-safe (`ConcurrentHashMap`-backed sets).
+/// T-0587 (ADR 059, section 5): a target is also blocked while any matching shard's last record of
+/// it says so ([LogBlocks], which the outbound poller and a read-back write). On a matching cluster a
+/// shard's release record of a target also ends its local block here ([#followReleases]): the record
+/// wins, so a release sent through another gateway ends it everywhere.
+///
+/// Thread safety: all operations are thread-safe (`ConcurrentHashMap`-backed sets; the log's blocks
+/// are read lock-free).
 public final class KillSwitchRegistry {
 
     private final Set<Integer> blockedSessions  = ConcurrentHashMap.newKeySet();
     private final Set<Integer> blockedFirms     = ConcurrentHashMap.newKeySet();
     private final Set<Integer> blockedAccounts  = ConcurrentHashMap.newKeySet();
+    /// T-0587: the blocks of the shards' records, and the firms' breach levels.
+    private final LogBlocks logBlocks = new LogBlocks();
 
     /// Creates an empty kill-switch registry.
     public KillSwitchRegistry() {}
+
+    /// T-0587: the blocks and breach levels of the shards' records, which this registry's checks
+    /// include.
+    ///
+    /// @return the store
+    public LogBlocks logBlocks() {
+        return logBlocks;
+    }
+
+    /// T-0587 (ADR 059, section 5): on a matching cluster, a shard's release record of a target ends
+    /// its local block too. Called once by the wiring. Not outside a cluster, where the local release
+    /// comes before its record, and a record of an earlier release would end a later local block.
+    public void followReleases() {
+        logBlocks.onRelease((scope, target) -> {
+            switch (scope) {
+                case SESSION -> unblockSession(target);
+                case FIRM -> unblockFirm(target);
+                case ACCOUNT -> unblockAccount(target);
+            }
+        });
+    }
 
     // -------------------------------------------------------------------------
     // Session kill switch
@@ -44,7 +75,9 @@ public final class KillSwitchRegistry {
     ///
     /// @param sessionId the session to check
     /// @return `true` if blocked
-    public boolean isSessionBlocked(final int sessionId) { return blockedSessions.contains(sessionId); }
+    public boolean isSessionBlocked(final int sessionId) {
+        return blockedSessions.contains(sessionId) || logBlocks.view().isBlocked(sessionId, 0, 0);
+    }
 
     // -------------------------------------------------------------------------
     // Firm kill switch
@@ -64,7 +97,9 @@ public final class KillSwitchRegistry {
     ///
     /// @param firmId the firm to check
     /// @return `true` if blocked
-    public boolean isFirmBlocked(final int firmId) { return blockedFirms.contains(firmId); }
+    public boolean isFirmBlocked(final int firmId) {
+        return blockedFirms.contains(firmId) || (firmId != 0 && logBlocks.view().isBlocked(0, firmId, 0));
+    }
 
     // -------------------------------------------------------------------------
     // Account kill switch
@@ -84,13 +119,17 @@ public final class KillSwitchRegistry {
     ///
     /// @param accountId the account to check
     /// @return `true` if blocked
-    public boolean isAccountBlocked(final int accountId) { return blockedAccounts.contains(accountId); }
+    public boolean isAccountBlocked(final int accountId) {
+        return blockedAccounts.contains(accountId)
+                || (accountId != 0 && logBlocks.view().isBlocked(0, 0, accountId));
+    }
 
     // -------------------------------------------------------------------------
     // Compound check
     // -------------------------------------------------------------------------
 
-    /// Returns `true` if the given session, firm, or account is blocked.
+    /// Returns `true` if the given session, firm, or account is blocked, locally or by a shard's
+    /// record (T-0587). No allocation.
     ///
     /// @param sessionId the session identifier
     /// @param firmId the firm identifier
@@ -99,34 +138,37 @@ public final class KillSwitchRegistry {
     public boolean isBlocked(final int sessionId, final int firmId, final int accountId) {
         return blockedSessions.contains(sessionId)
             || (firmId != 0 && blockedFirms.contains(firmId))
-            || (accountId != 0 && blockedAccounts.contains(accountId));
+            || (accountId != 0 && blockedAccounts.contains(accountId))
+            || logBlocks.view().isBlocked(sessionId, firmId, accountId);
     }
 
-    /// T-0190: the blocked session ids, ascending (a copy).
+    /// T-0190: the blocked session ids, ascending (a copy); T-0587: local blocks and the shards'.
     ///
     /// @return the blocked session ids
-    public List<Integer> blockedSessions() { return sorted(blockedSessions); }
+    public List<Integer> blockedSessions() { return sorted(blockedSessions, KillSwitchScope.SESSION); }
 
-    /// T-0190: the blocked firm ids, ascending (a copy).
+    /// T-0190: the blocked firm ids, ascending (a copy); T-0587: local blocks and the shards'.
     ///
     /// @return the blocked firm ids
-    public List<Integer> blockedFirms() { return sorted(blockedFirms); }
+    public List<Integer> blockedFirms() { return sorted(blockedFirms, KillSwitchScope.FIRM); }
 
-    /// T-0190: the blocked account ids, ascending (a copy).
+    /// T-0190: the blocked account ids, ascending (a copy); T-0587: local blocks and the shards'.
     ///
     /// @return the blocked account ids
-    public List<Integer> blockedAccounts() { return sorted(blockedAccounts); }
+    public List<Integer> blockedAccounts() { return sorted(blockedAccounts, KillSwitchScope.ACCOUNT); }
 
-    private static List<Integer> sorted(final Set<Integer> ids) {
-        List<Integer> copy = new ArrayList<>(ids);
-        Collections.sort(copy);
-        return copy;
+    private List<Integer> sorted(final Set<Integer> ids, final KillSwitchScope scope) {
+        Set<Integer> union = new TreeSet<>(ids);
+        union.addAll(logBlocks.blockedTargets(scope));
+        return new ArrayList<>(union);
     }
 
-    /// Clears all kill-switch state. Used in tests and for operator override.
+    /// Clears all kill-switch state, the shards' records' included. Used in tests and for operator
+    /// override.
     public void clearAll() {
         blockedSessions.clear();
         blockedFirms.clear();
         blockedAccounts.clear();
+        logBlocks.clear();
     }
 }

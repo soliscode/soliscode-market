@@ -118,6 +118,7 @@ public class TestResetService implements VenueClockAware {
     /// T-0048: drops kill-switch entries set by admin commands so they
     /// don't leak between tests. Always present; reset is unconditional.
     private final KillSwitchRegistry killSwitchRegistry;
+    private volatile @Nullable Runnable breachDecisionReset;
     /// T-0048: transitions every instrument back to `CONTINUOUS / NONE`
     /// so halt/auction tests no longer need a manual `@AfterEach`. Null
     /// when the scheduler bean is absent (some test profiles disable it).
@@ -283,6 +284,14 @@ public class TestResetService implements VenueClockAware {
         this.openOrderReset = openOrderResetArg;
     }
 
+    /// T-0587: sets what [#resetAll] runs to make the breach levels' decider forget its states, as the
+    /// kill switches' store forgets the shards' records.
+    ///
+    /// @param breachDecisionResetArg forgets the decider's states, or `null` where this process does not decide
+    public void setBreachDecisionReset(final @Nullable Runnable breachDecisionResetArg) {
+        this.breachDecisionReset = breachDecisionResetArg;
+    }
+
     /// T-0375: sets the throttle's venue settings, whose test-reset generation [#resetAll] bumps.
     ///
     /// @param rateLimitSettingsArg the settings, or `null` where there is no throttle
@@ -373,6 +382,10 @@ public class TestResetService implements VenueClockAware {
         //     used to be the only test that touched this; the reset
         //     now lets us drop @AfterEach kill-switch unwinding.
         killSwitchRegistry.clearAll();
+        Runnable breachDecision = breachDecisionReset; // T-0587
+        if (breachDecision != null) {
+            breachDecision.run();
+        }
 
         // 13. T-0048: per-instrument trading state was reset in step
         //     8b above so the resulting `BookChanged` events are

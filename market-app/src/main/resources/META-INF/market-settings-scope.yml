@@ -319,6 +319,8 @@ scopes:
     applies: "Every topology and process role of the main venue process (the instrument groups' RFQ defaults), and the rfq-active and rfq-standby roles when market.rfq.enabled=true."
   - prefix: market.risk
     applies: "Every topology's session-active role."
+  - prefix: market.risk.breach-levels
+    applies: "The session-active role, read at start (ADR 059): checked at start in every main venue process, acted on by the deciding gateway only (gateway 1, producer id 1, on a matching cluster; the one session process elsewhere)."
   - prefix: market.risk.persist
     applies: "Bound in every main venue process, but no component reads it."
 

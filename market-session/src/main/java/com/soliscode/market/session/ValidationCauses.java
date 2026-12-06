@@ -21,6 +21,9 @@ final class ValidationCauses {
     /// @param text the refusal's text
     /// @return its cause; `VALIDATION_FAILED` for a text with no finer cause
     static RejectCause infer(final String text) {
+        if (text.startsWith(BreachLevelStep.TEXT_PREFIX)) {
+            return RejectCause.BREACH_LEVEL; // T-0587 (ADR 059, section 5)
+        }
         if (text.startsWith("Kill switch") || "Firm suspended".equals(text)) {
             return RejectCause.KILL_SWITCH_ACTIVE;
         }

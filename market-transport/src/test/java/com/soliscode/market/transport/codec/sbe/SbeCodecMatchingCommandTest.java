@@ -11,6 +11,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -49,6 +52,34 @@ class SbeCodecMatchingCommandTest {
                 .minQuantity(0L)
                 .receiptTimestampNs(0L)
                 .clOrdId("TEST-001");
+    }
+
+    @Test
+    @DisplayName("T-0587: a BREACH_LEVEL's values survive the wire in the fields it borrows")
+    void aBreachLevelsValuesSurviveTheWire() {
+        codec.encode(new MutableMatchingCommand()
+                .commandType(CommandType.BREACH_LEVEL.wireValue())
+                .instrumentId(-1)
+                .firmId(31)
+                .side(BreachLimit.FIRM_RESTING_ORDERS.wireValue())
+                .quantity(0xFFFF_FFFF_FFFFL)
+                .orderType(BreachAction.HALT.wireValue())
+                .minQuantity(0x8123_4567_89AB_CDEFL)
+                .stopPrice(5_000_000_000L)
+                .price(Long.MAX_VALUE)
+                .clOrdId(""), buffer, 0);
+
+        MatchingCommand decoded = codec.decodeCommand(buffer, 0);
+
+        assertThat(decoded.commandType()).isEqualTo(13);
+        assertThat(decoded.instrumentId()).isEqualTo(-1);
+        assertThat(decoded.firmId()).isEqualTo(31);
+        assertThat(decoded.side()).as("limit").isEqualTo(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+        assertThat(decoded.quantity()).as("bit set").isEqualTo(0xFFFF_FFFF_FFFFL);
+        assertThat(decoded.orderType()).as("action").isEqualTo(BreachAction.HALT.wireValue());
+        assertThat(decoded.minQuantity()).as("digest").isEqualTo(0x8123_4567_89AB_CDEFL);
+        assertThat(decoded.stopPrice()).as("gap").isEqualTo(5_000_000_000L);
+        assertThat(decoded.price()).as("highest operator limit").isEqualTo(Long.MAX_VALUE);
     }
 
     @Test

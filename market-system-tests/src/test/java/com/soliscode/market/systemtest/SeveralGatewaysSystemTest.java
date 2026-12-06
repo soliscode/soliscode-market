@@ -6,6 +6,7 @@ package com.soliscode.market.systemtest;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -75,10 +76,22 @@ class SeveralGatewaysSystemTest {
     /// T-0584: the firm-wide open-exposure limit of the overshoot test, in orders of 10 at 50: below each
     /// session's own [#HELD], so that the firm's limit is the one that refuses.
     private static final int FIRM_HELD = 3;
+    /// T-0587: the bound on a breach level's reaching both gateways, and on a copy's being fresh.
+    private static final Duration ACTION_TIMEOUT = Duration.ofSeconds(30);
+    /// T-0587: the refusal of a new order of firm 1 under `reject-new` and `cancel-all`.
+    private static final String REFUSED = "Breach level: firm 1: new orders refused";
+    /// T-0587: the firm-resting-orders levels of the breach-level test, above 100 % and 160 % of the limit.
+    private static final String BREACH_LEVELS = "    breach-levels:\n"
+        + "      firm-resting-orders:\n"
+        + "        - { at: 100, action: reject-new, release: operator }\n"
+        + "        - { at: 160, action: cancel-all, release: operator }\n";
 
     private final Path workDir = Path.of("/tmp/several-gateways-orchestrated");
     /// T-0584: the firm's open-exposure limit, in orders of 10 at 50; 0 for the overlay's own.
     private int firmLimitOrders;
+    /// T-0587: the firm's resting-orders limit (Rule R-2's firm layer), with the breach levels of
+    /// [#BREACH_LEVELS]; 0 for neither.
+    private int firmRestingLimit;
     private final List<MediaDriver> drivers = new ArrayList<>();
     private final List<RawFixClient> clients = new ArrayList<>();
     private @Nullable OrchestratorProcessFixture orchestrator;
@@ -126,6 +139,7 @@ class SeveralGatewaysSystemTest {
         orchestrator = null;
         pids = Map.of();
         firmLimitOrders = 0; // T-0593: the module's test instances are per class, so this would carry over
+        firmRestingLimit = 0;
     }
 
     @Test
@@ -298,6 +312,158 @@ class SeveralGatewaysSystemTest {
         assertThat(RawFixClient.value(two.report("L2-0", '8'), 58)).contains("Firm open exposure limit exceeded");
     }
 
+    /// T-0587 (ADR 059, "Tests, by acceptance box", box 2, without the admin path, which an orchestrated
+    /// cluster does not have yet, #594): a firm with a session on each gateway, a firm-wide resting-orders
+    /// limit of [#FIRM_HELD] (Rule R-2's firm layer), and the levels of [#BREACH_LEVELS] on it: above 100 %
+    /// `reject-new` and above 160 % `cancel-all`, each released by an operator. R6's overshoot takes the
+    /// firm past both: both replicas are paused (SIGSTOP), so that each gateway admits its own
+    /// [#FIRM_HELD] orders, counting the other's as the last publication had them; the firm rests 6 of 3.
+    ///
+    /// - While the copies are behind, gateway 1 (the decider) counts 3 of 3 (100 %, not above it): no level.
+    /// - Once the replicas go on, it sets both: on both gateways the firm is at `cancel-all`, every one of
+    ///   its resting orders is cancelled, and a new order is refused for the breach level although the firm
+    ///   rests nothing (an operator level outlives the fall).
+    /// - Gateway 2 is killed and started again: it reads the level back and still refuses.
+    @Test
+    @DisplayName("a firm past its breach levels by R6's overshoot is cancelled and refused on both gateways, "
+            + "and on a gateway started again")
+    void aFirmPastItsBreachLevelsIsCancelledAndRefusedOnBothGateways() throws Exception {
+        firmRestingLimit = FIRM_HELD;
+        int portOne = SharedPortAllocator.allocate();
+        int portTwo = SharedPortAllocator.allocate();
+        OrchestratorProcessFixture fixture = deploy("topology-c-two-gateways.yaml", "gatewayTwoPort", portOne,
+            portTwo, TWO_GATEWAYS);
+        OrchestratedVenue.awaitListening(portTwo, BIND_TIMEOUT);
+        RawFixClient one = logOn(ONE, portOne);
+        RawFixClient two = logOn(TWO, portTwo);
+        // #595: an order right after the start can be refused for a stale copy: each gateway admits one
+        // first (then it is cancelled), so that its copy is fresh.
+        awaitFresh(one, "W1-");
+        awaitFresh(two, "W2-");
+        LockSupport.parkNanos(Duration.ofSeconds(2).toNanos()); // both copies hold the cancels
+
+        List<Long> replicas = new ArrayList<>(OrchestratedVenue.pids(fixture,
+            List.of("host-2:aggregation-replica", "host-3:aggregation-replica")).values());
+        assertThat(replicas).hasSize(2);
+        long[] marks = {logSize(1), logSize(2)};
+        long paused = System.nanoTime();
+        replicas.forEach(pid -> signal(pid, "STOP"));
+        try {
+            for (int i = 0; i < FIRM_HELD; i++) {
+                newOrder(one, "F1-" + i, '1', 10, "50");
+                newOrder(two, "F2-" + i, '1', 10, "50");
+            }
+            for (int i = 0; i < FIRM_HELD; i++) {
+                one.report("F1-" + i, '0');
+                two.report("F2-" + i, '0');
+            }
+            assertThat(Duration.ofNanos(System.nanoTime() - paused)).as("every order admitted within the bound")
+                .isLessThan(MAX_AGE);
+            assertThat(logSince(1, marks[0])).as("no level while the copies are behind")
+                .doesNotContain("Breach level: firm 1 is now at");
+        } finally {
+            replicas.forEach(pid -> signal(pid, "CONT"));
+        }
+
+        // The copies hold the other gateway's orders: 6 of 3 (200 %), both levels; cancel-all on both.
+        awaitLogLine(1, marks[0], "Breach level: firm 1 is now at CANCEL_ALL ");
+        awaitLogLine(2, marks[1], "Breach level: firm 1 is now at CANCEL_ALL ");
+        for (int i = 0; i < FIRM_HELD; i++) {
+            one.report("F1-" + i, '4');
+            two.report("F2-" + i, '4');
+        }
+        assertThat(logSince(1, marks[0])).as("the decider's levels")
+            .contains("Breach level set: firm 1 ", "(above 100 %, REJECT_NEW", "(above 160 %, CANCEL_ALL");
+        assertThat(firstAnswerNotStale(one, "R1-")).as("on gateway 1").isEqualTo(REFUSED);
+        assertThat(firstAnswerNotStale(two, "R2-")).as("on gateway 2").isEqualTo(REFUSED);
+
+        // Gateway 2 is killed and started again while the level holds: it reads it back and still refuses.
+        Long old = OrchestratedVenue.pids(fixture, List.of("host-2:session-active")).get("host-2:session-active");
+        assertThat(old).isNotNull();
+        OrchestratedVenue.kill(old);
+        OrchestratedVenue.awaitNotListening(portTwo, BIND_TIMEOUT);
+        OrchestratedVenue.awaitListening(portTwo, BIND_TIMEOUT);
+        clients.remove(two);
+        two.close();
+        RawFixClient again = logOn(TWO, portTwo);
+        assertThat(firstAnswerNotStale(again, "A2-")).as("on gateway 2, started again").isEqualTo(REFUSED);
+        assertThat(firstAnswerNotStale(one, "A1-")).as("on gateway 1, the firm resting nothing").isEqualTo(REFUSED);
+    }
+
+    /// T-0587: the overlay with the firm's resting-orders limit and the levels of [#BREACH_LEVELS] on it.
+    private static String withBreachLevels(final String settings, final int restingLimit) {
+        assertThat(settings).contains("  risk:\n").doesNotContain("\n  pre-trade:");
+        return settings.replace("  risk:\n", "  pre-trade: { max-firm-resting-orders: " + restingLimit + " }\n"
+            + "  risk:\n" + BREACH_LEVELS);
+    }
+
+    /// T-0587, #595: sends orders of 10 at 50 until one is admitted (each refused only for a stale copy),
+    /// and cancels it.
+    private static void awaitFresh(final RawFixClient client, final String prefix) throws IOException {
+        long deadline = System.nanoTime() + ACTION_TIMEOUT.toNanos();
+        List<String> refusals = new ArrayList<>();
+        for (int i = 0; ; i++) {
+            String id = prefix + i;
+            newOrder(client, id, '1', 10, "50");
+            String answer = answer(client, id);
+            if (RawFixClient.value(answer, 150).equals("0")) {
+                client.send("F", "41=" + id + "|11=" + id + "-C|55=AAPL|54=1|60=" + RawFixClient.now() + "|");
+                client.report(id + "-C", '4');
+                return;
+            }
+            refusals.add(RawFixClient.value(answer, 58));
+            assertThat(refusals).as("%s: refused only while the copy is stale", prefix)
+                .allMatch(text -> text.contains("older than the bound"));
+            assertThat(System.nanoTime()).as("%s admitted; refusals %s", prefix, refusals).isLessThan(deadline);
+            LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+        }
+    }
+
+    /// T-0587, #595: sends orders of 10 at 50 until one is answered other than for a stale copy, and returns
+    /// that answer's text; the answer must be a refusal.
+    private static String firstAnswerNotStale(final RawFixClient client, final String prefix) throws IOException {
+        long deadline = System.nanoTime() + ACTION_TIMEOUT.toNanos();
+        for (int i = 0; ; i++) {
+            String id = prefix + i;
+            newOrder(client, id, '1', 10, "50");
+            String answer = answer(client, id);
+            String text = RawFixClient.value(answer, 58);
+            if (!text.contains("older than the bound")) {
+                assertThat(RawFixClient.value(answer, 150)).as("%s refused: %s", id, answer).isEqualTo("8");
+                return text;
+            }
+            assertThat(System.nanoTime()).as("%s answered for a fresh copy", prefix).isLessThan(deadline);
+            LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+        }
+    }
+
+    /// The first acknowledgement or refusal of the new order `clOrdId`.
+    private static String answer(final RawFixClient client, final String clOrdId) {
+        return client.await(m -> RawFixClient.type(m).equals("8") && RawFixClient.value(m, 11).equals(clOrdId)
+            && RawFixClient.value(m, 150).matches("[08]"), "the answer to " + clOrdId);
+    }
+
+    /// The length of host `host`'s agent log, which holds its venue processes' output.
+    private long logSize(final int host) throws IOException {
+        return Files.size(workDir.resolve("agent-host-" + host + ".log"));
+    }
+
+    /// Waits, within [#ACTION_TIMEOUT], until host `host`'s agent log has `line` after `mark`.
+    private void awaitLogLine(final int host, final long mark, final String line) throws IOException {
+        long deadline = System.nanoTime() + ACTION_TIMEOUT.toNanos();
+        while (!logSince(host, mark).contains(line)) {
+            assertThat(System.nanoTime()).as("\"%s\" in host-%d's log", line, host).isLessThan(deadline);
+            LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+        }
+    }
+
+    /// What host `host`'s agent log has had written since `mark`.
+    private String logSince(final int host, final long mark) throws IOException {
+        byte[] all = Files.readAllBytes(workDir.resolve("agent-host-" + host + ".log"));
+        int from = (int) Math.min(mark, all.length);
+        return new String(all, from, all.length - from, StandardCharsets.UTF_8);
+    }
+
     private static void signal(final long pid, final String signal) {
         try {
             Process kill = new ProcessBuilder("kill", "-" + signal, Long.toString(pid)).inheritIO().start();
@@ -364,7 +530,8 @@ class SeveralGatewaysSystemTest {
             drivers.add(OrchestratedVenue.launchDriver("several-gateways-" + host));
         }
         Path overlay = workDir.resolve("overlay.yml");
-        Files.writeString(overlay, settings(port, manifest.contains("two-gateways"), firmLimitOrders));
+        String settings = settings(port, manifest.contains("two-gateways"), firmLimitOrders);
+        Files.writeString(overlay, firmRestingLimit > 0 ? withBreachLevels(settings, firmRestingLimit) : settings);
         OrchestratorProcessFixture fixture = OrchestratorProcessFixture.builder()
             .manifestTemplate(Path.of("src", "test", "resources", "orchestrator", manifest))
             .marketAppJar(OrchestratedVenue.bootJar("market-app"))

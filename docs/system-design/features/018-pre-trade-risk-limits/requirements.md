@@ -225,6 +225,52 @@ On a matching cluster with more than one gateway (`market.session.gateways` abov
 
 On a matching cluster, a gateway reads its state back from a replica at every start and takeover (ADR 056). Since T-0584 the read-back also seeds the firm open-exposure tracker (from each open order's block, suspended orders included), the resting-order counts of suspended orders, and the gateway's own positions and daily volumes (the replica's rows of its producer). So Rules PS-2 and DV-3 hold on a cluster without the JDBC persistence, for every fill in the shards' logs (an RFQ trade, which has no log entry until T-0310, is not read back).
 
+### Rule PT-3 — The Venue-Wide Resting Total Stays per Gateway (T-0587, ADR 059 §7)
+
+On a matching cluster with several gateways, R-2's venue layer (`market.pre-trade.max-venue-resting-orders`) counts the gateway's own sessions only. The venue can hold up to the number of gateways times that number. The bound for each shard is its engine's order pool: a shard refuses an order when its pool is full. The venue layer is not published (Rule PT-1) and has no breach levels (Rule BL-1). *(user: "Per gateway, stated")*
+
+### Rule BL-1 — Breach Levels of the Firm-Wide Limits (T-0587, ADR 059)
+
+What passing a firm-wide limit does is set as a list of levels. [ADR 059](../../system/decisions/059-breach-levels.md) has the full decision.
+
+- **Two limits have levels:** firm open exposure (N-2F) and firm resting orders (R-2's firm layer). Each has a list of up to 8 levels.
+- **A level** has:
+  - `at`: a threshold, as a percentage (1 to 1,000) of the firm's resolved limit (Rule CFG-2). The level is set when the firm's total is **above** `at` % (strictly). A firm with no resolved limit for the rule has every level of it cleared.
+  - `action`, from the weakest to the strongest:
+    - `alert`: a WARN line, a counter, a gauge, and a record in the shards' output;
+    - `throttle`: at most one request that is not a cancel per `gap` (1 ms to 60 s) for the firm, on each gateway;
+    - `reject-new`: new orders and replaces of the firm are refused; cancels go through;
+    - `cancel-all`: as `reject-new`, and the firm's open orders are cancelled in every shard, and its suspended orders on every gateway;
+    - `halt`: every request of the firm is refused, cancels too, and its orders are cancelled as for `cancel-all`.
+  - `release`: `auto` (for `alert` and `throttle` only), with `release-below`, a percentage below `at`: the level ends when the total is at or below it. Or `operator`: the level ends only when an operator releases it (`BREACH_RELEASE`), or when the firm's limit is raised above the highest limit under which any active `operator` level of that limit was set and the total is at or below the level's `at` of the new limit. A fall of the total with the limit unchanged is not a release. A level released while the total is still above its `at` is set again at the next evaluation.
+- **The firm's action** is the strongest over its two limits' active levels. A release of one limit never ends an action the other limit holds.
+- **Today's check stays:** an order that would take the firm above 100 % of its limit is still rejected on its own (`EXCEEDS_LIMIT`). A level at or above 100 % is set only by what passed the limit anyway: the overshoot of Rule PT-1, or a lowered limit.
+- **Off by default** *(user)*: with no list set, no level is ever set and the venue behaves as before. A list is set for each limit for the whole venue; a firm's own list replaces the venue's whole, and an empty one turns that limit's levels off for the firm. The lists are read at start only.
+- **Start checks:** levels in ascending, distinct `at`; `release-below` below `at`; `gap` in range and set on `throttle` only; `auto` on `alert` and `throttle` only. A fault refuses the start.
+- **One decider, until T-0588:** levels are entered and left by one process, never on the order path: gateway 1 on a matching cluster (a spare that takes producer 1 over decides with it), the one session process elsewhere. It evaluates each firm's total (its own count plus the published shares, the sum N-2F and R-2 read) every 10 ms and after each publication, and sends the whole state of a limit to every shard when it changes. Every gateway applies what the shards report. A decider that is down sets and releases no level; levels in force stay in force.
+- **Refusals:** see [api-contracts.md](../../system/api-contracts.md) ("Kill switch and breach-level refusals"). The refusal is part of Feature 020's step 0.
+- **On a matching cluster** a level holds on every gateway and across a gateway's restart, from the shards' records (Feature 020, Rule KS-13). Off a cluster it starts empty at a restart.
+- **Throttle is per gateway:** with several gateways a firm may send one request per `gap` on each.
+- **An example profile, after Eurex:** above 80 % `alert` (auto, at or below 75 %), above 90 % `throttle` 500 ms (auto, at or below 85 %), above 100 % `reject-new` (operator), above 110 % `cancel-all` (operator):
+
+  ```
+  market.risk.breach-levels.firm-open-exposure[0].at=80
+  market.risk.breach-levels.firm-open-exposure[0].action=alert
+  market.risk.breach-levels.firm-open-exposure[0].release=auto
+  market.risk.breach-levels.firm-open-exposure[0].release-below=75
+  market.risk.breach-levels.firm-open-exposure[1].at=90
+  market.risk.breach-levels.firm-open-exposure[1].action=throttle
+  market.risk.breach-levels.firm-open-exposure[1].gap=500ms
+  market.risk.breach-levels.firm-open-exposure[1].release=auto
+  market.risk.breach-levels.firm-open-exposure[1].release-below=85
+  market.risk.breach-levels.firm-open-exposure[2].at=100
+  market.risk.breach-levels.firm-open-exposure[2].action=reject-new
+  market.risk.breach-levels.firm-open-exposure[2].release=operator
+  market.risk.breach-levels.firm-open-exposure[3].at=110
+  market.risk.breach-levels.firm-open-exposure[3].action=cancel-all
+  market.risk.breach-levels.firm-open-exposure[3].release=operator
+  ```
+
 ---
 
 ### Rule CFG-1 — Configuration Sources
@@ -367,6 +413,9 @@ The following metrics are exposed via the standard observability pipeline (Featu
 | `risk.firm.open-exposure` | Gauge per firmId | Firm-level resting notional sum |
 | `risk.persist.dropped-writes` | Counter | Dropped async persistence writes |
 | `risk.limit.breach` | Counter per rule ID | Limit check failures (incremented on each rejection) |
+| `session.breach-levels.firms` | Gauge per `action` | The firms at each breach-level action, on every gateway (Rule BL-1) |
+| `session.breach-levels.refused` | Counter per `action` | The requests refused under each breach-level action, on every gateway |
+| `session.breach-levels.decided` | Counter per `action` and `change` (`set`, `released`) | The levels the decider set and released, on the decider only |
 
 Metrics are updated on the session thread after each fill notification or order update. Off-heap counters are used for hot-path gauges (consistent with NFR N-03 and Feature 010 conventions).
 
@@ -416,6 +465,10 @@ Metrics are updated on the session thread after each fill notification or order 
 | AC-018-33 | Global limit absent, per-instrument limit configured: only per-instrument limit applies | Unit |
 | AC-018-34 | Both global and per-instrument limit configured: per-instrument takes precedence | Unit |
 | AC-018-35 | Account-level accumulator updated when order uses FIX Account field (tag 1) different from participant default account | Unit |
+| AC-018-36 | Breach levels (Rule BL-1): each action set above its `at` and not at it; `auto` cleared at `release-below` and not between it and `at`; `operator` held after the total falls, cleared by `BREACH_RELEASE` and by a raised limit, set again if still above; a firm's list replacing the venue's; the start checks' refusals | Unit |
+| AC-018-37 | Breach levels on the order path: `reject-new` and `cancel-all` refuse new orders and replaces and pass cancels; `halt` refuses cancels too; `throttle` refuses a request inside the gap; the firm's action is the strongest over both limits and every shard | Unit |
+| AC-018-38 | Breach levels on a cluster with two gateways: both throttle, refuse, then cancel the firm's orders as the limit is lowered; an operator release on gateway 1 ends it on both; a level holds across gateway 2's restart | System |
+| AC-018-39 | With no level set, no `BREACH_LEVEL` is sent and no request is refused for a breach level | Unit |
 
 ---
 
@@ -442,6 +495,9 @@ Metrics are updated on the session thread after each fill notification or order 
 | `market.participants[<firmId>].max-daily-qty` | long >= 0 | none (inherits global) | Per-firm daily quantity limit |
 | `market.participants[<firmId>].max-daily-notional` | long >= 0 | none (inherits global) | Per-firm daily notional limit |
 | `market.participants[<firmId>].max-firm-open-exposure` | long >= 0 | none (inherits global) | Per-firm open exposure limit; 0 = no limit for this firm regardless of global |
+| `market.risk.breach-levels.firm-open-exposure` | list of levels (`at`, `action`, `gap`, `release`, `release-below`), at most 8 | none (off) | The venue's breach levels of N-2F (Rule BL-1). Read at start; acted on by the decider |
+| `market.risk.breach-levels.firm-resting-orders` | list of levels, at most 8 | none (off) | The same, for R-2's firm layer |
+| `market.risk.breach-levels.firms.<firmId>.<limit>` | list of levels | the venue's list | A firm's own list for a limit, replacing the venue's whole; empty turns that limit's levels off for the firm |
 | `market.risk.persist.write-buffer-size` | integer >= 1 | `10000` | Capacity of the async persistence write buffer (entries) |
 | `market.risk.persist.flush-interval-ms` | integer >= 1 | `500` | Maximum delay between fill event and persistence write in milliseconds |
 

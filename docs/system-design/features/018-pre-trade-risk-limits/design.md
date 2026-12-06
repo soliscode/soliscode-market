@@ -201,6 +201,34 @@ Rule PT-1's design, in the session layer and around it:
 - **The age** comes from each shard's `ShardFreshness` (`market-cluster`), kept by the cluster transport: when records reached the gateway, and when its own entries were sent and acknowledged, both in 1 ms slots on the gateway's monotonic clock, tied to the publication's place. With several gateways a gateway sends an alive entry to each shard at least every quarter of `max-age`.
 - **Read-back** (`GatewayStateInstaller`, `ReadBackInstaller`) seeds the firm tracker, the suspended orders' resting counts and the own positions and daily volumes (Rule PT-2).
 
+## Breach Levels (T-0587, ADR 059)
+
+Rule BL-1's design. [ADR 059](../../system/decisions/059-breach-levels.md) has the decision; its "As built" section lists where the build departs from it. The Java classes are in the module documents (`market-session`, `market-app`, `market-aggregation`).
+
+```mermaid
+sequenceDiagram
+    participant D as Decider (gateway 1)
+    participant S as Each shard
+    participant G as Every gateway
+    participant R as Aggregation replica
+    Note over D: every 10 ms and after each publication - evaluate each firm's limits
+    D->>S: BREACH_LEVEL (firm, limit, bits, action, gap, operator limit, digest)
+    Note over S: cancel-all or halt - each instrument cancels the firm's orders
+    S->>G: breach record (session 0)
+    S->>R: breach record (session 0)
+    Note over G: firm's action = strongest over both limits and every shard
+    Note over G: step 0 refuses, throttles, sweeps its own orders
+    Note over D: no record from a shard in 1 s - send it again
+```
+
+- **The decider** evaluates each firm with levels on a thread that is never the order path: on a matching cluster with several gateways the totals thread, after each step; on a one-gateway cluster and off a cluster a thread of its own, every 10 ms. The firm's total is the gateway's own count plus the copy's other producers' shares, the sum N-2F and R-2 read; the limit is the resolved one (CFG-2, with CFG-3's runtime changes). The comparison is exact (`total × 100` against `percent × limit`).
+- **The command** states the whole state of one limit, so a repeat changes nothing but its cancels. It adds no field to the matching command; the fields it reuses are in [api-contracts.md](../../system/api-contracts.md) and the tech design.
+- **Until reported.** The decider keeps, for each firm and limit, the state it last sent and which shards have reported it (a record of the shard stating it, taken after the send). A shard that has not reported it within 1 s is sent it again. A newer state replaces an older one for the shards still pending.
+- **At its start** the decider reads back each shard's breach states and merges them: the union of the bits, the highest operator limit, the largest gap, when every shard's state is under its own list's digest. A state under another digest is held unchanged, the strongest one, until an operator releases it, and logged at WARN. On a cluster gateway 1 runs the decider even with no levels set, so that it takes up, and can release, states the shards still hold from an earlier start.
+- **Every gateway** keeps each shard's last breach record for each firm and limit, and applies the strongest action: Feature 020's step 0 gains one lock-free lookup of the firm's state. A firm at `cancel-all` or `halt` has the gateway's own suspended orders ended; one at `reject-new` or stronger is swept as a kill switch is (Feature 020, Rule KS-14).
+- **The replica** keeps the breach states by shard in its state and checkpoint (format 5), and the read-back (protocol 4) carries them.
+- **`BREACH_RELEASE`** goes to the session process. The decider clears the limit's `operator` levels and sends the new state; any other gateway refuses it with a text that names gateway 1. Off a cluster with no level set, it answers that there is nothing to release.
+
 ## Error Handling
 
 | Condition | Behavior | Rationale |

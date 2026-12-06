@@ -54,11 +54,14 @@ final class GatewayTotals {
     /// @param sessions the configured sessions (which firms have a session on another gateway)
     /// @param validator the pre-trade checks, or `null` where there are none
     /// @param registry where the gauges go, or `null` for none
+    /// @param decision T-0587: the breach levels' decider, which runs on the totals thread after each
+    ///        step and reads the copy (ADR 059, section 2); [BreachDecision#none()] where this gateway
+    ///        does not decide
     /// @return the client, to close with the gateway; `null` with one gateway
     static @Nullable TotalsClient start(final Environment environment, final Aeron aeron,
             final List<@Nullable ShardFreshness> evidence, final List<String> replicas, final String answerHost,
             final int producerId, final SessionRegistry sessions, final @Nullable PreTradeValidator validator,
-            final @Nullable MeterRegistry registry) {
+            final @Nullable MeterRegistry registry, final BreachDecision decision) {
         if (GatewayCountCheck.gateways(environment) <= 1) {
             return null;
         }
@@ -79,9 +82,11 @@ final class GatewayTotals {
                         Boolean.FALSE));
         // The state, its log line and the firms follow the age and the registry on the totals thread, with no
         // order needed; the order-entry thread only reads.
+        decision.setOthers(copy);
         client.onTick(() -> {
             guard.refresh();
             firms.refresh();
+            decision.tick(client.accepted());
         });
         if (registry != null) {
             Gauge.builder("session.firm-totals.age", guard, g -> {

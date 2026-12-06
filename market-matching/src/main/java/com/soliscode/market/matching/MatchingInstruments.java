@@ -14,7 +14,6 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
-import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.TradingState;
 
@@ -24,8 +23,9 @@ import com.soliscode.market.api.TradingState;
 /// Every instrument gets its own processor, and so its own order book, trading state, stops,
 /// auctions and pegs. [#dispatch] sends a command to the processor of its `instrumentId`, or to
 /// every processor for the fan-out commands (`CANCEL_ALL`, `CANCEL_ALL_DAY`, `KILL_SWITCH_*`,
-/// `KILL_SWITCH_RELEASE`, `RESET`, and `STATE_TRANSITION` for instrument −1). A kill switch
-/// or release is acknowledged once, with a `KILL_SWITCH_ACK` on the event log (T-0190). A
+/// `KILL_SWITCH_RELEASE`, `BREACH_LEVEL`, `RESET`, and `STATE_TRANSITION` for instrument −1). A
+/// kill switch or release is acknowledged once, with a `KILL_SWITCH_ACK` on the event log (T-0190),
+/// and a breach level with a `BREACH_LEVEL_ACK` (T-0587). A
 /// processor is created on first sight of an instrument, through the
 /// [InstrumentProcessorFactory], so instruments created at runtime trade
 /// in their own book too. The live shard loop (`MatchingShard`) and recovery replay
@@ -76,6 +76,8 @@ public final class MatchingInstruments {
     /// T-0247: the `EOD_CUT` marker, reused (dispatch is single-threaded; routing copies it).
     private final ClobMatchingEngine.MutableMatchingEventImpl eodCut =
             new ClobMatchingEngine.MutableMatchingEventImpl();
+    /// T-0190 / T-0587: the acknowledgement of a kill switch, release or breach level, reused.
+    private final ControlAck controlAck = new ControlAck();
     /// ADR 041: the clock every instrument reads (see [MatchingClock]).
     private MatchingClock clock = MatchingClock.system();
     /// ADR 041: the collar set through the command log, if any; applied to new instruments too.
@@ -325,7 +327,7 @@ public final class MatchingInstruments {
             for (int i = 0; i < targets.length; i++) {
                 targets[i].processCommand(seqNo, command);
             }
-            acknowledgeKillSwitch(seqNo, command, targets);
+            acknowledge(seqNo, command, targets);
             return;
         }
         if (shadows.contains(instrumentId) || retired.contains(instrumentId)) {
@@ -546,39 +548,20 @@ public final class MatchingInstruments {
         active = Arrays.copyOf(targets, n);
     }
 
-    /// T-0190: one `KILL_SWITCH_ACK` per kill switch or release, after every instrument has
-    /// applied it — emitted through the first processor (any processor writes the same event log).
-    private static void acknowledgeKillSwitch(final long seqNo, final MatchingCommand command,
-            final InstrumentProcessor[] targets) {
-        if (targets.length == 0) {
+    /// T-0190: one `KILL_SWITCH_ACK` per kill switch or release, and (T-0587) one
+    /// `BREACH_LEVEL_ACK` per breach level, after every instrument has applied it — emitted through
+    /// the first processor (any processor writes the same event log).
+    private void acknowledge(final long seqNo, final MatchingCommand command, final InstrumentProcessor[] targets) {
+        if (targets.length == 0 || !ControlAck.isAcknowledged(command.commandType())) {
             return;
         }
-        int commandType = command.commandType();
-        KillSwitchScope scope;
-        boolean blocked = true;
-        if (commandType == CommandType.KILL_SWITCH_RELEASE.wireValue()) {
-            scope = KillSwitchScope.fromWireValue(command.quantity());
-            blocked = false;
-        } else if (commandType == CommandType.KILL_SWITCH_SESSION.wireValue()) {
-            scope = KillSwitchScope.SESSION;
-        } else if (commandType == CommandType.KILL_SWITCH_FIRM.wireValue()) {
-            scope = KillSwitchScope.FIRM;
-        } else if (commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
-            scope = KillSwitchScope.ACCOUNT;
-        } else {
-            return;
-        }
-        if (scope == null) {
+        InstrumentProcessor first = targets[0];
+        if (!controlAck.set(command, seqNo, first.matchingEngine.clock().nanos())) {
             LOG.warn("KILL_SWITCH_RELEASE seqNo={} without a valid scope ({}); not acknowledged",
                     seqNo, command.quantity());
             return;
         }
-        int targetId = switch (scope) {
-            case SESSION -> command.sessionId();
-            case FIRM -> command.firmId();
-            case ACCOUNT -> command.accountId();
-        };
-        targets[0].emitKillSwitchAck(scope.wireValue(), targetId, blocked, seqNo);
+        first.emitControlAck(controlAck);
     }
 
     /// T-0247 (Feature 029 Rule EOD-2): the end of a business day. One `EOD_CUT` event, after every
@@ -615,6 +598,7 @@ public final class MatchingInstruments {
                 || commandType == CommandType.KILL_SWITCH_FIRM.wireValue()
                 || commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()
                 || commandType == CommandType.KILL_SWITCH_RELEASE.wireValue()
+                || commandType == CommandType.BREACH_LEVEL.wireValue()
                 || commandType == CommandType.RESET.wireValue();
     }
 

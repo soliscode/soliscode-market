@@ -50,6 +50,7 @@ import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
 import com.soliscode.market.app.config.AdminProperties;
+import com.soliscode.market.app.config.BreachLevelSettings;
 import com.soliscode.market.app.config.CodecProperties;
 import com.soliscode.market.app.config.ConfigSourceProperties;
 import com.soliscode.market.app.config.DropCopyProperties;
@@ -297,6 +298,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validateRetiredSessionReplication(errors);
         if (environment != null) {
             GatewayCountCheck.validate(environment, sessions, dropCopy.enabled(), errors); // T-0522
+            BreachLevelSettings.validate(environment, errors); // T-0587
         }
         detectLegacyAliasContradictions(errors);
         if (rfqSettings != null) {

@@ -28,6 +28,8 @@ import org.openjdk.jmh.annotations.Warmup;
 import com.soliscode.market.aggregation.Totals;
 import com.soliscode.market.aggregation.TotalsCopy;
 import com.soliscode.market.aggregation.TotalsProtocol;
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
@@ -47,6 +49,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.LimitResolver;
 import com.soliscode.market.session.LimitType;
+import com.soliscode.market.session.LogBlocks;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MessageWeightTable;
 import com.soliscode.market.session.OpenOrderTrackers;
@@ -66,6 +69,12 @@ import com.soliscode.market.session.SessionTradingStateCache;
 /// with one (`copy`: the gateway's [TotalsCopy], holding another gateway's rows of 10,000 firms and
 /// 10,000 accounts, and fresh). The age is read at each check, against one shard's evidence.
 ///
+/// T-0587 (ADR 059, section 5) adds `levels`: with no breach level (`none`, like for like with
+/// T-0584's runs); with the gateway's [LogBlocks] holding breach states of 10,000 other firms, half at
+/// `throttle` and half at `reject-new` (`others`), so that step 0's lookup hits a populated map; and
+/// the same with the benchmarked firm itself at `throttle` with a 1 ns gap (`throttled`), so that each
+/// order is admitted and the throttle's bookkeeping (the clock read and the firm's last time) runs.
+///
 /// Each operation checks one new order and then gives back what the checks counted for it, so that
 /// every operation finds the same state. Run with `-prof gc` for the bytes allocated per operation.
 @State(Scope.Benchmark)
@@ -84,6 +93,12 @@ public class FirmTotalsCheckBenchmark {
     @Param({"none", "copy"})
     private String totals = "none";
 
+    /// No breach level (`none`), other firms' (`others`), or those and the firm's own throttle
+    /// (`throttled`).
+    @Param({"none", "others", "throttled"})
+    private String levels = "none";
+
+    private final KillSwitchRegistry killSwitches = new KillSwitchRegistry();
     private final PreTradeValidator validator;
     private final OpenOrderTrackers sessions;
     private final FirmOpenOrderTracker firms;
@@ -111,7 +126,7 @@ public class FirmTotalsCheckBenchmark {
         sessions = new OpenOrderTrackers(large);
         firms = new FirmOpenOrderTracker(Map.of(FIRM, large));
         validator = new PreTradeValidator(instruments, new LastTradePriceCache(16), new BestPriceCache(16), market,
-                tradingStates, registry, new KillSwitchRegistry(), new InMemoryMembershipService(),
+                tradingStates, registry, killSwitches, new InMemoryMembershipService(),
                 new RateLimitChecker(MessageWeightTable.allOnes(), RateLimitSettings.withDefaults(false)),
                 new PositionStore(), new DailyVolumeStore(), sessions, firms, new LimitResolver(config),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
@@ -128,9 +143,28 @@ public class FirmTotalsCheckBenchmark {
             validator.setPublishedTotals(new PublishedTotalsGuard(copy(), Long.MAX_VALUE / 2,
                     PublishedTotalsGuard.WhenStale.REJECT, firm -> true, System::nanoTime));
         }
+        if (!"none".equals(levels)) {
+            breachLevels(killSwitches.logBlocks(), "throttled".equals(levels));
+        }
         String answer = check();
         if (answer != null) {
             throw new IllegalStateException("the benchmark's order must be admitted, not: " + answer);
+        }
+    }
+
+    /// Breach states of [#ROWS] firms other than [#FIRM] in one shard, half `throttle` (1 ms gap) and
+    /// half `reject-new`; with `ownThrottle`, also [#FIRM] at `throttle` with a 1 ns gap.
+    private static void breachLevels(final LogBlocks blocks, final boolean ownThrottle) {
+        long record = 1L;
+        for (int i = 1; i <= ROWS; i++) {
+            int firm = FIRM + i;
+            boolean throttle = (i & 1) == 0;
+            blocks.breach(0, firm, BreachLimit.FIRM_OPEN_EXPOSURE, 1L,
+                    throttle ? BreachAction.THROTTLE : BreachAction.REJECT_NEW, throttle ? 1_000_000L : 0L, 0L, 0L,
+                    record++);
+        }
+        if (ownThrottle) {
+            blocks.breach(0, FIRM, BreachLimit.FIRM_OPEN_EXPOSURE, 1L, BreachAction.THROTTLE, 1L, 0L, 0L, record);
         }
     }
 

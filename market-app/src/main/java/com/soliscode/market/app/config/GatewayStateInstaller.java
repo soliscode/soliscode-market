@@ -24,10 +24,12 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.BlockSweep;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.ExecIdGenerator;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GtdExpiryMonitor;
+import com.soliscode.market.session.LogBlocks;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PositionStore;
@@ -72,6 +74,7 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
     private @Nullable FirmOpenOrderTracker firmExposure;
     private @Nullable PositionStore positions;
     private @Nullable DailyVolumeStore dailyVolumes;
+    private @Nullable BlockSweep sweep;
 
     GatewayStateInstaller(final OrderContextStore storeArg, final @Nullable OpenOrderTrackers exposureArg,
             final @Nullable RestingOrderCounts restingArg, final IntFunction<@Nullable String> symbolOfArg,
@@ -105,9 +108,22 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         this.dailyVolumes = dailyVolumesArg;
     }
 
+    /// T-0587 (ADR 059, section 6): the sweep, whose [LogBlocks] the read-back installs every shard's
+    /// blocks and breach states in, and which then sweeps the orders read back.
+    ///
+    /// @param sweepArg the sweep, or `null` for none
+    void blocks(final @Nullable BlockSweep sweepArg) {
+        this.sweep = sweepArg;
+    }
+
     @Override
     public void reset() {
         store.reset();
+        final BlockSweep blockSweep = sweep;
+        if (blockSweep != null) {
+            blockSweep.forget();
+            blockSweep.blocks().clear(); // the read-back installs them again
+        }
         if (firmExposure != null) {
             firmExposure.reset();
         }
@@ -163,6 +179,7 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         for (final ReadBackProtocol.UsedClOrdId used : state.used()) {
             installer.usedClOrdId(used.clOrdId(), used.orderId(), nowMillis);
         }
+        int swept = installBlocks(state);
         acceptor.raiseOrderIdFloor(state.highestCount());
         acceptor.raiseSessionIdFloor(installer.highestSession());
         RecordId fence = fences.get(0);
@@ -182,9 +199,40 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         built = installer;
         registerExpiries(installer);
         LOG.info("Read-back: {} open orders built ({} suspended, {} good-till-date), {} used ClOrdIDs kept, "
-                + "{} ClOrdID clashes; order ids count from above {}, session numbers from above {}",
+                + "{} ClOrdID clashes; order ids count from above {}, session numbers from above {}; {} blocks and "
+                + "{} breach states installed, {} orders swept",
                 installer.orders(), installer.suspended(), installer.goodTillDate().size(),
-                installer.usedClOrdIds(), installer.clashes(), state.highestCount(), installer.highestSession());
+                installer.usedClOrdIds(), installer.clashes(), state.highestCount(), installer.highestSession(),
+                state.blocks().size(), state.breaches().size(), swept);
+    }
+
+    /// T-0587 (ADR 059, sections 3 and 6): installs every shard's blocks and breach states, then
+    /// cancels each open order of a blocked target whose origin in its shard is after the record that
+    /// began the block, and ends each suspended order of a firm under `cancel-all` or `halt`: before
+    /// the acceptor opens.
+    ///
+    /// @return how many orders were swept
+    private int installBlocks(final State state) {
+        final BlockSweep blockSweep = sweep;
+        if (blockSweep == null) {
+            return 0;
+        }
+        LogBlocks blocks = blockSweep.blocks();
+        for (final ReadBackProtocol.KillSwitchBlock block : state.blocks()) {
+            blocks.installBlock(block.shard(), block.scope(), block.target(), block.firstRecord());
+        }
+        for (final ReadBackProtocol.BreachState breach : state.breaches()) {
+            blocks.installBreach(breach.shard(), breach.firm(), breach.limit(), new LogBlocks.Breach(breach.bits(),
+                    breach.action(), breach.gapNanos(), breach.operatorLimit(), breach.digest(),
+                    breach.latestRecord(), breach.refusingSince()));
+        }
+        int swept = 0;
+        for (final ReadBackProtocol.Order order : state.orders()) {
+            if (blockSweep.sweepReadBack(order.orderId(), order.shard(), order.originRecord())) {
+                swept++;
+            }
+        }
+        return swept;
     }
 
     @Override

@@ -383,7 +383,7 @@ A minimal message sent from the session layer to the matching layer containing o
 
 | Field | Description |
 |-------|-------------|
-| Command type | New order, cancel, cancel/replace, cancel-all, state transition, kill switch, EOD cut, or reset (test-only) |
+| Command type | New order, cancel, cancel/replace, cancel-all, state transition, kill switch, kill-switch release, breach level (T-0587), EOD cut, cancel-all-day, or reset (test-only) |
 | Session identity | Encoded in the upper bits of the order identity; used by CancelAll |
 | Instrument identity | Integer identifier mapped from symbol at startup |
 | Order identity | Monotonic integer; upper bits encode session identity, lower bits encode per-session counter |

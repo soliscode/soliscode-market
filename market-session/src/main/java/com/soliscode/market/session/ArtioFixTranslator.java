@@ -782,7 +782,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
             return null;
         }
-        return requestRefusal(ctx, rejectCallback)
+        return requestRefusal(ctx, rejectCallback) || preTradeValidator.haltedCancelRefused(ctx, rejectCallback)
                 || RequestProblems.refused(a.problem(), ctx, oePlugin, rejectCallback) ? null : ctx;
     }
 
@@ -1720,10 +1720,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
     /// T-0302: the QuoteRequestRejectReason (658) for a pre-trade refusal of a QuoteRequest.
     static int rfqRefusalReason(final String refusal) {
-        if (refusal.startsWith("Firm suspended") || refusal.startsWith("Kill switch")) {
-            return QRR_NOT_AUTHORIZED;
-        }
-        return QRR_EXCHANGE_CLOSED;
+        RejectCause cause = ValidationCauses.infer(refusal); // T-0587: a breach level too
+        return cause == RejectCause.KILL_SWITCH_ACTIVE || cause == RejectCause.BREACH_LEVEL ? QRR_NOT_AUTHORIZED
+                : QRR_EXCHANGE_CLOSED;
     }
 
     /// T-0288: why an RFQ price is refused ([PreTradeValidator#validateRfqPrice]), or `null`.

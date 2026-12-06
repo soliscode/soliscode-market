@@ -435,4 +435,40 @@ class AdminRestControllerTest {
                 Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UPDATE_CONFIG.wireValue()),
                 Mockito.anyString());
     }
+
+    // ------------------------------------------------------------------
+    // Breach levels (T-0587)
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("a breach release routes BREACH_RELEASE with the firm and the limit's wire value")
+    void breachReleaseRoutesTheFirmAndTheLimit() {
+        Mockito.doReturn(OK_ENTITY).when(converter).toQueryResponseEntity(Mockito.any(), Mockito.anyString());
+        org.mockito.ArgumentCaptor<com.soliscode.market.api.AdminCommand> sent =
+                org.mockito.ArgumentCaptor.forClass(com.soliscode.market.api.AdminCommand.class);
+
+        controller.releaseBreachLevels(7, "firm-open-exposure");
+        controller.releaseBreachLevels(8, "FIRM_RESTING_ORDERS");
+
+        Mockito.verify(router, Mockito.times(2)).route(sent.capture(), Mockito.eq("rest@breach-release"));
+        org.assertj.core.api.Assertions.assertThat(sent.getAllValues())
+                .allMatch(c -> c.commandType() == AdminCommandType.BREACH_RELEASE.wireValue())
+                .extracting(c -> c.firmId() + "/" + c.parameter())
+                .containsExactly("7/1", "8/2");
+    }
+
+    @Test
+    @DisplayName("a breach release with an unknown limit or no firm is refused and nothing is routed")
+    void breachReleaseWithAnUnknownLimitIsRefused() {
+        controller.releaseBreachLevels(7, "venue-resting-orders");
+        controller.releaseBreachLevels(0, "firm-open-exposure");
+
+        Mockito.verify(router, Mockito.never()).route(Mockito.any(), Mockito.anyString());
+        Mockito.verify(converter, Mockito.times(2)).toResponseEntity(
+                Mockito.argThat(r -> r.status()
+                        == com.soliscode.market.api.AdminResponseStatus.BAD_REQUEST.wireValue()),
+                Mockito.eq("breach-release"), Mockito.isNull());
+        org.assertj.core.api.Assertions.assertThat(AdminRestController.breachLimit(" firm-resting-orders "))
+                .isEqualTo(com.soliscode.market.api.BreachLimit.FIRM_RESTING_ORDERS);
+    }
 }

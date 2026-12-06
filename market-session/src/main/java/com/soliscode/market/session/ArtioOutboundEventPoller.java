@@ -26,10 +26,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PollIdle;
@@ -117,6 +120,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private final MutableOeExecReportView reportView = new MutableOeExecReportView();
     /// T-0230: see [#setGtdExpiryMonitor].
     private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
+    /// T-0587: see [#setBlockSweep].
+    private volatile @Nullable BlockSweep blockSweep;
     private volatile @Nullable IntConsumer instrumentClosedListener;
     /// T-0246; T-0307: a list, since settlement's in-memory capture and audit's feed both listen.
     /// Replaced, never changed, so the order path loops over it by index without allocating.
@@ -629,6 +634,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     w.ownedBy(Thread.currentThread()); // T-0513: this thread alone changes that state
                 }
                 runBetweenEvents();
+                final BlockSweep sweep = blockSweep;
+                if (sweep != null) {
+                    sweep.retryDue(); // T-0587: the sweep's cancels that were not sent
+                }
                 MatchingEvent event = nextEvent();
                 if (event != null) {
                     journalOrigin(event, journalReader);
@@ -792,7 +801,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.cutFollower = follower;
     }
 
-    /// The events that are not an order's: PHASE_CHANGE, BEST_PRICES and EOD_CUT.
+    /// The events that are not an order's: PHASE_CHANGE, BEST_PRICES, EOD_CUT, and (T-0587) the
+    /// KILL_SWITCH_ACK and BREACH_LEVEL_ACK that a matching cluster writes to its output with
+    /// session 0. Their `orderId` is a target id, never an order's, so they must not reach the
+    /// order path.
     ///
     /// @return `true` when the event was one of them, and has been handled
     private boolean routeMarker(final MatchingEvent event) {
@@ -815,7 +827,84 @@ public final class ArtioOutboundEventPoller implements Runnable {
             routeEodCut(event);
             return true;
         }
+        if (event.eventType() == EventType.KILL_SWITCH_ACK.wireValue()
+                || event.eventType() == EventType.BREACH_LEVEL_ACK.wireValue()) {
+            routeControlAck(event);
+            return true;
+        }
         return false;
+    }
+
+    /// T-0587 (ADR 059, section 5): a shard's record of a kill switch, its release, or a firm's
+    /// breach level, kept by shard and record number in the sweep's [LogBlocks]; a firm at
+    /// `cancel-all` or `halt` has this gateway's suspended orders ended. Outside a matching cluster
+    /// neither is written into the blocks: the session layer's registry owns a kill switch, and the
+    /// decider owns a breach state (it applies both before it sends the command), so a kill switch's
+    /// record is passed over, and a cancelling breach record only ends the firm's suspended orders
+    /// while the decider's state still cancels.
+    private void routeControlAck(final MatchingEvent event) {
+        final BlockSweep sweep = blockSweep;
+        if (sweep == null) {
+            return;
+        }
+        final int shard = routedShard == OrderEntrySink.NO_SHARD ? 0 : routedShard;
+        final long record = Math.max(0L, routedPosition);
+        final int target = (int) event.orderId();
+        if (event.eventType() == EventType.KILL_SWITCH_ACK.wireValue()) {
+            if (!sessionIds.onCluster()) {
+                // T-0587 review: outside a cluster the session layer's registry owns the kill switch
+                // (it blocks and unblocks before the command is sent), so a record read later from the
+                // journal is passed over: kept there, never written into the sweep's blocks, where it
+                // would keep refusing orders after an unblock until the release's record is read.
+                return;
+            }
+            final KillSwitchScope scope = KillSwitchScope.fromWireValue(event.execType());
+            if (scope == null) {
+                LOG.warn("A kill switch's record of scope {} is passed over", event.execType());
+                return;
+            }
+            sweep.blocks().killSwitch(shard, scope, target, event.fillPrice() != 0L, record);
+            return;
+        }
+        final BreachLimit limit = BreachLimit.fromWireValue(event.execType());
+        final BreachAction action = BreachAction.fromWireValue(event.fillPrice());
+        if (limit == null || action == null) {
+            LOG.warn("A breach level's record of limit {} and action {} is passed over", event.execType(),
+                    event.fillPrice());
+            return;
+        }
+        if (!sessionIds.onCluster()) {
+            // T-0587 review: outside a cluster the decider applies a breach state to the store itself
+            // before it sends it (ADR 059, section 3), and is the only writer of it; its records, read
+            // later from the journal, are not written over it, so that a late record never overwrites a
+            // newer state. A cancelling record still ends the firm's suspended orders, but only while
+            // the decider's state still cancels (a record read after a release ends nothing).
+            if (action.isCancelling() && sweep.blocks().view().firmAction(target).isCancelling()) {
+                sweep.endSuspended(target);
+            }
+            return;
+        }
+        sweep.blocks().breach(shard, target, limit, event.fillQuantity(), action, event.cumulativeQuantity(),
+                event.receiptTimestampNs(), event.fillId(), record);
+        if (action.isCancelling()) {
+            sweep.endSuspended(target);
+        }
+    }
+
+    /// T-0587 (ADR 059, sections 3 and 5): sets the second sweep, whose [LogBlocks] this poller
+    /// keeps from the shards' records, and which it tells of each of the gateway's own orders'
+    /// acceptances, ends and refused cancels. Set before [#start].
+    ///
+    /// @param sweep the sweep, or `null` for none
+    public void setBlockSweep(final @Nullable BlockSweep sweep) {
+        this.blockSweep = sweep;
+    }
+
+    /// T-0587: the sweep, for a read-back's installer.
+    ///
+    /// @return the sweep, or `null` if none is set
+    public @Nullable BlockSweep blockSweep() {
+        return blockSweep;
     }
 
     /// T-0247: the end of a business day. No order, no report: the execution listener (the
@@ -853,6 +942,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
         if (gtdExpiryMonitor != null) {
             gtdExpiryMonitor.onEvent(event, null);
+        }
+        final BlockSweep sweep = blockSweep;
+        if (sweep != null) {
+            sweep.onEvent(event, null);
         }
         // T-0271: an execution of an order whose context is released (a late bust) still counts.
         notifyExecution(event);
@@ -903,7 +996,23 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (gtd != null) {
             gtd.onEvent(event, ctx);
         }
+        sweepOnEvent(event, ctx);
         fireDownstream(reported);
+    }
+
+    /// T-0587 (ADR 059, section 3): the sweep follows the order; at its acceptance (its first
+    /// report, at this record of its shard) it is cancelled if the shard held its target blocked from
+    /// an earlier record.
+    private void sweepOnEvent(final MatchingEvent event, final MutableOrderContext ctx) {
+        final BlockSweep sweep = blockSweep;
+        if (sweep == null) {
+            return;
+        }
+        sweep.onEvent(event, ctx);
+        if (event.execType() == ExecType.NEW.wireValue()) {
+            sweep.onAccepted(ctx, routedShard == OrderEntrySink.NO_SHARD ? 0 : routedShard,
+                    Math.max(0L, routedPosition));
+        }
     }
 
     /// T-0148 / ADR-020 fallback: the orderId-encoded sessionId is stale after a session-layer
@@ -1175,6 +1284,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
             // T-0230: if it was the expiry cancel and the order is still open, it is tried again.
             gtd.onRefusal(orderId, reason != RefusalReason.ORDER_NOT_OPEN, ctx);
         }
+        final BlockSweep sweep = blockSweep;
+        if (sweep != null) {
+            // T-0587: a sweep's cancel is sent again after the client's replace, or later.
+            sweep.onRefusal(orderId, reason != RefusalReason.ORDER_NOT_OPEN, ctx);
+        }
         if (sink != null && sink.isLive()) {
             massCancelConfirmationSink.recordMassCancelConfirmation(orderId);
         } else {
@@ -1188,6 +1302,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         pendingCancelAllRegistry.decrementBySessionId(sessionId);
         if (gtdExpiryMonitor != null) {
             gtdExpiryMonitor.onRefusal(orderId, false, null);
+        }
+        final BlockSweep sweep = blockSweep;
+        if (sweep != null) {
+            sweep.onRefusal(orderId, false, null);
         }
     }
 
@@ -1220,6 +1338,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         } finally {
             // Also if the answer threw: the records then match the context, which has let it go.
             orderContextStore.requestEnded(orderId, request.requestClOrdId(), true);
+        }
+        final BlockSweep sweep = blockSweep;
+        if (sweep != null && cancelReplace) {
+            sweep.onReplaceAnswered(orderId); // T-0587: a sweep's cancel that waited for it
         }
     }
 

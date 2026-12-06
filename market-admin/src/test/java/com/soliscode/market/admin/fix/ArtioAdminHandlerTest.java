@@ -29,6 +29,7 @@ import com.soliscode.market.admin.artiogen.builder.SecurityStatusEncoder;
 import com.soliscode.market.admin.artiogen.builder.UserResponseEncoder;
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigRole;
@@ -278,6 +279,28 @@ class ArtioAdminHandlerTest {
 
         SimpleAdminCommand cmd = captureRoutedCommand();
         assertThat(cmd.commandType()).isEqualTo(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue());
+    }
+
+    @Test
+    @DisplayName("T-0587: a breach release routes its firm and limit from Username, and one without is not routed")
+    void onMessageUserRequestBreachReleaseRoutesItsFirmAndLimit() {
+        when(translator.fromUserRequestType(14)).thenReturn(AdminCommandType.BREACH_RELEASE.wireValue());
+        when(translator.breachRelease("7:2")).thenReturn(
+                new AdminFIXTranslator.BreachTarget(7, BreachLimit.FIRM_RESTING_ORDERS));
+
+        UnsafeBuffer bad = fixBytes("8=FIX.4.4|9=30|35=BE|923=REQ-2|924=14|553=junk|10=000|");
+        handler.onMessage(bad, 0, bad.capacity(), 0, session, 0,
+                MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
+        verify(router, never()).route(any(), any());
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=BE|923=REQ-3|924=14|553=7:2|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
+
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.commandType()).isEqualTo(AdminCommandType.BREACH_RELEASE.wireValue());
+        assertThat(cmd.firmId()).isEqualTo(7);
+        assertThat(cmd.parameter()).isEqualTo(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
     }
 
     // ------------------------------------------------------------------

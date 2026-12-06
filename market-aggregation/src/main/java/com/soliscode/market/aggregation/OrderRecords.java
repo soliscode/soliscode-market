@@ -43,6 +43,7 @@ public final class OrderRecords {
     /// Every record, by its name: the shard, then the number of its entry's first output record.
     private final NavigableMap<Name, OrderRecord> records = new TreeMap<>();
     private final Totals totals = new Totals();
+    private final BlockStates blockStates = new BlockStates();
     /// For each shard, the open records of an order id. More than one is a clash (section 5).
     private final List<Map<Long, List<OrderRecord>>> byOrderId = new ArrayList<>();
     private final Map<Key, List<OrderRecord>> byKey = new HashMap<>();
@@ -132,6 +133,13 @@ public final class OrderRecords {
     /// @return the totals
     public Totals totals() {
         return totals;
+    }
+
+    /// T-0587 (ADR 059, section 6): the blocks and breach states that the shards' records hold.
+    ///
+    /// @return the blocks and breach states
+    public BlockStates blockStates() {
+        return blockStates;
     }
 
     /// Whether an output record is the first of its entry that this state meets: its log position

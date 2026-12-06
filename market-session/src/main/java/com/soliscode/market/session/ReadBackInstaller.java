@@ -89,6 +89,7 @@ public final class ReadBackInstaller {
                 previousClOrdId);
         if (isSuspended) {
             ctx.markSuspended();
+            ctx.markSuspendedEntrySent(); // its entry is in the log: a sweep's end may follow it
             suspended++;
         }
         noteClash(clOrdId, terms.orderId());

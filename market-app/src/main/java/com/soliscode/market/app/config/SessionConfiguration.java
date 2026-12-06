@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,6 +35,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.InstrumentService;
@@ -65,6 +68,7 @@ import com.soliscode.market.session.ArtioSecurityStatusBroadcaster;
 import com.soliscode.market.session.ArtioSecurityStatusRequestHandler;
 import com.soliscode.market.session.AuthFailureThrottler;
 import com.soliscode.market.session.BestPriceCache;
+import com.soliscode.market.session.BlockSweep;
 import com.soliscode.market.session.CancelOnDisconnectHandler;
 import com.soliscode.market.session.CinbBestPriceMonitor;
 import com.soliscode.market.session.DailySequenceReset;
@@ -80,6 +84,7 @@ import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.InstrumentDiscovery;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
+import com.soliscode.market.session.LogBlocks;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
 import com.soliscode.market.session.MassCancelUnknownInstrument;
@@ -120,6 +125,7 @@ import com.soliscode.market.transport.inprocess.InMemoryEventJournal;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
+import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import uk.co.real_logic.artio.engine.FixEngine;
@@ -396,6 +402,16 @@ public class SessionConfiguration {
     /// @param monitor the expiry monitor
     static void followSuspended(final ArtioFixTranslator translator, final GtdExpiryMonitor monitor) {
         translator.blocks().suspendedExpiry(monitor::track, monitor::suspendedEnded);
+    }
+
+    /// T-0587 review (ADR 059, section 5): the sweep checks each suspended order once its entry is
+    /// dispatched, so that a `cancel-all` or `halt` read while the order was being admitted still
+    /// ends it ([BlockSweep#onSuspendedSent]).
+    ///
+    /// @param translator the order-entry translator
+    /// @param sweep the block sweep
+    static void followSuspendedEnds(final ArtioFixTranslator translator, final BlockSweep sweep) {
+        translator.blocks().afterSuspendedSent(sweep::onSuspendedSent);
     }
 
     /// Creates the GTD order expiry monitor.
@@ -1043,6 +1059,10 @@ public class SessionConfiguration {
     /// @param fixpOrderEntry T-0439 (Feature 042): the FIXP sessions' sinks, where binary order entry is
     ///     enabled
     /// @param fixpAcceptor T-0439: the FIXP acceptor, told of each end-of-day cut, where it is enabled
+    /// @param killSwitchRegistry T-0587: the kill switches, whose shards' records the poller keeps
+    /// @param sessionDispatcher T-0587: where the second sweep's cancels go
+    /// @param translator T-0587 review: the order-entry translator, whose suspended orders the sweep checks once
+    ///        their entries are dispatched
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     @DependsOn("orderContextRecovery") // T-0182: nothing is reported before the check of moved participants
@@ -1069,7 +1089,10 @@ public class SessionConfiguration {
             final @Value("${market.session.journal.lag-alert:5s}") Duration journalLagAlert,
             final Environment environment,
             final @Autowired(required = false) FixpOrderEntry fixpOrderEntry,
-            final @Autowired(required = false) FixpAcceptor fixpAcceptor) {
+            final @Autowired(required = false) FixpAcceptor fixpAcceptor,
+            final KillSwitchRegistry killSwitchRegistry,
+            final SessionDispatcher sessionDispatcher,
+            final ObjectProvider<ArtioFixTranslator> translator) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
         final ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
@@ -1101,6 +1124,12 @@ public class SessionConfiguration {
                 journalPositions.getIfAvailable(), journalRebuild.getIfAvailable(), environment);
         poller.setJournalLagAlertMillis(journalLagAlert.toMillis());
         MeterRegistry registry = meterRegistry.getIfAvailable();
+        BlockSweep sweep = blockSweep(killSwitchRegistry, orderContextStore, sessionDispatcher, gtdExpiryMonitor,
+                acceptor.sessionIds().onCluster(), registry);
+        // T-0587 review: a suspended order the sweep ends releases its counts, as no engine event will.
+        sweep.setSuspendedReleased(exposureReleaseHandler::releaseOrder);
+        poller.setBlockSweep(sweep);
+        translator.ifAvailable(t -> followSuspendedEnds(t, sweep));
         if (registry != null) {
             Gauge.builder("session.journal.lag.events", poller, ArtioOutboundEventPoller::journalLagEvents)
                     .description("How many events the session layer is behind matching's event journal (ADR 045)")
@@ -1110,6 +1139,54 @@ public class SessionConfiguration {
                     .register(registry);
         }
         return poller;
+    }
+
+    /// T-0587 (ADR 059, sections 3 and 5): the second sweep over the kill switches' store of the
+    /// shards' records. Its cancels are venue cancels, as the expiry monitor's; a suspended order's end
+    /// is the end entry of its record, with no client `ClOrdID`. On a matching cluster a shard's release
+    /// record also ends a local block. Registers the gauge `session.breach-levels.firms` (the firms at
+    /// each action) and the counter `session.breach-levels.refused` (the requests refused under each
+    /// action), tagged `action`.
+    ///
+    /// @param killSwitchRegistry the kill switches, which hold the store
+    /// @param orderContextStore the gateway's own orders
+    /// @param sessionDispatcher where the cancels and ends go
+    /// @param gtdExpiryMonitor told of each suspended order ended
+    /// @param onCluster whether the gateway serves a matching cluster
+    /// @param registry where the meters go, or `null`
+    /// @return the sweep
+    static BlockSweep blockSweep(final KillSwitchRegistry killSwitchRegistry, final OrderContextStore orderContextStore,
+            final SessionDispatcher sessionDispatcher, final GtdExpiryMonitor gtdExpiryMonitor, final boolean onCluster,
+            final @Nullable MeterRegistry registry) {
+        LogBlocks blocks = killSwitchRegistry.logBlocks();
+        BlockSweep sweep = new BlockSweep(blocks, orderContextStore,
+                (sessionId, instrumentId, orderId) -> sessionDispatcher.dispatch(new MutableMatchingCommand()
+                        .commandType(CommandType.CANCEL.wireValue())
+                        .sessionId(sessionId)
+                        .instrumentId(instrumentId)
+                        .orderId(orderId)),
+                (instrumentId, orderId) -> sessionDispatcher.dispatchSuspendedEnd(instrumentId, orderId,
+                        Transport.END_CANCELLED, "", 0L),
+                System::nanoTime);
+        sweep.setSuspendedEnded(gtdExpiryMonitor::suspendedEnded);
+        if (onCluster) {
+            killSwitchRegistry.followReleases();
+        }
+        if (registry != null) {
+            for (final BreachAction action : BreachAction.values()) {
+                if (action == BreachAction.NONE) {
+                    continue;
+                }
+                String tag = action.name().toLowerCase(Locale.ROOT).replace('_', '-');
+                Gauge.builder("session.breach-levels.firms", blocks, b -> b.firmsAt(action))
+                        .description("The firms at each breach-level action (ADR 059)")
+                        .tag("action", tag).register(registry);
+                FunctionCounter.builder("session.breach-levels.refused", blocks, b -> b.refusedCount(action))
+                        .description("The requests refused under each breach-level action (ADR 059)")
+                        .tag("action", tag).register(registry);
+            }
+        }
+        return sweep;
     }
 
     /// ADR 045 — The poller reads matching's event journal: the event log (from the session's

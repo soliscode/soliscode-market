@@ -297,6 +297,16 @@ public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireH
         SimpleAdminCommand command = new SimpleAdminCommand(commandType, -1, correlationId)
                 .withPrincipal(fixPrincipal(operatorId))
                 .withReason(a.text); // Text(58)
+        if (commandType == AdminCommandType.BREACH_RELEASE.wireValue()) {
+            // T-0587: the firm and limit in Username(553), as firmId:limit
+            AdminFIXTranslator.BreachTarget target = translator.breachRelease(a.username);
+            if (target == null) {
+                LOG.warn("admin.fix.breach-release.bad-target username={} operator={}", a.username, operatorId);
+                sendUserResponse(session, a.userRequestId, a.username, USER_STATUS_OTHER);
+                return;
+            }
+            command.withFirmId(target.firmId()).withParameter(target.limit().wireValue());
+        }
         AdminResponse response = router.route(command, operatorId);
         sendUserResponse(session, a.userRequestId, a.username,
                 response.status() == 0 ? USER_STATUS_LOGGED_IN : USER_STATUS_OTHER);

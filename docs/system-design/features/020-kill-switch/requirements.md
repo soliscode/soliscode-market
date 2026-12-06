@@ -38,6 +38,8 @@ Kill switch commands are routed through the sequencer (via the admin API's `Admi
 - All orders submitted before the kill switch sequence number are processed normally
 - All orders submitted after are rejected (if from a blocked target)
 
+> **On a matching cluster (T-0587, ADR 059 §3):** the matching process holds no block and refuses nothing for one. The promise holds in this form: an order of a blocked target that a gateway admitted before it read the block's record, and that a shard accepted after the block, is accepted, and then cancelled by its own gateway as soon as the gateway reads the acceptance (the sweep, Rule KS-14). Between the two it is on the book and can trade. In log order the block is exact once each gateway has read it.
+
 ### Rule KS-5 — CLOB Order Cancellation
 
 When the matching layer processes a kill switch command, `OrderManager` cancels all resting orders (in the order book and stop list) for the target:
@@ -48,7 +50,7 @@ When the matching layer processes a kill switch command, `OrderManager` cancels 
 | Firm | `firmId → [orderId]` (new, added by Feature 021) |
 | Account | `accountId → [orderId]` (new, added by Feature 021) |
 
-Each cancelled order produces an `ExecType=Cancelled` event with `Text="Kill switch"`. Events are routed to the session's SPSC queue (if the session is still connected) and to the audit queue.
+Each cancelled order produces an `ExecType=Cancelled` event. The engine's cancel carries no text; a cancel of the sweep (Rule KS-14) carries `Text="Kill switch"` (or `"Breach level"`) when its gateway builds the report live (T-0587). Events are routed to the session's SPSC queue (if the session is still connected) and to the audit queue.
 
 ### Rule KS-6 — RFQ Cancellation
 
@@ -85,6 +87,8 @@ After the kill switch fires, new order entry from the target is blocked. The blo
 
 Rejection: `ExecutionReport` with `ExecType=Rejected`, `OrdRejReason=0`, `Text="Kill switch active — order entry blocked for {scope}: {id}"`.
 
+> **As built:** `OrdRejReason=2` (the FIX preset's code for `KILL_SWITCH_ACTIVE`, ADR 021) and `Text="Kill switch active: order entry blocked"`, with no scope or id; a replace gets an `OrderCancelReject` with `CxlRejReason=99` and the same text ([api-contracts.md](../../system/api-contracts.md), "Kill switch and breach-level refusals"; checked in T-0587).
+
 For account-level blocking, the session remains connected and can submit orders for other accounts. Only orders with the blocked `accountId` are rejected.
 
 ### Rule KS-9 — Blocking Applies to All Order Types
@@ -112,6 +116,8 @@ There is no automatic unblock. The operator must explicitly re-enable order entr
 
 ### Rule KS-11 — Participant Notification
 
+> **Not built.** No `TradingSessionStatus` is sent when a kill switch fires: the notifier has no production wiring. Checked in T-0587, which adds no session notice for breach levels either (ADR 059 §5): FIX 4.4's `TradSesStatus` has no value for a firm's block, and the refusals' texts say why.
+
 When the kill switch fires, each affected session receives a `TradingSessionStatus` (35=h) with:
 
 - `TradSesStatus=3` (SecurityTradingNotAllowed)
@@ -123,6 +129,8 @@ When the kill switch fires, each affected session receives a `TradingSessionStat
 This notification is sent **before** the individual cancel reports (Rule KS-7).
 
 ### Rule KS-12 — Unblock Notification
+
+> **Not built** (as Rule KS-11).
 
 When an operator unblocks a target, each affected session receives a `TradingSessionStatus` (35=h) with:
 
@@ -138,6 +146,14 @@ When an operator unblocks a target, each affected session receives a `TradingSes
 
 This is acceptable because a session layer restart already disconnects all clients; the operator has full control during the reconnection window.
 
+This holds for Topology A and the B and C command log. **On a matching cluster (T-0587, ADR 059 §6) blocks come from the log and outlive a restart:**
+
+- After a kill switch, a release or a breach level is applied, each shard writes a record of it to its output, with session 0, so that every gateway reads it.
+- Every gateway keeps, for each target and shard, what that shard's last record of it said. A target is blocked on a gateway if **any** shard holds it blocked. So a kill switch sent through one gateway holds on every gateway.
+- The aggregation replicas keep the same blocks from the records, and a gateway's read-back carries them: a gateway that starts or takes over installs them before it opens its acceptor, without the operator.
+- A local `BLOCK_TARGET` still blocks the gateway it reaches at once (Rule KS-14). A shard's release record of the target clears it there too: the record wins, so a release sent through another gateway ends it everywhere.
+- Kill switches have no single writer: a kill switch through one gateway and a release through another can reach two shards in opposite orders, which leaves the target blocked (any shard). It fails safe; the operator sees it in `QUERY_BLOCKED` and sends the release again.
+
 ### Rule KS-14 — Registry and Kill Switch Command Synchronization
 
 The kill switch command flows through the sequencer to the matching layer (for cancellation), and the block is applied in the session layer. These are separate processes in Topology B/C. The block must take effect **before** the matching layer processes the kill switch command, to prevent new orders from the target from being accepted during the cancellation window.
@@ -147,6 +163,13 @@ The admin process sends two messages in sequence:
 2. `KILL_SWITCH_*` → sequencer (via `AdminTransport`) — cancels resting orders
 
 Step 1 completes (blocking is active) before step 2 is sent. This guarantees no new orders slip through.
+
+**On a matching cluster (T-0587, ADR 059 §3 and §5)** step 1 blocks only the gateway that the admin reached; other gateways learn of the block from the shards' records of step 2, each in its own time. So a second step closes the window:
+
+1. **The block from the records.** Every gateway applies the block from the shards' records, as Rule KS-13 says.
+2. **The sweep.** A shard holds a target blocked from the record that began its block, without a break (a repeat does not move it; a release ends it). Each gateway cancels at once each of **its own** orders of the target whose acceptance record in that shard comes after that record: it was admitted before the gateway knew of the block, and would have been refused in log order. The cancel is the venue's (as an expiry's): it does not go through step 0, so a firm at `halt` does not stop it. A cancel that cannot be queued is tried again; one the engine refuses while the client's replace is outstanding is sent again when the replace is answered. Only the order's own gateway cancels it, so nothing races with a release: an order accepted after a shard's release record is not swept. At a read-back the same rule runs over the open orders read back, against their origin records.
+
+The order of each shard's records is the barrier: no time bound and no resend of the block are needed. Breach levels at `reject-new` or stronger (Feature 018 Rule BL-1) are swept the same way.
 
 ### Rule KS-15 — Partial Kill Switch Recovery
 
@@ -175,10 +198,10 @@ If a target is blocked but no corresponding kill switch was sequenced, the kill 
 | AC-KS-05 | Firm kill switch: new orders from any session in firm rejected | Integration + System[^ks05] |
 | AC-KS-06 | Account kill switch: all orders with that accountId cancelled | Integration + Unit[^ks06] |
 | AC-KS-07 | Account kill switch: orders with different accountId on same session accepted | Unit |
-| AC-KS-08 | TradingSessionStatus notification sent before cancel reports | Integration |
-| AC-KS-09 | Notification Text includes scope and identifier | Unit |
+| AC-KS-08 | TradingSessionStatus notification sent before cancel reports (**not built**, Rule KS-11) | Integration |
+| AC-KS-09 | Notification Text includes scope and identifier (**not built**, Rule KS-11) | Unit |
 | AC-KS-10 | Unblock via admin API: orders accepted again | Integration + System[^ks10] |
-| AC-KS-11 | Unblock notification (TradSesStatus=17) sent to affected sessions | Integration |
+| AC-KS-11 | Unblock notification (TradSesStatus=17) sent to affected sessions (**not built**, Rule KS-12) | Integration |
 | AC-KS-12 | No automatic unblock — block persists until operator action | Integration |
 | AC-KS-13 | Kill switch cancels in-flight RFQ sessions for affected requester | Integration |
 | AC-KS-14 | Kill switch withdraws quotes from affected dealer in active RFQs | Integration |
@@ -192,12 +215,15 @@ If a target is blocked but no corresponding kill switch was sequenced, the kill 
 | AC-KS-22 | Market close does not unblock a kill-switched target | Integration |
 | AC-KS-23 | Kill switch for unknown target returns NOT_FOUND | Unit |
 | AC-KS-24 | Kill switch blocking checked before all other pre-trade checks | Unit |
-| AC-KS-25 | On session layer restart, `KillSwitchRegistry` contains no blocks; a WARN is emitted at startup listing the cleared state; all `kill-switch.blocked.*` gauges read zero | Integration |
-| AC-KS-26 | A participant blocked before an unplanned session layer restart can reconnect via FIX Logon without being rejected — restart-cleared-block is a documented v1 limitation, not a silent failure | Integration |
+| AC-KS-25 | Topology A and the B and C command log: on session layer restart, `KillSwitchRegistry` contains no blocks; a WARN is emitted at startup listing the cleared state; all `kill-switch.blocked.*` gauges read zero | Integration |
+| AC-KS-26 | Topology A and the B and C command log: a participant blocked before an unplanned session layer restart can reconnect via FIX Logon without being rejected — restart-cleared-block is a documented v1 limitation, not a silent failure | Integration |
 | AC-KS-27 | Admin process startup emits WARN for each currently blocked target (partial kill switch detection) | Integration |
 | AC-KS-28 | Audit log records both `BLOCK_TARGET` and `KILL_SWITCH_*` as separate entries so partial execution is diagnosable | Unit |
 | AC-KS-29 | Kill switch isolation: blocking one firm does not block another firm — verified end-to-end with two FIX clients | System[^ks29] |
 | AC-KS-30 | `OrderManager.cancelAllForSession/Firm/Account` indexes are emptied and the `OrderStatePool` releases entries cleanly so `liveOrderCount` returns to zero | Unit[^ks30] |
+| AC-KS-31 | Matching cluster: a kill switch issued through gateway 1 holds on gateway 2, survives gateway 2's restart, and is released through gateway 2 (T-0587) | System |
+| AC-KS-32 | Matching cluster: a gateway's own order of a blocked target accepted after the block's record in that shard is cancelled; one accepted after the release is not; another gateway's order is left to it; the same over a read-back (T-0587) | Unit |
+| AC-KS-33 | Matching cluster: a shard's release record clears a local `BLOCK_TARGET` (T-0587) | Unit |
 
 [^ks01]: Unit: `OrderManagerKillSwitchCancelTest.shouldCancelAllForSessionAndEmptyIndexes`.
 [^ks02]: System: `KillSwitchSystemTest.killSwitchFirmBlocksNewOrdersAllowsCancels`
@@ -228,7 +254,7 @@ No dedicated configuration keys. The kill switch is always available as an opera
 - OrderCancelRequest from a blocked session: Accepted (Rule KS-9).
 - Kill switch during auction uncrossing: Cancellation is sequenced after the uncrossing completes (it has a later sequence number); orders that filled in the auction are not reversed.
 - Kill switch and concurrent fill: If a fill is in flight (already in the SPSC queue) when the kill switch is processed, the fill is delivered normally; only resting orders at the time the matching layer processes the kill switch are cancelled.
-- Session layer restart while kill switch is active: Block is lost; operator must re-issue if needed (Rule KS-13).
+- Session layer restart while kill switch is active: Block is lost in Topology A and the B and C command log; operator must re-issue if needed. On a matching cluster it holds, from the shards' records (Rule KS-13).
 - Unblock a target that is not blocked: Admin API returns OK (idempotent).
 - Kill switch for a session that then disconnects: Block remains in `KillSwitchRegistry` keyed by `(senderCompId, targetCompId)`; when the session reconnects, it is still blocked until explicitly unblocked.
 - Market close while kill switch is active: `TradingScheduler` sends `CancelAll` per session as normal; kill switch block remains active (market close does not unblock).

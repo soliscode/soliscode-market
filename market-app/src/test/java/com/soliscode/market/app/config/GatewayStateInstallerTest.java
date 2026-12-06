@@ -23,7 +23,10 @@ import com.soliscode.market.aggregation.ReadBackProtocol.State;
 import com.soliscode.market.aggregation.ReadBackProtocol.UsedClOrdId;
 import com.soliscode.market.aggregation.ReadBackState;
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.TimeInForce;
@@ -31,10 +34,12 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.BlockSweep;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.ExecIdGenerator;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GtdExpiryMonitor;
+import com.soliscode.market.session.LogBlocks;
 import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
@@ -272,6 +277,43 @@ class GatewayStateInstallerTest {
         assertThat(firms.exposureOf(FIRM)).isZero();
         assertThat(positions.size()).isZero();
         assertThat(volumes.checkLimits(1, 3, 55L, 0L, 55L, 0L)).isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0587: the shards' blocks and breach states are installed, the open orders whose origin is after "
+            + "a block of their shard are cancelled, and the suspended orders of a firm under cancel-all are ended")
+    void theBlocksAreInstalledAndTheOrdersSwept() {
+        when(clock.millis()).thenReturn(NOW);
+        LogBlocks blocks = new LogBlocks();
+        List<Long> cancels = new ArrayList<>();
+        List<Long> ends = new ArrayList<>();
+        BlockSweep sweep = new BlockSweep(blocks, store, (session, instrument, orderId) -> cancels.add(orderId),
+                (instrument, orderId) -> ends.add(orderId), () -> 0L);
+        GatewayStateInstaller installer = installer(null, null);
+        installer.blocks(sweep);
+        ReadBackProtocol.Order open = order(OPEN, false, TimeInForce.DAY.wireValue(), 250L, 60L, 40L, "CL-2", "CL-1");
+        when(open.originRecord()).thenReturn(50L);
+        ReadBackProtocol.Order early = order(GTD, false, TimeInForce.DAY.wireValue(), 0L, 100L, 0L, "CL-G", "");
+        when(early.originRecord()).thenReturn(30L);
+        ReadBackProtocol.Order suspended = order(SUSPENDED, true, TimeInForce.DAY.wireValue(), 0L, 100L, 0L, "CL-S",
+                "");
+        when(suspended.originRecord()).thenReturn(1L);
+        State state = new State(new Heading(true, false, 0L, 0L, PLACES), 77L, List.of(open, early, suspended),
+                List.of(), List.of(), List.of(),
+                List.of(new ReadBackProtocol.KillSwitchBlock(0, KillSwitchScope.FIRM, FIRM, 60L, 40L)),
+                List.of(new ReadBackProtocol.BreachState(1, FIRM, BreachLimit.FIRM_OPEN_EXPOSURE, 1L,
+                        BreachAction.CANCEL_ALL, 0L, 0L, 0L, 70L, 70L)));
+
+        installer.install(state, FENCES);
+
+        assertThat(blocks.view().killSwitchSince(0, KillSwitchScope.FIRM, FIRM)).isEqualTo(40L);
+        assertThat(blocks.view().firmAction(FIRM)).isEqualTo(BreachAction.CANCEL_ALL);
+        assertThat(cancels).as("after the block's first record; not the order before it").containsExactly(OPEN);
+        assertThat(ends).as("whatever its origin").containsExactly(SUSPENDED);
+
+        installer.reset();
+        assertThat(blocks.view().isEmpty()).isTrue();
+        assertThat(sweep.sweeping()).isZero();
     }
 
     private GatewayStateInstaller installer(final @Nullable GtdExpiryMonitor monitor,

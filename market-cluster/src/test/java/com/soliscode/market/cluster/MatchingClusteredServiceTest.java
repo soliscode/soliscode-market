@@ -18,10 +18,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
@@ -789,6 +792,81 @@ class MatchingClusteredServiceTest {
         fork(member, 0x4242L, 0L);
         assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
         assertThat(member.service.incarnation()).as("and a fork").isEqualTo(0x4242L);
+    }
+
+    @Test
+    @DisplayName("T-0587: a cancelling breach level cancels the firm everywhere and writes one ack to the output")
+    void aBreachLevelWritesOneAckToTheOutput() {
+        Member member = new Member(new int[] {MOVING, STAYING});
+        command(member, 1, order(MOVING, 0, 100));
+        command(member, 2, order(STAYING, 0, 100));
+
+        command(member, 3, breachLevel(BreachAction.HALT).clOrdId("NOT-ECHOED"));
+
+        assertThat(session.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(member.events).as("each instrument cancelled the firm's order")
+                .filteredOn(e -> e[1] == ExecType.CANCELLED.wireValue()).hasSize(2);
+        long breachCommand = session.command;
+        MatchingEvent ack = lastEvent(member);
+        assertThat(ack.eventType()).isEqualTo(EventType.BREACH_LEVEL_ACK.wireValue());
+        assertThat(ack.sessionId()).as("kept by every gateway").isZero();
+        assertThat(ack.orderId()).as("firm").isEqualTo(1L);
+        assertThat(ack.execType()).as("limit").isEqualTo(BreachLimit.FIRM_OPEN_EXPOSURE.wireValue());
+        assertThat(ack.fillPrice()).as("action").isEqualTo(BreachAction.HALT.wireValue());
+        assertThat(ack.fillQuantity()).as("bit set").isEqualTo(0b11L);
+        assertThat(ack.leavesQuantity()).as("command number").isEqualTo(breachCommand);
+        assertThat(ack.cumulativeQuantity()).as("gap").isEqualTo(500_000_000L);
+        assertThat(ack.receiptTimestampNs()).as("highest operator limit").isEqualTo(1_000L);
+        assertThat(ack.fillId()).as("digest").isEqualTo(0xD16E57L);
+        assertThat(ack.clOrdId()).as("no ClOrdID echo").isEmpty();
+        assertThat(ack.eventSeqNo()).isZero();
+
+        long events = member.service.eventNumber();
+        command(member, 4, breachLevel(BreachAction.REJECT_NEW));
+        assertThat(member.service.eventNumber()).as("one record: the ack, no cancel").isEqualTo(events + 1);
+        assertThat(lastEvent(member).fillPrice()).isEqualTo(BreachAction.REJECT_NEW.wireValue());
+    }
+
+    @Test
+    @DisplayName("T-0587: a kill switch and its release each write one KILL_SWITCH_ACK to the output")
+    void aKillSwitchAndItsReleaseWriteOneAckEach() {
+        Member member = new Member(new int[] {MOVING, STAYING});
+
+        command(member, 1, new MutableMatchingCommand().commandType(CommandType.KILL_SWITCH_ACCOUNT.wireValue())
+                .instrumentId(-1).accountId(42).clOrdId(""));
+        long killCommand = session.command;
+        MatchingEvent block = lastEvent(member);
+        assertThat(block.eventType()).isEqualTo(EventType.KILL_SWITCH_ACK.wireValue());
+        assertThat(block.sessionId()).isZero();
+        assertThat(block.orderId()).isEqualTo(42L);
+        assertThat(block.execType()).isEqualTo(KillSwitchScope.ACCOUNT.wireValue());
+        assertThat(block.fillPrice()).as("a block").isEqualTo(1L);
+        assertThat(block.leavesQuantity()).isEqualTo(killCommand);
+
+        long events = member.service.eventNumber();
+        command(member, 2, new MutableMatchingCommand().commandType(CommandType.KILL_SWITCH_RELEASE.wireValue())
+                .instrumentId(-1).quantity(KillSwitchScope.SESSION.wireValue()).sessionId(5).clOrdId(""));
+        assertThat(member.service.eventNumber()).isEqualTo(events + 1);
+        MatchingEvent release = lastEvent(member);
+        assertThat(release.eventType()).isEqualTo(EventType.KILL_SWITCH_ACK.wireValue());
+        assertThat(release.orderId()).isEqualTo(5L);
+        assertThat(release.execType()).isEqualTo(KillSwitchScope.SESSION.wireValue());
+        assertThat(release.fillPrice()).as("a release").isZero();
+
+        events = member.service.eventNumber();
+        command(member, 3, new MutableMatchingCommand().commandType(CommandType.KILL_SWITCH_RELEASE.wireValue())
+                .instrumentId(-1).quantity(99).sessionId(5).clOrdId(""));
+        assertThat(member.service.eventNumber()).as("a release without a valid scope: no ack").isEqualTo(events);
+        command(member, 4, new MutableMatchingCommand().commandType(CommandType.CANCEL_ALL_DAY.wireValue())
+                .clOrdId(""));
+        assertThat(member.service.eventNumber()).as("any other command: no ack").isEqualTo(events);
+    }
+
+    private static MutableMatchingCommand breachLevel(final BreachAction action) {
+        return new MutableMatchingCommand().commandType(CommandType.BREACH_LEVEL.wireValue()).instrumentId(-1)
+                .firmId(1).side(BreachLimit.FIRM_OPEN_EXPOSURE.wireValue()).quantity(0b11L)
+                .orderType(action.wireValue()).minQuantity(0xD16E57L).stopPrice(500_000_000L).price(1_000L)
+                .clOrdId("");
     }
 
     @Test

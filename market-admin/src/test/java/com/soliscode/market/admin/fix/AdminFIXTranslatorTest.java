@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.BreachLimit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -144,6 +145,22 @@ class AdminFIXTranslatorTest {
     void userRequestType13ResetConfigTyped() {
         assertThat(translator.fromUserRequestType(13))
                 .isEqualTo(AdminCommandType.RESET_CONFIG_TYPED.wireValue());
+    }
+
+    @Test
+    @DisplayName("T-0587: user request type 14 breach release, its firm and limit in Username")
+    void userRequestType14BreachRelease() {
+        assertThat(translator.fromUserRequestType(14)).isEqualTo(AdminCommandType.BREACH_RELEASE.wireValue());
+        assertThat(translator.breachRelease("7:firm-open-exposure"))
+                .isEqualTo(new AdminFIXTranslator.BreachTarget(7, BreachLimit.FIRM_OPEN_EXPOSURE));
+        assertThat(translator.breachRelease(" 8 : 2 "))
+                .isEqualTo(new AdminFIXTranslator.BreachTarget(8, BreachLimit.FIRM_RESTING_ORDERS));
+        assertThat(translator.breachRelease(null)).isNull();
+        assertThat(translator.breachRelease("7")).isNull();
+        assertThat(translator.breachRelease(":1")).isNull();
+        assertThat(translator.breachRelease("x:1")).isNull();
+        assertThat(translator.breachRelease("0:1")).isNull();
+        assertThat(translator.breachRelease("7:venue")).isNull();
     }
 
     @Test

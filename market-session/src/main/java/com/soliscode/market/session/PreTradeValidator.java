@@ -35,6 +35,7 @@ import com.soliscode.market.api.UnavailableRefAction;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.ExecInstFlags;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
 
 /// Applies business-rule pre-trade checks in the defined order (step 0 + 29 steps).
 ///
@@ -95,6 +96,8 @@ public final class PreTradeValidator implements VenueClockAware {
     private final SessionTradingStateCache sessionTradingStateCache;
     private final SessionRegistry sessionRegistry;
     private final KillSwitchRegistry killSwitchRegistry;
+    /// T-0587 (ADR 059, section 5): the firms' breach levels, step 0's second lookup.
+    private final BreachLevelStep breachLevels;
     private final MembershipService membershipService;
     private final InstrumentService instrumentService;
     private final RateLimitChecker rateLimitChecker;
@@ -293,6 +296,7 @@ public final class PreTradeValidator implements VenueClockAware {
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
         this.sessionRegistry = sessionRegistryArg;
         this.killSwitchRegistry = killSwitchRegistryArg;
+        this.breachLevels = new BreachLevelStep(killSwitchRegistryArg.logBlocks());
         this.membershipService = membershipServiceArg;
         this.rateLimitChecker = rateLimitCheckerArg;
         this.positionStore = positionStoreArg;
@@ -458,7 +462,55 @@ public final class PreTradeValidator implements VenueClockAware {
             final String senderCompId,
             final int restingOrderCount,
             final long transactTimeMs) {
+        String rejection = validateSteps(ctx, instrumentId, rateLimitCtx, msgType, firmId, transactTimeMs);
+        if (rejection == null) {
+            breachLevels.admitted(); // T-0587: a throttled firm's last admitted request
+        }
+        return rejection;
+    }
 
+    /// T-0587 review: the request this validator admitted last could not be dispatched, and is refused
+    /// as not processed: what admitting it changed of a throttled firm's last admitted time is put back,
+    /// so that the request's retry is not throttled ([BreachLevelStep#notDispatched]). The order-entry
+    /// thread, before its next check.
+    public void notDispatched() {
+        breachLevels.notDispatched();
+    }
+
+    /// T-0587: the breach-level step for a cancel (Feature 020's step 0; ADR 059, section 5): only
+    /// `halt` refuses one. The cancel translations call it before the rate limit.
+    ///
+    /// @param firmId the order's firm, 0 for none
+    /// @return `null` if the cancel passes, else its refusal's text
+    public @Nullable String breachCancelStep(final int firmId) {
+        return breachLevels.check(firmId, true);
+    }
+
+    /// T-0587: [#breachCancelStep] for a cancel of an order, refused with an `OrderCancelReject`
+    /// (`CxlRejReason` 99) when the order's firm is halted.
+    ///
+    /// @param order the order the cancel names
+    /// @param rejects where the refusal goes
+    /// @return whether the cancel was refused
+    boolean haltedCancelRefused(final MutableOrderContext order, final RejectSink rejects) {
+        String halted = breachCancelStep(order.firmId());
+        if (halted == null) {
+            return false;
+        }
+        rejects.rejectCancel(OeCodes.CXL_REJ_OTHER, order, halted);
+        return true;
+    }
+
+    /// T-0587: the breach-level step, for its clock (tests).
+    ///
+    /// @return the step
+    BreachLevelStep breachLevels() {
+        return breachLevels;
+    }
+
+    private @Nullable String validateSteps(final OrderContext ctx, final int instrumentId,
+            final @Nullable SessionRateLimitContext rateLimitCtx, final String msgType, final int firmId,
+            final long transactTimeMs) {
         lastSessionExposureChanged = false;
         lastPriorSessionNotional = -1L;
         lastSessionCounted = 0L;
@@ -472,6 +524,11 @@ public final class PreTradeValidator implements VenueClockAware {
             String entryRejection = entryChecks(ctx, instrumentId, firmId, transactTimeMs);
             if (entryRejection != null) {
                 return entryRejection;
+            }
+        } else {
+            String halted = breachLevels.check(firmId, true); // T-0587: a halted firm's cancel
+            if (halted != null) {
+                return halted;
             }
         }
 
@@ -517,6 +574,11 @@ public final class PreTradeValidator implements VenueClockAware {
         // Step 0: Kill switch block
         if (killSwitchRegistry.isBlocked(ctx.sessionId(), firmId, ctx.accountId())) {
             return "Kill switch active: order entry blocked";
+        }
+        // Step 0, T-0587 (ADR 059, section 5): the firm's breach level
+        String breach = breachLevels.check(firmId, false);
+        if (breach != null) {
+            return breach;
         }
 
         // Step 1a: peg orders rejected when peg is globally disabled
@@ -1192,9 +1254,13 @@ public final class PreTradeValidator implements VenueClockAware {
             return "Firm suspended";
         }
 
-        // RF-3: Kill switch not active
+        // RF-3: Kill switch not active; T-0587: nor a breach level that refuses new orders
         if (killSwitchRegistry.isBlocked(sessionId, firmId, accountId)) {
             return "Kill switch active";
+        }
+        String breach = breachLevels.refusesNew(firmId);
+        if (breach != null) {
+            return breach;
         }
 
         // RF-4, T-0303 (Feature 011 Rule RF-TS): RFQs follow the order book; a request is taken only
@@ -1230,7 +1296,10 @@ public final class PreTradeValidator implements VenueClockAware {
         if (isFirmSuspended(firmId)) {
             return "Firm suspended";
         }
-        return killSwitchRegistry.isBlocked(sessionId, firmId, accountId) ? "Kill switch active" : null;
+        if (killSwitchRegistry.isBlocked(sessionId, firmId, accountId)) {
+            return "Kill switch active";
+        }
+        return breachLevels.refusesNew(firmId); // T-0587 (ADR 059, section 5)
     }
 
     /// T-0289: the order's notional for the limits, in currency × 10,000 on the instrument's

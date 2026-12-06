@@ -301,6 +301,20 @@ class AdminCommandRouterTest {
     }
 
     /// Simple stub transport that records the last command sent.
+    @Test
+    @DisplayName("T-0587: BREACH_RELEASE goes to the session layer, which serves it on the deciding gateway")
+    void breachReleaseGoesToTheSessionLayer() {
+        SimpleAdminCommand release = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.BREACH_RELEASE.wireValue()).withFirmId(7).withParameter(2L)
+            .withCorrelationId(5L);
+
+        AdminResponse response = router.route(release, "op");
+
+        assertThat(response.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
+        assertThat(sessionTransport.lastCommand).isSameAs(release);
+        assertThat(sequencerTransport.lastCommand).isNull();
+    }
+
     static class RecordingTransport implements AdminTransport {
         @Nullable AdminCommand lastCommand;
         boolean shouldTimeout;

@@ -20,10 +20,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
@@ -128,6 +132,70 @@ class VenueEventEmissionTest {
                 .quantity(99).accountId(9));
 
         assertThat(logged(EventType.KILL_SWITCH_ACK)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BreachAction.class, names = {"CANCEL_ALL", "HALT"})
+    @DisplayName("a cancelling breach level cancels the firm on every instrument and is acknowledged once")
+    void aCancellingBreachLevelCancelsTheFirmOnEveryInstrumentAndIsAcknowledgedOnce(final BreachAction action) {
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(buy(102, MSFT, PRICE));
+
+        long breachSeq = dispatch(breachLevel(action));
+
+        assertThat(session.execTypes(101)).contains(ExecType.CANCELLED.wireValue());
+        assertThat(session.execTypes(102)).contains(ExecType.CANCELLED.wireValue());
+        List<MatchingEvent> acks = logged(EventType.BREACH_LEVEL_ACK);
+        assertThat(acks).hasSize(1);
+        MatchingEvent ack = acks.get(0);
+        assertThat(ack.orderId()).as("firm").isEqualTo(1L);
+        assertThat(ack.execType()).as("limit").isEqualTo(BreachLimit.FIRM_RESTING_ORDERS.wireValue());
+        assertThat(ack.fillPrice()).as("action").isEqualTo(action.wireValue());
+        assertThat(ack.fillQuantity()).as("bit set").isEqualTo(0b101L);
+        assertThat(ack.leavesQuantity()).as("command seqNo").isEqualTo(breachSeq);
+        assertThat(ack.cumulativeQuantity()).as("gap").isEqualTo(250_000_000L);
+        assertThat(ack.receiptTimestampNs()).as("highest operator limit").isEqualTo(40L);
+        assertThat(ack.fillId()).as("digest").isEqualTo(0x5EED_1234L);
+        assertThat(ack.eventSeqNo()).isZero();
+        assertThat(ack.clOrdId()).isEmpty();
+        assertThat(session.count(EventType.BREACH_LEVEL_ACK)).as("not delivered to sessions").isZero();
+        assertThat(logged(EventType.KILL_SWITCH_ACK)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BreachAction.class, names = {"NONE", "ALERT", "THROTTLE", "REJECT_NEW"})
+    @DisplayName("a breach level that does not cancel changes no order and is acknowledged once")
+    void aBreachLevelThatDoesNotCancelChangesNoOrderAndIsAcknowledgedOnce(final BreachAction action) {
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(buy(102, MSFT, PRICE));
+
+        dispatch(breachLevel(action));
+
+        assertThat(session.execTypes(101)).doesNotContain(ExecType.CANCELLED.wireValue());
+        assertThat(session.execTypes(102)).doesNotContain(ExecType.CANCELLED.wireValue());
+        List<MatchingEvent> acks = logged(EventType.BREACH_LEVEL_ACK);
+        assertThat(acks).hasSize(1);
+        assertThat(acks.get(0).fillPrice()).as("action").isEqualTo(action.wireValue());
+    }
+
+    @Test
+    @DisplayName("a breach level with an action this build does not know changes no order")
+    void aBreachLevelWithAnUnknownActionChangesNoOrder() {
+        dispatch(buy(101, AAPL, PRICE));
+
+        dispatch(breachLevel(BreachAction.NONE).orderType(77));
+
+        assertThat(session.execTypes(101)).doesNotContain(ExecType.CANCELLED.wireValue());
+        assertThat(logged(EventType.BREACH_LEVEL_ACK)).extracting(MatchingEvent::fillPrice).containsExactly(77L);
+    }
+
+    @Test
+    @DisplayName("a breach level is venue-wide: it reaches every instrument, and so a moving one")
+    void aBreachLevelIsVenueWide() {
+        MatchingCommand breach = breachLevel(BreachAction.ALERT);
+
+        assertThat(MatchingInstruments.isVenueWide(breach)).isTrue();
+        assertThat(MatchingInstruments.affects(breach, MSFT)).isTrue();
     }
 
     @Test
@@ -434,6 +502,19 @@ class VenueEventEmissionTest {
 
     private static MutableMatchingCommand buy(final long orderId, final int instrumentId, final long price) {
         return MatchingCommandFixtures.limitBuy(orderId, price, 10).instrumentId(instrumentId);
+    }
+
+    private static MutableMatchingCommand breachLevel(final BreachAction action) {
+        return new MutableMatchingCommand()
+                .commandType(CommandType.BREACH_LEVEL.wireValue())
+                .instrumentId(-1)
+                .firmId(1)
+                .side(BreachLimit.FIRM_RESTING_ORDERS.wireValue())
+                .quantity(0b101L)
+                .orderType(action.wireValue())
+                .minQuantity(0x5EED_1234L)
+                .stopPrice(250_000_000L)
+                .price(40L);
     }
 
     private static MutableMatchingCommand sell(final long orderId, final int instrumentId, final long price) {

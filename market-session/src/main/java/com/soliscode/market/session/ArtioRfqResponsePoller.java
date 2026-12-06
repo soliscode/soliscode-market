@@ -1109,11 +1109,15 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// mapper (ADR 021): a kill switch or suspension, or an exceeded limit; every other refusal 0.
     int ordRejReason(final String text) {
         RejectCause cause = ValidationCauses.infer(text);
-        if (cause != RejectCause.KILL_SWITCH_ACTIVE && cause != RejectCause.EXCEEDS_LIMIT) {
+        if (cause != RejectCause.KILL_SWITCH_ACTIVE && cause != RejectCause.EXCEEDS_LIMIT
+                && cause != RejectCause.BREACH_LEVEL) {
             return 0;
         }
         RejectCodeMapper mapper = rejectCodes;
-        return mapper != null ? mapper.ordRejReason(cause) : cause == RejectCause.EXCEEDS_LIMIT ? 3 : 2;
+        if (mapper != null) {
+            return mapper.ordRejReason(cause);
+        }
+        return cause == RejectCause.EXCEEDS_LIMIT ? 3 : cause == RejectCause.BREACH_LEVEL ? 99 : 2;
     }
 
     /// T-0308: the venue's reject codes, for a refused acceptance's OrdRejReason; without them a limit

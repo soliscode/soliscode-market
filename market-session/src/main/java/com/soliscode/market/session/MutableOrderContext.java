@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.session;
 
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.ExecType;
@@ -38,12 +40,22 @@ import com.soliscode.market.api.WideSum;
 /// Thread safety: session thread (T1) only — no synchronization.
 public final class MutableOrderContext {
 
+    /// T-0587 review — no one has claimed this suspended order's end ([#claimSuspendedEnd]).
+    public static final int END_UNCLAIMED = 0;
+    /// T-0587 review — the client's cancel claimed this suspended order's end.
+    public static final int END_BY_CLIENT = 1;
+    /// T-0587 review — the venue (the block sweep, for a breach level) claimed this suspended order's end.
+    public static final int END_BY_VENUE = 2;
+
     /// [#closedStatus()] value: the order was cancelled.
     public static final char CLOSED_CANCELLED = '4';
     /// [#closedStatus()] value: the order expired.
     public static final char CLOSED_EXPIRED = 'C';
     /// [#closedStatus()] value: the order was rejected when it was entered.
     public static final char CLOSED_REJECTED = '8';
+
+    private static final AtomicIntegerFieldUpdater<MutableOrderContext> SUSPENDED_END_CLAIM =
+            AtomicIntegerFieldUpdater.newUpdater(MutableOrderContext.class, "suspendedEndClaim");
 
     private final OrderContext immutable;
     /// T-0286 — the order's current terms: the order as entered, or as its latest replace the
@@ -106,6 +118,17 @@ public final class MutableOrderContext {
     /// (`ExecutionReportBuilder.buildSuspended` /
     /// `buildSuspendedCancel`).
     private volatile boolean suspended;
+    /// T-0587 review — `true` once a suspended order's entry is in its shard's dispatch (or the order
+    /// came from a read-back, whose entry is in the log): only then may the sweep send its end, which
+    /// must follow the entry. Written by the order-entry thread before it checks the firm's breach
+    /// state; the poller's scan of suspended orders reads it after it publishes that state
+    /// ([BlockSweep#onSuspendedSent]).
+    private volatile boolean suspendedEntrySent;
+    /// T-0587 review — who is ending this suspended order: [#END_UNCLAIMED], [#END_BY_CLIENT] or
+    /// [#END_BY_VENUE]. The client's cancel (order-entry thread) and the block sweep (the poller's or the
+    /// decider's thread) each take it by compare-and-set before they dispatch the order's end, so that
+    /// one end only is sent; a dispatch that fails gives it back.
+    private volatile int suspendedEndClaim;
 
     private volatile @Nullable String currentClOrdId;
     // saved before each replace so EXEC_REPLACE can emit OrigClOrdID (tag 41)
@@ -670,6 +693,33 @@ public final class MutableOrderContext {
     /// the only v1 exit from suspended is a participant cancel that
     /// removes the context from `OrderContextStore` entirely.
     public void markSuspended() { this.suspended = true; }
+
+    /// T-0587 review — whether this suspended order's entry has been dispatched to its shard (or read
+    /// back from the log), so that its end can follow it.
+    /// @return `true` once [#markSuspendedEntrySent] was called
+    public boolean isSuspendedEntrySent() { return suspendedEntrySent; }
+
+    /// T-0587 review — marks this suspended order's entry as dispatched to its shard (or read back).
+    public void markSuspendedEntrySent() { this.suspendedEntrySent = true; }
+
+    /// T-0587 review — claims this suspended order's end for one party, if no one has claimed it. The
+    /// party that takes the claim sends the end; any other sends nothing.
+    /// @param by [#END_BY_CLIENT] or [#END_BY_VENUE]
+    /// @return `true` if this call took the claim
+    public boolean claimSuspendedEnd(final int by) {
+        return SUSPENDED_END_CLAIM.compareAndSet(this, END_UNCLAIMED, by);
+    }
+
+    /// T-0587 review — gives back a claim on this suspended order's end whose dispatch failed, so that
+    /// a retry (the sweep's, or the client's next cancel) can take it.
+    /// @param by the party that holds the claim
+    public void releaseSuspendedEnd(final int by) {
+        SUSPENDED_END_CLAIM.compareAndSet(this, by, END_UNCLAIMED);
+    }
+
+    /// T-0587 review — who has claimed this suspended order's end.
+    /// @return [#END_UNCLAIMED], [#END_BY_CLIENT] or [#END_BY_VENUE]
+    public int suspendedEndClaim() { return suspendedEndClaim; }
 
     /// Records a fill: increments cumQty and cumNotional, decrements leavesQty.
     ///

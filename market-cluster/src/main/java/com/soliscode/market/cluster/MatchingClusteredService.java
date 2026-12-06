@@ -31,6 +31,7 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.CollarReference;
+import com.soliscode.market.matching.ControlAck;
 import com.soliscode.market.matching.InstrumentBookSnapshots;
 import com.soliscode.market.matching.MarketOrderPriceProtection;
 import com.soliscode.market.matching.MatchingClock;
@@ -137,6 +138,8 @@ public final class MatchingClusteredService implements ClusteredService {
     private final UnsafeBuffer replyBuffer = new UnsafeBuffer(new byte[ClusterProtocol.REPLY_LENGTH]);
     /// T-0511: the answer to an order, a cancel or a replace past the fill id's range.
     private final MutableMatchingEvent exhaustedEvent = new MutableMatchingEvent();
+    /// T-0587: the acknowledgement of a kill switch, release or breach level, reused.
+    private final ControlAck controlAck = new ControlAck();
 
     private @Nullable Cluster cluster;
     private @Nullable MatchingVenue venue;
@@ -714,6 +717,12 @@ public final class MatchingClusteredService implements ClusteredService {
 
     /// Applies a command. T-0520: a new order's entry holds its client block behind the command;
     /// only the command's bytes are copied and decoded here.
+    ///
+    /// T-0587 (ADR 059, section 3): after a kill switch, a release or a breach level has been
+    /// applied, the service writes its acknowledgement to the output, once, as an event
+    /// (`KILL_SWITCH_ACK` or `BREACH_LEVEL_ACK`, laid out as [ControlAck] says, with session 0 so that every
+    /// gateway keeps it): the engine writes these to the event log only, which a member has not.
+    /// It is an echo of the command; the service keeps nothing of it.
     private void applyCommand(final DirectBuffer buffer, final int body) {
         commandView.putBytes(0, buffer, body, ClusterProtocol.COMMAND_LENGTH);
         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
@@ -723,6 +732,9 @@ public final class MatchingClusteredService implements ClusteredService {
             venue().instruments().dispatch(commandNumber, command);
         } finally {
             output.echoClOrdId(0L, commandView, CLORDID_OFFSET);
+        }
+        if (controlAck.set(command, commandNumber, clockNanos)) {
+            output.send(controlAck);
         }
         if (!tapped.isEmpty()) {
             tap(command, buffer, body);

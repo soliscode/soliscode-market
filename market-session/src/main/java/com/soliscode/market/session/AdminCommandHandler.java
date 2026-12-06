@@ -11,11 +11,12 @@ import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.KillSwitchScope;
 
 /// Handles session-layer admin commands from the admin transport.
 ///
-/// Processes `BLOCK_TARGET`, `UNBLOCK_TARGET`, kill-switch commands, and forwards
+/// Processes `BLOCK_TARGET`, `UNBLOCK_TARGET`, kill-switch commands, `BREACH_RELEASE` (T-0587), and forwards
 /// session-specific queries to `SessionAdminCommandHandler`.
 ///
 /// Thread safety: called from the admin command listener thread (single dedicated thread).
@@ -27,6 +28,8 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
     private final SessionAdminCommandHandler sessionAdminHandler;
     @SuppressWarnings("UnusedVariable") // wired for future participant lookup on admin commands
     private final SessionRegistry sessionRegistry;
+    /// T-0587: where `BREACH_RELEASE` goes; the decider where this process decides breach levels.
+    private volatile BreachReleases breachReleases = BreachReleases.NOT_DECIDER;
 
     /// Creates a handler wired to the kill-switch registry and session admin handler.
     ///
@@ -40,6 +43,14 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
         this.killSwitchRegistry = killSwitchRegistryArg;
         this.sessionAdminHandler = sessionAdminHandlerArg;
         this.sessionRegistry = sessionRegistryArg;
+    }
+
+    /// T-0587 (ADR 059, section 4): sets where `BREACH_RELEASE` goes. Left unset, the process does not
+    /// decide breach levels, and refuses it with a text that names the decider.
+    ///
+    /// @param releases the decider, or a refusal of this process's own
+    public void setBreachReleases(final BreachReleases releases) {
+        this.breachReleases = releases;
     }
 
     @Override
@@ -69,6 +80,8 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
             return handleUnblockTarget(command);
         } else if (type == AdminCommandType.QUERY_BLOCKED.wireValue()) {
             return ok(command.correlationId(), blockedJson());
+        } else if (type == AdminCommandType.BREACH_RELEASE.wireValue()) {
+            return handleBreachRelease(command);
         } else if (type == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()
                 || type == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()
                 || type == AdminCommandType.QUERY_ALL_SESSIONS.wireValue()
@@ -147,6 +160,26 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
         String verb = block ? "blocked" : "unblocked";
         LOG.warn("Kill-switch {} {} {}", scope, id, verb);
         return ok(command.correlationId(), scope + " " + id + " " + verb);
+    }
+
+    /// T-0587 (ADR 059, section 4): `BREACH_RELEASE` of the firm in `firmId` and the limit in
+    /// `parameter`, served by the decider alone. Its answer is
+    /// `{"firmId":…,"limit":"…","detail":"…"}`.
+    private AdminResponse handleBreachRelease(final AdminCommand command) {
+        BreachLimit limit = BreachLimit.fromWireValue(command.parameter());
+        if (limit == null || command.firmId() <= 0) {
+            return response(AdminResponseStatus.BAD_REQUEST.wireValue(), command.correlationId(),
+                    "BREACH_RELEASE needs a firm and a limit (1 firm open exposure, 2 firm resting orders): firm "
+                            + command.firmId() + ", limit " + command.parameter());
+        }
+        BreachReleases.Outcome outcome = breachReleases.release(command.firmId(), limit);
+        if (!outcome.served()) {
+            LOG.warn("BREACH_RELEASE of firm {} {} refused: {}", command.firmId(), limit, outcome.text());
+            return response(AdminResponseStatus.INVALID_STATE.wireValue(), command.correlationId(), outcome.text());
+        }
+        LOG.warn("BREACH_RELEASE of firm {} {}: {}", command.firmId(), limit, outcome.text());
+        return ok(command.correlationId(), "{\"firmId\":" + command.firmId() + ",\"limit\":\"" + limit
+                + "\",\"detail\":\"" + outcome.text().replace("\\", "\\\\").replace("\"", "\\\"") + "\"}");
     }
 
     /// T-0190: `QUERY_BLOCKED` — the current kill-switch blocks, as

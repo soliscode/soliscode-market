@@ -17,6 +17,9 @@ import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
 
 /// T-0543 (ADR 056, section 4) — what a gateway asks a replica, and what the replica answers: its
@@ -60,7 +63,9 @@ public final class ReadBackProtocol {
     /// record's format, as a checkpoint's version does. T-0522 (ADR 057): 2, with 32-bit sessions
     /// and order ids that carry the producer. T-0584 (ADR 058): 3, with the producer's own
     /// positions and daily volumes in a state, client blocks of version 3, and the totals' ask.
-    public static final int VERSION = 3;
+    /// T-0587 (ADR 059): 4, with every shard's kill-switch blocks and breach states in a state, and
+    /// each open order's origin record.
+    public static final int VERSION = 4;
     /// A message's type: a request.
     public static final int REQUEST = 1;
     /// A message's type: a part of an answer.
@@ -174,14 +179,25 @@ public final class ReadBackProtocol {
         private final boolean suspended;
         private final ReadBackState.After now;
         private final String senderCompId;
+        private final long originRecord;
 
         Order(final int shardArg, final long orderIdArg, final boolean suspendedArg, final ReadBackState.After nowArg,
-                final String senderCompIdArg) {
+                final String senderCompIdArg, final long originRecordArg) {
             this.shard = shardArg;
             this.orderId = orderIdArg;
             this.suspended = suspendedArg;
             this.now = nowArg;
             this.senderCompId = senderCompIdArg;
+            this.originRecord = originRecordArg;
+        }
+
+        /// T-0587 (ADR 059, section 3): the number of the first output record of the order's entry
+        /// in its shard (its origin, ADR 055): a gateway sweeps the order if a block of its target in
+        /// the shard began before it.
+        ///
+        /// @return the record number
+        public long originRecord() {
+            return originRecord;
         }
 
         /// The shard whose log holds the order.
@@ -233,7 +249,8 @@ public final class ReadBackProtocol {
             long closedAt) {
     }
 
-    /// A replica's state as of a fence: everything of one producer.
+    /// A replica's state as of a fence: everything of one producer, and every shard's blocks and
+    /// breach states.
     ///
     /// @param heading the replica's heading when the state was taken: its places are the state's
     /// @param highestCount the highest count (the low 48 bits) among the order ids of the
@@ -242,8 +259,13 @@ public final class ReadBackProtocol {
     /// @param used every used `ClOrdID` of the producer
     /// @param positions T-0584: the producer's rows of the replica's positions
     /// @param volumes T-0584: the producer's rows of the replica's daily volumes
+    /// @param blocks T-0587: every shard's blocked kill-switch targets, of every producer, in the
+    ///        order of shard, scope and target
+    /// @param breaches T-0587: every shard's breach states, of every firm, in the order of shard,
+    ///        firm and limit
     public record State(Heading heading, long highestCount, List<Order> orders, List<UsedClOrdId> used,
-            List<OwnPosition> positions, List<OwnVolume> volumes) {
+            List<OwnPosition> positions, List<OwnVolume> volumes, List<KillSwitchBlock> blocks,
+            List<BreachState> breaches) {
 
         /// Copies the lists.
         public State {
@@ -251,9 +273,25 @@ public final class ReadBackProtocol {
             used = List.copyOf(used);
             positions = List.copyOf(positions);
             volumes = List.copyOf(volumes);
+            blocks = List.copyOf(blocks);
+            breaches = List.copyOf(breaches);
         }
 
-        /// A state with no positions or daily volumes.
+        /// A state with no blocks or breach states.
+        ///
+        /// @param headingArg the heading
+        /// @param highestCountArg the highest count
+        /// @param ordersArg the open records
+        /// @param usedArg the used `ClOrdID`s
+        /// @param positionsArg the producer's positions
+        /// @param volumesArg the producer's daily volumes
+        public State(final Heading headingArg, final long highestCountArg, final List<Order> ordersArg,
+                final List<UsedClOrdId> usedArg, final List<OwnPosition> positionsArg,
+                final List<OwnVolume> volumesArg) {
+            this(headingArg, highestCountArg, ordersArg, usedArg, positionsArg, volumesArg, List.of(), List.of());
+        }
+
+        /// A state with no positions, daily volumes, blocks or breach states.
         ///
         /// @param headingArg the heading
         /// @param highestCountArg the highest count
@@ -263,6 +301,38 @@ public final class ReadBackProtocol {
                 final List<UsedClOrdId> usedArg) {
             this(headingArg, highestCountArg, ordersArg, usedArg, List.of(), List.of());
         }
+    }
+
+    /// T-0587 (ADR 059, sections 3 and 6): a target that a shard holds blocked by a kill switch, as
+    /// its records left it at the state's place. A gateway installs it, and sweeps its own open
+    /// orders of the target whose origin in the shard is after [#firstRecord].
+    ///
+    /// @param shard the shard
+    /// @param scope the kill switch's scope
+    /// @param target the session, firm or account
+    /// @param latestRecord the number of the shard's latest record of the target
+    /// @param firstRecord the number of the record that began its continuous block
+    public record KillSwitchBlock(int shard, KillSwitchScope scope, int target, long latestRecord,
+            long firstRecord) {
+    }
+
+    /// T-0587 (ADR 059, sections 3, 5 and 6): a firm's breach state of one limit in one shard, as the
+    /// shard's latest record of it left it at the state's place.
+    ///
+    /// @param shard the shard
+    /// @param firm the firm
+    /// @param limit the limit
+    /// @param bits the limit's bit set of active levels
+    /// @param action the limit's own action
+    /// @param gapNanos the throttle's gap, in nanoseconds; 0 if none
+    /// @param operatorLimit the highest limit under which an active `operator` level was set
+    /// @param digest the digest of the list of levels that the bits index
+    /// @param latestRecord the number of the latest record
+    /// @param refusingSince the number of the record that began the firm's unbroken refusing interval
+    ///        in the shard, over both limits ([BreachAction#REJECT_NEW] or stronger; T-0587 review);
+    ///        0 when this limit's state is not refusing
+    public record BreachState(int shard, int firm, BreachLimit limit, long bits, BreachAction action, long gapNanos,
+            long operatorLimit, long digest, long latestRecord, long refusingSince) {
     }
 
     /// T-0584 (ADR 058, section 4): a row of the producer's own positions.
@@ -394,6 +464,7 @@ public final class ReadBackProtocol {
                 out.writeBoolean(record.suspended());
                 writeText(out, record.senderCompId());
                 writeAfter(out, ReadBackState.After.of(record));
+                out.writeLong(record.firstRecordNumber()); // T-0587: the origin, for the sweep
             }
             List<Map.Entry<ReadBackState.UsedKey, ReadBackState.Used>> used = new ArrayList<>();
             for (final Map.Entry<ReadBackState.UsedKey, ReadBackState.Used> entry : readBack.used().entrySet()) {
@@ -411,7 +482,49 @@ public final class ReadBackProtocol {
                 out.writeLong(entry.getValue().closedAt());
             }
             writeOwnTotals(out, state.totals(), producerId);
+            state.blockStates().write(out); // T-0587
         });
+    }
+
+    private static List<KillSwitchBlock> readBlocks(final DataInputStream in) throws IOException {
+        int count = in.readInt();
+        List<KillSwitchBlock> blocks = new ArrayList<>(Math.max(0, Math.min(count, 1 << 16)));
+        for (int i = 0; i < count; i++) {
+            int shard = in.readInt();
+            int scopeWire = in.readByte();
+            KillSwitchScope scope = KillSwitchScope.fromWireValue(scopeWire);
+            if (scope == null) {
+                throw new IOException("a kill switch of scope " + scopeWire);
+            }
+            int target = in.readInt();
+            long latest = in.readLong();
+            blocks.add(new KillSwitchBlock(shard, scope, target, latest, in.readLong()));
+        }
+        return blocks;
+    }
+
+    private static List<BreachState> readBreaches(final DataInputStream in) throws IOException {
+        int count = in.readInt();
+        List<BreachState> breaches = new ArrayList<>(Math.max(0, Math.min(count, 1 << 16)));
+        for (int i = 0; i < count; i++) {
+            int shard = in.readInt();
+            int firm = in.readInt();
+            int limitWire = in.readByte();
+            long bits = in.readLong();
+            int actionWire = in.readByte();
+            BreachLimit limit = BreachLimit.fromWireValue(limitWire);
+            BreachAction action = BreachAction.fromWireValue(actionWire);
+            if (limit == null || action == null) {
+                throw new IOException("a breach state of limit " + limitWire + " and action " + actionWire);
+            }
+            long gap = in.readLong();
+            long operatorLimit = in.readLong();
+            long digest = in.readLong();
+            long latest = in.readLong();
+            breaches.add(new BreachState(shard, firm, limit, bits, action, gap, operatorLimit, digest, latest,
+                    in.readLong()));
+        }
+        return breaches;
     }
 
     /// T-0584: the producer's own rows of the positions and the daily volumes.
@@ -516,7 +629,8 @@ public final class ReadBackProtocol {
                 long orderId = in.readLong();
                 boolean suspended = in.readBoolean();
                 String sender = readText(in);
-                orders.add(new Order(shard, orderId, suspended, readAfter(in), sender));
+                ReadBackState.After after = readAfter(in);
+                orders.add(new Order(shard, orderId, suspended, after, sender, in.readLong()));
             }
             int usedCount = in.readInt();
             List<UsedClOrdId> used = new ArrayList<>(usedCount);
@@ -545,7 +659,8 @@ public final class ReadBackProtocol {
                 long quantity = in.readLong();
                 volumes.add(new OwnVolume(account, instrument, shard, quantity, in.readLong()));
             }
-            return new State(heading, highestCount, orders, used, positions, volumes);
+            List<KillSwitchBlock> blocks = readBlocks(in);
+            return new State(heading, highestCount, orders, used, positions, volumes, blocks, readBreaches(in));
         });
     }
 

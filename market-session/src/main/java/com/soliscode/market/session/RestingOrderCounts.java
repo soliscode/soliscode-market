@@ -130,6 +130,14 @@ public final class RestingOrderCounts {
         total++;
     }
 
+    /// T-0587 (ADR 059, section 2): the firm limit, which a firm's breach levels of resting orders
+    /// are a percentage of.
+    ///
+    /// @return `max-firm-resting-orders`; 0 or less for none
+    public int firmLimit() {
+        return maxPerFirm;
+    }
+
     /// T-0584 (ADR 058, section 5): whether a firm limit is set.
     ///
     /// @return `true` if `max-firm-resting-orders` is above 0

@@ -89,21 +89,23 @@ class GatewayTotalsTest {
         PreTradeValidator validator = mock(PreTradeValidator.class);
         SessionRegistry sessions = new SessionRegistry();
         assertThat(GatewayTotals.start(env(Map.of()), mock(Aeron.class), List.of(new ShardFreshness()),
-                List.of("127.0.0.1:1"), "127.0.0.1", 1, sessions, validator, null)).as("one gateway").isNull();
+                List.of("127.0.0.1:1"), "127.0.0.1", 1, sessions, validator, null, BreachDecision.none()))
+                .as("one gateway").isNull();
         verify(validator, never()).setPublishedTotals(any());
 
         StandardEnvironment two = env(Map.of(GatewayCountCheck.GATEWAYS, "2"));
         List<@Nullable ShardFreshness> missing = new ArrayList<>();
         missing.add(null);
         assertThatThrownBy(() -> GatewayTotals.start(two, mock(Aeron.class), missing, List.of("127.0.0.1:1"),
-                "127.0.0.1", 1, sessions, validator, null)).isInstanceOf(IllegalStateException.class);
+                "127.0.0.1", 1, sessions, validator, null, BreachDecision.none()))
+                .isInstanceOf(IllegalStateException.class);
 
         try (MediaDriver driver = MediaDriver.launchEmbedded(new MediaDriver.Context().dirDeleteOnStart(true)
                 .threadingMode(ThreadingMode.SHARED));
                 Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()))) {
             SimpleMeterRegistry meters = new SimpleMeterRegistry();
             TotalsClient client = GatewayTotals.start(two, aeron, List.of(new ShardFreshness()),
-                    List.of("127.0.0.1:1"), "127.0.0.1", 1, sessions, validator, meters);
+                    List.of("127.0.0.1:1"), "127.0.0.1", 1, sessions, validator, meters, BreachDecision.none());
             assertThat(client).isNotNull();
             verify(validator).setPublishedTotals(any());
             assertThat(meters.get("session.firm-totals.age").gauge().value()).as("no copy yet").isEqualTo(-1.0);
@@ -116,7 +118,7 @@ class GatewayTotalsTest {
             assertThat(meters.get("session.firm-totals.stale-rejections").functionCounter().count()).isZero();
             Objects.requireNonNull(client).close();
             TotalsClient without = GatewayTotals.start(two, aeron, List.of(new ShardFreshness()),
-                    List.of("127.0.0.1:1"), "127.0.0.1", 1, sessions, null, null);
+                    List.of("127.0.0.1:1"), "127.0.0.1", 1, sessions, null, null, BreachDecision.none());
             assertThat(without).as("no checks in this process: the copy is still kept").isNotNull();
             Objects.requireNonNull(without).close();
         }

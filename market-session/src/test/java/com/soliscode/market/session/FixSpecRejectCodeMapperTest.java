@@ -62,6 +62,7 @@ class FixSpecRejectCodeMapperTest {
     @DisplayName("kill switch active maps to 2 exchange closed")
     void killSwitchActiveMapsTo2ExchangeClosed() {
         assertThat(mapper.ordRejReason(RejectCause.KILL_SWITCH_ACTIVE)).isEqualTo(2);
+        assertThat(mapper.ordRejReason(RejectCause.BREACH_LEVEL)).isEqualTo(99); // T-0587: Other
     }
 
     /// T-0260: a refusal for a limit on open orders is "Exceeds limit".
@@ -182,6 +183,7 @@ class FixSpecRejectCodeMapperTest {
                 RejectCause.WRONG_TRADING_PHASE,
                 RejectCause.AUCTION_FREEZE,
                 RejectCause.KILL_SWITCH_ACTIVE,
+                RejectCause.BREACH_LEVEL,
                 RejectCause.UNKNOWN_SYMBOL,
                 RejectCause.DUPLICATE_CLORDID,
                 RejectCause.EXCEEDS_LIMIT,

@@ -173,7 +173,7 @@ AdminResponse route(AdminCommand command, String operatorId);
 ```java
 // Immutable after construction — no synchronisation needed during routing
 private final AdminTransport sequencerTransport;   // for command types 1–9
-private final AdminTransport sessionTransport;     // for command types 10–14, 23–25
+private final AdminTransport sessionTransport;     // for command types 10–14, 23–25, and BREACH_RELEASE (72, T-0587)
 private final AdminTransport matchingTransport;    // for command types 20–22
 private final AdminTransport marketDataTransport;  // for QUERY_SYSTEM_HEALTH fan-out
 private final AdminCommandLogger logger;
@@ -285,6 +285,11 @@ ResponseEntity<?> unblockAccount(@PathVariable String accountId);
 
 @GetMapping("/kill-switch/blocked")
 ResponseEntity<?> queryBlocked();
+
+// T-0587 (ADR 059): BREACH_RELEASE (72) of a firm's limit, firm-open-exposure or firm-resting-orders;
+// 400 for an unknown limit or a firm id that is not positive; 409 on a gateway that is not the decider
+@PostMapping("/breach-levels/firm/{firmId}/{limit}/release")
+ResponseEntity<?> releaseBreachLevels(@PathVariable int firmId, @PathVariable String limit);
 
 @PostMapping("/participants/{compId}/suspend")
 ResponseEntity<?> suspendParticipant(@PathVariable String compId);
@@ -555,7 +560,9 @@ AdminCommandType fromSecurityTradingStatus(int securityTradingStatus, int subscr
  *
  * Standard values: 4=KILL_SWITCH_SESSION.
  * Vendor values: 5=SUSPEND_PARTICIPANT, 6=UNSUSPEND_PARTICIPANT, 7=QUERY_SESSION_DETAIL,
- *                8=UNBLOCK_SESSION, 9=UNBLOCK_FIRM, 10=UNBLOCK_ACCOUNT, 11=QUERY_BLOCKED.
+ *                8=UNBLOCK_SESSION, 9=UNBLOCK_FIRM, 10=UNBLOCK_ACCOUNT, 11=QUERY_BLOCKED,
+ *                14=BREACH_RELEASE (T-0587; its firm and limit from Username(553), firmId:limit,
+ *                by breachRelease(username), which ArtioAdminHandler calls).
  *
  * @param userRequestType the raw integer field value from FIX message
  * @return the AdminCommandType
@@ -777,3 +784,4 @@ The full `AdminProperties` record is a standalone typed record in `market-admin`
 | Added dedicated SBE Wire Format section with correct templateId=7 for AdminCommand and templateId=8 for AdminResponse | New section: SBE Wire Format | CM-15: the existing design did not include an explicit SBE template ID section in the module document; the templateId values must be stated clearly and correctly to avoid collision with RfqCommand (templateId=5) and RfqEvent (templateId=6). |
 | Updated SBE encoding scope design note to state templateId=7 for AdminCommand and templateId=8 for AdminResponse | Design Notes: SBE encoding scope | CM-15: corrected templateId values to match the authoritative allocation table in `java-conventions.md` (1=MatchingCommand, 2=MatchingEvent, 3=PriceReference, 4=BookChanged, 5=RfqCommand, 6=RfqEvent, 7=AdminCommand, 8=AdminResponse). |
 | Added `AdminInstrumentResolver` design note explaining distinction from other registry concepts | Design Notes: AdminInstrumentResolver vs domain registries | CM-18: documents the naming rationale and scope boundaries of the renamed class to prevent future confusion. |
+| Added `BREACH_RELEASE` (72): `AdminCommandRouter` sends it to the session process; `AdminRestController.releaseBreachLevels` (`POST /admin/breach-levels/firm/{firmId}/{limit}/release`); `AdminFIXTranslator` maps `UserRequestType` 14 and parses `Username` as `firmId:limit` (`breachRelease`, `BreachTarget`); `ArtioAdminHandler` sets the firm and limit, and answers a bad `Username` with UserStatus Other | AdminCommandRouter, AdminRestController, AdminFIXTranslator | T-0587 (ADR 059 §4): an operator's release of a firm's breach levels, served by the deciding gateway |

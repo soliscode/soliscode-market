@@ -57,7 +57,7 @@ public final class FixSpecRejectCodeMapper implements RejectCodeMapper {
                  UNSUPPORTED_QTY_TYPE,
                  UNSUPPORTED_TRADING_SESSION -> 11;
             case REQUIRED_FIELD_MISSING,
-                 INVALID_REQUEST_FIELD, ORDER_TOO_LONG -> 99;
+                 INVALID_REQUEST_FIELD, ORDER_TOO_LONG, BREACH_LEVEL -> 99;
             case WRONG_TRADING_PHASE,
                  AUCTION_FREEZE -> 4;
             case KILL_SWITCH_ACTIVE -> 2;

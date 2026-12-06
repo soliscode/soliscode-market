@@ -13,8 +13,11 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.aggregation.AggregationException.Reason;
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.cluster.ClientBlockReader;
@@ -128,7 +131,39 @@ public final class RecordApplier {
         } else if (event.eventType() == EventType.EOD_CUT.wireValue()) {
             records.readBack().dayEnd(shard); // T-0543: a logged-off session's tail is cut at the day end
             records.totals().dayEnd(shard); // T-0584: the shard's daily volumes
+        } else if (event.eventType() == EventType.KILL_SWITCH_ACK.wireValue()) {
+            killSwitch(shard, place, event);
+        } else if (event.eventType() == EventType.BREACH_LEVEL_ACK.wireValue()) {
+            breach(shard, place, event);
         }
+    }
+
+    /// T-0587 (ADR 059, section 6): a kill switch's or its release's record: the target in the
+    /// order id, the scope in the exec type, and 1 for a block or 0 for a release in the fill price.
+    private void killSwitch(final int shard, final Place place, final MatchingEvent event) {
+        KillSwitchScope scope = KillSwitchScope.fromWireValue(event.execType());
+        if (scope == null || event.fillPrice() < 0L || event.fillPrice() > 1L) {
+            throw new AggregationException(Reason.BAD_RECORD, "the kill switch's record " + place.recordNumber()
+                    + " of shard " + shard + " has scope " + event.execType() + " and state " + event.fillPrice());
+        }
+        records.blockStates().killSwitch(new BlockStates.BlockKey(shard, scope, (int) event.orderId()),
+                event.fillPrice() == 1L, place.recordNumber());
+    }
+
+    /// T-0587 (ADR 059, section 6): a breach level's record: the firm in the order id, the limit in
+    /// the exec type, the action in the fill price, the bit set in the fill quantity, the gap in the
+    /// cumulative quantity, the highest `operator` limit in the receipt time and the digest in the
+    /// fill id.
+    private void breach(final int shard, final Place place, final MatchingEvent event) {
+        BreachLimit limit = BreachLimit.fromWireValue(event.execType());
+        BreachAction action = BreachAction.fromWireValue(event.fillPrice());
+        if (limit == null || action == null) {
+            throw new AggregationException(Reason.BAD_RECORD, "the breach level's record " + place.recordNumber()
+                    + " of shard " + shard + " has limit " + event.execType() + " and action " + event.fillPrice());
+        }
+        records.blockStates().breach(new BlockStates.BreachKey(shard, (int) event.orderId(), limit),
+                event.fillQuantity(), action, event.cumulativeQuantity(), event.receiptTimestampNs(), event.fillId(),
+                place.recordNumber());
     }
 
     /// T-0543: a replace's own `ClOrdID` is a used one, whether the engine applies the replace or

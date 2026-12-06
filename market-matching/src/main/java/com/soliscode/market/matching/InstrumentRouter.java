@@ -11,7 +11,7 @@ import com.soliscode.market.api.MatchingCommand;
 ///
 /// Used by recovery replay. Matching commands go through [MatchingInstruments#dispatch] — the same
 /// routing the live `MatchingShard` loop applies (T-0202): fan-out commands (CANCEL_ALL,
-/// CANCEL_ALL_DAY, KILL_SWITCH_*, RESET, and STATE_TRANSITION for instrument −1) reach every
+/// CANCEL_ALL_DAY, KILL_SWITCH_*, BREACH_LEVEL, RESET, and STATE_TRANSITION for instrument −1) reach every
 /// instrument's processor, every other command reaches the processor of its `instrumentId`.
 /// Admin commands go to the `AdminCommandProcessor`.
 ///

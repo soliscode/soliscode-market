@@ -19,6 +19,7 @@ import com.soliscode.market.api.AuctionResult;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.BreachAction;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.EventJournal;
@@ -840,6 +841,18 @@ public final class InstrumentProcessor implements Runnable {
         orderManager.cancelAllForAccount(accountId, this::routeEvent, matchingEngine);
     }
 
+    /// T-0587 (ADR 059, section 3): a breach level of a firm. When its action is `CANCEL_ALL` or
+    /// `HALT` this instrument cancels the firm's orders, as a firm's kill switch does; any other
+    /// action, or one this build does not know, changes no order. Nothing of it is kept.
+    ///
+    /// @param command the `BREACH_LEVEL` command
+    void onBreachLevel(final MatchingCommand command) {
+        BreachAction action = BreachAction.fromWireValue(command.orderType());
+        if (action != null && action.isCancelling()) {
+            onKillSwitchFirm(command.firmId());
+        }
+    }
+
     // --- Command processing ---
 
     /// Processes a single sequenced command. Called from the event loop
@@ -935,12 +948,15 @@ public final class InstrumentProcessor implements Runnable {
         //     MatchingInstruments fans the command out to every instrument and emits the single
         //     KILL_SWITCH_ACK. A release has no order effect here (the block lives in the
         //     session layer); it is sequenced so it reaches the command and event logs.
+        //     T-0587: a breach level cancels the firm's orders here only when its action does.
         if (commandType == CommandType.KILL_SWITCH_SESSION.wireValue()) {
             onKillSwitchSession(command.sessionId());
         } else if (commandType == CommandType.KILL_SWITCH_FIRM.wireValue()) {
             onKillSwitchFirm(command.firmId());
         } else if (commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
             onKillSwitchAccount(command.accountId());
+        } else if (commandType == CommandType.BREACH_LEVEL.wireValue()) {
+            onBreachLevel(command);
         } else if (commandType != CommandType.KILL_SWITCH_RELEASE.wireValue()) {
             return false;
         }
@@ -1513,29 +1529,14 @@ public final class InstrumentProcessor implements Runnable {
         appendToEventLogOnly(venueEvent);
     }
 
-    /// T-0190: emits a [EventType#KILL_SWITCH_ACK] event to the event log only, confirming that a
-    /// sequenced kill switch or release has been applied by the matching layer. Called once per
-    /// command by `MatchingInstruments`, after the fan-out. Encoded in the envelope:
+    /// T-0190 / T-0587: writes the acknowledgement of a sequenced kill switch, release or breach
+    /// level ([EventType#KILL_SWITCH_ACK] or [EventType#BREACH_LEVEL_ACK]) to the event log only,
+    /// confirming that the matching layer has applied it. Called once per command by
+    /// `MatchingInstruments`, after the fan-out.
     ///
-    ///   - `orderId` = the target id (session, firm or account)
-    ///   - `execType` = the `KillSwitchScope` wire value
-    ///   - `fillPrice` = 1 for a block (kill switch), 0 for a release
-    ///   - `leavesQuantity` = the command's sequence number
-    ///
-    /// @param scopeWire the `KillSwitchScope` wire value
-    /// @param targetId the session, firm or account id
-    /// @param blocked `true` for a kill switch, `false` for a release
-    /// @param seqNo the command's sequence number
-    void emitKillSwitchAck(final int scopeWire, final int targetId, final boolean blocked, final long seqNo) {
-        venueEvent.reset();
-        venueEvent.eventType(EventType.KILL_SWITCH_ACK.wireValue())
-                .orderId(targetId & 0xFFFF_FFFFL)
-                .execType(scopeWire)
-                .fillPrice(blocked ? 1L : 0L)
-                .leavesQuantity(seqNo)
-                .executionTimestampNs(matchingEngine.clock().nanos())
-                .clOrdId("");
-        appendToEventLogOnly(venueEvent);
+    /// @param ack the acknowledgement, set for the command
+    void emitControlAck(final ControlAck ack) {
+        appendToEventLogOnly(ack);
     }
 
     /// Writes a venue-state event to the event log without delivering it to any session: these

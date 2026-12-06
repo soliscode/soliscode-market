@@ -18,6 +18,7 @@ import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
 
 /// T-0520 (ADR 054; ADR 041, "The client block in the log entry"): the client block of the new
 /// order that the translator is accepting, and its way to the matching shard.
@@ -45,12 +46,18 @@ public final class NewOrderBlocks {
     private long commandOrderId = NO_ORDER;
     /// The type of the command that the block goes with.
     private int commandType;
+    /// T-0587 review: the checks that accepted the command the block goes with, told if it cannot be
+    /// dispatched; `null` for none.
+    private @Nullable PreTradeValidator commandChecks;
     /// T-0543: the number of the client's message that the order-entry thread is translating.
     private long clientSequence;
     /// T-0543: is told of a suspended order that was accepted, and of one that its client ended:
     /// the expiry monitor, which ends a suspended good-till-date order at its expiry.
     private Consumer<MutableOrderContext> suspendedAccepted = ctx -> { };
     private LongConsumer suspendedEnded = orderId -> { };
+    /// T-0587 review: is told of a suspended order whose entry was just dispatched, after it is marked
+    /// so: the block sweep, which ends it if its firm is now at `cancel-all` or `halt`.
+    private Consumer<MutableOrderContext> suspendedSent = ctx -> { };
     private @Nullable SessionDispatcher dispatcher;
     private @Nullable Supplier<MatchingDispatchFailureHandler> failures;
 
@@ -78,6 +85,15 @@ public final class NewOrderBlocks {
         this.suspendedEnded = ended;
     }
 
+    /// T-0587 review (ADR 059, section 5): sets what checks a suspended order's firm once its entry is
+    /// dispatched ([BlockSweep#onSuspendedSent]), so that a `cancel-all` or `halt` read while the order
+    /// was being admitted still ends it.
+    ///
+    /// @param sent is told of a suspended order whose entry was dispatched; it must not block
+    public void afterSuspendedSent(final Consumer<MutableOrderContext> sent) {
+        this.suspendedSent = sent;
+    }
+
     /// Makes the block of a new order, replacing the last one.
     ///
     /// @param order the order
@@ -88,6 +104,7 @@ public final class NewOrderBlocks {
     boolean make(final OrderContext order, final @Nullable String account, final String senderCompId,
             final @Nullable CharSequence execInstText) {
         commandOrderId = NO_ORDER;
+        commandChecks = null;
         boolean suspended = (order.execInst() & ExecInstFlags.SUSPEND) != 0;
         return block.encode(suspended ? ClientBlock.TYPE_SUSPENDED : ClientBlock.TYPE_ORDER, order, account,
                 senderCompId, execInstText);
@@ -111,6 +128,7 @@ public final class NewOrderBlocks {
     boolean makeReplace(final OrderContext order, final MutableOrderContext original,
             final OeCancelReplaceView request, final String senderCompId, final boolean execInstChanges) {
         commandOrderId = NO_ORDER;
+        commandChecks = null;
         if (!block.encode(ClientBlock.TYPE_REPLACE, order,
                 request.hasAccount() ? request.account().toString() : original.account(), senderCompId,
                 execInstChanges && request.hasExecInst() ? request.rawExecInst() : null)) {
@@ -150,6 +168,7 @@ public final class NewOrderBlocks {
         counts(orderId, instrumentId, checks, false);
         commandOrderId = orderId;
         commandType = CommandType.NEW_ORDER.wireValue();
+        commandChecks = checks;
     }
 
     /// As [#acceptedReplace(long, long)], with what the checks counted for the order (T-0584).
@@ -161,6 +180,7 @@ public final class NewOrderBlocks {
         counts(orderId, instrumentId, checks, true);
         commandOrderId = orderId;
         commandType = CommandType.CANCEL_REPLACE.wireValue();
+        commandChecks = checks;
     }
 
     /// As [#sendSuspended(MutableOrderContext, long, RejectSink)], with what the checks counted for the
@@ -172,7 +192,11 @@ public final class NewOrderBlocks {
     /// @return as the other
     boolean sendSuspended(final MutableOrderContext order, final PreTradeValidator checks, final RejectSink rejects) {
         counts(order.orderId(), order.instrumentId(), checks, false);
-        return send(order, rejects);
+        if (send(order, rejects)) {
+            return true;
+        }
+        checks.notDispatched(); // T-0587 review: refused as not processed, so its retry is not throttled
+        return false;
     }
 
     /// The order whose block was made last is accepted, and its command is about to be dispatched.
@@ -184,6 +208,7 @@ public final class NewOrderBlocks {
         block.counted(counted);
         commandOrderId = orderId;
         commandType = CommandType.NEW_ORDER.wireValue();
+        commandChecks = null;
     }
 
     /// T-0543: the replace whose block was made last is accepted, and its command is about to be
@@ -195,6 +220,7 @@ public final class NewOrderBlocks {
         block.counted(counted);
         commandOrderId = orderId;
         commandType = CommandType.CANCEL_REPLACE.wireValue();
+        commandChecks = null;
     }
 
     /// Sends the entry of the suspended order whose block was made last. T-0543: the order is then
@@ -216,7 +242,9 @@ public final class NewOrderBlocks {
         Supplier<MatchingDispatchFailureHandler> handler = failures;
         if (shards == null || handler == null
                 || shards.dispatchSuspended(order.instrumentId(), block, clientSequence)) {
+            order.markSuspendedEntrySent(); // T-0587 review: before the sweep's check, which may end it
             suspendedAccepted.accept(order);
+            suspendedSent.accept(order);
             return true;
         }
         handler.get().onSuspendedDispatchFailure(order.orderId(), rejects);
@@ -231,6 +259,13 @@ public final class NewOrderBlocks {
     /// the order is marked as cancel-requested, takes the cancel's `ClOrdID`, and the sink is told;
     /// a later cancel of the same order sends no entry. The replies to the client are T-0496's.
     ///
+    /// T-0587 review: the client's cancel and the block sweep ([BlockSweep#endSuspended]) may end the
+    /// same order at once. Each claims the end first ([MutableOrderContext#claimSuspendedEnd]); the one
+    /// that takes it sends it, and gives it back if the shard refuses it. A cancel that finds the
+    /// venue's claim sends nothing and changes nothing: its `ClOrdID` is not the order's (the shard's
+    /// end carries none, so a read-back would not know it), and it is refused as too late, as a cancel
+    /// of an order the sweep has closed is.
+    ///
     /// @param order the order's context
     /// @param cancelClOrdId the cancel's `ClOrdID`
     /// @param store the contexts, in which the order takes the cancel's `ClOrdID`
@@ -238,10 +273,21 @@ public final class NewOrderBlocks {
     /// @return whether the entry was taken, or none was due
     boolean endCancelled(final MutableOrderContext order, final String cancelClOrdId, final OrderContextStore store,
             final RejectSink rejects) {
-        if (!order.isCancelRequested()) {
-            SessionDispatcher shards = dispatcher;
-            if (shards != null && !shards.dispatchSuspendedEnd(order.instrumentId(), order.orderId(),
-                    Transport.END_CANCELLED, cancelClOrdId, clientSequence)) {
+        if (order.isCancelRequested()) {
+            // A repeat: the order's end was taken already. Only the client's own end lets a later
+            // cancel take the order's ClOrdID; after the venue's it is too late.
+            if (order.suspendedEndClaim() == MutableOrderContext.END_BY_VENUE) {
+                rejects.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, order, "Order already terminal");
+                return true;
+            }
+        } else if (!order.claimSuspendedEnd(MutableOrderContext.END_BY_CLIENT)) {
+            // T-0587 review: decided on the claim's outcome alone, never on a second read of it (the
+            // venue may give its claim back in between): the venue is ending the order, so the cancel
+            // is too late and changes nothing.
+            rejects.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, order, "Order already terminal");
+            return true;
+        } else {
+            if (!sendEnd(order, cancelClOrdId)) {
                 return false;
             }
             order.setCancelRequested(true);
@@ -250,6 +296,22 @@ public final class NewOrderBlocks {
         store.updateClOrdId(order.orderId(), cancelClOrdId);
         rejects.onSuspendedCancel(order);
         return true;
+    }
+
+    /// Sends the client's end of a suspended order whose end it has claimed; a claim whose end is not
+    /// taken (refused, or thrown) is given back.
+    private boolean sendEnd(final MutableOrderContext order, final String cancelClOrdId) {
+        SessionDispatcher shards = dispatcher;
+        boolean taken = false;
+        try {
+            taken = shards == null || shards.dispatchSuspendedEnd(order.instrumentId(), order.orderId(),
+                    Transport.END_CANCELLED, cancelClOrdId, clientSequence);
+            return taken;
+        } finally {
+            if (!taken) {
+                order.releaseSuspendedEnd(MutableOrderContext.END_BY_CLIENT);
+            }
+        }
     }
 
     /// T-0543 (ADR 056, section 3): gives a cancel's command the cancel's own `ClOrdID`, so that the
@@ -267,7 +329,8 @@ public final class NewOrderBlocks {
     }
 
     /// Dispatches a command: with the block, if it is the command of the new order or of the
-    /// replace accepted last. T-0543: with the number of the client's message.
+    /// replace accepted last. T-0543: with the number of the client's message. T-0587 review: if that
+    /// command cannot be dispatched, the checks that accepted it are told ([PreTradeValidator#notDispatched]).
     ///
     /// @param shards the dispatcher to the matching shards
     /// @param command the command
@@ -275,7 +338,15 @@ public final class NewOrderBlocks {
     boolean dispatch(final SessionDispatcher shards, final MatchingCommand command) {
         if (command.commandType() == commandType && command.orderId() == commandOrderId) {
             commandOrderId = NO_ORDER; // one command for one block
-            return shards.dispatch(command, block, clientSequence);
+            PreTradeValidator checks = commandChecks;
+            commandChecks = null;
+            if (shards.dispatch(command, block, clientSequence)) {
+                return true;
+            }
+            if (checks != null) {
+                checks.notDispatched();
+            }
+            return false;
         }
         return shards.dispatch(command, clientSequence);
     }

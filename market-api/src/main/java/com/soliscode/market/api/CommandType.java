@@ -35,7 +35,24 @@ public enum CommandType {
     /// sequenced so the release is in the command log and acknowledged on the event log.
     /// `quantity` carries the `KillSwitchScope` wire value; the target id is in the field
     /// matching the scope (`sessionId`, `firmId` or `accountId`).
-    KILL_SWITCH_RELEASE(12);
+    KILL_SWITCH_RELEASE(12),
+    /// T-0587 (ADR 059, section 3): the breach levels of one firm-wide limit of one firm, as its
+    /// deciding gateway has them. It adds no field to the command; the fields carry:
+    ///
+    ///   - `firmId`: the firm
+    ///   - `side`: the limit, a [BreachLimit] wire value
+    ///   - `quantity`: the limit's bit set, one bit for each active level of the list it indexes
+    ///   - `orderType`: the limit's own action, a [BreachAction] wire value (the strongest of its
+    ///     active levels)
+    ///   - `minQuantity`: the digest of the list the bits index
+    ///   - `stopPrice`: the throttle's gap in nanoseconds (0 if none)
+    ///   - `price`: the highest limit under which an active `operator` level of the limit was set
+    ///
+    /// Venue-wide: it reaches every instrument of every shard. When the action
+    /// [cancels][BreachAction#isCancelling()], each instrument cancels the firm's orders, as a
+    /// firm's kill switch does; otherwise no order changes. The matching layer keeps no state of
+    /// it, and acknowledges it once per shard with an [EventType#BREACH_LEVEL_ACK].
+    BREACH_LEVEL(13);
 
     private final int wireValue;
 

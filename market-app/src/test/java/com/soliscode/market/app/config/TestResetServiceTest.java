@@ -132,6 +132,7 @@ class TestResetServiceTest {
         service.setSettlementReset(() -> ran.add("settlement"));
         service.addSettlementReset(() -> ran.add("rfq settlement"));
         service.setOpenOrderReset(() -> ran.add("open orders"));
+        service.setBreachDecisionReset(() -> ran.add("breach decision"));
 
         service.resetAll();
 
@@ -168,7 +169,7 @@ class TestResetServiceTest {
         verify(config, never()).reset(eq(UNCHANGED), any(), any());
         verify(config).reset(COLLAR, Principal.SYSTEM, "test reset");
         verify(config).reset(FEATURE, Principal.SYSTEM, "test reset");
-        assertThat(ran).containsExactly("open orders", "settlement", "rfq settlement");
+        assertThat(ran).containsExactly("open orders", "breach decision", "settlement", "rfq settlement");
 
         ArgumentCaptor<byte[]> frame = ArgumentCaptor.forClass(byte[].class);
         ArgumentCaptor<Integer> length = ArgumentCaptor.forClass(Integer.class);

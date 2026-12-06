@@ -1,0 +1,205 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package com.soliscode.market.aggregation;
+
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.util.Collections;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
+
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
+import com.soliscode.market.api.KillSwitchScope;
+
+/// T-0587 (ADR 059, sections 3 and 6) — a replica's blocks and breach states, for each shard, made
+/// only from the shards' `KILL_SWITCH_ACK` and `BREACH_LEVEL_ACK` records.
+///
+/// | Table | Key | Values |
+/// |---|---|---|
+/// | kill switches | shard, scope, target | the latest blocking record, the record that began the block |
+/// | breach states | shard, firm, limit | the latest record's values and number, the refusing state's first record |
+///
+/// **The record that began** a kill switch's block is the first blocking record of the target in
+/// the shard after its release, or since the start: a repeated block does not move it, and a
+/// release removes the row. A breach state is refusing while its action is
+/// [BreachAction#REJECT_NEW] or stronger; the record that began it is the firm's, over both limits:
+/// the first refusing record of either limit in the shard after a time when neither refused. A
+/// repeat, a stronger action, or a limit that stops refusing while the other still refuses does not
+/// move it; it ends when neither limit refuses, and a limit that is not refusing holds 0. A breach
+/// record with no bits and [BreachAction#NONE] removes the row. That record is what a gateway's
+/// sweep compares an order's origin with (ADR 059, section 3).
+///
+/// The tables are a function of the records applied, held in maps ordered by their keys, so that
+/// two replicas at the same places hold the same tables and write the same bytes.
+///
+/// Thread safety: none; the replica's one applying thread.
+public final class BlockStates {
+
+    /// A row of the kill switches' table.
+    ///
+    /// @param shard the shard whose record it is
+    /// @param scope the kill switch's scope
+    /// @param target the session, firm or account
+    public record BlockKey(int shard, KillSwitchScope scope, int target) implements Comparable<BlockKey> {
+        @Override
+        public int compareTo(final BlockKey other) {
+            int c = Integer.compare(shard, other.shard);
+            if (c == 0) {
+                c = Integer.compare(scope.wireValue(), other.scope.wireValue());
+            }
+            return c != 0 ? c : Integer.compare(target, other.target);
+        }
+    }
+
+    /// A blocked target in a shard.
+    ///
+    /// @param latestRecord the number of the shard's latest record of the target
+    /// @param firstRecord the number of the record that began its continuous block
+    public record Block(long latestRecord, long firstRecord) {
+    }
+
+    /// A row of the breach states' table.
+    ///
+    /// @param shard the shard whose record it is
+    /// @param firm the firm
+    /// @param limit the limit
+    public record BreachKey(int shard, int firm, BreachLimit limit) implements Comparable<BreachKey> {
+        @Override
+        public int compareTo(final BreachKey other) {
+            int c = Integer.compare(shard, other.shard);
+            if (c == 0) {
+                c = Integer.compare(firm, other.firm);
+            }
+            return c != 0 ? c : Integer.compare(limit.wireValue(), other.limit.wireValue());
+        }
+    }
+
+    /// A firm's breach state of one limit in a shard: the values of the shard's latest record of it.
+    ///
+    /// @param bits the limit's bit set of active levels
+    /// @param action the limit's own action
+    /// @param gapNanos the throttle's gap, in nanoseconds; 0 if none
+    /// @param operatorLimit the highest limit under which an active `operator` level was set
+    /// @param digest the digest of the list of levels that the bits index
+    /// @param latestRecord the number of the latest record
+    /// @param refusingSince the number of the record that began the firm's unbroken refusing interval
+    ///        in the shard, over both limits ([BreachAction#REJECT_NEW] or stronger); 0 when this
+    ///        limit's state is not refusing
+    public record Breach(long bits, BreachAction action, long gapNanos, long operatorLimit, long digest,
+            long latestRecord, long refusingSince) {
+    }
+
+    private final NavigableMap<BlockKey, Block> blocks = new TreeMap<>();
+    private final NavigableMap<BreachKey, Breach> breaches = new TreeMap<>();
+
+    /// Creates empty tables.
+    public BlockStates() {
+    }
+
+    /// A shard's record of a kill switch or its release.
+    ///
+    /// @param key the shard, scope and target
+    /// @param blocked `true` for a block, `false` for a release
+    /// @param recordNumber the record's number
+    public void killSwitch(final BlockKey key, final boolean blocked, final long recordNumber) {
+        if (!blocked) {
+            blocks.remove(key);
+            return;
+        }
+        Block held = blocks.get(key);
+        blocks.put(key, new Block(recordNumber, held == null ? recordNumber : held.firstRecord()));
+    }
+
+    /// A shard's record of a firm's breach level of one limit.
+    ///
+    /// @param key the shard, firm and limit
+    /// @param bits the bit set
+    /// @param action the limit's action
+    /// @param gapNanos the throttle's gap
+    /// @param operatorLimit the highest limit of the active `operator` levels
+    /// @param digest the list's digest
+    /// @param recordNumber the record's number
+    public void breach(final BreachKey key, final long bits, final BreachAction action, final long gapNanos,
+            final long operatorLimit, final long digest, final long recordNumber) {
+        if (bits == 0L && action == BreachAction.NONE) {
+            breaches.remove(key);
+            return;
+        }
+        long since = action.refusesNew() ? firmRefusingSince(key, recordNumber) : 0L;
+        breaches.put(key, new Breach(bits, action, gapNanos, operatorLimit, digest, recordNumber, since));
+    }
+
+    /// T-0587 review: the record that began the firm's unbroken refusing interval in the key's shard,
+    /// for a record of the key's limit that refuses. The interval is the firm's, over both limits: it
+    /// starts when no limit of the firm in the shard refused and one does, holds while any does, and
+    /// ends when none does; a refusing row takes the start the firm already has in the shard, so every
+    /// refusing row of a shard and firm holds the same start (the gateway's `LogBlocks` does the same).
+    private long firmRefusingSince(final BreachKey key, final long recordNumber) {
+        long since = 0L;
+        for (final BreachLimit limit : BreachLimit.values()) {
+            Breach held = breaches.get(limit == key.limit() ? key : new BreachKey(key.shard(), key.firm(), limit));
+            if (held != null && held.refusingSince() != 0L && (since == 0L || held.refusingSince() < since)) {
+                since = held.refusingSince();
+            }
+        }
+        return since != 0L ? since : recordNumber;
+    }
+
+    /// The kill switches' table, in key order: only blocked targets.
+    ///
+    /// @return a read-only view
+    public NavigableMap<BlockKey, Block> blocks() {
+        return Collections.unmodifiableNavigableMap(blocks);
+    }
+
+    /// The breach states' table, in key order.
+    ///
+    /// @return a read-only view
+    public NavigableMap<BreachKey, Breach> breaches() {
+        return Collections.unmodifiableNavigableMap(breaches);
+    }
+
+    /// Writes both tables, as a checkpoint and a read-back's state hold them, big-endian: the kill
+    /// switches (a count, then each row's shard, scope's wire value as a byte, target, latest and
+    /// first record), then the breach states (a count, then each row's shard, firm, limit's wire
+    /// value as a byte, bits, action's wire value as a byte, gap, operator limit, digest, latest
+    /// record and the record that began the refusing state), each in key order.
+    void write(final DataOutputStream out) throws IOException {
+        out.writeInt(blocks.size());
+        for (final Map.Entry<BlockKey, Block> row : blocks.entrySet()) {
+            out.writeInt(row.getKey().shard());
+            out.writeByte(row.getKey().scope().wireValue());
+            out.writeInt(row.getKey().target());
+            out.writeLong(row.getValue().latestRecord());
+            out.writeLong(row.getValue().firstRecord());
+        }
+        out.writeInt(breaches.size());
+        for (final Map.Entry<BreachKey, Breach> row : breaches.entrySet()) {
+            Breach breach = row.getValue();
+            out.writeInt(row.getKey().shard());
+            out.writeInt(row.getKey().firm());
+            out.writeByte(row.getKey().limit().wireValue());
+            out.writeLong(breach.bits());
+            out.writeByte(breach.action().wireValue());
+            out.writeLong(breach.gapNanos());
+            out.writeLong(breach.operatorLimit());
+            out.writeLong(breach.digest());
+            out.writeLong(breach.latestRecord());
+            out.writeLong(breach.refusingSince());
+        }
+    }
+
+    /// Puts back a kill switch's row that a checkpoint held.
+    void restoreBlock(final BlockKey key, final Block block) {
+        blocks.put(key, block);
+    }
+
+    /// Puts back a breach state's row that a checkpoint held.
+    void restoreBreach(final BreachKey key, final Breach breach) {
+        breaches.put(key, breach);
+    }
+}

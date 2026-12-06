@@ -66,6 +66,9 @@ class ValidationCauseTest {
     @CsvSource(delimiter = '|', value = {
         "Kill switch active: order entry blocked|KILL_SWITCH_ACTIVE",
         "Firm suspended|KILL_SWITCH_ACTIVE",
+        "Breach level: firm 7 halted|BREACH_LEVEL",
+        "Breach level: firm 7: new orders refused|BREACH_LEVEL",
+        "Breach level: firm 7 throttled|BREACH_LEVEL",
         "Instrument does not allow order entry in current trading mode|WRONG_TRADING_PHASE",
         "Instrument not available for trading: HALTED|WRONG_TRADING_PHASE",
         "Instrument halted|WRONG_TRADING_PHASE",

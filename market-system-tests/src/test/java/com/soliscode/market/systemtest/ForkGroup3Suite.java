@@ -27,6 +27,7 @@ import org.junit.platform.suite.api.Suite;
         AdminKillSwitchRestTargetSystemTest.class,
         AdminMembershipRestSystemTest.class,
         AdminRestAuthSystemTest.class,
+        BreachLevelsSystemTest.class,
         AonRestingSystemTest.class,
         AuctionLifecycleSystemTest.class,
         AuctionStateGateSystemTest.class,

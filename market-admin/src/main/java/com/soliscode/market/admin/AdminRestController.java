@@ -6,6 +6,7 @@ package com.soliscode.market.admin;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,6 +27,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import com.soliscode.market.admin.response.AdminResponseConverter;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.Principal;
 
@@ -246,6 +248,48 @@ public class AdminRestController {
             AdminCommandType.QUERY_BLOCKED.wireValue(), -1, correlationId);
         AdminResponse response = route(command, "rest@query");
         return converter.toQueryResponseEntity(response, "query-blocked");
+    }
+
+    // --- Breach levels (T-0587, ADR 059) ---
+
+    /// Releases every `operator` breach level of a firm's limit (`BREACH_RELEASE`, ADR 059 section
+    /// 4). Served by the deciding gateway alone (gateway 1 on a matching cluster); any other answers
+    /// 409 with a text that names it.
+    ///
+    /// @param firmId the firm
+    /// @param limit the limit: `firm-open-exposure` or `firm-resting-orders`
+    /// @return response indicating what was released, or why not
+    @PostMapping("/breach-levels/firm/{firmId}/{limit}/release")
+    public ResponseEntity<?> releaseBreachLevels(final @PathVariable int firmId, final @PathVariable String limit) {
+        long correlationId = correlationIdGenerator.next();
+        BreachLimit parsed = breachLimit(limit);
+        if (parsed == null || firmId <= 0) {
+            return converter.toResponseEntity(SimpleAdminResponse.badRequest(correlationId,
+                    "firm " + firmId + ", limit '" + limit + "': the limit is firm-open-exposure or "
+                            + "firm-resting-orders, the firm a positive id"), "breach-release", null);
+        }
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.BREACH_RELEASE.wireValue())
+            .withInstrumentId(-1)
+            .withFirmId(firmId)
+            .withParameter(parsed.wireValue())
+            .withCorrelationId(correlationId);
+        return converter.toQueryResponseEntity(route(command, "rest@breach-release"), "breach-release");
+    }
+
+    /// A limit as the REST path names it: `firm-open-exposure` or `firm-resting-orders` (or its enum
+    /// name).
+    ///
+    /// @param name the path's text
+    /// @return the limit, or `null` if it names none
+    static @Nullable BreachLimit breachLimit(final String name) {
+        String normalised = name.trim().toUpperCase(Locale.ROOT).replace('-', '_');
+        for (final BreachLimit limit : BreachLimit.values()) {
+            if (limit.name().equals(normalised)) {
+                return limit;
+            }
+        }
+        return null;
     }
 
     // --- Participant endpoints ---

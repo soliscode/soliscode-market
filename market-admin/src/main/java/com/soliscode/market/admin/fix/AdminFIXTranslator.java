@@ -4,7 +4,12 @@
  */
 package com.soliscode.market.admin.fix;
 
+import java.util.Locale;
+
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.BreachLimit;
 
 /// Static translation: SecurityTradingStatus / UserRequestType values → AdminCommandType.
 ///
@@ -45,6 +50,8 @@ public class AdminFIXTranslator {
     /// Vendor values: 5=SUSPEND_PARTICIPANT, 6=UNSUSPEND_PARTICIPANT, 7=QUERY_SESSION_DETAIL,
     ///                8=UNBLOCK_SESSION, 9=UNBLOCK_FIRM, 10=UNBLOCK_ACCOUNT, 11=QUERY_BLOCKED.
     /// Phase 6 vendor values: 12=UPDATE_CONFIG_TYPED, 13=RESET_CONFIG_TYPED.
+    /// T-0587 vendor value: 14=BREACH_RELEASE, its firm and limit in Username(553) as
+    /// `firmId:limit` ([#breachRelease]).
     ///
     /// @param userRequestType the raw integer field value from FIX message
     ///
@@ -62,9 +69,47 @@ public class AdminFIXTranslator {
             case 11 -> AdminCommandType.QUERY_BLOCKED.wireValue();
             case 12 -> AdminCommandType.UPDATE_CONFIG_TYPED.wireValue();
             case 13 -> AdminCommandType.RESET_CONFIG_TYPED.wireValue();
+            case 14 -> AdminCommandType.BREACH_RELEASE.wireValue();
             default -> throw new UnknownAdminCommandException(
                     "Unknown UserRequestType: " + userRequestType);
         };
+    }
+
+    /// The firm and limit of a `BREACH_RELEASE` UserRequest (T-0587, ADR 059 section 4), from its
+    /// Username(553): `firmId:limit`, the limit `firm-open-exposure` (or `1`) or `firm-resting-orders`
+    /// (or `2`).
+    ///
+    /// @param username the Username field, or `null`
+    /// @return the firm and the limit's wire value, or `null` if the field names none
+    public @Nullable BreachTarget breachRelease(final @Nullable String username) {
+        if (username == null) {
+            return null;
+        }
+        int colon = username.indexOf(':');
+        if (colon <= 0) {
+            return null;
+        }
+        int firm;
+        try {
+            firm = Integer.parseInt(username.substring(0, colon).trim());
+        } catch (final NumberFormatException e) {
+            return null;
+        }
+        String name = username.substring(colon + 1).trim().toUpperCase(Locale.ROOT).replace('-', '_');
+        BreachLimit limit = null;
+        for (final BreachLimit candidate : BreachLimit.values()) {
+            if (candidate.name().equals(name) || String.valueOf(candidate.wireValue()).equals(name)) {
+                limit = candidate;
+            }
+        }
+        return firm > 0 && limit != null ? new BreachTarget(firm, limit) : null;
+    }
+
+    /// The firm and limit that a `BREACH_RELEASE` names.
+    ///
+    /// @param firmId the firm
+    /// @param limit the limit
+    public record BreachTarget(int firmId, BreachLimit limit) {
     }
 
     /// Returns true when the given AdminCommandType wire value identifies a

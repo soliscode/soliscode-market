@@ -727,6 +727,7 @@ public enum CommandType {
 | 6 | KILL_SWITCH_SESSION | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for a session |
 | 7 | KILL_SWITCH_FIRM | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for a firm |
 | 8 | KILL_SWITCH_ACCOUNT | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for an account |
+| 13 | BREACH_LEVEL | The breach-level decider (session layer) | Every instrument of every shard | T-0587 (ADR 059): the whole breach state of one firm's limit, in reused fields (`firmId`; `side` the `BreachLimit`; `quantity` the bit set; `orderType` the `BreachAction`; `minQuantity` the list's digest; `stopPrice` the gap in ns; `price` the operator limit). Cancels the firm's orders when the action `isCancelling()`; acknowledged by `BREACH_LEVEL_ACK` |
 
 ### 3.7 EventType
 
@@ -771,6 +772,17 @@ all three via `EventType.isExecutionReport`. The market event feed projects them
 | `PHASE_CHANGE` | instrumentId | `TradingState` wire value | `AuctionSubPhase` wire value | `fillQuantity` = phase deadline; `leavesQuantity` = admin transition token (0 if none) |
 | `PRICE_REFERENCE` | instrumentId | source: 1 = with a phase change (last trade price), 2 = auction uncross (execution price) | the price | emitted only when the price is > 0 |
 | `KILL_SWITCH_ACK` | target id (session / firm / account) | `KillSwitchScope` wire value (1 session, 2 firm, 3 account) | 1 = blocked, 0 = released | `leavesQuantity` = the command's sequence number |
+| `BREACH_LEVEL_ACK` (9, T-0587) | firm id | `BreachLimit` wire value (1 open exposure, 2 resting orders) | `BreachAction` wire value | `fillQuantity` = bit set; `cumulativeQuantity` = gap in ns; `receiptTimestampNs` = operator limit; `fillId` = list digest; `leavesQuantity` = the command's sequence number; `eventSeqNo` = 0 |
+
+**On a matching cluster (T-0587, ADR 059)** a member has no event log: the clustered service writes each
+`KILL_SWITCH_ACK` and `BREACH_LEVEL_ACK` to the shard's output with session 0 (`ControlAck` in
+`market-matching`), and every gateway and replica keeps the blocks from them.
+
+**T-0587 types.** `BreachAction` (`NONE` 0, `ALERT` 1, `THROTTLE` 2, `REJECT_NEW` 3, `CANCEL_ALL` 4, `HALT` 5;
+a higher wire value is stronger; `isCancelling`, `refusesNew`) and `BreachLimit` (`FIRM_OPEN_EXPOSURE` 1,
+`FIRM_RESTING_ORDERS` 2). `RejectCause.BREACH_LEVEL` is a breach level's refusal (`OrdRejReason` 99 in the
+FIX preset). `AdminCommandType.BREACH_RELEASE` (72) is an operator's release, `firmId` and the limit in
+`parameter`, not sequenced.
 
 A `PHASE_CHANGE` is emitted for every transition — scheduled, admin (halt / resume / resume-auction /
 suspend / unsuspend / intraday-auction trigger, sequenced as `STATE_TRANSITION`) and automatic; an

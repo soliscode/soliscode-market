@@ -677,6 +677,73 @@ without a copy (one gateway) and with the gateway's `TotalsCopy` holding another
 **To run them again:** the cluster as for T-0533 below; the checks with `java -cp
 market-perf-tests/target/classes:<its classpath> org.openjdk.jmh.Main FirmTotalsCheckBenchmark -prof gc`.
 
+### Breach levels — T-0587 measurements
+
+T-0587 (#587) is the second part of step 4b of architecture 1 (ADR 059). On the matching hop it adds a
+type check for each command in the clustered service's apply, and one output event for each kill
+switch, release or `BREACH_LEVEL` command (none in the benchmark below). On the gateway it adds step
+0's breach-level lookup (one volatile read and one primitive-map lookup in `LogBlocks`) to each new
+order, replace and cancel, and, for a firm at `throttle`, a clock read and the firm's last time.
+Measured on the development laptop (MacBook Pro M5 Pro; not the production target) on 2026-12-05, the
+same way as T-0584's and T-0519's baseline (above and below): `MatchingClusterLatencyBenchmark` with
+`-Dspike.idle=busy`, three members as three processes, from a new order's scheduled send to its `New`
+event, the matching hop only; `master` (`b97b4151`, T-0584's merge and the branch's base, in a
+worktree, built there with `-am`) against the branch, the runs taken in turn (`master`, branch,
+`master`, branch).
+
+| The cluster's path | `master` (2 runs) | The branch (2 runs) |
+|---|---|---|
+| 1,000 orders/s, p50 | 299 µs | 297–300 µs |
+| 1,000 orders/s, p90 | 465–468 µs | 465–466 µs |
+| 1,000 orders/s, p99 | 525–679 µs | 518–519 µs |
+| 1,000 orders/s, p99.9 | 2.9–6.6 ms | 2.1–2.5 ms |
+| 5,000 orders/s, p50 | 109 µs | 110–112 µs |
+| 5,000 orders/s, p90 | 133–134 µs | 135–137 µs |
+| 5,000 orders/s, p99 | 217–385 µs | 239–307 µs |
+| 5,000 orders/s, p99.9 | 0.9–2.9 ms | 1.2–2.5 ms |
+| Bytes allocated for a command on the matching thread, 1,000 · 5,000 orders/s | 2 · 0 | 1–2 · 0 |
+
+**The gateway's checks** (`FirmTotalsCheckBenchmark` in `market-perf-tests`, JMH, 2 forks × 5
+iterations, `-prof gc`), as T-0584 ran it, two runs on each tree taken in turn. The branch adds a
+parameter `levels`: `none` (no breach level: like for like with `master`); `others` (the gateway's
+`LogBlocks` holding the breach states of 10,000 other firms, half at `throttle` and half at
+`reject-new`, so that step 0's lookup hits a populated map); `throttled` (the same, and the
+benchmarked firm itself at `throttle` with a 1 ns gap, so that every order is admitted and the
+throttle's bookkeeping runs):
+
+| Time per check (2 runs) | Without a copy | With the copy |
+|---|---|---|
+| `master` | 170.7 ± 0.7, 169.6 ± 1.6 ns | 206.2 ± 2.2, 188.1 ± 26.5 ns |
+| The branch, no level | 170.3 ± 0.5, 168.3 ± 0.9 ns | 208.6 ± 0.7, 205.3 ± 3.5 ns |
+| The branch, 10,000 other firms' levels | 168.6 ± 1.8, 165.6 ± 1.8 ns | 209.5 ± 2.2, 207.0 ± 0.9 ns |
+| The branch, those and the firm's own throttle | 175.1 ± 0.7, 173.2 ± 0.5 ns | 212.2 ± 1.9, 216.2 ± 2.9 ns |
+| Bytes allocated per check, every case | 392 | 392 |
+
+- **No wait is added on the order path:** the matching hop is within 3 µs of `master` at p50 and p90 at
+  both rates, and the p99 ranges overlap. The gateway's check is within noise of `master` with no
+  level and with 10,000 other firms' levels (the lookup that finds nothing for the firm costs
+  nothing measurable); a firm at `throttle` pays about 5 ns more (the clock read and one put in a
+  primitive map). Nothing more is allocated: the 392 bytes are `master`'s, in the trackers' maps.
+- **The copy's figure is bimodal from fork to fork:** about 171 ns or about 205 ns. One of `master`'s
+  forks read 171.5 ns (hence its second run's ± 26.5), every other fork on both trees about 205 ns;
+  T-0584's 172.5 ns was the lower mode. It is a JIT outcome, on both trees, not the change.
+- **p99.9 and the maximum** vary from run to run on both trees by more than any difference between
+  them; nothing is concluded from them.
+- **What was not measured:** a gateway's order-to-acknowledgement path over FIX (no benchmark of a
+  gateway process on a cluster, as for T-0584); the matching hop with kill-switch or breach-level
+  commands in the load (one more output event each, rare by design); the rebuild of `LogBlocks`'
+  view when a level changes (off the order path, on the outbound poller's thread); the production
+  target.
+
+**To run them again:** the cluster with `mvn -o -pl market-cluster -am test
+-Dtest=MatchingClusterLatencyBenchmark -Dsurefire.failIfNoSpecifiedTests=false
+-Dcluster.spike.excludedGroups= -Djacoco.check.skip=true -Dspike.idle=busy` (the figures are in the
+test's Surefire report); the checks with `mvn -o -pl market-perf-tests -am compile
+dependency:build-classpath -Dmdep.outputFile=cp.txt -Dmdep.includeScope=runtime`, then `java -cp
+market-perf-tests/target/classes:$(cat cp.txt) org.openjdk.jmh.Main FirmTotalsCheckBenchmark -prof gc`
+(the runs above set logback to `WARN`, with `LogBlocks` off, through `-Dlogback.configurationFile`
+and `-jvmArgsAppend`, so that setting up 10,000 levels does not log 10,000 lines).
+
 ### Several gateways — T-0522 measurements
 
 T-0522 (#522) is the first half of step 4 of architecture 1 (ADR 057). On the matching hop it adds a

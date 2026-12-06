@@ -223,7 +223,14 @@ public enum AdminCommandType {
     /// sequenced: it is applied by the end-of-day run in the session layer's process, which is
     /// idempotent per business date and sends the sequenced commands (`CANCEL_ALL_DAY`, the
     /// transitions to `PRE_OPEN`) itself.
-    END_OF_DAY(71, false, true, false);
+    END_OF_DAY(71, false, true, false),
+
+    /// T-0587 (ADR 059, section 4): an operator's release of a firm's breach levels of one limit.
+    /// `firmId` carries the firm and `parameter` the limit ([BreachLimit#wireValue]). Not sequenced:
+    /// it is served by the deciding gateway alone (gateway 1 on a matching cluster, the one session
+    /// process elsewhere), which clears every `operator` level of that firm and limit and then sends
+    /// the new state to every shard; any other gateway refuses it with a text that names the decider.
+    BREACH_RELEASE(72, false, true, false);
 
     private final int wireValue;
     private final boolean sequenced;

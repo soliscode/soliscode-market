@@ -57,7 +57,7 @@ class ReplicaStartTest {
                 .isInstanceOfSatisfying(AggregationException.class,
                         e -> assertThat(e.reason()).isEqualTo(AggregationException.Reason.CHECKPOINT_REFUSED))
                 .hasMessageContaining(String.valueOf(newest.getFileName()))
-                .hasMessageContaining("format version 0; this release reads version 4");
+                .hasMessageContaining("format version 0; this release reads version " + CheckpointFile.FORMAT_VERSION);
         assertThat(Files.readAllBytes(newest)).as("the refused file is left as it is").isEqualTo(bytes);
         assertThat(ready).as("a readiness file of an earlier run does not outlive a refused start").doesNotExist();
     }

@@ -36,6 +36,7 @@
 | `PersistenceConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")` | Persistence enabled (Topology B/C only) | Wires `SnapshotWriter`, `SnapshotLoader`, `SequencerLogReplayer`, `WatermarkStore`, `EventLogWriter`, `BookChangedLogWriter`, `AuditEventLogWatermark`, `SequenceNumberStore` |
 | ~~`LeaseConfiguration`~~ | ~~`@Configuration`~~ | — | **Removed** — lease beans are distributed: `LeaseManager` in `TopologyAConfiguration`/`TopologyBCConfiguration`; `LeaseHolder` in `MatchingConfiguration`; `RfqLeaseHolder` in `RfqConfiguration`; `MarketDataLeaseHolder` in `MarketDataConfiguration` |
 | `GatewayReadBackConfiguration` | `@Configuration` | A session process on a matching cluster (T-0513) | Wires the gateway's read-back from an aggregation replica (`GatewayReadBack`, `GatewayStateInstaller`, `GatewayLogons`) and binds `market.session.read-back.*` and `market.session.after-gateway-loss`. §10.8 |
+| `BreachLevelConfiguration` | `@Configuration` | A session process (T-0587) | Makes `BreachDecision`: the breach levels' decider where this process decides (gateway 1 on a matching cluster, even with no level set; the session process elsewhere when a level is set), else none. §10.9 |
 | `SchedulingConfiguration` | `@Configuration` `@EnableScheduling` | Always | Enables Spring `@Scheduled` support; gate for `MetricsReporter`, `SnapshotScheduler`, `TradingScheduler` |
 | `DatabaseConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")` | JDBC config source | Creates `DataSource`, runs Flyway migrations, creates `JdbcTemplate`, `MarketConfigRepository` |
 | `ReferencePriceConfiguration` | `@Configuration` | Always | Wires `ReferencePriceStore` implementation based on `market.session.reference-price.store-type`: `NONE` (no-op), `FILE` (`FileReferencePriceStore`), `JDBC` (`JdbcReferencePriceStore`) |
@@ -2206,6 +2207,23 @@ The design is ADR 056, sections 4, 5 and 7, with "As built: sections 4, 5 and 7"
 | `MarketConfigValidator` | Each of the eleven `market.session.replication.*` keys stops the start, and the message names the key (`MarketConfigValidatorTest`) |
 
 Tests: `GatewayReadBackTest`, `GatewayStateInstallerTest`, `GatewayLogonsTest`, `OrderEntryLogonAuthenticationStrategyTest`, `SessionArtioLibraryConfigurationTest`; over the FIX wire, `GatewayReadBackSystemTest`.
+
+### 10.9 Breach levels and blocks from the log (T-0587)
+
+ADR 059, with its "As built (T-0587)"; the session layer's classes are in `market-session.md`, "Breach levels and blocks from the log".
+
+| Class | Responsibility |
+|---|---|
+| `BreachLevelsProperties` | Binds `market.risk.breach-levels.*`: the venue's list for `firm-open-exposure` and `firm-resting-orders`, and `firms.<firmId>.<limit>`. Off by default |
+| `BreachLevelSettings` | The start checks (at most 8 levels; `at` 1 to 1,000, ascending and distinct; the action; `gap` 1 ms to 60 s on `throttle` only; `auto` on `alert` and `throttle` only; `release-below` below `at`; a firm id positive), run by `MarketConfigValidator` in every main venue process; `resolve` gives the `BreachLevelLists` |
+| `BreachLevelConfiguration` | The decider's bean: on a cluster, gateway 1 (producer 1) gets a `BreachDecider` sending to each shard's transport, any other gateway none (the admin handler refuses `BREACH_RELEASE`); off a cluster, a decider that applies locally when a level is set, else `BREACH_RELEASE` answers that nothing is set. Registers the decider as the admin handler's `BreachReleases`, its meters, and its reset for `TestResetService` |
+| `BreachDecision` | The decider's thread: the totals thread's tick with several gateways (`GatewayTotals`, which also gives it the copy), else a thread of its own, `breach-decider`, every 10 ms. On a cluster it starts once the read-back is done (`setReady`); elsewhere at once. The counter `session.breach-levels.decided{action,change}` |
+| `SessionConfiguration` | `blockSweep`: the `BlockSweep` over the registry's `LogBlocks`, its venue cancels and suspended-order ends through the dispatcher; `followReleases` on a cluster; the gauge `session.breach-levels.firms{action}` and the counter `session.breach-levels.refused{action}`; the sweep set on the outbound poller |
+| `GatewayStateInstaller` | Installs every shard's blocks and breach states from the answer into `LogBlocks`, then sweeps the open orders read back and ends suspended orders of a firm at `cancel-all` or `halt`, before the acceptor opens |
+| `GatewayReadBackConfiguration` | Gives `BreachDecision` to the totals (several gateways) or starts its own thread (one gateway) |
+| `TestResetService` | Also makes the decider forget its states |
+
+Tests: `BreachLevelSettingsTest`, `BreachDecisionTest`, `GatewayStateInstallerTest`, `GatewayReadBackConfigurationTest`, `GatewayTotalsTest`, `TestResetServiceTest`.
 
 ---
 

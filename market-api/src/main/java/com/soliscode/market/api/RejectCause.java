@@ -62,6 +62,10 @@ public enum RejectCause {
     /// active kill switch.
     KILL_SWITCH_ACTIVE,
 
+    /// T-0587 (ADR 059, section 5): a breach level of a firm-wide limit refuses the request
+    /// (`reject-new`, `cancel-all`, `halt` or `throttle`). `OrdRejReason=99` (Other) by default.
+    BREACH_LEVEL,
+
     /// Symbol is not known to the venue.
     UNKNOWN_SYMBOL,
 

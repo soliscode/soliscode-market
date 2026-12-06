@@ -18,7 +18,13 @@ public enum EventType {
     BUST_CORRECTION(4),
     /// Instrument or market phase transition notification (Feature 016).
     PHASE_CHANGE(5),
-    /// Acknowledgement from matching layer after kill switch (Feature 020).
+    /// Acknowledgement from matching layer after kill switch (Feature 020), one per sequenced
+    /// `KILL_SWITCH_*` or `KILL_SWITCH_RELEASE` command and shard (T-0190). Not on a matching
+    /// cluster it goes to the event log only; on a cluster it is a record of the shard's output,
+    /// with session 0, so that every gateway reads it (T-0587, ADR 059). Fields: `orderId` the
+    /// target id (session, firm or account), `execType` the [KillSwitchScope] wire value,
+    /// `fillPrice` 1 for a block (a kill switch) and 0 for a release, `leavesQuantity` the
+    /// command's sequence number; `clOrdId` is empty.
     KILL_SWITCH_ACK(6),
     /// T-0247 (Feature 029 Rule EOD-2): the end of a business day in the matching event stream, one
     /// per `EOD_CUT` command. `fillPrice` is the business date (`yyyymmdd`), `eventSeqNo` and
@@ -30,7 +36,22 @@ public enum EventType {
     /// and `fillQuantity` the best ask (fixed-point, `PriceScale`), each 0 when that side of the
     /// book is empty. The session layer keeps them for its pre-trade checks (a market order's
     /// notional, price bands against the opposite side, peg availability, cancel-if-not-best).
-    BEST_PRICES(8);
+    BEST_PRICES(8),
+    /// T-0587 (ADR 059, section 3): the acknowledgement of a [CommandType#BREACH_LEVEL], one per
+    /// command and shard, on the same path as [#KILL_SWITCH_ACK] (the event log only, or the
+    /// output with session 0 on a matching cluster). It echoes the command's values:
+    ///
+    ///   - `orderId`: the firm id
+    ///   - `execType`: the limit, a [BreachLimit] wire value
+    ///   - `fillPrice`: the limit's action, a [BreachAction] wire value
+    ///   - `fillQuantity`: the limit's bit set
+    ///   - `leavesQuantity`: the command's sequence number
+    ///   - `cumulativeQuantity`: the throttle's gap in nanoseconds (0 if none)
+    ///   - `receiptTimestampNs`: the highest limit under which an active `operator` level was set
+    ///   - `fillId`: the digest of the list the bits index
+    ///
+    /// `eventSeqNo` is 0 (it is the duplicate filter's key), and `clOrdId` is empty.
+    BREACH_LEVEL_ACK(9);
 
     private final int wireValue;
 
@@ -48,8 +69,8 @@ public enum EventType {
     /// Returns whether an event-log / matching-event `eventType` is an execution report: an order
     /// ack, fill, cancel, reject, replace, expire, bust or correction (T-0190). Readers that act on
     /// orders (session catch-up, audit) must skip every other type — `PHASE_CHANGE`,
-    /// `KILL_SWITCH_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, `BEST_PRICES`, the recovery fence — whose
-    /// `orderId` / `execType` fields carry other data. `0` is accepted as an unset legacy value.
+    /// `KILL_SWITCH_ACK`, `BREACH_LEVEL_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, `BEST_PRICES`, the
+    /// recovery fence — whose `orderId` / `execType` fields carry other data. `0` is accepted as an unset legacy value.
     ///
     /// @param eventType the event's type discriminator
     /// @return `true` for execution reports

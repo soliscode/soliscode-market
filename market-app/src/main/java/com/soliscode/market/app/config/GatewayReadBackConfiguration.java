@@ -119,6 +119,7 @@ public class GatewayReadBackConfiguration {
     /// @param dailyVolumes T-0584: the daily volumes, which the read-back seeds
     /// @param validator T-0584: the pre-trade checks, which read the published totals
     /// @param meters T-0584: where the copy's gauges go, where there is a registry
+    /// @param breachDecision T-0587: the breach levels' decider, on gateway 1
     /// @return the read-back
     @Bean(destroyMethod = "close")
     @DependsOn("instrumentBootstrap") // an open order's symbol is its instrument's
@@ -132,7 +133,7 @@ public class GatewayReadBackConfiguration {
             final OeLogonAuthenticationRef logonAuthentication, final SessionRegistry sessionRegistry,
             final ObjectProvider<FirmOpenOrderTracker> firmExposure, final ObjectProvider<PositionStore> positions,
             final ObjectProvider<DailyVolumeStore> dailyVolumes, final ObjectProvider<PreTradeValidator> validator,
-            final ObjectProvider<MeterRegistry> meters) {
+            final ObjectProvider<MeterRegistry> meters, final ObjectProvider<BreachDecision> breachDecision) {
         requireReset(environment);
         String answerHost = answerHost(cluster.settings().egressChannel());
         Aeron aeron = cluster.aeron();
@@ -166,11 +167,22 @@ public class GatewayReadBackConfiguration {
                 tradingSessions.getIfAvailable(), clock, waiting,
                 places -> giveOwnReports(sessionRegistry, waiting, logons, poller, places));
         installer.ownShare(firmExposure.getIfUnique(), positions.getIfUnique(), dailyVolumes.getIfUnique()); // T-0584
+        installer.blocks(poller.blockSweep()); // T-0587: the shards' blocks, and the sweep of the orders read back
         List<@Nullable ShardFreshness> evidence = new ArrayList<>();
         cluster.shardTransports().forEach(transport -> evidence.add(transport.freshness()));
+        BreachDecision provided = breachDecision.getIfAvailable();
+        BreachDecision decision = provided != null ? provided : BreachDecision.none();
+        // T-0587 (ADR 059, section 2): the decider takes up the shards' breach states once they are read back.
+        decision.setReady(() -> {
+            GatewayReadBack done = made.get();
+            return done != null && done.result() != null;
+        });
         TotalsClient totals = GatewayTotals.start(environment, aeron, evidence, replicas(environment),
                 answerHost, cluster.settings().producerId(), sessionRegistry, validator.getIfUnique(),
-                meters.getIfAvailable());
+                meters.getIfAvailable(), decision);
+        if (totals == null) {
+            decision.startOwnThread(); // one gateway: no totals thread
+        }
         GatewayReadBack readBack = new GatewayReadBack(shards, replicas(environment),
                 endpoint -> new ClientReplica(new ReadBackClient(aeron, endpoint, answerHost), ANSWER_NANOS),
                 installer,

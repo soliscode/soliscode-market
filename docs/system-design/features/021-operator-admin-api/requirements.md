@@ -80,6 +80,7 @@ Admin CompIDs must not overlap with order-entry or market-data CompIDs.
 | Unblock firm           | `UserRequest` (35=BE), `UserRequestType=9` (vendor: UnblockFirm)     | `UserResponse` (35=BF) |
 | Unblock account        | `UserRequest` (35=BE), `UserRequestType=10` (vendor: UnblockAccount) | `UserResponse` (35=BF) |
 | Query blocked targets  | `UserRequest` (35=BE), `UserRequestType=11` (vendor: QueryBlocked)   | `UserResponse` (35=BF) |
+| Release a firm's breach levels (T-0587) | `UserRequest` (35=BE), `UserRequestType=14` (vendor: BreachRelease), `Username (553)` = `firmId:limit` | `UserResponse` (35=BF) |
 
 Vendor-defined `SecurityTradingStatus` and `UserRequestType` values are documented in the admin API specification and assigned values above 20 to avoid conflict with standard FIX values.
 
@@ -103,6 +104,7 @@ All REST endpoints are served on the management HTTP port (`market.admin.rest.po
 | `POST` | `/admin/kill-switch/session/{compId}/unblock` | Unblock session | Session |
 | `POST` | `/admin/kill-switch/firm/{firmId}/unblock` | Unblock firm | Session |
 | `POST` | `/admin/kill-switch/account/{accountId}/unblock` | Unblock account | Session |
+| `POST` | `/admin/breach-levels/firm/{firmId}/{limit}/release` | Release every `operator` breach level of a firm's limit (`firm-open-exposure` or `firm-resting-orders`; T-0587, ADR 059). Served by the deciding gateway only; 409 elsewhere | Session |
 | `POST` | `/admin/participants/{compId}/suspend` | Suspend participant | Session |
 | `POST` | `/admin/participants/{compId}/unsuspend` | Unsuspend participant | Session |
 

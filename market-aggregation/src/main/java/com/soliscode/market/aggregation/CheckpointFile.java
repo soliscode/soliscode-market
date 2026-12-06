@@ -30,6 +30,9 @@ import java.util.zip.CheckedOutputStream;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.aggregation.AggregationException.Reason;
+import com.soliscode.market.api.BreachAction;
+import com.soliscode.market.api.BreachLimit;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
 
 /// T-0539 (ADR 055, section 7) — a checkpoint's file: one state of a replica, whole.
@@ -41,8 +44,9 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// incomplete from (a count, then a shard and a record number each); then the instruments marked
 /// as moved (a count, then a shard and an instrument each); then the records (a count as a long,
 /// then each record, in the order of its name); then T-0543's read-back state; then T-0584's
-/// totals (each table a count, then each row's key and two longs, in key order); and last a CRC-32C
-/// of every byte before it.
+/// totals (each table a count, then each row's key and two longs, in key order); then T-0587's
+/// blocks and breach states (each table a count, then each row's key and values, in key order); and
+/// last a CRC-32C of every byte before it.
 ///
 /// A state has one file, byte for byte: nothing in it depends on when, by which replica or from
 /// which member it was made. The format version also covers the client block's version, the
@@ -55,7 +59,8 @@ public final class CheckpointFile {
     /// The format that this release writes and reads. T-0522 (ADR 057): 3, whose sessions are
     /// 32-bit (`(producer << 16) | local number`) and whose order ids carry the producer. T-0584
     /// (ADR 058): 4, with the totals after the read-back state, and client blocks of version 3.
-    public static final int FORMAT_VERSION = 4;
+    /// T-0587 (ADR 059): 5, with the blocks and breach states after the totals.
+    public static final int FORMAT_VERSION = 5;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;
@@ -128,7 +133,39 @@ public final class CheckpointFile {
         }
         writeReadBack(records.readBack(), out);
         writeTotals(records.totals(), out);
+        records.blockStates().write(out); // T-0587
         out.flush();
+    }
+
+    private static void readBlockStates(final DataInputStream in, final BlockStates states) throws IOException {
+        int blocks = in.readInt();
+        for (int i = 0; i < blocks; i++) {
+            int shard = in.readInt();
+            KillSwitchScope scope = KillSwitchScope.fromWireValue(in.readByte());
+            if (scope == null) {
+                throw new IOException("a kill switch of an unknown scope");
+            }
+            BlockStates.BlockKey key = new BlockStates.BlockKey(shard, scope, in.readInt());
+            long latest = in.readLong();
+            states.restoreBlock(key, new BlockStates.Block(latest, in.readLong()));
+        }
+        int breaches = in.readInt();
+        for (int i = 0; i < breaches; i++) {
+            int shard = in.readInt();
+            int firm = in.readInt();
+            BreachLimit limit = BreachLimit.fromWireValue(in.readByte());
+            long bits = in.readLong();
+            BreachAction action = BreachAction.fromWireValue(in.readByte());
+            if (limit == null || action == null) {
+                throw new IOException("a breach state of an unknown limit or action");
+            }
+            long gap = in.readLong();
+            long operatorLimit = in.readLong();
+            long digest = in.readLong();
+            long latest = in.readLong();
+            states.restoreBreach(new BlockStates.BreachKey(shard, firm, limit),
+                    new BlockStates.Breach(bits, action, gap, operatorLimit, digest, latest, in.readLong()));
+        }
     }
 
     /// T-0584: the totals, each table in the order of its keys: a count, then each key and its two
@@ -530,6 +567,7 @@ public final class CheckpointFile {
         kept.forEach(records::restore);
         readReadBack(in, records.readBack(), heading.places().size());
         readTotals(in, records.totals());
+        readBlockStates(in, records.blockStates());
         return records;
     }
 

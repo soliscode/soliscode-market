@@ -68,6 +68,29 @@ class SessionConfigurationWiringTest {
     }
 
     @Test
+    @DisplayName("T-0587 review: the block sweep checks each suspended order whose entry the translator sent")
+    @SuppressWarnings("unchecked")
+    void theSweepChecksEachSuspendedOrderSent() {
+        com.soliscode.market.session.ArtioFixTranslator translator =
+                org.mockito.Mockito.mock(com.soliscode.market.session.ArtioFixTranslator.class);
+        com.soliscode.market.session.NewOrderBlocks blocks =
+                org.mockito.Mockito.mock(com.soliscode.market.session.NewOrderBlocks.class);
+        org.mockito.Mockito.when(translator.blocks()).thenReturn(blocks);
+        com.soliscode.market.session.BlockSweep sweep =
+                org.mockito.Mockito.mock(com.soliscode.market.session.BlockSweep.class);
+
+        SessionConfiguration.followSuspendedEnds(translator, sweep);
+
+        org.mockito.ArgumentCaptor<java.util.function.Consumer<com.soliscode.market.session.MutableOrderContext>>
+                sent = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        org.mockito.Mockito.verify(blocks).afterSuspendedSent(sent.capture());
+        com.soliscode.market.session.MutableOrderContext order =
+                org.mockito.Mockito.mock(com.soliscode.market.session.MutableOrderContext.class);
+        sent.getValue().accept(order);
+        org.mockito.Mockito.verify(sweep).onSuspendedSent(order);
+    }
+
+    @Test
     @DisplayName("each mass-cancel setting has its default when the block or its key is left out")
     void theMassCancelSettingsDefault() {
         assertThat(SessionConfiguration.massCancelSemantics(null))
