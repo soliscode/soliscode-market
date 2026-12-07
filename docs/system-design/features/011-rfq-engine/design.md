@@ -2564,8 +2564,9 @@ flowchart LR
   before it, the RFQ cut of every trading date after the latest marker date in the RFQ source and before
   the run's date, oldest first. One that the RFQ engine does not take stops the rest, and the new date's
   cut is not sent; the next trigger or operator's run retries it. So the RFQ markers are always in date
-  order. An RFQ marker for a date ends every unsettled date up to it: a date's lookup takes the first
-  marker after the previous date's committed cut whose date is at or after it (Feature 029 Rule EOD-11).
+  order. *As implemented (T-0599, ADR 062):* an RFQ marker ends the dates after the highest date of any
+  marker before it, up to its own (the source's first marker, its own date alone; one not above every
+  earlier marker ends nothing); nothing is saved (Feature 029 Rule EOD-1a).
 - The engine logs it, as every command, and writes `RfqEvent.EOD_CUT` (14), journal-only: no target
   session (participant 0), the date in `price`. The poller skips it, in `dispatch` and in `catchUp`'s
   list of journal-only events (with `ENDED_RECORD`), except to give it to the settlement capture
@@ -2581,33 +2582,24 @@ One settlement file per date, from two sources:
 |---|---|---|
 | Records, with persistence | `SettlementEventLog` (matching's Chronicle journal) | `RfqSettlementJournal` (market-app): a reader of the RFQ event journal opened for each read |
 | Records, without | `InProcessSettlementCapture` (the outbound poller) | a second `InProcessSettlementCapture`, filled through `acceptRfq` by the RFQ response poller's trade listener (`onJournaled`) with each `TRADE_EXECUTED` leg and `EOD_CUT`, released as matching's (T-0271) |
-| Committed cuts | `FileEodWatermark(outputDir, 0)` / in memory | `FileEodWatermark(outputDir, 15)` / in memory |
-| Cut marker | `EOD_CUT` (one per matching shard); since T-0523 each shard's `DAY_CLOSED` record whose range covers the date | `EOD_CUT` (one; since T-0523 the first at or after the date) |
+| Day ends (T-0599: nothing saved; until then committed cuts, `FileEodWatermark(outputDir, 0)` and `(outputDir, 15)`) | each shard's `DAY_CLOSED` records that closed (`RecordDayEnds`; on a matching cluster one source for each shard) | its `EOD_CUT` markers, each a range from the marker before it (`RecordDayEnds`) |
 
 - **Each leg is a `FillEvent`**: seqNo the RFQ trade id (shard 15, so never a matching fill id),
   orderId the RFQ id, the leg's account, instrument and side (RFQ's 0 buy, 1 sell, as settlement
   counts them), price and quantity. Busts and corrections do not apply to RFQ trades (an admin bust
   names a matching fill).
-- **`EodProcessor` takes a list of sources**, each an `EodEventSource`, its watermark and its
-  release listener. `run(cuts, date)` reads each source from its own position before the date to
-  its own cut into the one accumulator (the continuous pass likewise, per source), commits each
-  source's cut before the file, then writes the file once. A run interrupted between two commits
-  reads the committed one again and the other to its marker, so a rerun writes the same file. A
-  venue without RFQ has one source, as today.
-- **`EodController`** awaits matching's cut (`SettlementCuts`, as today) and then RFQ's, in the RFQ
-  records (one marker), and passes both.
-- **`TradeDates`** for a continuous instrument's RFQ trade come from the RFQ source's own cuts.
-- **The settlement-reset of system tests** clears both sources; the RFQ watermark's `clear()`
-  moves its floor to the position the reset starts from rather than deleting it.
-- **The first start after the upgrade.** The RFQ source has no committed cut, so its first date
-  would start at the journal's start and settle every 0.1.28 RFQ trade still in it, under account 0.
-  The first start of this release (no floor recorded: the condition is the floor's absence, not an
-  empty watermark) records the journal's last position, 0 for an empty journal, as the RFQ
-  watermark's **floor** (`FileEodWatermark` keeps it with the cuts; in memory it is 0), before the
-  engine takes a command. A later restart before any RFQ end of day finds the floor and keeps it: `positionBefore` of any date, and the continuous pass's `released`, never go below it.
-  A date caught up after a missed end of day (its matching cut not yet committed) therefore also
-  starts after the floor. RFQ trades from before the upgrade are not settled (they never were),
-  those after are.
+- **`EodProcessor` takes a list of sources**, each an `EodEventSource`, its day ends and its
+  release listener. `run(date, firstSettled)` reads each source from the end of the trading day before the
+  date to the record that ends it into the one accumulator (the continuous pass likewise, per source), then
+  writes the file once. Nothing is committed (T-0599): a rerun finds the same records. A venue without RFQ has
+  one source on each shard.
+- **`EodController`** waits for every source's record that ends the date, then runs the processor.
+- **`TradeDates`** for a continuous instrument's RFQ trade come from the RFQ source's own day ends.
+- **The settlement-reset of system tests** leaves out the records held in both sources and forgets their day
+  ends; the RFQ journal's reader starts after its position at the reset.
+- **0.1.28's RFQ trades** have no account (they were journaled before the trade event carried one). Until
+  T-0599 a floor file (`floor_15.txt`) kept them out; since T-0599 a leg read at a schema version below 10 is
+  left out, with a warning (ADR 062, section 4).
 
 ### Audit trade records
 

@@ -267,7 +267,7 @@ class EndOfDayRunTest {
         java.util.concurrent.CountDownLatch delivered = new java.util.concurrent.CountDownLatch(1);
         EndOfDayRun.Settlement slow = new EndOfDayRun.Settlement() {
             @Override
-            public void settle(final LocalDate businessDate) {
+            public void settle(final LocalDate businessDate, final LocalDate firstSettled) {
                 settling.countDown();
                 try {
                     release.await();
@@ -277,7 +277,7 @@ class EndOfDayRunTest {
             }
 
             @Override
-            public boolean isSettled(final LocalDate businessDate) {
+            public boolean isSettled(final LocalDate businessDate, final LocalDate firstSettled) {
                 return false;
             }
         };
@@ -506,6 +506,39 @@ class EndOfDayRunTest {
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
         assertThat(shards.ofType(CommandType.CLOSE_DAY)).singleElement()
                 .satisfies(c -> assertThat(c.quantity()).as("not a start: the venue is outside its hours").isZero());
+    }
+
+    /// T-0599 (ADR 062, section 2): the start-up starts settlement's sources once; when they have caught up the
+    /// catch-up runs again; a start that fails does not stop the rest of the start-up.
+    @Test
+    @DisplayName("the start-up starts settlement's sources once, and a start that fails stops nothing else")
+    void theStartUpStartsSettlementsSourcesOnce() {
+        FakeShards.FakeSettlement failing = new FakeShards.FakeSettlement();
+        failing.startFails = true;
+        EndOfDayRun other = new EndOfDayRun(shards, VenueCommandSender.direct(shards, 1L), days,
+                List.of(EQUITY, FUTURES), sessions(), clock(), failing, Trigger.SCHEDULE, null, Duration.ofMillis(200));
+        try {
+            Result result = other.catchUp();
+            assertThat(failing.starts).isEqualTo(1);
+            assertThat(result).as("the start-up's close is sent all the same").isNotNull();
+            assertThat(shards.ofType(CommandType.CLOSE_DAY)).hasSize(1);
+        } finally {
+            other.stop();
+        }
+
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        settlement.failing.add(MONDAY);
+        run.catchUp();
+        run.catchUp();
+        assertThat(settlement.starts).as("started once").isEqualTo(1);
+        assertThat(settlement.settled).isEmpty();
+        settlement.failing.clear();
+        settlement.caughtUp.run(); // the sources have caught up: settled on the end-of-day thread
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!settlement.settled.contains(MONDAY) && System.nanoTime() < deadline) {
+            java.util.concurrent.locks.LockSupport.parkNanos(Duration.ofMillis(10).toNanos());
+        }
+        assertThat(settlement.settled).contains(MONDAY);
     }
 
     @Test

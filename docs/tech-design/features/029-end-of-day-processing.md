@@ -5,6 +5,8 @@
 >
 > **As implemented (T-0238 to T-0248).** This design predates the implementation; where they differ, [requirements.md](../../system-design/features/029-end-of-day-processing/requirements.md) Rule EOD-1a is the reference. In particular: the end-of-day run (`EndOfDayRun`, session layer) has three triggers (`market.eod.trigger`: `SCHEDULE`, `MANUAL`, `ADMIN_CUT` with `market.eod.admin-cut-time`); it sends `CANCEL_ALL_DAY` and `EOD_CUT` through the matching command path (no sequencer injection port, T-0247) and settles up to the `EOD_CUT` marker; the daily volume counters are reset by each run. `market.eod.trigger-mode` and `market.eod.reset-time` are retired (T-0248).
 >
+> **As implemented (T-0599, ADR 062).** There is no watermark and no floor: `EodWatermark`, `FileEodWatermark`, `InMemoryEodWatermark`, `EodCutLocator` and `SettlementCuts` are removed, and nothing is saved but the settlement files. Each source's dates are found from its own day-end records (`DayEnds`, `DayEndIndex`); on a matching cluster each shard is a source of its own, read from a member's recording of its output (`ClusterSettlementSources`, `OutputFollower`). The sections below that name the watermark are the original design; "Where a date's records are, as implemented (T-0599, ADR 062)" describes what is built.
+>
 > **As implemented (T-0523, ADR 061).** `EOD_CUT` (command and event) and the run's venue-wide `CANCEL_ALL_DAY` are replaced by one venue command, `CLOSE_DAY` (command type 9), answered by each shard's `DAY_CLOSED` (event type 7); `EndOfDayLedger`, `end-of-day.last` and `market.eod.state-dir` are removed, and no process saves a business date. The run's knowledge of each shard comes from its records, settlement settles each date every shard has closed that has no file, and the daily volumes are reset at each shard's close, from its record. "The end-of-day run, as implemented (T-0523)" below names the classes; where this design names `EOD_CUT`, `EodCutEvent` or the cut's injection, read it as that section says.
 
 ---
@@ -409,64 +411,28 @@ public interface SettlementFormat {
 
 ---
 
-### EodWatermark (`com.soliscode.market.eod`)
+### Where a date's records are, as implemented (T-0599, ADR 062)
 
-**Purpose:** Interface for reading and writing the durable flat-file watermark that records the last event log position committed by `EodProcessor` for the current business day.
+The watermark classes of the original design (`EodWatermark`, `FileEodWatermark`, `InMemoryEodWatermark`) are
+removed, with the files they wrote (`watermark_{businessDate}_{shardId}.txt`, `floor_{shardId}.txt`) and
+`EodCutLocator`. Nothing is saved but the settlement files.
 
-**Module:** `market-eod`
+| Module | Class | Role |
+|--------|-------|------|
+| `market-eod` | `DayEnds` | One source's day ends: `end(date)` (the position of the record that ends it, or -1), `start(date, firstSettled, latestFiled)` (the end of the trading day before it; a day before the first settled date bounds nothing, and the date then starts after the latest date with a file, or at 0), `awaitEnd`, `firstDates()` (each record's first date and position, for `TradeDates` and T-0271's release) and `firstPosition()` (where a recording that starts late begins). |
+| `market-eod` | `DayEndIndex` | The rules, over the records kept in memory in the order read: a shard's close ends `(from, to]`, or `to` alone from 0 (`addClose`); an RFQ marker ends the dates after the highest earlier marker's up to its own, the first its own date alone, one not above every earlier one nothing (`addMarker`). Never saved; made from the source at every start. |
+| `market-eod` | `EodProcessor` | `run(date, firstSettled)` reads each source from `start` to `end` (it throws, writing nothing, while a source has no record that ends the date, or when a recording starts after the records the file needs: `needed`, the earlier of the date's start and, with `CONTINUOUS` instruments, the start of its lookback); `isSettled(date, firstSettled)` is the file, or a source released past `needed`; `letGoBefore` is what a shard's source lets go of at each day-end record it reads. |
+| `market-eod` | `EodController` | Waits up to 30 s for every source's record that ends the date (`EodProcessor.awaitEnds`), then runs the processor. |
+| `market-app` | `RecordDayEnds` | The day ends of the event log, the in-memory capture or the RFQ journal: indexes their cut records as read, from the first at each start; forgotten at the test reset. |
+| `market-app` | `ShardSettlementRecords` | On a matching cluster, one shard's records: each fill of its output (order, fill id, the account, instrument and side the engine wrote into it, price, quantity) at its record number, and each `DAY_CLOSED` that closed into its own `DayEndIndex`. Lets go, at each day-end record, of what `letGoBefore` allows, and after each run of what T-0271's release allows. |
+| `market-app` | `ClusterSettlementSources` | The shards' records and the `OutputFollower` that fills them; started by the end-of-day run's start-up (after the read-back: a spare reads nothing), and tells the run once every shard has caught up, so it settles what is owed then. Its settings: `market.eod.replay-endpoint` (required), `archive-response-endpoint`, `egress-endpoint`; a shard's members come from its ingress endpoints (`ShardSource.ofIngressEndpoints`). |
+| `market-aggregation` | `OutputFollower` | Reads every shard's output recording from its first record by the replica's rule (`ShardReader`, opened without blocks: the log is not read), on a thread of its own; a shard's reader that meets an error of the recording stops, and its source fails the dates it is asked for. |
+| `market-app` | `RfqSettlementJournal` | Leaves out a trade leg read at a schema version below 10 (0.1.28's, with no account), in place of the floor. |
+| `market-app` | `EodConfiguration` | `MatchingSources` (one `Source` for each shard on a cluster, one off it) and `RfqSettlementSource`; each source's records, `RecordDayEnds` or the shard's day ends, release and let-go wired into the processor. |
+| `market-app` | `GatewayCountCheck` | No longer refuses `market.eod.output-dir` with `market.session.gateways` above 1. |
+| `market-orchestrator` | `ManifestHostResolver` | Gives gateway 1's session processes (the active and its spare) `market.eod.replay-endpoint`, on their fourth port. |
 
-**Thread safety:** Single-threaded; called only from `EodProcessor`.
-
-#### Key Methods
-
-```java
-public interface EodWatermark {
-    /** Returns -1 if no watermark has been written for this business date. */
-    long lastCommittedPosition(LocalDate businessDate);
-
-    /**
-     * Writes the watermark atomically (temp-then-rename).
-     * Called exactly once per successful EOD run, concurrently with the
-     * settlement file rename.
-     */
-    void writeAtomic(LocalDate businessDate, long position);
-}
-```
-
----
-
-### FileEodWatermark (`com.soliscode.market.eod`)
-
-**Purpose:** `EodWatermark` implementation backed by a flat file on local disk. File path: `{outputDir}/watermark_{businessDate}_{shardId}.txt`. Written atomically using temp-then-rename, co-located with the settlement output directory.
-
-**Module:** `market-eod`
-
-**Thread safety:** Single-threaded access by `EodProcessor`.
-
-**Dependencies:** `EodWatermark`, `java.nio.file.Files`, `java.nio.file.Path`
-
-#### Key Methods
-
-- `long lastCommittedPosition(LocalDate businessDate)` — reads the watermark file if it exists; returns -1 if absent
-- `void writeAtomic(LocalDate businessDate, long position)` — writes position to a temp file, then renames to the final watermark path
-
-#### State
-
-`Path outputDir, int shardId`
-
----
-
-### InMemoryEodWatermark (`com.soliscode.market.eod`)
-
-**Purpose:** In-memory `EodWatermark` implementation for unit tests. No file I/O.
-
-**Module:** `market-eod`
-
-**Thread safety:** Single-threaded.
-
-#### State
-
-`Map<LocalDate, Long> positions` — stores last committed position per business date
+Tests: `DayEndIndexTest`, `EodProcessorCutTest`, `EodProcessorSettlementModeTest`, `EodControllerTest`, `EodCutSettlementTest`, `SettlementFromTheOutputIT` (two real shards of three members: the files of a three-date script, and a settlement restarted part-way writes the same files), `GatewayCountCheckTest`, `RfqSettlementJournalTest`, `ManifestHostResolverTest`, `PersistenceRestartSystemTest`.
 
 ---
 
@@ -483,7 +449,7 @@ The two `EodEventSource` implementations designed below (`ChronicleQueueEodEvent
 
 In `market-eod`:
 
-- `EodWatermark` is now the record of the settlement cuts: `committed()` (cut position by business date) and `positionBefore(date)`. `FileEodWatermark` is used where persistence is enabled, `InMemoryEodWatermark` otherwise. `FileEodWatermark` caches nothing, and a cut that cannot be written is an error.
+- (Until T-0599) `EodWatermark` was the record of the settlement cuts: `committed()` (cut position by business date) and `positionBefore(date)`. `FileEodWatermark` is used where persistence is enabled, `InMemoryEodWatermark` otherwise. `FileEodWatermark` caches nothing, and a cut that cannot be written is an error.
 - `EodProcessor.run(cutSeqNo, businessDate)` reads from `positionBefore(businessDate)` to the date's cut, or to the end of the source when the date has none (`cutSeqNo` 0: there is no `EOD_CUT` marker, #247; since T-0523 the marker is each shard's `DAY_CLOSED`), commits the cut, then writes the file. A file that cannot be written is an `UncheckedIOException`, which `EndOfDayRun` reports as `FAILED`. Busts and corrections are applied only for fills counted in the same run.
 - `TradeDates` maps a position to the business date whose cut closed it out.
 - `CsvSettlementFormat` ends every file with the trailer `TRAILER,RecordCount=N,ControlSum=S` (T-0252), and `EodProcessor` names the file `settlement_{businessDate}_{shardId}.csv`; a file under the earlier name `settlement-{businessDate}.csv` is not looked for. The continuous file is `continuous-settlement-{date}.csv`, not the `settlement_{today}_{shardId}.csv` of the flow below.
@@ -511,7 +477,7 @@ The run's behaviour is Feature 029 Rule EOD-1a ("As implemented (T-0523, ADR 061
 | `market-session` | `ArtioOutboundEventPoller.DayClosedListener` | The poller routes each `DAY_CLOSED`, with its shard, to the settlement capture, to the daily sequence reset (closed only, once for the last date closed) and to this listener; it passes over `STATE_ACK`. |
 | `market-session` | `DailyVolumeStore.resetInstruments` | Removes the rows of a shard's instruments at its close, by the instruments' route, on a cluster; off one, where one shard holds every instrument, `resetAll` at the close. Called from `EndOfDayConfiguration`'s `DAY_CLOSED` listener, not by the run. |
 | `market-eod` | `EodController.isSettled`, `EodProcessor.isSettled` | Whether a date's settlement file exists: the files are settlement's record of what is settled. `EodController.latestSettledDate` is removed. |
-| `market-app` | `SettlementRecordReader.covers`, `SettlementCuts` | A date ends, for each shard, at the first `DAY_CLOSED` with outcome closed whose range covers it, or at its started record; the later dates of one record take the same cut (empty). An RFQ marker ends every unsettled date up to its date. `SettlementCuts` remembers the range of the last cut it found, since the in-memory capture lets go of what a settled date read. |
+| `market-app` | `SettlementRecordReader.covers`, `SettlementCuts` (T-0599: `SettlementCuts` removed; `DayEndIndex` above) | A date ends, for each shard, at the first `DAY_CLOSED` with outcome closed whose range covers it, or at its started record; the later dates of one record take the same cut (empty). An RFQ marker ends every unsettled date up to its date. `SettlementCuts` remembers the range of the last cut it found, since the in-memory capture lets go of what a settled date read. |
 
 Removed: `EndOfDayLedger` (and `end-of-day.last`), `EndOfDayRun.onCut`, `EodController.latestSettledDate`, and the venue-wide `CANCEL_ALL_DAY` of the run. `TradingScheduler.runEndOfDayReset` resets no daily volume (its `DailyVolumeStore` parameter is kept and not used). `market.eod.state-dir` stops the venue at start-up (`MarketConfigValidator`).
 

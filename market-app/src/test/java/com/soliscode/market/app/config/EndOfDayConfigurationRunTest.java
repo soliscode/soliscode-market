@@ -70,7 +70,8 @@ class EndOfDayConfigurationRunTest {
                         com.soliscode.market.session.ArtioOutboundEventPoller.class),
                 beans.getBeanProvider(TestResetService.class), beans, rfqTransport,
                 beans.getBeanProvider(MatchingChannelCluster.class),
-                beans.getBeanProvider(EodConfiguration.RfqSettlementSource.class));
+                beans.getBeanProvider(EodConfiguration.RfqSettlementSource.class),
+                beans.getBeanProvider(EodConfiguration.MatchingSources.class));
     }
 
     @Test
@@ -82,7 +83,7 @@ class EndOfDayConfigurationRunTest {
 
             assertThat(result.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
             assertThat(run.trigger()).isEqualTo(EndOfDayRun.Trigger.SCHEDULE);
-            verify(controller).settle(MONDAY);
+            verify(controller).settle(MONDAY, MONDAY);
             verify(rfq).send(any());
         } finally {
             run.stop();

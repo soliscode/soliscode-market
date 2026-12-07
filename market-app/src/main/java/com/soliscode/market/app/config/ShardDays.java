@@ -161,6 +161,29 @@ public final class ShardDays implements ArtioOutboundEventPoller.DayClosedListen
         return text.toString();
     }
 
+    /// T-0523 (ADR 061, section 3): the first date this log can settle: the latest of the shards' first settled
+    /// dates (the trading day after a starting point, or the date of a first close). No cap: an old unsettled
+    /// date is settled too (Codex's branch review of T-0523).
+    ///
+    /// @param upTo the latest date every shard has closed
+    /// @return the date, or `null` if a shard is unknown or the date is after `upTo`
+    public synchronized @Nullable LocalDate firstSettled(final LocalDate upTo) {
+        LocalDate first = LocalDate.MIN;
+        for (final Day day : days) {
+            LocalDate own = day == null ? upTo.plusDays(1) : day.firstSettled(upTo);
+            first = own.isAfter(first) ? own : first;
+        }
+        return first.isAfter(upTo) ? null : first;
+    }
+
+    /// T-0599: the first date this log can settle, up to the latest date every shard has closed.
+    ///
+    /// @return the date, or `null` while it is not known
+    public synchronized @Nullable LocalDate firstSettled() {
+        LocalDate upTo = closedByAll();
+        return upTo == null ? null : firstSettled(upTo);
+    }
+
     /// `C`: the latest date that every shard has closed, when every shard is known and none is only at
     /// a starting point.
     ///

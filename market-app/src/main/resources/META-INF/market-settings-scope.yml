@@ -135,6 +135,12 @@ scopes:
     applies: "Every topology's session-active role; the check acts only when market.eod.trigger=ADMIN_CUT."
   - prefix: market.eod.timezone
     applies: "Bound in every main venue process, but no component reads it."
+  - prefix: market.eod.replay-endpoint
+    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster (market.transport.matching-channel.type=CLUSTER), read only when market.eod.output-dir is set."
+  - prefix: market.eod.archive-response-endpoint
+    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster, read only when market.eod.output-dir is set."
+  - prefix: market.eod.egress-endpoint
+    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster, read only when market.eod.output-dir is set."
   - prefix: market.features
     applies: "Every topology and process role of the main venue process."
 

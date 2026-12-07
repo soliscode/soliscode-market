@@ -75,13 +75,24 @@ public final class EndOfDayRun {
         /// Settles a business date (writes nothing when its file exists).
         ///
         /// @param businessDate the date
-        void settle(LocalDate businessDate);
+        /// @param firstSettled the first date this log settles (T-0599, ADR 062 section 1)
+        void settle(LocalDate businessDate, LocalDate firstSettled);
 
-        /// Whether a date has its settlement file (settlement's record of what is settled).
+        /// Whether a date is settled: its settlement file is there, or a record its file needs was let go of.
         ///
         /// @param businessDate the date
+        /// @param firstSettled the first date this log settles
         /// @return `true` if it is settled
-        boolean isSettled(LocalDate businessDate);
+        boolean isSettled(LocalDate businessDate, LocalDate firstSettled);
+
+        /// T-0599 (ADR 062, section 2): starts reading the records, at the run's start-up; `caughtUp` is called
+        /// once, on a thread of settlement's, when every source has read what it found when it started. Sources
+        /// that read nothing of their own (off a matching cluster) never call it.
+        ///
+        /// @param caughtUp called once the sources have caught up
+        default void start(final Runnable caughtUp) {
+            // nothing to read
+        }
     }
 
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
@@ -93,6 +104,8 @@ public final class EndOfDayRun {
     private final TradingSessions sessions;
     private final VenueClock venueClock;
     private final @Nullable Settlement settlement;
+    /// T-0599: whether settlement's sources were started.
+    private boolean settlementStarted;
     private final Trigger trigger;
     /// T-0248: the administrative cut's time of day, with trigger `ADMIN_CUT`.
     private final @Nullable LocalTime adminCutTime;
@@ -326,11 +339,11 @@ public final class EndOfDayRun {
         }
         int done = 0;
         for (LocalDate date = first; !date.isAfter(upTo); date = date.plusDays(1)) {
-            if (!sessions.isTradingDay(date) || settle.isSettled(date)) {
+            if (!sessions.isTradingDay(date) || settle.isSettled(date, first)) {
                 continue;
             }
             try {
-                settle.settle(date);
+                settle.settle(date, first);
                 done++;
             } catch (final RuntimeException e) {
                 LOG.error("END_OF_DAY: settlement of {} failed; it is retried by the next trigger", date, e);
@@ -344,12 +357,7 @@ public final class EndOfDayRun {
     /// after a starting point, or the date of a first close); a date before it has no record in this log, so
     /// an older log's file, or one a test left, does not reach back into it. `null` if a shard is unknown.
     private @Nullable LocalDate firstSettled(final LocalDate upTo) {
-        LocalDate first = LocalDate.MIN; // no cap: an old unsettled date is settled too (Codex's branch review)
-        for (final ShardDays.Day day : days.days()) {
-            LocalDate own = day == null ? upTo.plusDays(1) : day.firstSettled(upTo);
-            first = own.isAfter(first) ? own : first;
-        }
-        return first.isAfter(upTo) ? null : first;
+        return days.firstSettled(upTo);
     }
 
     /// Moves each instrument outside its trading hours to `PRE_OPEN`, as the schedule's move (T-0250: a
@@ -473,6 +481,7 @@ public final class EndOfDayRun {
         if (follower) {
             return null;
         }
+        startSettlement();
         Instant now = venueClock.instant();
         LocalDate due = lastDayEnded(now);
         if (due == null) {
@@ -498,6 +507,27 @@ public final class EndOfDayRun {
         }
         boolean start = trigger == Trigger.ADMIN_CUT || !allClosed;
         return close(due, start, true, "start-up", "the venue started");
+    }
+
+    /// T-0599 (ADR 062, section 2): starts settlement's sources once, at the first start-up; when they have read
+    /// what they found, the settlement catch-up runs again on the end-of-day thread, so a start settles what is
+    /// owed without waiting for the next trigger.
+    private void startSettlement() {
+        Settlement settle = settlement;
+        if (settle == null || settlementStarted) {
+            return;
+        }
+        settlementStarted = true;
+        try {
+            settle.start(() -> submitTask(() -> {
+                String settled = settleClosedDates();
+                LOG.info("END_OF_DAY: settlement's sources have caught up: {}", settled);
+            }));
+        } catch (final RuntimeException e) {
+            // Review of T-0599: the rest of the start-up (the close, the move to PRE_OPEN) goes on; settlement then
+            // fails each date, as its sources read nothing.
+            LOG.error("END_OF_DAY: settlement's sources could not be started: {}", e.getMessage(), e);
+        }
     }
 
     /// T-0523: the start-up trigger on the end-of-day thread, for a gateway on a matching cluster once it

@@ -669,11 +669,10 @@ class PersistenceRestartSystemTest {
     /// matching event log, and a restart changes nothing.
     ///
     /// Monday's trades are made and the venue stops before its end of day. Restarted, it settles
-    /// Monday from the event log: each account's net position is in the file, and Monday's cut
-    /// is a file beside it. More is traded, and the venue stops again. Restarted a second time
-    /// with Monday's settlement file gone (a run that was interrupted after its cut), the
-    /// settlement cut for Monday writes the file it wrote before, without the later trade, which
-    /// Tuesday's end of day settles.
+    /// Monday from the event log: each account's net position is in the file, and nothing else is
+    /// saved (T-0599, ADR 062: Monday ends at its `DAY_CLOSED` record). More is traded, and the venue
+    /// stops again. Restarted a second time with Monday's settlement file gone, settlement of Monday
+    /// writes the file it wrote before, without the later trade, which Tuesday's end of day settles.
     @Test
     @DisplayName("settlement reads the event log and a run started again after a restart writes the same file")
     void settlementReadsTheEventLogAndARunStartedAgainAfterARestartWritesTheSameFile() throws Exception {
@@ -721,8 +720,8 @@ class PersistenceRestartSystemTest {
                     .as("the trades made before the restart, by account").containsExactly(
                             "2026-01-05,4001,1,AAPL,10,4,6,14,2,2026-01-07",
                             "2026-01-05,4002,1,AAPL,4,10,-6,14,2,2026-01-07");
-            Assertions.assertThat(settlementDir.resolve("watermark_" + monday + "_0.txt"))
-                    .as("Monday's cut is on disk").exists();
+            Assertions.assertThat(settlementDir.toFile().list()).as("T-0599: no settlement cut is saved")
+                    .noneMatch(name -> name.startsWith("watermark_") || name.startsWith("floor_"));
             // T-0247: the end of Monday is in the command log, and its marker in the event log is
             // where Monday's events end.
             Assertions.assertThat(eodCutCommands(commandLogPath)).as("EOD_CUT in the command log")
@@ -730,9 +729,6 @@ class PersistenceRestartSystemTest {
             List<long[]> markers = eodCutMarkers(eventLogPath);
             Assertions.assertThat(markers).as("one EOD_CUT marker in the event log").hasSize(1);
             Assertions.assertThat(markers.get(0)[0]).isEqualTo(20260105L);
-            Assertions.assertThat(Long.parseLong(Files.readString(
-                    settlementDir.resolve("watermark_" + monday + "_0.txt")).trim()))
-                    .as("Monday's cut is its marker's position in the event log").isEqualTo(markers.get(0)[1]);
 
             client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
             trade(client2, "5", "RC_ALPHA", "RC_BETA");
@@ -744,12 +740,12 @@ class PersistenceRestartSystemTest {
         }
         LockSupport.parkNanos(500_000_000L);
 
-        // The run for Monday, interrupted after its cut and before its file.
+        // Monday's file gone (moved out, or a run interrupted before it): settled again from the records.
         Files.delete(mondayFile);
         ConfigurableApplicationContext ctx3 = startContext(SharedPortAllocator.allocate(),
                 SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath, outputDir);
         try {
-            ctx3.getBean(EodController.class).settle(monday);
+            ctx3.getBean(EodController.class).settle(monday, monday);
             Assertions.assertThat(Files.readAllLines(mondayFile)).as("the same file as before the restart")
                     .isEqualTo(mondayRows);
 
@@ -757,7 +753,7 @@ class PersistenceRestartSystemTest {
                     .outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
             List<String> tuesdayRows = Files.readAllLines(settlementDir.resolve("settlement_" + tuesday + "_0.csv"));
             Assertions.assertThat(tuesdayRows.subList(1, tuesdayRows.size() - 1))
-                    .as("what traded after Monday's cut").containsExactly(
+                    .as("what traded after Monday's close").containsExactly(
                             "2026-01-06,4001,1,AAPL,5,0,5,5,1,2026-01-08",
                             "2026-01-06,4002,1,AAPL,0,5,-5,5,1,2026-01-08");
             Assertions.assertThat(eodCutMarkers(eventLogPath)).extracting(m -> m[0])

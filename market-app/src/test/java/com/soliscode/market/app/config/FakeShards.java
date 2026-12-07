@@ -155,9 +155,22 @@ final class FakeShards implements Transport<MatchingCommand, MatchingEvent> {
         final TreeSet<LocalDate> files = new TreeSet<>();
         final List<LocalDate> settled = new ArrayList<>();
         final TreeSet<LocalDate> failing = new TreeSet<>();
+        /// T-0599: how many times the sources were started, the run's caught-up callback, and a start that fails.
+        int starts;
+        Runnable caughtUp = () -> { };
+        boolean startFails;
 
         @Override
-        public void settle(final LocalDate businessDate) {
+        public void start(final Runnable caughtUpArg) {
+            starts++;
+            if (startFails) {
+                throw new IllegalStateException("requires market.eod.replay-endpoint");
+            }
+            caughtUp = caughtUpArg;
+        }
+
+        @Override
+        public void settle(final LocalDate businessDate, final LocalDate firstSettled) {
             if (failing.contains(businessDate)) {
                 throw new IllegalStateException("no marker for " + businessDate);
             }
@@ -167,7 +180,7 @@ final class FakeShards implements Transport<MatchingCommand, MatchingEvent> {
         }
 
         @Override
-        public boolean isSettled(final LocalDate businessDate) {
+        public boolean isSettled(final LocalDate businessDate, final LocalDate firstSettled) {
             return files.contains(businessDate);
         }
     }

@@ -4,6 +4,9 @@
  */
 package com.soliscode.market.app.config;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
 import com.soliscode.market.api.RfqEventReader;
@@ -13,8 +16,14 @@ import com.soliscode.market.api.RfqEventReader;
 /// `EOD_CUT` markers. Each leg carries its account, instrument and side; a record's position is its
 /// index in the journal, and each read opens a reader of its own.
 ///
+/// T-0599 (ADR 062, section 4): a leg read at a schema version below 10 is one 0.1.28 journaled, with no account
+/// (ADR 049, section 3): it is left out, with a warning, in place of the floor that kept it out before.
+///
 /// Thread safety: thread-safe; each reader is used by the thread that opened it.
 final class RfqSettlementJournal implements SettlementRecords {
+
+    /// T-0599: the first schema version whose trade legs carry their account (ADR 049, section 3).
+    static final int FIRST_VERSION_WITH_ACCOUNT = 10;
 
     /// An event before the first read.
     private static final RfqEvent NO_EVENT = new RfqEvent() {
@@ -28,6 +37,8 @@ final class RfqSettlementJournal implements SettlementRecords {
         @Override public long price() { return 0L; }
         @Override public long quantity() { return 0L; }
     };
+
+    private static final Logger LOG = LoggerFactory.getLogger(RfqSettlementJournal.class);
 
     private final RfqEventJournal journal;
     /// Nothing at or before this position is read. Moved only by [#reset].
@@ -61,6 +72,15 @@ final class RfqSettlementJournal implements SettlementRecords {
         floor = lastPosition();
     }
 
+    /// T-0599: whether a leg was journaled by 0.1.28, with no account: read at a schema version below 10 (0 is an
+    /// event that was never encoded, not an old one).
+    ///
+    /// @param schemaVersion the leg's schema version
+    /// @return `true` if it has no account
+    static boolean isWithoutAccount(final int schemaVersion) {
+        return schemaVersion > 0 && schemaVersion < FIRST_VERSION_WITH_ACCOUNT;
+    }
+
     /// Reads the journal forward.
     private static final class Reader implements SettlementRecordReader {
         private final RfqEventReader reader;
@@ -77,6 +97,11 @@ final class RfqSettlementJournal implements SettlementRecords {
             RfqEvent event;
             while ((event = reader.poll()) != null) {
                 int type = event.eventType();
+                if (type == RfqEvent.TRADE_EXECUTED && isWithoutAccount(event.schemaVersion())) {
+                    LOG.warn("RFQ trade {} at journal position {} was journaled at schema version {}, with no "
+                            + "account: it is not settled", event.tradeId(), reader.position(), event.schemaVersion());
+                    continue;
+                }
                 if (type == RfqEvent.TRADE_EXECUTED || type == RfqEvent.EOD_CUT) {
                     current = event;
                     kind = type == RfqEvent.EOD_CUT ? CUT : FILL;

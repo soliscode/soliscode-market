@@ -58,7 +58,7 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
         outputDir = Paths.get("/tmp/market-test-c-primary-eod");
         Files.createDirectories(outputDir);
         // Only this class's own files, the ones dated 2026-04-09 and 2026-04-10: the directory is
-        // shared with venues in other forks, whose settlement cuts and files must be left alone.
+        // shared with venues in other forks, whose settlement files must be left alone.
         try (Stream<Path> entries = Files.list(outputDir)) {
             entries.filter(p -> p.getFileName().toString().contains("2026-04-")).forEach(p -> {
                 try {

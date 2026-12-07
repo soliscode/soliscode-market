@@ -177,6 +177,14 @@
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- T-0599: the in-process cluster fixture (SpikeCluster), for settlement from the shards' output -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-cluster</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
         <!-- T-0296: the JDBC schema contract runs against a real PostgreSQL (skipped without Docker) -->
         <dependency>
             <groupId>org.testcontainers</groupId>

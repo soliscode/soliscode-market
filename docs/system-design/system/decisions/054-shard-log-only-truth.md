@@ -2,8 +2,9 @@
 
 **Status:** Accepted by the user (chosen 2026-12-01; approved to go on after T-0519's measurements,
 2026-12-01). **Built in part:** steps 0 to 2, step 3 except the takeover request (T-0547), and
-step 4, with the deciding replica's lease (T-0588, ADR 060), and the first half of step 5, venue commands
-and `CLOSE_DAY` (T-0523, [ADR 061](061-venue-commands-and-close-day.md)). It
+step 4, with the deciding replica's lease (T-0588, ADR 060), and step 5: venue commands and `CLOSE_DAY`
+(T-0523, [ADR 061](061-venue-commands-and-close-day.md)) and settlement from the output (T-0599,
+[ADR 062](062-settlement-from-the-output.md)). It
 is built in steps, each a task of its own (below), and until a step
 merges the ADRs it changes describe the venue as it is. No release is made from `master` until it is
 built (the user, 2026-12-02). The number 053 is left unused: an unmerged branch of T-0493 used it.
@@ -82,7 +83,7 @@ thread and its process.
 | 2 | T-0520 (done), T-0539 (done) | The client block in the entry (T-0520), and the aggregation cluster's order records (T-0539). Split in two by the user, 2026-12-02. Built: ADR 041, "The client block in the log entry", and [ADR 055](055-aggregation-order-records.md) |
 | 3 | T-0543 (done), T-0513 (done), T-0547 | Gateways read their state back. Split in two by the user, 2026-12-03, and the takeover request split off the same day. Built: [ADR 056](056-gateways-read-state-back.md), sections 1 to 3 (T-0543) and 4, 5 and 7 (T-0513). Open: the takeover as one request, section 6 (T-0547) |
 | 4 | T-0522 (done), T-0584 (done), T-0587 (done), T-0588 (done) | Several gateways, the totals, and the breach levels. Step 4b split in three by the user, 2026-12-05. Built: [ADR 057](057-several-gateways.md) (T-0522), [ADR 058](058-published-totals.md), the published totals (T-0584), [ADR 059](059-breach-levels.md), the breach levels and blocks from the log (T-0587), and [ADR 060](060-deciding-replica-lease.md), the deciding replica's lease and its fence in each shard (T-0588) |
-| 5 | T-0523 (done), T-0599 | `CLOSE_DAY` as one command, and settlement from the output. Split in two by the user, 2026-12-06. Built: [ADR 061](061-venue-commands-and-close-day.md), venue commands with an id and `CLOSE_DAY` with the date in each shard (T-0523). Open: step 5b, settlement from the output (T-0599) |
+| 5 | T-0523 (done), T-0599 (done) | `CLOSE_DAY` as one command, and settlement from the output. Split in two by the user, 2026-12-06. Built: [ADR 061](061-venue-commands-and-close-day.md), venue commands with an id and `CLOSE_DAY` with the date in each shard (T-0523); [ADR 062](062-settlement-from-the-output.md), settlement from each shard's output between its own closes, read from the shard's recording on a cluster, with no settlement cuts (T-0599) |
 | 6 | T-0524 | Audit, the feed and Kafka on the new identity |
 | 7 | T-0310 | RFQ on a cluster of its own |
 | 8 | T-0525 | Moves at rest, and after a shard is lost |
@@ -99,7 +100,8 @@ thread and its process.
 - **Removed, as the steps merge:** the command and event logs and venue snapshots of Topologies B
   and C, the channel queues, the order-context log, the session journal (removed: T-0513), RFQ's
   Chronicle logs, the
-  saved end-of-day date and settlement cuts, the matching lease and standby, and the live move.
+  saved end-of-day date and settlement cuts (both removed: T-0523, T-0599), the matching lease and standby, and
+  the live move.
 - **New stores:** the aggregation cluster's checkpoints (built: ADR 055), and RFQ's cluster log.
 - **A gateway on a matching cluster depends on an aggregation replica** (built: ADR 056): to
   start, to take over, and for a Logon with reports waiting.

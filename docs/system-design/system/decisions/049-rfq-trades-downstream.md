@@ -66,7 +66,10 @@ dates an RFQ trade exactly as it dates a fill: by the first cut after it in its 
 journal has its own committed cuts (`settlement` watermark files per source: matching's as today,
 RFQ's under shard 15, the shard the RFQ trade id already reserves), and one end-of-day run settles
 both into **one** settlement file per date: an account's position in an instrument counts its RFQ
-trades and its order-book fills together.
+trades and its order-book fills together. *(T-0599, [ADR 062](062-settlement-from-the-output.md): no
+cut is committed and there is no floor: each source's dates are found from its own markers, a marker
+ending the dates after the marker before it; a leg 0.1.28 journaled is left out by its schema
+version.)*
 
 ### 3. The trade event carries each leg's account and the execution time
 

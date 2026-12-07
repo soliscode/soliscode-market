@@ -18,8 +18,8 @@ import org.springframework.core.env.Environment;
 /// - It is 1 to 4093 (T-0588: 4094 is the deciding replica's producer id), and above 1 only on a
 ///   matching cluster.
 /// - Above 1, what runs inside a gateway on the assumption that it sees every execution of the
-///   venue is refused, until its own step builds it from the output: drop copy (T-0524) and
-///   settlement files (T-0523).
+///   venue is refused, until its own step builds it from the output: drop copy (T-0524). Settlement files
+///   are built from every shard's output since T-0599 (ADR 062), and gateway 1 writes them.
 /// - Every configured session names one of the gateways.
 public final class GatewayCountCheck {
 
@@ -65,11 +65,6 @@ public final class GatewayCountCheck {
                         + " yet: it pairs a trade's legs as one gateway sees them; T-0524 builds it from the output");
             }
             FirmTotalsSettings.validate(environment, errors); // T-0584
-            if (environment.containsProperty("market.eod.output-dir")) {
-                errors.add("settlement files (market.eod.output-dir) cannot be written with " + GATEWAYS + "="
-                        + gateways + " yet: each gateway would write a part of the day; T-0523 builds them from the "
-                        + "output");
-            }
         }
         Map<String, Integer> byClient = new HashMap<>();
         checkGateways(sessions.list(), "market.sessions.list", gateways, byClient, errors);

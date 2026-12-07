@@ -37,7 +37,7 @@ class GatewayCountCheckTest {
     }
 
     @Test
-    @DisplayName("several gateways need a cluster, refuse drop copy and settlement files, and bound the sessions")
+    @DisplayName("several gateways need a cluster, refuse drop copy, allow settlement files, and bound the sessions")
     void severalGatewaysAreChecked() {
         settings.put(GatewayCountCheck.GATEWAYS, "2");
         settings.put("market.eod.output-dir", "/tmp/eod");
@@ -47,11 +47,11 @@ class GatewayCountCheckTest {
         List<String> errors = errors(sessions(3), true);
         assertThat(errors).anyMatch(e -> e.contains("need a matching cluster"))
                 .anyMatch(e -> e.contains("drop copy") && e.contains("T-0524"))
-                .anyMatch(e -> e.contains("settlement files") && e.contains("T-0523"))
+                .noneMatch(e -> e.contains("settlement files") || e.contains("market.eod.output-dir"))
                 .anyMatch(e -> e.contains("session C names gateway 3"));
 
+        // T-0599 (ADR 062, section 5): settlement files are built from every shard's output, with two gateways.
         settings.put("market.transport.matching-channel.type", "CLUSTER");
-        settings.remove("market.eod.output-dir");
         assertThat(errors(sessions(2), false)).isEmpty();
     }
 

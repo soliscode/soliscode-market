@@ -100,7 +100,7 @@ public class EndOfDayConfiguration {
     /// @param venueClock the venue clock
     /// @param venueCommandSender sends the close to every shard
     /// @param shardDays what the run knows of each shard's date
-    /// @param eodController the settlement cut, where settlement is configured
+    /// @param eodController settlement, where it is configured
     /// @param eod end-of-day properties (`market.eod.trigger`)
     /// @param poller the outbound-event poller, which reports each instrument's close
     /// @param testReset the test reset, where it is enabled: it starts end of day afresh
@@ -108,6 +108,7 @@ public class EndOfDayConfiguration {
     /// @param rfqTransport the RFQ engine's inbound transport (T-0307)
     /// @param matchingCluster the matching cluster's channel, where the matching channel is one (T-0522)
     /// @param rfqLatest the RFQ source's latest marker date, where RFQ runs (T-0523)
+    /// @param matchingSources matching's settlement sources, where settlement is configured (T-0599)
     /// @return the end-of-day run
     @Bean(destroyMethod = "stop")
     public EndOfDayRun endOfDayRun(
@@ -125,20 +126,11 @@ public class EndOfDayConfiguration {
             final ListableBeanFactory beans,
             final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport,
             final ObjectProvider<MatchingChannelCluster> matchingCluster,
-            final ObjectProvider<EodConfiguration.RfqSettlementSource> rfqLatest) {
+            final ObjectProvider<EodConfiguration.RfqSettlementSource> rfqLatest,
+            final ObjectProvider<EodConfiguration.MatchingSources> matchingSources) {
         List<Integer> instrumentIds = instrumentIds(instrumentsProps);
         EodController controller = eodController.getIfAvailable();
-        EndOfDayRun.Settlement settlement = controller == null ? null : new EndOfDayRun.Settlement() {
-            @Override
-            public void settle(final LocalDate businessDate) {
-                controller.settle(businessDate);
-            }
-
-            @Override
-            public boolean isSettled(final LocalDate businessDate) {
-                return controller.isSettled(businessDate);
-            }
-        };
+        EndOfDayRun.Settlement settlement = controller == null ? null : settlement(controller, matchingSources);
         EodProperties properties = eod.getIfAvailable();
         EndOfDayRun.Trigger trigger = trigger(properties);
         EndOfDayRun run = new EndOfDayRun(matchingTransport, venueCommandSender, shardDays, instrumentIds,
@@ -179,6 +171,33 @@ public class EndOfDayConfiguration {
         LOG.info("End of day: trigger {}{}, settlement {}", run.trigger(), cutDescription(properties, trigger),
                 settlement == null ? "not configured" : "configured");
         return run;
+    }
+
+    /// Settlement as the run uses it (T-0599: with the first settled date, and on a matching cluster the shards'
+    /// recordings started at the run's start-up).
+    private static EndOfDayRun.Settlement settlement(final EodController controller,
+            final ObjectProvider<EodConfiguration.MatchingSources> matchingSources) {
+        return new EndOfDayRun.Settlement() {
+            @Override
+            public void settle(final LocalDate businessDate, final LocalDate firstSettled) {
+                controller.settle(businessDate, firstSettled);
+            }
+
+            @Override
+            public boolean isSettled(final LocalDate businessDate, final LocalDate firstSettled) {
+                return controller.isSettled(businessDate, firstSettled);
+            }
+
+            @Override
+            public void start(final Runnable caughtUp) {
+                // T-0599 (ADR 062, section 2): on a matching cluster, settlement reads every shard's recording
+                EodConfiguration.MatchingSources sources = matchingSources.getIfAvailable();
+                ClusterSettlementSources cluster = sources == null ? null : sources.cluster();
+                if (cluster != null) {
+                    cluster.start(caughtUp);
+                }
+            }
+        };
     }
 
     /// The venue's instrument ids.

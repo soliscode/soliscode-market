@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.cluster.ClientBlockReader;
 import com.soliscode.market.cluster.MemberRecordings;
 import com.soliscode.market.cluster.OutputRecordingException;
 import com.soliscode.market.cluster.OutputRecordingReader;
@@ -65,6 +66,8 @@ final class ShardReader implements AutoCloseable {
     private static final int NONE = -1;
     private static final int RESPONSE_STREAM = 4400;
     private static final int MAX_MEMBERS = 16;
+    /// T-0599: the entry given with each record of a reader that does not read the log.
+    private static final ClientBlockReader.Entry NO_ENTRY = new ClientBlockReader.Entry(0, 0, 0, 0L, 0, null);
 
     private final int shard;
     private final ShardSource source;
@@ -76,6 +79,8 @@ final class ShardReader implements AutoCloseable {
     private final Supplier<@Nullable Place> place;
     private final OutputRecordingReader.BlockHandler handler;
     private final Listener listener;
+    /// T-0599: whether the log is read for each record's client block.
+    private final boolean blocks;
 
     private @Nullable AeronArchive archive;
     private @Nullable OutputRecordingReader reader;
@@ -122,17 +127,47 @@ final class ShardReader implements AutoCloseable {
     ShardReader(final int shardArg, final ShardSource sourceArg, final Aeron aeronArg,
             final ReplicaSettings settings, final IntSupplier leaderArg, final Supplier<@Nullable Place> placeArg,
             final OutputRecordingReader.BlockHandler handlerArg, final Listener listenerArg) {
+        this(shardArg, sourceArg, aeronArg, new Endpoints(settings.replayEndpoint(), settings.archiveResponseEndpoint(),
+                settings.logReadInterval(), true), leaderArg, placeArg, handlerArg, listenerArg);
+    }
+
+    /// Creates a reader with its endpoints. It opens nothing until [#doWork].
+    ///
+    /// @param shardArg the shard
+    /// @param sourceArg where the shard's members are
+    /// @param aeronArg the reader's Aeron client
+    /// @param endpoints its endpoints, and whether it reads blocks
+    /// @param leaderArg the shard's leader, or [LeaderWatch#UNKNOWN]
+    /// @param placeArg the place of the last record applied in the shard, or `null`
+    /// @param handlerArg applies the records
+    /// @param listenerArg told where a reader with no place started
+    ShardReader(final int shardArg, final ShardSource sourceArg, final Aeron aeronArg, final Endpoints endpoints,
+            final IntSupplier leaderArg, final Supplier<@Nullable Place> placeArg,
+            final OutputRecordingReader.BlockHandler handlerArg, final Listener listenerArg) {
         this.shard = shardArg;
         this.source = sourceArg;
         this.aeron = aeronArg;
-        this.replayChannel = "aeron:udp?endpoint=" + settings.replayEndpoint();
-        this.responseChannel = "aeron:udp?endpoint=" + settings.archiveResponseEndpoint();
-        this.logReadIntervalNanos = settings.logReadInterval().toNanos();
+        this.replayChannel = "aeron:udp?endpoint=" + endpoints.replayEndpoint();
+        this.responseChannel = "aeron:udp?endpoint=" + endpoints.archiveResponseEndpoint();
+        this.logReadIntervalNanos = endpoints.logReadInterval().toNanos();
+        this.blocks = endpoints.blocks();
         this.leader = leaderArg;
         this.place = placeArg;
         this.handler = handlerArg;
         this.listener = listenerArg;
         this.passedOverUntil = new long[sourceArg.members()];
+    }
+
+    /// T-0599 (ADR 062, section 2): where a reader's replays and answers come, and whether it reads the log for
+    /// each record's client block.
+    ///
+    /// @param replayEndpoint where the members' archives send replays: a host and a port
+    /// @param archiveResponseEndpoint where the archives answer
+    /// @param logReadInterval the least time between two reads of the log
+    /// @param blocks whether each record comes with its entry from the log; without, the entry is empty and the
+    ///        log is not read
+    record Endpoints(String replayEndpoint, String archiveResponseEndpoint, java.time.Duration logReadInterval,
+            boolean blocks) {
     }
 
     /// Reads what has arrived, and applies the rule when it is due.
@@ -384,8 +419,11 @@ final class ShardReader implements AutoCloseable {
         boolean moved = opened; // not the first member that it opens
         OutputRecordingReader replacement;
         try {
-            replacement = OutputRecordingReader.openFollowing(candidate.archive, replayChannel, stream(0), stream(1),
-                    after, handler, logReadIntervalNanos, MAX_HELD);
+            replacement = blocks
+                    ? OutputRecordingReader.openFollowing(candidate.archive, replayChannel, stream(0), stream(1),
+                            after, handler, logReadIntervalNanos, MAX_HELD)
+                    : OutputRecordingReader.open(candidate.archive, replayChannel, stream(0), after,
+                            (at, buffer, offset, length) -> handler.onRecord(at, buffer, offset, length, NO_ENTRY));
         } catch (final OutputRecordingException | AeronException e) {
             CloseHelper.quietClose(candidate.archive);
             if (e instanceof OutputRecordingException refused

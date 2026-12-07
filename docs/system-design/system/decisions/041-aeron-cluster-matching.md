@@ -907,7 +907,11 @@ publication to the service.
 
 - **A reader** connects to one member's archive, finds the output recording by its stream and
   alias, and replays it. It is a class of `market-cluster`. The aggregation replicas use it
-  (T-0539). A gateway does not: it asks a replica (T-0513). Market data is T-0524's.
+  (T-0539). A gateway does not: it asks a replica (T-0513). Market data is T-0524's. *Settlement
+  does (T-0599, [ADR 062](062-settlement-from-the-output.md)):* gateway 1 reads every shard's output
+  recording from its first record, by the replicas' rule and without the log (`OutputFollower`,
+  `market-aggregation`), and settles each shard's fills between its own `DAY_CLOSED` records; the
+  settlement cuts are gone.
 - **A reader's place is a record's identity:** the incarnation, the shard, the command number and
   the count, with the record's number and the log position of its entry, all from the record's
   header, and the log's first incarnation, from the recording's alias. A place of a log with

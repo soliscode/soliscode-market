@@ -840,7 +840,7 @@
     },
     {
       "name": "market.eod.output-dir",
-      "description": "settlement output directory. Unset: settlement is not set up and no settlement files are written."
+      "description": "settlement output directory. Unset: settlement is not set up and no settlement files are written. Its files are settlement's record of what is settled, and the only thing it writes (T-0599, ADR 062: no cut or floor files): a file moved out has its date settled again while every record it needs is held. Allowed with several gateways (gateway 1 writes the files); gateway 1 and its spare share it where a takeover should not settle every date again."
     },
     {
       "name": "market.eod.settlement-mode",
@@ -1719,7 +1719,22 @@
       "name": "market.eod.close-timeout",
       "type": "java.time.Duration",
       "defaultValue": "30s",
-      "description": "T-0523 (ADR 061, section 3): how long an end-of-day run waits for every matching shard's answer to its close before it answers WAITING (the rest of the run follows when the last shard answers)."
+      "description": "T-0523 (ADR 061, section 3): how long an end-of-day run waits for every matching shard's answer to its close before it answers WAITING (the rest of the run follows when the last shard answers). T-0599 (ADR 062): also how long settlement waits for every source's day-end record of a date before that date's settlement answers FAILED (it is tried again at the next trigger)."
+    },
+    {
+      "name": "market.eod.replay-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0599 (ADR 062): on a matching cluster with market.eod.output-dir, where the members' archives send settlement's replays of each shard's output recording: this host and a port. Required there; the start-up fails without it. The orchestrator sets it for gateway 1 and its spare."
+    },
+    {
+      "name": "market.eod.archive-response-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0599 (ADR 062): where the members' archives answer settlement's reader. Default: market.eod.replay-endpoint's host, any port."
+    },
+    {
+      "name": "market.eod.egress-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0599 (ADR 062): where the shards' clusters answer settlement's leader watch (it reads a follower). Default: market.eod.replay-endpoint's host, any port."
     }
   ]
 }

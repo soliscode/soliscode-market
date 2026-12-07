@@ -1020,7 +1020,7 @@ public class TradingScheduler {
     ///
     /// The venue's end of day is `EndOfDayRun` (T-0238), in the session layer's process: it is
     /// triggered by the instruments closing, by an operator or at start-up, runs once per
-    /// business date, and includes the settlement cut. This method is the bare reset, kept for
+    /// business date, and settles what every shard has closed. This method is the bare reset, kept for
     /// callers that want it unconditionally (tests, and the settlement controller's callback).
     ///
     /// What is not done here, and why (Feature 029 Rule EOD-16):

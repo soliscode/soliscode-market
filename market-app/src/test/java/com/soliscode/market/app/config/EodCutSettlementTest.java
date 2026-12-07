@@ -18,11 +18,12 @@ import org.junit.jupiter.api.io.TempDir;
 import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.eod.BusinessCalendar;
 import com.soliscode.market.eod.CsvSettlementFormat;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.eod.EodMetrics;
 import com.soliscode.market.eod.EodProcessor;
-import com.soliscode.market.eod.FileEodWatermark;
 import com.soliscode.market.eod.SettlementPositionAccumulator;
 import com.soliscode.market.eod.TradeDates;
 import com.soliscode.market.session.OrderContextStore;
@@ -30,18 +31,25 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-/// T-0247 (Feature 029 Rules EOD-2, EOD-11, EOD-14) — a business date is settled up to its
-/// `EOD_CUT` marker, while trading goes on; and an end-of-day run interrupted before or after its
-/// marker settles the same date correctly when it is started again after a restart.
+/// T-0247, T-0599 (Feature 029 Rules EOD-2, EOD-11, EOD-14; ADR 062) — a business date is settled up to the record
+/// that ends it, while trading goes on, and an end-of-day run interrupted before or after that record settles the
+/// same date when it is started again: nothing is saved, so a restart reads the same records.
 ///
-/// The settlement pipeline is the venue's own (the in-memory capture, the event source, the
-/// processor, the controller); the markers are fed in as the matching layer emits them, and a
-/// restart is a new processor and controller over the same events and the same cut records.
+/// The settlement pipeline is the venue's own (the in-memory capture, its day ends, the event source, the
+/// processor, the controller); the shards' closes are fed in as the matching layer emits them, and a restart is a
+/// new processor and controller over the same records.
 class EodCutSettlementTest {
 
+    private static final LocalDate FRIDAY = LocalDate.of(2026, 1, 2);
     private static final LocalDate MONDAY = LocalDate.of(2026, 1, 5);
+    private static final LocalDate TUESDAY = LocalDate.of(2026, 1, 6);
+    private static final LocalDate WEDNESDAY = LocalDate.of(2026, 1, 7);
     private static final long MONDAY_YYYYMMDD = 20260105L;
+    private static final LocalDate FIRST = LocalDate.of(2026, 1, 1);
+    private static final Duration WAIT = Duration.ofMillis(200);
     private static final int AAPL = 1;
     private static final int BUYER = 7;
     private static final int SELLER = 8;
@@ -57,237 +65,216 @@ class EodCutSettlementTest {
     }
 
     @Test
-    @DisplayName("a date ends at its marker and trading after it is the next dates")
-    void aDateEndsAtItsMarkerAndTradingAfterItIsTheNextDates() throws Exception {
-        trade(10L);
-        marker(MONDAY_YYYYMMDD);
-        trade(99L);
+    @DisplayName("a date ends at its close and trading after it is the next dates")
+    void aDateEndsAtItsCloseAndTradingAfterItIsTheNextDates() throws Exception {
+        trade(capture, 10L);
+        close(capture, MONDAY_YYYYMMDD, 0L);
+        trade(capture, 99L);
 
-        controller(1).settle(MONDAY);
+        controller(capture).settle(MONDAY, FIRST);
 
         assertThat(quantities()).containsExactly("10", "10");
+        assertThat(dir.toFile().list()).as("nothing is saved but the file").containsExactly(file().getFileName()
+                .toString());
     }
 
     @Test
-    @DisplayName("a run interrupted before its marker settles the date when started again")
-    void aRunInterruptedBeforeItsMarkerSettlesTheDateWhenStartedAgain() throws Exception {
-        trade(10L);
-        // The cancel was sent, the marker never came (the process stopped): the run fails, records
-        // nothing and writes no file.
-        assertThatThrownBy(() -> controller(1).settle(MONDAY)).isInstanceOf(IllegalStateException.class);
+    @DisplayName("a run interrupted before its close settles the date when started again")
+    void aRunInterruptedBeforeItsCloseSettlesTheDateWhenStartedAgain() throws Exception {
+        trade(capture, 10L);
+        // The close never came (the process stopped): the run fails and writes nothing.
+        assertThatThrownBy(() -> controller(capture).settle(MONDAY, FIRST)).isInstanceOf(IllegalStateException.class);
+        assertThat(dir.toFile().list()).isEmpty();
+
+        // Started again after the restart: trading went on, then the close.
+        trade(capture, 20L);
+        close(capture, MONDAY_YYYYMMDD, 0L);
+        trade(capture, 99L);
+        controller(capture).settle(MONDAY, FIRST);
+
+        assertThat(quantities()).containsExactly("30", "30");
+    }
+
+    @Test
+    @DisplayName("a run interrupted after its close settles up to that close when started again")
+    void aRunInterruptedAfterItsCloseSettlesUpToThatCloseWhenStartedAgain() throws Exception {
+        trade(capture, 10L);
+        close(capture, MONDAY_YYYYMMDD, 0L);
+        // The process stopped before the file. Trading went on after the restart.
+        trade(capture, 20L);
+
+        controller(capture).settle(MONDAY, FIRST);
+
+        assertThat(quantities()).as("the date ended at its close").containsExactly("10", "10");
+    }
+
+    /// T-0599 (ADR 062, section 2): each shard is a source of its own, and its fills are its date's by its own
+    /// close, whatever the other shard's records are and when they came.
+    @Test
+    @DisplayName("each shard's fills are its date's by its own close")
+    void eachShardsFillsAreItsDatesByItsOwnClose() throws Exception {
+        InProcessSettlementCapture other = new InProcessSettlementCapture(new OrderContextStore());
+        trade(capture, 10L);
+        close(capture, MONDAY_YYYYMMDD, 0L);
+        trade(capture, 99L); // after shard 0's close, before shard 1's: Tuesday's
+        trade(other, 20L);
+        close(other, MONDAY_YYYYMMDD, 0L);
+
+        controller(capture, other).settle(MONDAY, FIRST);
+
+        assertThat(quantities()).containsExactly("30", "30");
+    }
+
+    /// T-0599: a date waits for every shard's close.
+    @Test
+    @DisplayName("a date waits for every shard's close")
+    void aDateWaitsForEveryShardsClose() {
+        InProcessSettlementCapture other = new InProcessSettlementCapture(new OrderContextStore());
+        close(capture, MONDAY_YYYYMMDD, 0L);
+
+        assertThatThrownBy(() -> controller(capture, other).settle(MONDAY, FIRST))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("source 1");
         assertThat(Files.exists(file())).isFalse();
-        assertThat(new FileEodWatermark(dir, 0).lastCommittedPosition(MONDAY)).isEqualTo(-1L);
-
-        // Started again after the restart: trading went on, then the run's marker.
-        trade(20L);
-        marker(MONDAY_YYYYMMDD);
-        trade(99L);
-        controller(1).settle(MONDAY);
-
-        assertThat(quantities()).containsExactly("30", "30");
     }
 
     @Test
-    @DisplayName("a run interrupted after its marker settles up to that marker when started again")
-    void aRunInterruptedAfterItsMarkerSettlesUpToThatMarkerWhenStartedAgain() throws Exception {
-        trade(10L);
-        marker(MONDAY_YYYYMMDD);
-        // The process stopped before the cut was recorded. Trading went on after the restart, and
-        // the run, started again, sent its marker again.
-        trade(20L);
-        marker(MONDAY_YYYYMMDD);
-        trade(99L);
-
-        controller(1).settle(MONDAY);
-
-        assertThat(quantities()).as("the date ended at its first marker").containsExactly("10", "10");
-        assertThat(new FileEodWatermark(dir, 0).lastCommittedPosition(MONDAY)).isEqualTo(3L);
-    }
-
-    @Test
-    @DisplayName("with several shards the date ends at the last shards marker")
-    void withSeveralShardsTheDateEndsAtTheLastShardsMarker() throws Exception {
-        trade(10L);
-        marker(MONDAY_YYYYMMDD, 0L, 0);
-        trade(20L);
-        marker(MONDAY_YYYYMMDD, 0L, 1);
-        trade(99L);
-
-        controller(2).settle(MONDAY);
-
-        assertThat(quantities()).containsExactly("30", "30");
-    }
-
-    @Test
-    @DisplayName("an earlier dates marker does not end this one")
-    void anEarlierDatesMarkerDoesNotEndThisOne() {
-        marker(20260102L);
-        trade(10L);
-        SettlementCuts cuts = new SettlementCuts(capture, 1, Duration.ofMillis(100));
-        assertThat(cuts.awaitCut(MONDAY, 0L)).isEqualTo(-1L);
-        marker(MONDAY_YYYYMMDD);
-        assertThat(cuts.awaitCut(MONDAY, 0L)).isEqualTo(4L);
+    @DisplayName("an earlier date's close does not end this one")
+    void anEarlierDatesCloseDoesNotEndThisOne() {
+        close(capture, 20260102L, 0L);
+        trade(capture, 10L);
+        RecordDayEnds days = new RecordDayEnds(capture, new BusinessCalendar());
+        assertThat(days.awaitEnd(MONDAY, Duration.ofMillis(50))).isEqualTo(-1L);
+        close(capture, MONDAY_YYYYMMDD, 20260102L);
+        assertThat(days.awaitEnd(MONDAY, Duration.ofMillis(50))).isEqualTo(4L);
     }
 
     @Test
     @DisplayName("T-0523: one close of three dates gives the first the trades and the others nothing")
     void oneCloseOfThreeDatesGivesTheFirstTheTradesAndTheOthersNothing() throws Exception {
-        marker(20260102L, 0L); // Friday, the shard's first close
-        trade(10L);
-        marker(20260107L, 20260102L); // back after Monday and Tuesday: one close up to Wednesday
-        trade(99L);
-        EodController controller = controller(1);
+        close(capture, 20260102L, 0L); // Friday, the shard's first close
+        controller(capture).settle(FRIDAY, FIRST);
+        trade(capture, 10L);
+        close(capture, 20260107L, 20260102L); // back after Monday and Tuesday: one close up to Wednesday
+        trade(capture, 99L);
+        RecordDayEnds days = new RecordDayEnds(capture, new BusinessCalendar());
+        EodController controller = controller(capture);
 
-        controller.settle(MONDAY);
+        controller.settle(MONDAY, FIRST);
         assertThat(quantities()).as("Monday has the trades of the range").containsExactly("10", "10");
-        // An in-memory capture lets go of what a settled date read: the next dates find the same cut all the same.
-        capture.release(new FileEodWatermark(dir, 0).lastCommittedPosition(MONDAY));
-        controller.settle(LocalDate.of(2026, 1, 6));
-        controller.settle(LocalDate.of(2026, 1, 7));
-        assertThat(rows(LocalDate.of(2026, 1, 6))).as("Tuesday is empty").isEmpty();
-        assertThat(rows(LocalDate.of(2026, 1, 7))).as("Wednesday is empty, the trade after the close is not in it")
-                .isEmpty();
+        // An in-memory capture lets go of what a settled date read: the next dates find the same end all the same.
+        capture.release(days.end(MONDAY));
+        controller.settle(TUESDAY, FIRST);
+        controller.settle(WEDNESDAY, FIRST);
+        assertThat(rows(TUESDAY)).as("Tuesday is empty").isEmpty();
+        assertThat(rows(WEDNESDAY)).as("Wednesday is empty, the trade after the close is not in it").isEmpty();
     }
 
     @Test
-    @DisplayName("T-0523: with shards whose closes cover different ranges each date waits for every shard")
-    void withShardsWhoseClosesCoverDifferentRangesEachDateWaitsForEveryShard() {
-        marker(20260102L, 0L, 0);
-        marker(20260102L, 0L, 1);
-        marker(MONDAY_YYYYMMDD, 20260102L, 0); // shard 0 closes Monday alone
-        marker(20260106L, 20260102L, 1); // shard 1 closes Monday and Tuesday in one record
-        SettlementCuts cuts = new SettlementCuts(capture, 2, Duration.ofMillis(100));
-        long friday = cuts.awaitCut(LocalDate.of(2026, 1, 2), 0L);
-        long monday = cuts.awaitCut(MONDAY, friday);
-        assertThat(monday).as("Monday ends at the later of the two shards' closes").isEqualTo(4L);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 6), monday))
-                .as("Tuesday waits for shard 0's own close of Tuesday").isEqualTo(-1L);
-        marker(20260106L, MONDAY_YYYYMMDD, 0);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 6), monday)).isEqualTo(5L);
-    }
-
-    @Test
-    @DisplayName("T-0523: a shard's cut of a later date read early is kept for that date")
-    void aShardsCutOfALaterDateReadEarlyIsKept() {
-        marker(MONDAY_YYYYMMDD, 0L, 0); // 1
-        marker(20260106L, MONDAY_YYYYMMDD, 0); // 2: shard 0 closes Tuesday before shard 1 closes Monday
-        marker(MONDAY_YYYYMMDD, 0L, 1); // 3
-        marker(20260106L, MONDAY_YYYYMMDD, 1); // 4
-        SettlementCuts cuts = new SettlementCuts(capture, 2, Duration.ofMillis(100));
-        long monday = cuts.awaitCut(MONDAY, 0L);
-        assertThat(monday).isEqualTo(3L);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 6), monday)).isEqualTo(4L);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 6), monday)).as("a retried lookup keeps nothing twice")
-                .isEqualTo(4L);
-    }
-
-    @Test
-    @DisplayName("T-0523: the test reset forgets the cuts read, as the records start again from 1")
-    void theTestResetForgetsTheCutsRead() {
-        marker(20260102L, 0L);
-        trade(10L);
-        marker(20260109L, 20260102L);
-        SettlementCuts cuts = new SettlementCuts(capture, 1, Duration.ofMillis(100));
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 9), 0L)).isEqualTo(4L);
+    @DisplayName("T-0523: the test reset forgets the day ends read, as the records start again from 1")
+    void theTestResetForgetsTheDayEndsRead() {
+        close(capture, 20260102L, 0L);
+        trade(capture, 10L);
+        close(capture, 20260109L, 20260102L);
+        RecordDayEnds days = new RecordDayEnds(capture, new BusinessCalendar());
+        assertThat(days.end(LocalDate.of(2026, 1, 9))).isEqualTo(4L);
         capture.reset();
-        cuts.reset();
-        marker(MONDAY_YYYYMMDD, 0L);
-        assertThat(cuts.awaitCut(MONDAY, 0L)).as("the new records' cut, at position 1").isEqualTo(1L);
+        days.reset();
+        close(capture, MONDAY_YYYYMMDD, 0L);
+        assertThat(days.end(MONDAY)).as("the new records' close, at position 1").isEqualTo(1L);
+        assertThat(days.end(LocalDate.of(2026, 1, 9))).isEqualTo(-1L);
     }
 
     @Test
-    @DisplayName("T-0523: a start or an already is no cut, and a first close ends its own date alone")
-    void aStartOrAnAlreadyIsNoCut() {
+    @DisplayName("T-0523: a start or an already is no day end, and a first close ends its own date alone")
+    void aStartOrAnAlreadyIsNoDayEnd() {
         capture.accept(new MutableMatchingEvent().eventType(EventType.DAY_CLOSED.wireValue())
                 .execType(DayClose.STARTED).fillPrice(20260102L).fillQuantity(20260102L).clOrdId(""));
         capture.accept(new MutableMatchingEvent().eventType(EventType.DAY_CLOSED.wireValue())
                 .execType(DayClose.ALREADY).fillPrice(MONDAY_YYYYMMDD).fillQuantity(MONDAY_YYYYMMDD).clOrdId(""));
-        SettlementCuts cuts = new SettlementCuts(capture, 1, Duration.ofMillis(100));
-        assertThat(cuts.awaitCut(MONDAY, 0L)).isEqualTo(-1L);
-        marker(20260106L, 0L);
-        assertThat(cuts.awaitCut(MONDAY, 0L)).as("a first close ends its own date alone").isEqualTo(-1L);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 6), 0L)).as("the start and the already were not kept")
-                .isEqualTo(1L);
+        RecordDayEnds days = new RecordDayEnds(capture, new BusinessCalendar());
+        assertThat(days.end(MONDAY)).isEqualTo(-1L);
+        close(capture, 20260106L, 0L);
+        assertThat(days.end(MONDAY)).as("a first close ends its own date alone").isEqualTo(-1L);
+        assertThat(days.end(TUESDAY)).as("the start and the already were not kept").isEqualTo(1L);
+    }
+
+    /// T-0599 (ADR 062, section 1): an RFQ marker ends the dates after the highest earlier marker's, up to its own;
+    /// the source's first marker ends its own date alone.
+    @Test
+    @DisplayName("an RFQ marker ends the dates after the one before it up to its own")
+    void anRfqMarkerEndsTheDatesAfterTheOneBeforeItUpToItsOwn() {
+        InProcessSettlementCapture rfq = new InProcessSettlementCapture(new OrderContextStore());
+        rfq.acceptRfq(marker(20260102L));
+        rfq.acceptRfq(marker(20260107L));
+        RecordDayEnds days = new RecordDayEnds(rfq, new BusinessCalendar());
+
+        assertThat(days.end(FRIDAY)).isEqualTo(1L);
+        assertThat(days.end(MONDAY)).as("Monday ends at Wednesday's marker").isEqualTo(2L);
+        assertThat(days.start(MONDAY, FIRST, null)).isEqualTo(1L);
+        assertThat(days.start(TUESDAY, FIRST, null)).as("Tuesday is empty").isEqualTo(2L);
+        assertThat(days.end(WEDNESDAY)).isEqualTo(2L);
+        assertThat(days.end(LocalDate.of(2026, 1, 8))).as("Thursday has no marker yet").isEqualTo(-1L);
+        rfq.acceptRfq(marker(20260102L)); // a re-run's
+        assertThat(days.end(LocalDate.of(2026, 1, 8))).as("an older marker ends nothing").isEqualTo(-1L);
     }
 
     @Test
-    @DisplayName("T-0523: one RFQ marker ends every unsettled date up to its own")
-    void oneRfqMarkerEndsEveryUnsettledDateUpToItsOwn() {
+    @DisplayName("T-0523: the RFQ source's latest marker is its highest date")
+    void theRfqSourcesLatestMarkerIsItsHighestDate() {
         InProcessSettlementCapture rfq = new InProcessSettlementCapture(new OrderContextStore());
-        com.soliscode.market.api.RfqEvent marker = org.mockito.Mockito.mock(com.soliscode.market.api.RfqEvent.class);
-        org.mockito.Mockito.when(marker.eventType()).thenReturn(com.soliscode.market.api.RfqEvent.EOD_CUT);
-        org.mockito.Mockito.when(marker.price()).thenReturn(20260107L);
-        rfq.acceptRfq(marker);
-        SettlementCuts cuts = new SettlementCuts(rfq, 1, Duration.ofMillis(100));
-        long monday = cuts.awaitCut(MONDAY, 0L);
-        assertThat(monday).as("Monday ends at Wednesday's marker").isEqualTo(1L);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 6), monday)).as("Tuesday takes the same position")
-                .isEqualTo(monday);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 7), monday)).as("so does Wednesday").isEqualTo(monday);
-        assertThat(cuts.awaitCut(LocalDate.of(2026, 1, 8), monday)).as("Thursday has no marker yet").isEqualTo(-1L);
-        assertThat(new SettlementCuts(rfq, 1, Duration.ofMillis(100)).awaitCut(LocalDate.of(2026, 1, 6), monday))
-                .as("a new locator reads the record back").isEqualTo(monday);
-        assertThat(new SettlementCuts(rfq, 1, Duration.ofMillis(100)).awaitCut(LocalDate.of(2026, 1, 8), monday))
-                .as("a record that does not end the date is not its cut").isEqualTo(-1L);
-        rfq.release(monday);
-        assertThat(new SettlementCuts(rfq, 1, Duration.ofMillis(100)).awaitCut(LocalDate.of(2026, 1, 6), monday))
-                .as("a record let go of cannot be read back by a new locator").isEqualTo(-1L);
-    }
-
-    @Test
-    @DisplayName("T-0523: the RFQ source's latest marker is its highest date after the floor")
-    void theRfqSourcesLatestMarkerIsItsHighestDateAfterTheFloor() {
-        InProcessSettlementCapture rfq = new InProcessSettlementCapture(new OrderContextStore());
-        assertThat(new EodConfiguration.RfqSettlementSource(null, null).latestMarkerDate()).isZero();
-        assertThat(new EodConfiguration.RfqSettlementSource(rfq, null).latestMarkerDate()).isZero();
-        for (final long date : new long[] {20260107L, 20260105L}) {
-            com.soliscode.market.api.RfqEvent marker =
-                    org.mockito.Mockito.mock(com.soliscode.market.api.RfqEvent.class);
-            org.mockito.Mockito.when(marker.eventType()).thenReturn(com.soliscode.market.api.RfqEvent.EOD_CUT);
-            org.mockito.Mockito.when(marker.price()).thenReturn(date);
-            rfq.acceptRfq(marker);
-        }
-        assertThat(new EodConfiguration.RfqSettlementSource(rfq, null).latestMarkerDate())
-                .as("a re-run's older marker does not lower it").isEqualTo(20260107L);
+        assertThat(new EodConfiguration.RfqSettlementSource(null).latestMarkerDate()).isZero();
+        assertThat(source(rfq).latestMarkerDate()).isZero();
+        rfq.acceptRfq(marker(20260107L));
+        rfq.acceptRfq(marker(20260105L));
+        assertThat(source(rfq).latestMarkerDate()).as("a re-run's older marker does not lower it")
+                .isEqualTo(20260107L);
         rfq.release(rfq.lastPosition());
-        assertThat(new EodConfiguration.RfqSettlementSource(rfq, null).latestMarkerDate())
-                .as("nor does a release of the records").isEqualTo(20260107L);
-        assertThat(new EodConfiguration.RfqSettlementSource(new RecordsOnly(rfq), null).latestMarkerDate())
-                .as("a durable source is read").isZero();
-        assertThat(new EodConfiguration.RfqSettlementSource(rfq, new com.soliscode.market.eod.InMemoryEodWatermark())
-                .latestMarkerDate()).isEqualTo(20260107L);
+        assertThat(source(rfq).latestMarkerDate()).as("nor does a release of the records").isEqualTo(20260107L);
+        assertThat(source(new RecordsOnly(rfq)).latestMarkerDate()).as("a durable source is read").isZero();
     }
 
-    private EodController controller(final int shards) {
-        FileEodWatermark watermark = new FileEodWatermark(dir, 0);
-        SettlementEventSource source = new SettlementEventSource(capture,
-                () -> TradeDates.of(watermark.committed(), MONDAY));
-        EodProcessor processor = new EodProcessor(source, watermark, new SettlementPositionAccumulator(),
-                new CsvSettlementFormat(), dir, new EodMetrics());
-        return new EodController(new SettlementCuts(capture, shards, Duration.ofMillis(200)), processor);
+    private static EodConfiguration.RfqSettlementSource source(final SettlementRecords records) {
+        return new EodConfiguration.RfqSettlementSource(
+                new EodConfiguration.Source(records, new RecordDayEnds(records, new BusinessCalendar())));
+    }
+
+    private static RfqEvent marker(final long date) {
+        RfqEvent marker = mock(RfqEvent.class);
+        when(marker.eventType()).thenReturn(RfqEvent.EOD_CUT);
+        when(marker.price()).thenReturn(date);
+        return marker;
+    }
+
+    /// A controller over shards' captures, one source each; a new one is a restart.
+    private EodController controller(final InProcessSettlementCapture first,
+            final InProcessSettlementCapture... others) {
+        BusinessCalendar calendar = new BusinessCalendar();
+        RecordDayEnds firstDays = new RecordDayEnds(first, calendar);
+        EodProcessor processor = new EodProcessor(eventSource(first, firstDays), firstDays,
+                new SettlementPositionAccumulator(), new CsvSettlementFormat(), dir, new EodMetrics());
+        for (final InProcessSettlementCapture other : others) {
+            RecordDayEnds days = new RecordDayEnds(other, calendar);
+            processor.addSource(eventSource(other, days), days);
+        }
+        return new EodController(processor, WAIT);
+    }
+
+    private static SettlementEventSource eventSource(final SettlementRecords records, final RecordDayEnds days) {
+        return new SettlementEventSource(records, () -> TradeDates.of(days.firstDates(), MONDAY));
     }
 
     /// One trade: a fill for each side, carrying its order's attribution (T-0271).
-    private void trade(final long quantity) {
+    private void trade(final InProcessSettlementCapture records, final long quantity) {
         long fillId = ++fillIds;
-        capture.accept(fill(100L + fillId, fillId, 0, BUYER, quantity));
-        capture.accept(fill(200L + fillId, fillId, 1, SELLER, quantity));
-    }
-
-    private void marker(final long date) {
-        marker(date, 0L);
+        records.accept(fill(100L + fillId, fillId, 0, BUYER, quantity));
+        records.accept(fill(200L + fillId, fillId, 1, SELLER, quantity));
     }
 
     /// T-0523: a shard's close, from the date it had closed before.
-    private void marker(final long date, final long before) {
-        marker(date, before, 0);
-    }
-
-    /// T-0523: a shard's close, from the date it had closed before, naming its shard.
-    private void marker(final long date, final long before, final int shard) {
-        capture.accept(new MutableMatchingEvent().eventType(EventType.DAY_CLOSED.wireValue()).orderId(0L)
+    private static void close(final InProcessSettlementCapture records, final long date, final long before) {
+        records.accept(new MutableMatchingEvent().eventType(EventType.DAY_CLOSED.wireValue()).orderId(0L)
                 .execType(DayClose.CLOSED).fillPrice(date).fillQuantity(date).cumulativeQuantity(before)
-                .eventSeqNo(50L).clOrdId("").attribution(shard, 0, 0));
+                .eventSeqNo(50L).clOrdId(""));
     }
 
     private List<String> rows(final LocalDate date) throws Exception {

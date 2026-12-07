@@ -5,9 +5,10 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
@@ -34,12 +35,10 @@ import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig;
 import com.soliscode.market.eod.BusinessCalendar;
 import com.soliscode.market.eod.CsvSettlementFormat;
+import com.soliscode.market.eod.DayEnds;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.eod.EodMetrics;
 import com.soliscode.market.eod.EodProcessor;
-import com.soliscode.market.eod.EodWatermark;
-import com.soliscode.market.eod.FileEodWatermark;
-import com.soliscode.market.eod.InMemoryEodWatermark;
 import com.soliscode.market.eod.SettlementFormat;
 import com.soliscode.market.eod.SettlementPositionAccumulator;
 import com.soliscode.market.eod.TradeDates;
@@ -49,16 +48,21 @@ import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.RfqTradeListener;
 
-/// Wires the EOD settlement and day-reset pipeline.
+/// Wires the EOD settlement pipeline.
 ///
 /// Active only when `market.eod.output-dir` is set.
 ///
-/// **Where settlement reads the day's trades** (T-0246). A matching event names an order and
-/// nothing else about it, so settlement joins each fill, bust and correction with the session
-/// layer's order context for its account, instrument and side. With persistence the events are
-/// read from the matching event log ([SettlementEventLog]) and the cuts are files, so a restart
-/// changes nothing. Without it they are the events the session layer receives, kept in memory
-/// ([InProcessSettlementCapture]).
+/// **Where settlement reads the day's trades** (T-0246, T-0599). Each source's dates are found from its own day-end
+/// records ([DayEnds], ADR 062): nothing is saved but the settlement files.
+///
+/// - **On a matching cluster** (`market.transport.matching-channel.type=CLUSTER`): one source for each shard, read
+///   from a member's recording of the shard's output ([ClusterSettlementSources]), each fill with the account,
+///   instrument and side the engine wrote into it.
+/// - **Off a cluster:** the matching event log where persistence is enabled ([SettlementEventLog], joined with the
+///   session layer's order context), else the events the session layer receives, kept in memory
+///   ([InProcessSettlementCapture]).
+/// - **The RFQ trades,** where the RFQ engine runs here: the RFQ event journal, or the legs the RFQ response
+///   poller reads, kept in memory.
 @Configuration
 @Profile("session-active")
 @ConditionalOnProperty(name = "market.eod.output-dir")
@@ -66,10 +70,6 @@ public class EodConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(EodConfiguration.class);
     private static final int SHARD = 0;
-    /// T-0307: the RFQ trades' cuts are kept as shard 15's, the shard the RFQ trade id reserves.
-    private static final int RFQ_SHARD = 15;
-    /// T-0247: how long the end-of-day run waits for its `EOD_CUT` marker to come back from matching.
-    private static final Duration CUT_TIMEOUT = Duration.ofSeconds(30);
 
     /// Creates EOD configuration.
     public EodConfiguration() {}
@@ -108,86 +108,103 @@ public class EodConfiguration {
         return new SettlementPositionAccumulator();
     }
 
-    /// The settlement cuts: files in the output directory where persistence is enabled, so that
-    /// a restart finds them; in memory otherwise, like the fills they index.
+    /// One settlement source: its records and where its dates end.
     ///
-    /// @param eod end-of-day properties
-    /// @param persistence persistence properties
-    /// @return the cuts
-    @Bean
-    public EodWatermark eodWatermark(final EodProperties eod,
-            final ObjectProvider<PersistenceProperties> persistence) {
-        if (eventLogDirectory(persistence.getIfAvailable()) != null) {
-            return new FileEodWatermark(resolveOutputDir(eod), SHARD);
-        }
-        return new InMemoryEodWatermark();
+    /// @param records the records
+    /// @param dayEnds where its dates end
+    record Source(SettlementRecords records, DayEnds dayEnds) {
     }
 
-    /// Where settlement reads the venue's fills, busts and corrections (T-0246): the matching
-    /// event log where persistence is enabled, and otherwise the matching event stream, kept in
-    /// memory as the session layer receives it.
+    /// Matching's settlement sources (T-0599): one for each shard on a matching cluster, one off it.
     ///
+    /// @param sources the sources, by shard
+    /// @param cluster the cluster's readers, on a matching cluster
+    record MatchingSources(List<Source> sources, @Nullable ClusterSettlementSources cluster) {
+    }
+
+    /// Where settlement reads the venue's fills, busts and corrections (T-0246, T-0599): each shard's output
+    /// recording on a matching cluster; else the matching event log where persistence is enabled, or the matching
+    /// event stream, kept in memory as the session layer receives it.
+    ///
+    /// @param environment the matching channel's type and shards, and settlement's settings
     /// @param persistence persistence properties
-    /// @param orderContextStore the order contexts, which give each fill its account, instrument
-    ///        and side
+    /// @param orderContextStore the order contexts, which give each fill its account, instrument and side off a
+    ///        cluster
     /// @param poller the outbound-event poller, which the in-memory capture listens to
-    /// @param eodWatermark the settlement cuts
+    /// @param matchingCluster the matching cluster's channel, on a cluster
+    /// @param calendar the venue's business days
     /// @param testReset the test reset, where it is enabled: it starts settlement afresh
-    /// @return the settlement records
+    /// @return the sources
     @Bean(destroyMethod = "")
-    SettlementRecords settlementRecords(
+    MatchingSources matchingSettlementSources(final Environment environment,
             final ObjectProvider<PersistenceProperties> persistence,
             final OrderContextStore orderContextStore,
             final ObjectProvider<ArtioOutboundEventPoller> poller,
-            final EodWatermark eodWatermark,
+            final ObjectProvider<MatchingChannelCluster> matchingCluster,
+            final BusinessCalendar calendar,
             final ObjectProvider<TestResetService> testReset) {
-        Path eventLog = eventLogDirectory(persistence.getIfAvailable());
-        SettlementRecords records;
-        if (eventLog != null) {
-            records = new SettlementEventLog(eventLog, orderContextStore);
-            LOG.info("Settlement reads the matching event log in {}", eventLog);
+        List<Source> sources = new ArrayList<>();
+        ClusterSettlementSources cluster = null;
+        MatchingChannelCluster channel = isCluster(environment) ? matchingCluster.getIfAvailable() : null;
+        if (channel != null) {
+            // T-0599 (review of the branch): gateway 1, whose run starts the sources, reads their settings now, so a
+            // missing replay endpoint stops its start; another gateway never starts them and needs none.
+            String aeronDirectory = channel.aeron().context().aeronDirectoryName();
+            java.util.function.Supplier<com.soliscode.market.aggregation.OutputFollower.Settings> settings =
+                    () -> ClusterSettlementSources.settings(environment, aeronDirectory);
+            if (channel.settings().producerId() == 1) {
+                com.soliscode.market.aggregation.OutputFollower.Settings read = settings.get();
+                settings = () -> read;
+            }
+            cluster = new ClusterSettlementSources(matchingShards(environment), settings, calendar);
+            for (final ShardSettlementRecords shard : cluster.shards()) {
+                sources.add(new Source(shard, shard.dayEnds()));
+            }
+            LOG.info("Settlement reads each of the {} shards' output from its recording", sources.size());
         } else {
-            InProcessSettlementCapture capture = new InProcessSettlementCapture(orderContextStore);
-            poller.ifAvailable(p -> p.setExecutionListener(capture));
-            records = capture;
-            LOG.info("Settlement reads the matching event stream, kept in memory (no persistence)");
+            Path eventLog = eventLogDirectory(persistence.getIfAvailable());
+            SettlementRecords records;
+            if (eventLog != null) {
+                records = new SettlementEventLog(eventLog, orderContextStore);
+                LOG.info("Settlement reads the matching event log in {}", eventLog);
+            } else {
+                InProcessSettlementCapture capture = new InProcessSettlementCapture(orderContextStore);
+                poller.ifAvailable(p -> p.setExecutionListener(capture));
+                records = capture;
+                LOG.info("Settlement reads the matching event stream, kept in memory (no persistence)");
+            }
+            sources.add(new Source(records, new RecordDayEnds(records, calendar)));
         }
-        testReset.ifAvailable(reset -> reset.setSettlementReset(() -> startAfresh(records, eodWatermark)));
-        return records;
+        MatchingSources matching = new MatchingSources(List.copyOf(sources), cluster);
+        testReset.ifAvailable(reset -> reset.setSettlementReset(
+                () -> matching.sources().forEach(EodConfiguration::startAfresh)));
+        return matching;
     }
 
-    /// T-0307 (ADR 049): the RFQ trades' settlement source, where the RFQ engine runs here: the RFQ
-    /// event journal where it is on disk, else the legs and cuts the RFQ response poller reads, kept
-    /// in memory; with its own cuts (shard 15's watermark files, or in memory). Its floor is recorded
-    /// on the first start of this release, so that no RFQ trade journaled before it (with no
-    /// account) is settled.
+    /// T-0307 (ADR 049): the RFQ trades' settlement source, where the RFQ engine runs here: the RFQ event journal
+    /// where it is on disk, else the legs and markers the RFQ response poller reads, kept in memory; its dates found
+    /// from its markers (T-0599).
     ///
     /// @param rfqStores the RFQ stores, where RFQ runs
     /// @param beans the bean definitions (whether the RFQ response poller runs here)
     /// @param orderContextStore the order contexts (the in-memory capture's, unused for RFQ)
-    /// @param eod end-of-day properties
-    /// @param persistence persistence properties
+    /// @param calendar the venue's business days
     /// @param testReset the test reset, where it is enabled
-    /// @return the source; its records are `null` where RFQ does not run
+    /// @return the source; `null` parts where RFQ does not run
     @Bean
     RfqSettlementSource rfqSettlementSource(final ObjectProvider<RfqStores> rfqStores,
             final ListableBeanFactory beans, final OrderContextStore orderContextStore,
-            final EodProperties eod, final ObjectProvider<PersistenceProperties> persistence,
-            final ObjectProvider<TestResetService> testReset) {
+            final BusinessCalendar calendar, final ObjectProvider<TestResetService> testReset) {
         // Whether the RFQ engine runs here, from the bean definitions: creating its poller now would
         // bring its beans forward, before the configuration database is migrated.
         RfqStores stores = rfqStores.getIfAvailable();
         if (stores == null || beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length == 0) {
-            return new RfqSettlementSource(null, null);
+            return new RfqSettlementSource(null);
         }
         SettlementRecords records = rfqSettlementRecords(stores, orderContextStore);
-        EodWatermark watermark = rfqWatermark(eod, persistence.getIfAvailable());
-        recordFloorIfNone(watermark, records);
-        testReset.ifAvailable(reset -> reset.addSettlementReset(() -> {
-            startAfresh(records, watermark);
-            watermark.recordFloor(records.lastPosition());
-        }));
-        return new RfqSettlementSource(records, watermark);
+        Source source = new Source(records, new RecordDayEnds(records, calendar));
+        testReset.ifAvailable(reset -> reset.addSettlementReset(() -> startAfresh(source)));
+        return new RfqSettlementSource(source);
     }
 
     /// T-0307: the RFQ trades' settlement records: the RFQ event journal where it is on disk, else the
@@ -205,30 +222,6 @@ public class EodConfiguration {
         return new InProcessSettlementCapture(orderContextStore);
     }
 
-    /// T-0307: the RFQ trades' cuts: shard 15's watermark files where the event log is read, else in
-    /// memory.
-    ///
-    /// @param eod end-of-day properties
-    /// @param persistence persistence properties, where there are any
-    /// @return the cuts
-    static EodWatermark rfqWatermark(final EodProperties eod, final @Nullable PersistenceProperties persistence) {
-        return eventLogDirectory(persistence) != null
-                ? new FileEodWatermark(resolveOutputDir(eod), RFQ_SHARD) : new InMemoryEodWatermark();
-    }
-
-    /// T-0307: on the first start of this release, the RFQ trades' floor: no trade journaled before it
-    /// is settled.
-    ///
-    /// @param watermark the RFQ trades' cuts
-    /// @param records the RFQ trades' records
-    static void recordFloorIfNone(final EodWatermark watermark, final SettlementRecords records) {
-        if (!watermark.hasFloor()) {
-            long floor = records.lastPosition();
-            watermark.recordFloor(floor);
-            LOG.info("Settlement of RFQ trades starts after position {} of the RFQ journal", floor);
-        }
-    }
-
     /// T-0307: once every bean is made, the in-memory RFQ settlement capture (no persistence) listens
     /// to the RFQ response poller: each leg and cut, before logons are taken.
     ///
@@ -239,7 +232,8 @@ public class EodConfiguration {
     SmartInitializingSingleton rfqSettlementCaptureWiring(final RfqSettlementSource rfqSettlement,
             final ObjectProvider<ArtioRfqResponsePoller> rfqPoller) {
         return () -> {
-            if (rfqSettlement.records() instanceof InProcessSettlementCapture capture) {
+            Source source = rfqSettlement.source();
+            if (source != null && source.records() instanceof InProcessSettlementCapture capture) {
                 ArtioRfqResponsePoller poller = rfqPoller.getIfAvailable();
                 if (poller != null) {
                     poller.addTradeListener(new RfqTradeListener() {
@@ -253,27 +247,24 @@ public class EodConfiguration {
         };
     }
 
-    /// T-0307: the RFQ trades' settlement records and cuts, both `null` where RFQ does not run.
+    /// T-0307: the RFQ trades' settlement source, `null` where RFQ does not run.
     ///
-    /// @param records the records
-    /// @param watermark the cuts
-    record RfqSettlementSource(@Nullable SettlementRecords records, @Nullable EodWatermark watermark) {
+    /// @param source the records and their day ends
+    record RfqSettlementSource(@Nullable Source source) {
 
-        /// T-0523 (ADR 061, section 3): the latest date of any RFQ marker after the floor, which keeps the
-        /// RFQ cuts in date order.
+        /// T-0523 (ADR 061, section 3): the latest date of any RFQ marker, which keeps the RFQ cuts in date order.
         ///
         /// @return the date, `yyyymmdd`, or 0 if there is none (or RFQ does not run)
         long latestMarkerDate() {
-            SettlementRecords all = records;
-            if (all == null) {
+            Source held = source;
+            if (held == null) {
                 return 0L;
             }
-            if (all instanceof InProcessSettlementCapture capture) {
+            if (held.records() instanceof InProcessSettlementCapture capture) {
                 return capture.highestCut(); // it lets go of the records a settled date read
             }
             long latest = 0L;
-            long from = watermark == null ? 0L : watermark.floor();
-            try (SettlementRecordReader reader = all.openAfter(from)) {
+            try (SettlementRecordReader reader = held.records().openAfter(0L)) {
                 while (reader.next()) {
                     if (reader.kind() == SettlementRecordReader.CUT) {
                         latest = Math.max(latest, reader.price());
@@ -284,72 +275,64 @@ public class EodConfiguration {
         }
     }
 
-    /// Closes the event log settlement reads, when the venue stops.
+    /// Closes what settlement reads, when the venue stops.
     ///
-    /// @param settlementRecords the settlement records
+    /// @param matching matching's settlement sources
     /// @return the hook
     @Bean
-    DisposableBean settlementRecordsCloser(final SettlementRecords settlementRecords) {
+    DisposableBean settlementRecordsCloser(final MatchingSources matching) {
         return () -> {
-            if (settlementRecords instanceof SettlementEventLog eventLog) {
-                eventLog.close();
+            ClusterSettlementSources cluster = matching.cluster();
+            if (cluster != null) {
+                cluster.close();
+            }
+            for (final Source source : matching.sources()) {
+                if (source.records() instanceof SettlementEventLog eventLog) {
+                    eventLog.close();
+                }
             }
         };
     }
 
-    /// The end-of-day settlement's event source.
+    /// Creates the EOD processor that drives settlement file generation: every shard's source, then the RFQ trades'.
     ///
-    /// @param settlementRecords the settlement records
-    /// @param eodWatermark the settlement cuts
-    /// @param tradingCalendar the venue's trading calendar
-    /// @param tradingSessions the venue's zone
-    /// @param venueClock the venue clock
-    /// @return the event source
-    @Bean
-    public EodEventSource eodEventSource(final SettlementRecords settlementRecords,
-            final EodWatermark eodWatermark, final TradingCalendar tradingCalendar,
-            final TradingSessions tradingSessions, final VenueClock venueClock) {
-        return newEventSource(settlementRecords, eodWatermark, tradingCalendar, tradingSessions, venueClock);
-    }
-
-    /// Creates the EOD processor that drives settlement file generation.
-    ///
-    /// @param eodEventSource event source
-    /// @param eodWatermark the settlement cuts
+    /// @param matching matching's settlement sources
     /// @param settlementPositionAccumulator position accumulator
     /// @param settlementFormat output format
     /// @param eod end-of-day properties
     /// @param eodMetrics metrics collector
     /// @param businessCalendar the calendar settlement dates are counted on
     /// @param instruments the instruments: their symbols and settlement lags
-    /// @param settlementRecords the settlement records (T-0271: released after each run)
     /// @param rfqSettlement the RFQ trades' settlement source (T-0307)
-    /// @param tradingCalendar the venue's trading calendar (the RFQ source's dates)
+    /// @param tradingCalendar the venue's trading calendar (the sources' dates)
     /// @param tradingSessions the venue's zone
     /// @param venueClock the venue clock
+    /// @param shardDays each shard's date, for the first settled date (T-0599: what a shard's source lets go of)
+    /// @param testReset the test reset, where it is enabled: the processor forgets what it released
     /// @return EOD processor
     @Bean
     public EodProcessor eodProcessor(
-            final EodEventSource eodEventSource,
-            final EodWatermark eodWatermark,
+            final MatchingSources matching,
             final SettlementPositionAccumulator settlementPositionAccumulator,
             final SettlementFormat settlementFormat,
             final EodProperties eod,
             final EodMetrics eodMetrics,
             final BusinessCalendar businessCalendar,
             final InstrumentsProperties instruments,
-            final SettlementRecords settlementRecords,
             final RfqSettlementSource rfqSettlement,
             final TradingCalendar tradingCalendar,
             final TradingSessions tradingSessions,
-            final VenueClock venueClock) {
+            final VenueClock venueClock,
+            final ShardDays shardDays,
+            final ObjectProvider<TestResetService> testReset) {
         Path outputDir = resolveOutputDir(eod);
         Map<Integer, Integer> lagDays = settlementLagDays(instruments);
         Map<Integer, String> symbols = symbols(instruments);
         Set<Integer> continuous = SettlementModes.continuousInstruments(eod.settlementMode(), instruments);
+        Source first = matching.sources().get(0);
         EodProcessor processor = new EodProcessor(
-                eodEventSource,
-                eodWatermark,
+                newEventSource(first, tradingCalendar, tradingSessions, venueClock),
+                first.dayEnds(),
                 settlementPositionAccumulator,
                 settlementFormat,
                 outputDir,
@@ -361,16 +344,38 @@ public class EodConfiguration {
                 // T-0253: these are settled on the date each fill matures.
                 continuous);
         // T-0271: the in-memory records go once no end-of-day run reads them again.
-        processor.onRelease(position -> release(settlementRecords, position), maxContinuousLag(lagDays, continuous));
-        // T-0307 (ADR 049): the RFQ trades, in the same files, to their own cuts.
-        SettlementRecords rfqRecords = rfqSettlement.records();
-        EodWatermark rfqCuts = rfqSettlement.watermark();
-        if (rfqRecords != null && rfqCuts != null) {
-            int source = processor.addSource(
-                    newEventSource(rfqRecords, rfqCuts, tradingCalendar, tradingSessions, venueClock), rfqCuts);
-            processor.onRelease(source, position -> release(rfqRecords, position));
+        processor.onRelease(position -> release(first.records(), position), maxContinuousLag(lagDays, continuous));
+        letGoAsRead(processor, 0, first, shardDays);
+        // T-0599 (ADR 062, section 2): every other shard's records, in the same files, to their own day ends.
+        for (int shard = 1; shard < matching.sources().size(); shard++) {
+            Source other = matching.sources().get(shard);
+            int index = processor.addSource(newEventSource(other, tradingCalendar, tradingSessions, venueClock),
+                    other.dayEnds());
+            processor.onRelease(index, position -> release(other.records(), position));
+            letGoAsRead(processor, index, other, shardDays);
         }
+        // T-0307 (ADR 049): the RFQ trades, in the same files, to their own day ends.
+        Source rfq = rfqSettlement.source();
+        if (rfq != null) {
+            int index = processor.addSource(newEventSource(rfq, tradingCalendar, tradingSessions, venueClock),
+                    rfq.dayEnds());
+            processor.onRelease(index, position -> release(rfq.records(), position));
+        }
+        // T-0599 (review of the branch): with the records, the processor forgets what it released.
+        testReset.ifAvailable(reset -> reset.addSettlementReset(processor::startAfresh));
         return processor;
+    }
+
+    /// T-0599 (ADR 062, section 2): a shard's source on a cluster lets go, at each day-end record it reads, of what
+    /// no settlement reads again.
+    private static void letGoAsRead(final EodProcessor processor, final int index, final Source source,
+            final ShardDays shardDays) {
+        if (source.records() instanceof ShardSettlementRecords shard) {
+            shard.letGoWith(firstDate -> {
+                LocalDate firstSettled = shardDays.firstSettled();
+                return firstSettled == null ? 0L : processor.letGoBefore(index, firstDate, firstSettled);
+            });
+        }
     }
 
     /// T-0271: the longest settlement lag of the instruments settled continuously, after which no
@@ -397,47 +402,37 @@ public class EodConfiguration {
     static void release(final SettlementRecords records, final long position) {
         if (records instanceof InProcessSettlementCapture capture) {
             capture.release(position);
+        } else if (records instanceof ShardSettlementRecords shard) {
+            shard.release(position);
         }
     }
 
-    /// The settlement of a business date for the end-of-day run (T-0247): up to the date's
-    /// `EOD_CUT` marker, found among the settlement records ([SettlementCuts]). With the matching
-    /// cluster (`market.transport.matching-channel.type=CLUSTER`) each of its shards emits a marker.
+    /// The settlement of a business date for the end-of-day run (T-0247, T-0599): once every source has the record
+    /// that ends the date.
     ///
     /// @param eodProcessor EOD processor
-    /// @param settlementRecords the settlement records
-    /// @param environment the matching channel's type and shards
-    /// @param rfqSettlement the RFQ trades' settlement source (T-0307)
-    /// @param testReset the test reset, where it is enabled (T-0523: it forgets the cuts read)
+    /// @param eod end-of-day properties: how long to wait (`market.eod.close-timeout`, ADR 062 section 2)
     /// @return EOD controller
     @Bean
-    public EodController eodController(
-            final EodProcessor eodProcessor,
-            final SettlementRecords settlementRecords,
-            final Environment environment,
-            final RfqSettlementSource rfqSettlement,
-            final ObjectProvider<TestResetService> testReset) {
-        SettlementCuts cuts = new SettlementCuts(settlementRecords, matchingShards(environment), CUT_TIMEOUT);
-        EodController controller = new EodController(cuts, eodProcessor);
-        // T-0523: the cuts read are forgotten with the records, at the test reset
-        testReset.ifAvailable(reset -> reset.addSettlementReset(cuts::reset));
-        // T-0307: the RFQ engine's marker too (one), in its own records.
-        SettlementRecords rfqRecords = rfqSettlement.records();
-        if (rfqRecords != null && eodProcessor.sourceCount() > 1) {
-            SettlementCuts rfqCuts = new SettlementCuts(rfqRecords, 1, CUT_TIMEOUT);
-            controller.addSourceCuts(1, rfqCuts);
-            testReset.ifAvailable(reset -> reset.addSettlementReset(rfqCuts::reset));
-        }
-        return controller;
+    public EodController eodController(final EodProcessor eodProcessor, final EodProperties eod) {
+        return new EodController(eodProcessor, eod.closeTimeoutOrDefault());
     }
 
-    /// T-0247: the matching shards that each emit an `EOD_CUT` marker: the cluster's shards with the
-    /// matching cluster (`market.transport.matching-channel.type=CLUSTER`), else one.
+    /// Whether the matching channel is the matching cluster.
+    ///
+    /// @param environment the settings
+    /// @return `true` with `market.transport.matching-channel.type=CLUSTER`
+    static boolean isCluster(final Environment environment) {
+        return "CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type", ""));
+    }
+
+    /// T-0247: the matching shards: the cluster's shards with the matching cluster
+    /// (`market.transport.matching-channel.type=CLUSTER`), else one.
     ///
     /// @param environment the settings
     /// @return the number of shards
     static int matchingShards(final Environment environment) {
-        return "CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type", ""))
+        return isCluster(environment)
                 ? environment.getProperty("market.transport.matching-channel.cluster.shards", Integer.class, 1) : 1;
     }
 
@@ -468,31 +463,28 @@ public class EodConfiguration {
     // Helpers
     // -------------------------------------------------------------------------
 
-    /// A source whose fills are dated by the cuts: a fill after the last cut belongs to the open
-    /// business date, which is today, or the trading day after the last date settled if that is
-    /// later (trading that follows an early end of day).
-    private static SettlementEventSource newEventSource(final SettlementRecords records,
-            final EodWatermark watermark, final TradingCalendar calendar, final TradingSessions sessions,
-            final VenueClock venueClock) {
-        return new SettlementEventSource(records, () -> {
-            NavigableMap<LocalDate, Long> cuts = watermark.committed();
+    /// A source whose fills are dated by its day-end records: a fill after the last one belongs to the open
+    /// business date, which is today, or the trading day after the last date ended if that is later (trading that
+    /// follows an early end of day).
+    private static EodEventSource newEventSource(final Source source, final TradingCalendar calendar,
+            final TradingSessions sessions, final VenueClock venueClock) {
+        return new SettlementEventSource(source.records(), () -> {
+            NavigableMap<LocalDate, Long> firsts = source.dayEnds().firstDates();
             LocalDate open = venueClock.instant().atZone(sessions.zone()).toLocalDate();
-            if (!cuts.isEmpty() && !cuts.lastKey().isBefore(open)) {
-                open = calendar.nextTradingDay(cuts.lastKey());
+            if (!firsts.isEmpty() && !firsts.lastKey().isBefore(open)) {
+                open = calendar.nextTradingDay(firsts.lastKey());
             }
-            return TradeDates.of(cuts, open);
+            return TradeDates.of(firsts, open);
         });
     }
 
-    /// For the reset between system tests: every cut is forgotten, and the events held now,
-    /// which belong to the tests before, are no longer read.
-    private static void startAfresh(final SettlementRecords records, final EodWatermark watermark) {
-        if (watermark instanceof InMemoryEodWatermark inMemory) {
-            inMemory.clear();
-        } else if (watermark instanceof FileEodWatermark files) {
-            files.clear();
+    /// For the reset between system tests: the records held now, which belong to the tests before, are no longer
+    /// read, and their day ends are forgotten.
+    private static void startAfresh(final Source source) {
+        source.records().reset();
+        if (source.dayEnds() instanceof RecordDayEnds recorded) {
+            recorded.reset();
         }
-        records.reset();
     }
 
     /// The matching event log's directory, where this process can read it.

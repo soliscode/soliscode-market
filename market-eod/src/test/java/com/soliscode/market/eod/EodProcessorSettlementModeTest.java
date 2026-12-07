@@ -42,6 +42,8 @@ class EodProcessorSettlementModeTest {
     private static final LocalDate THURSDAY = LocalDate.of(2025, 1, 23);
     private static final int AAPL = 1;
     private static final int MSFT = 2;
+    /// The first settled date: before every date here.
+    private static final LocalDate FIRST = LocalDate.of(2025, 1, 1);
 
     private Path dir;
     private PositionedEventSource source;
@@ -52,8 +54,9 @@ class EodProcessorSettlementModeTest {
         dir = tempDir;
         source = new PositionedEventSource();
         TradingCalendar weekdays = date -> date.getDayOfWeek().getValue() <= 5;
-        processor = new EodProcessor(source, new FileEodWatermark(tempDir, 0), new SettlementPositionAccumulator(),
-                new CsvSettlementFormat(), tempDir, new EodMetrics(), new BusinessCalendar(weekdays),
+        BusinessCalendar calendar = new BusinessCalendar(weekdays);
+        processor = new EodProcessor(source, new ListDayEnds(source.events, 1, calendar),
+                new SettlementPositionAccumulator(), new CsvSettlementFormat(), tempDir, new EodMetrics(), calendar,
                 instrumentId -> instrumentId == MSFT ? 1 : 2,
                 instrumentId -> Map.of(AAPL, "AAPL", MSFT, "MSFT").getOrDefault(instrumentId, ""), 0,
                 Set.of(MSFT));
@@ -65,13 +68,16 @@ class EodProcessorSettlementModeTest {
         // Monday: one of each.
         source.add(fill(1, 7, AAPL, 100));
         source.add(fill(2, 7, MSFT, 10));
-        processor.run(0L, MONDAY);
+        source.add(ListDayEnds.cut(MONDAY));
+        processor.run(MONDAY, FIRST);
         // Tuesday: one of each again.
         source.add(fill(3, 7, AAPL, 200));
         source.add(fill(4, 7, MSFT, 20));
-        processor.run(0L, TUESDAY);
+        source.add(ListDayEnds.cut(TUESDAY));
+        processor.run(TUESDAY, FIRST);
         // Wednesday: nothing traded.
-        processor.run(0L, WEDNESDAY);
+        source.add(ListDayEnds.cut(WEDNESDAY));
+        processor.run(WEDNESDAY, FIRST);
 
         assertThat(rows(MONDAY)).as("Monday's AAPL; MSFT's Monday fill matures on Tuesday")
                 .containsExactly("2025-01-20,7,1,AAPL,100,0,100,100,1,2025-01-22");
@@ -88,9 +94,11 @@ class EodProcessorSettlementModeTest {
     void aContinuousFillBustedBeforeItMaturesIsNotSettled() throws IOException {
         source.add(fill(1, 7, MSFT, 10));
         source.add(fill(2, 7, MSFT, 5));
-        processor.run(0L, MONDAY);
+        source.add(ListDayEnds.cut(MONDAY));
+        processor.run(MONDAY, FIRST);
         source.add(new BustEvent(3, 1, 7, MSFT, 0, 10_000L, 10));
-        processor.run(0L, TUESDAY);
+        source.add(ListDayEnds.cut(TUESDAY));
+        processor.run(TUESDAY, FIRST);
 
         assertThat(rows(MONDAY)).isEmpty();
         assertThat(rows(TUESDAY)).containsExactly("2025-01-21,7,2,MSFT,5,0,5,5,1,2025-01-21");
@@ -101,14 +109,17 @@ class EodProcessorSettlementModeTest {
     void aContinuousFillCorrectedBeforeItMaturesSettlesCorrected() throws IOException {
         source.add(fill(1, 7, MSFT, 10));
         source.add(fill(2, 7, AAPL, 100));
-        processor.run(0L, MONDAY);
+        source.add(ListDayEnds.cut(MONDAY));
+        processor.run(MONDAY, FIRST);
         source.add(new CorrectionEvent(3, 1, 7, MSFT, 0, 10_000L, 10, 10_000L, 6));
         source.add(fill(4, 7, MSFT, 20));
         source.add(new CorrectionEvent(5, 4, 7, MSFT, 0, 10_000L, 20, 10_000L, 15));
         // A bust of Monday's AAPL fill, settled in Monday's file: not a fill of Tuesday, nor maturing.
         source.add(new BustEvent(6, 2, 7, AAPL, 0, 10_000L, 100));
-        processor.run(0L, TUESDAY);
-        processor.run(0L, WEDNESDAY);
+        source.add(ListDayEnds.cut(TUESDAY));
+        processor.run(TUESDAY, FIRST);
+        source.add(ListDayEnds.cut(WEDNESDAY));
+        processor.run(WEDNESDAY, FIRST);
 
         assertThat(rows(MONDAY)).containsExactly("2025-01-20,7,1,AAPL,100,0,100,100,1,2025-01-22");
         assertThat(rows(TUESDAY)).as("Monday's MSFT fill, corrected")
@@ -118,15 +129,23 @@ class EodProcessorSettlementModeTest {
     }
 
     @Test
-    @DisplayName("a continuous fill maturing on a date with no run is in the next file")
-    void aContinuousFillMaturingOnADateWithNoRunIsInTheNextFile() throws IOException {
+    @DisplayName("a continuous fill maturing on a date closed with the next one is in that date's file")
+    void aContinuousFillMaturingOnADateClosedWithTheNextOneIsInThatDatesFile() throws IOException {
         source.add(fill(1, 7, MSFT, 10));
-        processor.run(0L, MONDAY);
-        // No run on Tuesday, when it matures; Wednesday's is the next.
-        processor.run(0L, WEDNESDAY);
-        processor.run(0L, THURSDAY);
+        source.add(ListDayEnds.cut(MONDAY));
+        processor.run(MONDAY, FIRST);
+        // Tuesday, when it matures, and Wednesday end at one record (T-0599: a range of dates).
+        source.add(fill(2, 7, AAPL, 50));
+        source.add(ListDayEnds.cut(WEDNESDAY));
+        processor.run(TUESDAY, FIRST);
+        processor.run(WEDNESDAY, FIRST);
+        source.add(ListDayEnds.cut(THURSDAY));
+        processor.run(THURSDAY, FIRST);
 
-        assertThat(rows(WEDNESDAY)).containsExactly("2025-01-22,7,2,MSFT,10,0,10,10,1,2025-01-22");
+        assertThat(rows(TUESDAY)).as("the range's first date: its trades, and the fill maturing on it")
+                .containsExactly("2025-01-21,7,1,AAPL,50,0,50,50,1,2025-01-23",
+                        "2025-01-21,7,2,MSFT,10,0,10,10,1,2025-01-21");
+        assertThat(rows(WEDNESDAY)).isEmpty();
         assertThat(rows(THURSDAY)).as("not again").isEmpty();
     }
 
@@ -139,14 +158,17 @@ class EodProcessorSettlementModeTest {
         processor.onRelease(released::add, 1);
         source.add(fill(1, 7, AAPL, 100));
         source.add(fill(2, 7, MSFT, 10));
-        processor.run(0L, MONDAY);
+        source.add(ListDayEnds.cut(MONDAY));
+        processor.run(MONDAY, FIRST);
         assertThat(released).as("Monday's MSFT fill matures on Tuesday").isEmpty();
         source.add(fill(3, 7, AAPL, 200));
         source.add(fill(4, 7, MSFT, 20));
-        processor.run(0L, TUESDAY);
-        processor.run(0L, WEDNESDAY);
+        source.add(ListDayEnds.cut(TUESDAY));
+        processor.run(TUESDAY, FIRST);
+        source.add(ListDayEnds.cut(WEDNESDAY));
+        processor.run(WEDNESDAY, FIRST);
 
-        assertThat(released).containsExactly(2L, 4L);
+        assertThat(released).as("the ends of Monday and Tuesday").containsExactly(3L, 6L);
         assertThat(rows(TUESDAY)).containsExactly(
                 "2025-01-21,7,1,AAPL,200,0,200,200,1,2025-01-23",
                 "2025-01-21,7,2,MSFT,10,0,10,10,1,2025-01-21");
@@ -161,14 +183,22 @@ class EodProcessorSettlementModeTest {
         List<Long> released = new ArrayList<>();
         processor.onRelease(released::add, 1);
         source.add(fill(1, 7, AAPL, 100));
-        processor.run(0L, MONDAY);
-        assertThat(processor.isSettled(MONDAY)).isTrue();
-        assertThat(processor.isSettled(TUESDAY)).isFalse();
-        processor.run(0L, TUESDAY);
-        processor.run(0L, WEDNESDAY);
+        source.add(ListDayEnds.cut(MONDAY));
+        processor.run(MONDAY, FIRST);
+        assertThat(processor.isSettled(MONDAY, FIRST)).isTrue();
+        assertThat(processor.isSettled(TUESDAY, FIRST)).isFalse();
+        source.add(ListDayEnds.cut(TUESDAY));
+        processor.run(TUESDAY, FIRST);
+        Path tuesday = dir.resolve("settlement_" + TUESDAY + "_0.csv");
+        Files.delete(tuesday);
+        assertThat(processor.isSettled(TUESDAY, FIRST))
+                .as("Monday's fills, which mature in Tuesday's file, were let go: it cannot be written again whole")
+                .isTrue();
+        source.add(ListDayEnds.cut(WEDNESDAY));
+        processor.run(WEDNESDAY, FIRST);
         Files.delete(dir.resolve("settlement_" + MONDAY + "_0.csv"));
         assertThat(released).as("Monday's records were let go").isNotEmpty();
-        assertThat(processor.isSettled(MONDAY)).as("not settled again from nothing").isTrue();
+        assertThat(processor.isSettled(MONDAY, FIRST)).as("not settled again from nothing").isTrue();
     }
 
     private static FillEvent fill(final long seq, final int account, final int instrument, final long quantity) {

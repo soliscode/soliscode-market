@@ -574,6 +574,11 @@ class ManifestHostResolverTest {
             .containsEntry(m + "producer-id", "1");
         assertThat(admin).as("T-0522: the admin process is producer 4095").containsEntry(m + "producer-id", "4095");
         assertThat(spare.get(m + "egress-channel")).isEqualTo("aeron:udp?endpoint=10.0.0.2:0");
+        // T-0599 (ADR 062): gateway 1 and its spare get settlement's replay endpoint, on their fourth port.
+        assertThat(session.get("market.eod.replay-endpoint")).startsWith("10.0.0.1:")
+            .isNotEqualTo(session.get(m + "output-channel").substring("aeron:udp?endpoint=".length()));
+        assertThat(spare.get("market.eod.replay-endpoint")).startsWith("10.0.0.2:");
+        assertThat(admin).doesNotContainKey("market.eod.replay-endpoint");
 
         List<String> destinations = List.of(args(resolver, "host-3:matching-member")
             .get("market.cluster.output-destinations").split(","));

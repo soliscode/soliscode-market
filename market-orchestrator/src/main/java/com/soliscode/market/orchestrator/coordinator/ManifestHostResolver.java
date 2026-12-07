@@ -549,6 +549,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
                 cmd.add(key + "output-channel=" + shardOutput(host, role, shard));
             }
             cmd.add(MATCHING_CLUSTER + "egress-channel=aeron:udp?endpoint=" + host.address() + ":0");
+            addSettlementReplay(cmd, host, role);
             // T-0522 (ADR 057, section 1): a session process is its gateway's producer (its cold spare
             // shares it); the admin process is producer 4095.
             cmd.add(MATCHING_CLUSTER + "producer-id=" + (role == RoleSpec.ADMIN_ACTIVE ? ADMIN_PRODUCER_ID
@@ -640,6 +641,14 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
         if (!endpoints.isEmpty()) {
             cmd.add("--market.session.read-back.replicas=" + String.join(",", endpoints));
+        }
+    }
+
+    /// T-0599 (ADR 062, "Settings"): gateway 1 and its spare settle, where settlement is configured, from every
+    /// shard's recording: the members' archives replay to the process's fourth port.
+    private void addSettlementReplay(final List<String> cmd, final HostSpec host, final RoleSpec role) {
+        if (role != RoleSpec.ADMIN_ACTIVE && host.gatewayOrDefault() == 1) {
+            cmd.add("--market.eod.replay-endpoint=" + endpoint(host, role, 3).substring(UDP_ENDPOINT.length()));
         }
     }
 

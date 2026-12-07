@@ -345,12 +345,12 @@
 
 | Module | Class | Responsibility |
 |--------|-------|---------------|
-| market-eod | `EodController` | Settles a business date from the settlement sources up to their cuts (`settle`), and says whether a date is settled (`isSettled`, its file exists; T-0523). The end-of-day run itself is `EndOfDayRun` in `market-app`, which sends `CLOSE_DAY` (T-0523, ADR 061) |
+| market-eod | `EodController` | Settles a business date once every settlement source has the record that ends it (`settle`; T-0599, ADR 062: no saved cuts), and says whether a date is settled (`isSettled`; T-0523). The end-of-day run itself is `EndOfDayRun` in `market-app`, which sends `CLOSE_DAY` (T-0523, ADR 061) |
 | market-eod | `EodProcessor` | Accumulates settlement positions from audit store/event log; writes settlement file; manages watermark |
 | market-eod | `ContinuousSettlementJob` | Independent scheduled job for T+N settlement; runs on separate wall-clock schedule from the end-of-day cut |
 | market-eod | `SettlementPositionAccumulator` | Per-`(accountId, instrumentId)` net position and gross traded quantity computation from fill events |
 | market-eod | `SettlementFormat` | Interface: `write(SettlementData, Path)` — pluggable file format (default CSV); atomic temp-then-rename |
-| market-eod | `EodWatermark` | Flat-file watermark tracking settlement processing position; no mid-run checkpointing |
+| market-eod | `DayEnds` | Where a settlement source's dates end, found from its day-end records and never saved (T-0599, ADR 062) |
 
 ### market-app — Spring Boot application (entry point and wiring)
 

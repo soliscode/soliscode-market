@@ -28,6 +28,19 @@ class RfqSettlementJournalTest {
         @Override public long quoteId() { return 0L; }
     }
 
+    /// T-0599: a trade leg read at schema version 9, as 0.1.28 journaled it.
+    private record OldLeg(long rfqId, long tradeId) implements RfqEvent {
+        @Override public int eventType() { return RfqEvent.TRADE_EXECUTED; }
+        @Override public int targetSessionId() { return 0; }
+        @Override public int status() { return 0; }
+        @Override public long quoteId() { return 0L; }
+        @Override public int instrumentId() { return 3; }
+        @Override public int side() { return 1; }
+        @Override public long price() { return 10_000L; }
+        @Override public long quantity() { return 7L; }
+        @Override public int schemaVersion() { return 9; }
+    }
+
     /// What a record says, for comparing.
     private record Seen(int kind, long orderId, long fillId, int accountId, int instrumentId, int side, long price,
                         long quantity) {
@@ -70,7 +83,11 @@ class RfqSettlementJournalTest {
 
         records.reset();
         assertThat(read(records, 0L)).as("what the journal held at the reset is no longer read").isEmpty();
+        // T-0599 (ADR 062, section 4): a leg 0.1.28 journaled (schema version 9, no account) is left out.
+        journal.append(new OldLeg(60L, 90L));
         journal.append(new Event(RfqEvent.TRADE_EXECUTED, 52L, 79L, 4, 3, 2, 10_300L, 1L));
         assertThat(read(records, 0L)).extracting(Seen::fillId).containsExactly(79L);
+        assertThat(RfqSettlementJournal.isWithoutAccount(10)).isFalse();
+        assertThat(RfqSettlementJournal.isWithoutAccount(0)).as("never encoded: not an old one").isFalse();
     }
 }

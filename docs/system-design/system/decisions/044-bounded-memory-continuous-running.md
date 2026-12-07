@@ -73,7 +73,11 @@ instruments) and by configured retention windows, never by the total run time.
    it is the run's own cut. The in-memory capture, used without persistence, frees those records.
    The continuous-settlement pass also reads from that position, not from the start of the
    venue's run. A venue that never runs its end of day keeps every record (64 bytes a fill), since
-   no settlement has taken them.
+   no settlement has taken them. *(T-0599, [ADR 062](062-settlement-from-the-output.md): the cut is the
+   day-end record that ends the date, found from the records, not a committed one. On a matching cluster
+   each shard's settlement source, read from the shard's recording, also lets go of the records before the
+   latest settled date as it reads each day-end record, so a restart that reads the history again, and a
+   long run, hold only the unsettled dates and what a `CONTINUOUS` fill still needs.)*
 
 4. **The bust window is the last fills the pool holds.** The fill index that busts and
    corrections are made from holds the last `market.matching.order-state-pool-size` fills of each
@@ -109,7 +113,8 @@ instruments) and by configured retention windows, never by the total run time.
   - The durable logs on disk: the Chronicle command, event and order-context logs, and the Artio
     archives. They need a disk retention of their own, and are outside this ADR. (ADR 043's
     replication archive is gone, T-0513; its directory can be deleted.)
-  - The EOD watermark: about 100 bytes a business day.
+  - The settlement day ends, one record a business day for each source, in memory (T-0599: the EOD
+    watermark files are gone).
 
 ## Rejected
 

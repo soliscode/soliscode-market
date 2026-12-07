@@ -273,6 +273,11 @@ shards, which fails safe). From the admin process they keep id 0 until #594 (sec
 
 ### 6. Settlement until T-0599
 
+> **Replaced by T-0599 ([ADR 062](062-settlement-from-the-output.md)).** No cut is committed: each source's
+> dates are found from its own day-end records, each shard is a source of its own (read from its recording on a
+> cluster), and an RFQ marker ends the dates after the marker before it rather than "every date up to its own".
+> `SettlementCuts` and the watermark and floor files are gone. The text below is what T-0523 built.
+
 The settlement cut keeps its sources and watermarks until T-0599. It ends a date at the records that
 close it: for each shard, the first `DAY_CLOSED` with outcome closed whose range (previous date exclusive,
 date inclusive; from a previous date of 0, the date alone) covers it, or the shard's `started` record; it
@@ -321,7 +326,7 @@ switches and venue-wide state changes answer as today.
   follower) and ADR 059 (section 3: the kill switch records carry an id), and `RELEASES.md`.
 - **A shard that is down holds up the date's local steps** (settlement, `PRE_OPEN`) until it is back,
   since settlement needs every shard's records. The other shards have closed, and their volumes are
-  reset. T-0599 makes settlement read each shard's records on its own.
+  reset. T-0599 makes settlement read each shard's records on its own (built: ADR 062).
 
 ## Not covered (to file)
 

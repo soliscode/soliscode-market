@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 
 /// Answers "which business date does the event at this position belong to" from the settlement
-/// cuts (T-0246): the date of the first cut at or after the position, and the open business
+/// day-end records (T-0246, T-0599): the first date of the first record at or after the position, and the open business
 /// date for an event after every cut.
 ///
 /// A fill's trade date is the business date whose end of day closed it out, not a wall-clock
@@ -30,7 +30,7 @@ public final class TradeDates {
 
     /// Builds the index.
     ///
-    /// @param cuts the committed cuts, ascending by date ([EodWatermark#committed()])
+    /// @param cuts each day-end record's first date and position, ascending ([DayEnds#firstDates()])
     /// @param openDate the business date of the events after the last cut
     /// @return the index
     public static TradeDates of(final NavigableMap<LocalDate, Long> cuts, final LocalDate openDate) {

@@ -2,17 +2,19 @@
 
 > See [requirements.md](requirements.md) for rules and acceptance criteria.
 >
+> **As implemented (T-0599, ADR 062).** Settlement saves nothing but its files: there is no watermark and no floor. Each source's dates are found from its own day-end records (a shard's `DAY_CLOSED` that closed, an RFQ marker), so a run interrupted and started again, a restart or a takeover reads the same events. On a matching cluster settlement has one source for each shard, read from a member's recording of the shard's output from its first record, each fill carrying the account, instrument and side the engine wrote into it. The watermark steps in the diagrams and decisions below are the original design, not what is built.
+>
 > **As implemented (T-0523, ADR 061).** `EOD_CUT` and the run's venue-wide `CANCEL_ALL_DAY` are replaced by one venue command, `CLOSE_DAY(D)`, sent to every matching shard; each shard keeps the last date it closed in its state and snapshot, cancels its Day orders and closes every date up to `D` it had not closed in one `DAY_CLOSED` record, or answers already. No process saves a business date: `EndOfDayLedger`, `end-of-day.last` and `market.eod.state-dir` are gone, the run learns each shard's date from its records, and settlement settles each date that every shard has closed and that has no file in `market.eod.output-dir`. Daily volumes are reset at each shard's close, from its record. Where the notes and the text below name `EOD_CUT`, the ledger or the run's reset, [requirements.md](requirements.md) Rules EOD-1a, EOD-2, EOD-8 and EOD-11 are the reference.
 >
 > **As implemented (T-0238 to T-0248).** This design predates the implementation; where they differ, [requirements.md](requirements.md) Rule EOD-1a is the reference. In particular: the end-of-day run (`EndOfDayRun`, session layer) has three triggers (`market.eod.trigger`: `SCHEDULE`, `MANUAL`, `ADMIN_CUT` with `market.eod.admin-cut-time`); it sends `CANCEL_ALL_DAY` and `EOD_CUT` through the matching command path (no sequencer injection port, T-0247) and settles up to the `EOD_CUT` marker; the daily volume counters are reset by each run. `market.eod.trigger-mode` and `market.eod.reset-time` are retired (T-0248).
 
-> **As implemented (T-0307, ADR 049 §2).** Settlement reads two sources where RFQ runs: matching's events and the RFQ event journal (or, without persistence, the RFQ legs the session layer keeps in memory). The run sends the RFQ engine an `EOD_CUT` after matching's, and each source is read up to its own marker, with its own recorded cuts (RFQ's as shard 15's watermark files). Both go into **one** settlement file per date, so an account's position in an instrument counts its RFQ trades and its order-book fills together. The RFQ source's floor is recorded on the first start of the release, so RFQ trades journaled before it are not settled. See requirements.md Rule EOD-1a, "RFQ trades, as implemented".
+> **As implemented (T-0307, ADR 049 §2).** Settlement reads two sources where RFQ runs: matching's events and the RFQ event journal (or, without persistence, the RFQ legs the session layer keeps in memory). The run sends the RFQ engine an `EOD_CUT` after matching's, and each source is read up to its own marker, with its own markers (T-0599: no recorded cuts). Both go into **one** settlement file per date, so an account's position in an instrument counts its RFQ trades and its order-book fills together. The RFQ source's floor is recorded on the first start of the release, so RFQ trades journaled before it are not settled. See requirements.md Rule EOD-1a, "RFQ trades, as implemented".
 
 ---
 
 ## Summary
 
-End-of-day processing is handled by a dedicated `market-eod` module that is fully isolated from the matching, session, and sequencer layers. It supports two trigger modes — scheduled close (detected by tailing the event log for a `MarketStateChangedEvent` with state `CLOSED`) and administrative cut (wall-clock schedule) — and two settlement modes: EOD batch and continuous rolling T+N. At cut time, the EOD controller synchronously injects a `CancelAll(Day)` followed by an `EOD_CUT` marker into the sequencer's command injection API. The EOD processor then tails the event log from the start of the business day, accumulates fill and bust/correction events up to the `EOD_CUT` position, and writes a settlement file atomically. A flat-file watermark co-located with the settlement output directory tracks the last committed log position, enabling deterministic crash recovery with a full replay from the day start. A separately scheduled continuous settlement job resolves fills by T+N settlement date independently of the EOD cut trigger.
+End-of-day processing is handled by a dedicated `market-eod` module that is fully isolated from the matching, session, and sequencer layers. It supports two trigger modes — scheduled close (detected by tailing the event log for a `MarketStateChangedEvent` with state `CLOSED`) and administrative cut (wall-clock schedule) — and two settlement modes: EOD batch and continuous rolling T+N. At cut time, the EOD controller synchronously injects a `CancelAll(Day)` followed by an `EOD_CUT` marker into the sequencer's command injection API. The EOD processor then tails the event log from the start of the business day, accumulates fill and bust/correction events up to the `EOD_CUT` position, and writes a settlement file atomically. A flat-file watermark co-located with the settlement output directory tracks the last committed log position, enabling deterministic crash recovery with a full replay from the day start. (T-0599, ADR 062: no longer; each date's events are found from its day-end records, and nothing is saved but the settlement files.) A separately scheduled continuous settlement job resolves fills by T+N settlement date independently of the EOD cut trigger.
 
 ---
 
@@ -26,10 +28,10 @@ End-of-day processing is handled by a dedicated `market-eod` module that is full
 - Settlement position accumulation: fill events accumulated, bust and correction events applied, per Rule EOD-4
 - Two settlement modes: EOD batch and continuous (rolling) T+N, independently configurable per instrument
 - Atomic settlement file write (temp-then-rename); default CSV format; pluggable format interface
-- Flat-file watermark written atomically with the settlement file on successful run completion
+- No watermark (T-0599): each date's events are found from its day-end records; the settlement file is the only thing written
 - Post-snapshot bust/correction correction record generation (separate file, `requiresManualHandling=true`)
 - `DailyVolumeStore` reset at configured `market.eod.reset-time`, independent of settlement pipeline
-- Crash recovery: resume from flat-file watermark; full replay from day start on first run
+- Crash recovery: the run started again finds the same events from the day-end records (T-0599)
 - Observability: metrics counters and log events as specified in Rule EOD-15
 - Business calendar support for T+N settlement date adjustment
 - Multiple instruments per shard with different settlement lag values (Rule EOD-13)
@@ -51,10 +53,10 @@ End-of-day processing is handled by a dedicated `market-eod` module that is full
 |----------|--------|-----------|
 | EOD controller placement | A: Host the EOD controller inside `market-eod` itself. The module owns both the scheduling/injection logic and the settlement computation, connecting to the sequencer's command injection API. | Single module with a defined lifecycle responsibility: schedule, inject, compute, write. Avoids distributing EOD concerns across modules with no isolation benefit. |
 | CLOSED transition discovery | A: The matching layer emits a `MarketStateChangedEvent` (including `CLOSED`) to the event log. `market-eod` tails the event log and detects the `CLOSED` event there. | The `CLOSED` event is ordered correctly relative to the last fills, making the trigger position deterministic. Consistent with how `market-eod` already reads fills from the event log. No separate IPC channel needed. |
-| Watermark durability store | B: Store the EOD watermark as a flat file on local disk alongside the settlement output directory, written atomically using temp-then-rename when the settlement file is written successfully. | Zero infrastructure dependency; consistent with the atomic-rename pattern used for the settlement file itself. Single checkpoint on settlement file write: either file and watermark both exist, or neither exists and the full pass replays. |
+| Watermark durability store (superseded by T-0599: no watermark) | B: Store the EOD watermark as a flat file on local disk alongside the settlement output directory, written atomically using temp-then-rename when the settlement file is written successfully. | Zero infrastructure dependency; consistent with the atomic-rename pattern used for the settlement file itself. Single checkpoint on settlement file write: either file and watermark both exist, or neither exists and the full pass replays. |
 | Continuous settlement T+N job trigger | B: Run the continuous settlement job on a separate configurable wall-clock schedule (`market.eod.continuous-settlement-time`), independent of the `EOD_CUT` trigger. | Clean separation of EOD cut (administrative boundary) from settlement maturity (date-driven). Allows continuous settlement to run pre-market regardless of when the EOD cut occurs. |
 | Sequencer injection acknowledgement | A: Synchronous — the EOD controller calls the sequencer's command injection API and blocks until the sequencer returns the assigned sequence numbers for both `CancelAll(Day)` and `EOD_CUT` commands. The EOD processor begins tailing from that confirmed position. | Consistent with Feature 022 admin command pattern; guarantees consecutive sequence numbers in a single operation; provides a deterministic starting position for the accumulation pass. |
-| Watermark checkpoint granularity | B: No mid-run checkpointing during the accumulation pass. Write the watermark exactly once, atomically with the settlement file on successful completion. | Clean recovery invariant: either the settlement file and watermark both exist (complete run), or neither exists (replay from day start). No partial-run state to reason about. |
+| Watermark checkpoint granularity (superseded by T-0599) | B: No mid-run checkpointing during the accumulation pass. Write the watermark exactly once, atomically with the settlement file on successful completion. | Clean recovery invariant: either the settlement file and watermark both exist (complete run), or neither exists (replay from day start). No partial-run state to reason about. |
 | `gtc-carry-over` default | `true` — GTC orders survive the business-day boundary by default. The `CancelAll(Day)` TIF-filter scope is `{Day, past-expiry GTD}` under the default; the explicit `false` setting widens the scope to `{Day, GTC, past-expiry GTD}`. | The `true` default matches the FIX 4.4 specification of `TimeInForce=GTC` ("Good Till Cancelled", not "Good Till End-of-Day") and industry convention (NYSE, Nasdaq, LSE all carry GTC across days). Operators with single-day-session venues set `gtc-carry-over=false` explicitly. See [ADR-019](../../system/decisions/019-gtc-carry-over-default.md). Pre-existing F-029 system tests authored against the prior `false` default require an explicit `gtc-carry-over: false` override in their test profile. |
 
 ---
@@ -83,7 +85,7 @@ The call blocks until the sequencer returns the assigned sequence numbers for bo
 
 ### EOD Processor
 
-The EOD Processor tails the event log from the start of the current business day (or from the watermark position if a watermark file exists and the settlement file does not yet exist). It processes events sequentially:
+The EOD Processor reads each source from the day-end record of the trading day before the date up to the record that ends it (T-0599; the original design tailed from the start of the business day or a watermark). It processes events sequentially:
 
 - **Fill events:** accumulate `longQty` and `shortQty` per `(accountId, instrumentId)` pair
 - **Bust events:** reverse the original fill's contribution from the running totals
@@ -133,7 +135,7 @@ sequenceDiagram
     ML->>EL: append CancelledEvents for all Day and past-GTD orders
     ML->>EL: append EOD_CUT event (seq# N+1, businessDate, cutTimestamp)
     EC->>EP: start accumulation pass (cutSeqNo=N+1)
-    EP->>EL: tail from day-start watermark (or beginning of business day)
+    EP->>EL: read from the previous day's day-end record (T-0599)
     loop for each event up to and including EOD_CUT at seq# N+1
         EL-->>EP: FillEvent, BustEvent, CorrectionEvent, or EOD_CUT
         EP->>EP: accumulate position totals (Rule EOD-4)
@@ -141,7 +143,7 @@ sequenceDiagram
     EP->>EP: compute net positions per (accountId, instrumentId)
     EP->>FS: write temp file via SettlementFormat
     EP->>FS: rename temp to settlement_{date}_{shardId}.csv (atomic)
-    EP->>FS: write watermark flat file (atomic rename, same dir)
+    EP->>FS: no watermark (T-0599)
     EP->>EP: log eod.settlement.file.written
     EP->>EP: log eod.run.completed
 ```
@@ -170,7 +172,7 @@ sequenceDiagram
     ML->>EL: append CancelledEvents and EOD_CUT event
     Note over ML: subsequent commands (seq# N+2+) belong to next business day — processed normally
     EC->>EP: start accumulation pass (cutSeqNo=N+1)
-    EP->>EL: tail from day-start watermark (or beginning of business day)
+    EP->>EL: read from the previous day's day-end record (T-0599)
     loop for each event up to and including EOD_CUT at seq# N+1
         EL-->>EP: FillEvent, BustEvent, CorrectionEvent, or EOD_CUT
         EP->>EP: accumulate position totals
@@ -178,7 +180,7 @@ sequenceDiagram
     Note over EP: fills after seq# N+1 belong to next day — not included
     EP->>EP: compute net positions per (accountId, instrumentId)
     EP->>FS: write temp file, rename to settlement_{date}_{shardId}.csv
-    EP->>FS: write watermark flat file (atomic rename)
+    EP->>FS: no watermark (T-0599)
     EP->>EP: log eod.settlement.file.written
     EP->>EP: log eod.run.completed
 ```
@@ -236,15 +238,15 @@ sequenceDiagram
     alt settlement file exists
         EP->>EP: run already complete — log INFO, do nothing
     else settlement file absent
-        EP->>FS: check watermark flat file existence
-        alt watermark file exists (crashed during accumulation pass)
-            EP->>EP: resume from watermark position W
+        EP->>FS: find the date's day-end records (T-0599)
+        alt original design: a watermark file exists
+            EP->>EP: resume from position W (no watermark since T-0599)
             EP->>EL: tail from position W
             loop for each event from W to EOD_CUT
                 EL-->>EP: FillEvent, BustEvent, CorrectionEvent, or EOD_CUT
                 EP->>EP: accumulate position totals (no re-processing before W)
             end
-        else watermark file absent (crashed before accumulation began)
+        else original design: no watermark file
             EP->>EL: tail from beginning of business day
             loop for each event from day-start to EOD_CUT
                 EL-->>EP: FillEvent, BustEvent, CorrectionEvent, or EOD_CUT
@@ -253,7 +255,7 @@ sequenceDiagram
         end
         EP->>EP: compute net positions
         EP->>FS: write temp file, rename to final settlement file (atomic)
-        EP->>FS: write watermark flat file (atomic rename)
+        EP->>FS: no watermark (T-0599)
         EP->>EP: log eod.settlement.file.written, eod.run.completed
     end
 ```
@@ -267,9 +269,9 @@ sequenceDiagram
 | Sequencer injection fails (sequencer unavailable) | EOD Controller — synchronous call returns error | EOD Controller retries with backoff; logs `eod.run.failed` after max retries; EOD run does not proceed until injection succeeds | Operator sees `eod.run.failed` log event; no settlement file written |
 | `CancelAll(Day)` injection succeeds but process crashes before `EOD_CUT` injection | EOD Controller on restart — scans log for `EOD_CUT` at expected position | Controller detects `EOD_CUT` absent; re-injects both commands at new sequence numbers; matching layer applies `CancelAll(Day)` as no-op (already-empty Day orders); `EOD_CUT` establishes new cut position | No externally visible effect; recovery is transparent |
 | Settlement file already exists at target path (re-run scenario) | EOD Processor on pre-write check | Processor logs WARN, does not overwrite; run aborts | Operator must manually remove or rename the existing file before triggering re-run |
-| Event log read error during accumulation pass | EOD Processor | Log `eod.run.failed`; settlement file not written; watermark not advanced; full replay attempted on next trigger | Operator sees `eod.run.failed` log event with error detail |
+| Event log read error during accumulation pass | EOD Processor | Log `eod.run.failed`; settlement file not written; watermark not advanced; full replay attempted on next trigger | Operator sees `eod.run.failed` log event with error detail (T-0599: there is no watermark; the date's events are found again from its day-end records) |
 | Bust event arrives before settlement file is written (pre-snapshot window) | EOD Processor — encountered sequentially in event log | Applied to running position totals; fill contribution reversed; settlement output reflects net-of-bust position | Settlement file is accurate without operator intervention |
-| Bust event arrives after settlement file is written (post-snapshot window) | EOD Processor — watermark at or past `EOD_CUT` position, settlement file present | Processor writes correction record file (`settlement_{date}_{shardId}_correction_{seqNo}.csv`) with `requiresManualHandling=true`; logs `eod.correction-record.written` WARN | Operator notified via WARN log; clearing counterparty must be notified out-of-band |
+| Bust event arrives after settlement file is written (post-snapshot window) | EOD Processor — watermark at or past `EOD_CUT` position, settlement file present | Processor writes correction record file (`settlement_{date}_{shardId}_correction_{seqNo}.csv`) with `requiresManualHandling=true`; logs `eod.correction-record.written` WARN | Operator notified via WARN log; clearing counterparty must be notified out-of-band (T-0599: there is no watermark; the date's events are found again from its day-end records) |
 | Empty business day (no fills executed) | EOD Processor — zero rows accumulated | Settlement file written with header only (zero data rows); `eod.settlement.file.written` logged with row count 0 | Normal outcome; no error; operator sees zero-row file |
 | Continuous mode: fill settlement date falls on non-business day | Continuous Settlement Job — calendar lookup | Settlement date adjusted to next configured business day; fill deferred until that date | Fill appears in settlement file on the adjusted date |
 | Continuous mode: no trading calendar configured | Continuous Settlement Job | Monday to Friday are business days; no closed dates (T-0240: the business calendar is the venue's trading calendar) | Fill settles N trading days after execution; weekends are skipped |
@@ -277,8 +279,8 @@ sequenceDiagram
 | Shard contains mixed trigger modes | Configuration validation at startup | Process refuses to start; operator must reassign instruments with different trigger requirements to different shards | Startup error logged; operator corrects instrument-to-shard assignment in config |
 | `EOD_CUT` marker encountered for a business date different from the current controller's expected date | EOD Processor | Log WARN; treat as a stale marker from a prior run; continue tailing for the current date's marker | Operator sees WARN; no settlement file produced until the correct marker is encountered |
 | Clock skew between EOD controller and sequencer | EOD Controller | `cutTimestamp` in the `EOD_CUT` marker reflects the controller's clock; the definitive boundary is the log position, not the timestamp; no corrective action needed | No impact on settlement correctness; timestamp is informational only |
-| Crash recovery: `EOD_CUT` marker in log but watermark absent | EOD Processor | Full replay from beginning of business day; accumulation completes; settlement file and watermark written normally | No operator intervention required; recovery is transparent |
-| Settlement run fails after partial accumulation | EOD Processor | `eod.run.failed` logged; no settlement file written (temp file discarded); watermark not advanced; full replay from watermark (or day start) on next trigger | Operator sees `eod.run.failed`; prior settlement file (if any) is not modified |
+| Crash recovery: `EOD_CUT` marker in log but watermark absent | EOD Processor | Full replay from beginning of business day; accumulation completes; settlement file and watermark written normally | No operator intervention required; recovery is transparent (T-0599: there is no watermark; the date's events are found again from its day-end records) |
+| Settlement run fails after partial accumulation | EOD Processor | `eod.run.failed` logged; no settlement file written (temp file discarded); watermark not advanced; full replay from watermark (or day start) on next trigger | Operator sees `eod.run.failed`; prior settlement file (if any) is not modified (T-0599: there is no watermark; the date's events are found again from its day-end records) |
 
 ---
 

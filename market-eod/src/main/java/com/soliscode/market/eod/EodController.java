@@ -4,81 +4,59 @@
  */
 package com.soliscode.market.eod;
 
+import java.time.Duration;
 import java.time.LocalDate;
-import java.util.Map;
-import java.util.TreeMap;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /// Settles a business date for the end-of-day run (Feature 029 Rules EOD-2 and EOD-4 to EOD-6).
 ///
-/// T-0247: the run has had the matching layer emit an `EOD_CUT` marker for the date, after its
-/// Day-order cancel. The date's events are those after the cut of the date before it, up to that
-/// marker ([EodCutLocator]): trading may go on meanwhile, and what it does after the marker is
-/// the next date's. A date whose cut is already recorded (a run that stopped after recording it)
-/// is settled up to that cut again, whatever markers came since.
+/// T-0599 (ADR 062): the date's records in each source are found from the source's own day-end records
+/// ([DayEnds]): the controller waits until every source has the record that ends the date (the run has just
+/// sent the close, and its records come back after every command before it), then has the processor settle it.
+/// Nothing is saved: a date settled again reads the same records.
 ///
 /// Thread safety: called by the end-of-day run, which serialises its runs.
 public class EodController {
 
-    private static final Logger LOG = LoggerFactory.getLogger(EodController.class);
-
-    private final EodCutLocator cuts;
     private final EodProcessor eodProcessor;
-    /// T-0307: the markers of the processor's other sources (the RFQ trades), by source index.
-    private final Map<Integer, EodCutLocator> sourceCuts = new TreeMap<>();
+    private final Duration timeout;
 
     /// Creates the controller.
     ///
-    /// @param cutsArg finds each date's marker in the event source
     /// @param eodProcessorArg reads a date's events and writes its settlement file
-    public EodController(final EodCutLocator cutsArg, final EodProcessor eodProcessorArg) {
-        this.cuts = cutsArg;
+    /// @param timeoutArg how long to wait for every source's day-end record of a date
+    public EodController(final EodProcessor eodProcessorArg, final Duration timeoutArg) {
         this.eodProcessor = eodProcessorArg;
+        this.timeout = timeoutArg;
     }
 
-    /// T-0307 (ADR 049): finds the markers of one of the processor's other sources ([EodProcessor#addSource]).
-    ///
-    /// @param source the source's index
-    /// @param locator finds each date's marker in that source
-    public void addSourceCuts(final int source, final EodCutLocator locator) {
-        sourceCuts.put(source, locator);
-    }
-
-    /// Settles `businessDate` up to its `EOD_CUT` marker.
+    /// Settles `businessDate`.
     ///
     /// @param businessDate the business date
-    /// @throws IllegalStateException if the date's marker is not in the event source in time; the
-    ///         run then fails and can be started again
-    public void settle(final LocalDate businessDate) {
-        long[] cutSeqNos = new long[eodProcessor.sourceCount()];
-        cutSeqNos[0] = cutOf(0, cuts, businessDate);
-        for (final Map.Entry<Integer, EodCutLocator> other : sourceCuts.entrySet()) {
-            cutSeqNos[other.getKey()] = cutOf(other.getKey(), other.getValue(), businessDate);
+    /// @param firstSettled the first date settlement settles (ADR 061, section 3)
+    /// @throws IllegalStateException if a source's day-end record of the date is not there in time, or a source
+    ///         does not hold every record the file needs; the run then fails and can be started again
+    public void settle(final LocalDate businessDate, final LocalDate firstSettled) {
+        int missing = eodProcessor.awaitEnds(businessDate, timeout);
+        if (missing >= 0) {
+            throw new IllegalStateException("no day-end record of " + businessDate
+                    + " reached the settlement records of source " + missing + " in time");
         }
-        eodProcessor.run(cutSeqNos, businessDate);
+        eodProcessor.run(businessDate, firstSettled);
     }
 
-    /// T-0523 (ADR 061, section 3): whether a business date has its settlement file.
+    /// How long a settlement waits for every source's day-end record of a date.
+    ///
+    /// @return the timeout
+    public Duration timeout() {
+        return timeout;
+    }
+
+    /// T-0523 (ADR 061, section 3): whether a business date is settled.
     ///
     /// @param businessDate the date
+    /// @param firstSettled the first date settlement settles
     /// @return `true` if it is settled
-    public boolean isSettled(final LocalDate businessDate) {
-        return eodProcessor.isSettled(businessDate);
-    }
-
-    private long cutOf(final int source, final EodCutLocator locator, final LocalDate businessDate) {
-        long cut = eodProcessor.committedCut(source, businessDate);
-        if (cut < 0) {
-            long after = eodProcessor.positionBefore(source, businessDate);
-            cut = locator.awaitCut(businessDate, after);
-            if (cut < 0) {
-                throw new IllegalStateException("no EOD_CUT marker for " + businessDate
-                        + " reached the settlement events of source " + source + " in time");
-            }
-            LOG.info("EOD_CUT: businessDate={} source={} ends at position {}", businessDate, source, cut);
-        }
-        return cut;
+    public boolean isSettled(final LocalDate businessDate, final LocalDate firstSettled) {
+        return eodProcessor.isSettled(businessDate, firstSettled);
     }
 }

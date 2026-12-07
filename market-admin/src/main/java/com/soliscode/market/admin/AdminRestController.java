@@ -132,7 +132,7 @@ public class AdminRestController {
     // --- End of day ---
 
     /// Runs the venue's end of day for a business date (T-0238, ADR-040 decision 5): cancels Day
-    /// orders, runs the settlement cut, resets the daily counters and prepares the next trading
+    /// orders in every shard (`CLOSE_DAY`), settles what every shard has closed, and prepares the next trading
     /// day. Once per business date: a second call for the same date changes nothing and says so.
     ///
     /// @param businessDate the business date (`YYYY-MM-DD`); absent for the latest trading day

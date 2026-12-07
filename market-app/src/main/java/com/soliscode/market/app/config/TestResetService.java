@@ -265,7 +265,7 @@ public class TestResetService implements VenueClockAware {
 
     /// T-0246: sets what [#resetAll] runs to start settlement afresh.
     ///
-    /// @param settlementResetArg forgets the settlement cuts and the fills held, or `null`
+    /// @param settlementResetArg forgets the settlement records held and their day ends, or `null`
     public void setSettlementReset(final @Nullable Runnable settlementResetArg) {
         this.settlementReset = settlementResetArg;
     }
