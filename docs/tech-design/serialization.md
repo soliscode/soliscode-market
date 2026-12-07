@@ -328,7 +328,7 @@ Business-logic modules (`market-session`, `market-matching`) use `commandType` a
 
 | Message | SBE Message ID (templateId) | Payload Discriminator Field | Payload Discriminator Values |
 |---------|-----------------------------|-----------------------------|------------------------------|
-| MatchingCommand | 1 | `commandType` (byte 0) | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll, 5=StateTransition, 6=KillSwitchSession, 7=KillSwitchFirm, 8=KillSwitchAccount, 9=EodCut |
+| MatchingCommand | 1 | `commandType` (byte 0) | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll, 5=StateTransition, 6=KillSwitchSession, 7=KillSwitchFirm, 8=KillSwitchAccount, 9=CloseDay (T-0523; was EodCut), and later values per `api-contracts.md` |
 | MatchingEvent | 2 | `eventType` (byte 0) | 1=ExecReport, 2=BookChanged, 3=PriceReference, 4=BustCorrection, 5=PhaseChange, 6=KillSwitchAck |
 | BustCorrectionEvent | 9 | `eventType` (byte 0) | 4=BustCorrection (always) |
 | PriceReference | 3 | `eventType` (byte 0) | 3=PriceReference (dedicated message for session SPSC routing) |

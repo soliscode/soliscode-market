@@ -57,7 +57,7 @@ class RfqSettlementJournalTest {
         assertThat(records.lastPosition()).isEqualTo(journal.lastPosition());
         assertThat(read(records, 0L)).containsExactly(
                 new Seen(SettlementRecordReader.FILL, 50L, 77L, 9, 3, 1, 10_100L, 25L),
-                new Seen(SettlementRecordReader.CUT, 0L, 0L, 0, 0, 0, 20260105L, 0L),
+                new Seen(SettlementRecordReader.CUT, 0L, 0L, 0, 0, 0, 20260105L, SettlementRecordReader.ANY_EARLIER),
                 new Seen(SettlementRecordReader.FILL, 51L, 78L, 4, 3, 2, 10_200L, 5L));
 
         long cut;

@@ -25,8 +25,13 @@ public enum CommandType {
     KILL_SWITCH_FIRM(7),
     /// Kill switch: cancel all orders and block entry for an account (Feature 020).
     KILL_SWITCH_ACCOUNT(8),
-    /// End-of-day cut marker (Feature 029).
-    EOD_CUT(9),
+    /// T-0523 (ADR 061, section 2): the close of a business date, a venue command for every shard.
+    /// `price` is the date (`yyyymmdd`), `quantity` 1 for a start (a shard that has never closed a
+    /// date takes it as its starting point and cancels nothing) and 0 otherwise, `orderId` the venue
+    /// command id ([VenueCommandIds], 0 for none). A shard closes every date up to the one named that
+    /// it has not closed, cancelling its Day orders once, keeps the date in its state, and answers with
+    /// one [EventType#DAY_CLOSED] whatever it did ([DayClose]).
+    CLOSE_DAY(9),
     /// Test-only: reset all state to initial, gated by config.
     RESET(10),
     /// Cancel all DAY orders across all sessions (Feature 029).

@@ -940,7 +940,9 @@ public final class InstrumentProcessor implements Runnable {
             return true;
         }
         // 3b. CANCEL_ALL_DAY — cancel all DAY orders, preserve GTC/GTD (Feature 029)
-        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue()) {
+        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue()
+                || commandType == CommandType.CLOSE_DAY.wireValue()) {
+            // T-0523: a CLOSE_DAY reaches an instrument only when its shard closes (MatchingInstruments)
             applyCancelAllDay(seqNo);
             return true;
         }

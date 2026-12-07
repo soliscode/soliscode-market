@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 /// |-------|-|
 /// | magic `VSNP`, format version | int, int |
 /// | sequence number | long — every instrument's state is as of this command |
+/// | day state (T-0523): closed date, at a starting point, starting point, first close date | [DayState] |
 /// | instrument count, then per instrument (ascending id): id, section | [InstrumentProcessor#writeSnapshot] |
 /// | fill index present, fill index | [AdminCommandProcessor#writeFillIndex] |
 /// | end marker | int |
@@ -32,10 +33,11 @@ public final class VenueSnapshots {
     /// Format version. T-0271: 2 adds each indexed fill's instrument and accounts. T-0290 (ADR 046):
     /// 3 is the layout of 2 with every price at the scale of 10⁹; 1 and 2 (prices at 10⁴) are refused.
     /// T-0522 (ADR 057): 4 adds each book entry's session and each indexed fill's two sessions.
-    static final int VERSION = 4;
-    /// The oldest version read: 4. Version 3 has no sessions in its book entries, whose fills
-    /// would then reach no gateway; it is refused, never misread.
-    private static final int OLDEST_READ = 4;
+    /// T-0523 (ADR 061): 5 adds the shard's day state after the sequence number.
+    static final int VERSION = 5;
+    /// The oldest version read: 5. Version 4 has no day state, so a restored shard would close its
+    /// dates again; it is refused, never misread.
+    private static final int OLDEST_READ = 5;
     private static final int END = 0x0E4D_E4D0;
 
     private VenueSnapshots() {
@@ -50,6 +52,7 @@ public final class VenueSnapshots {
     public static void write(final SnapshotBuffer out, final long seqNo, final MatchingInstruments instruments,
             final @Nullable AdminCommandProcessor admin) {
         out.putInt(MAGIC).putInt(VERSION).putLong(seqNo);
+        instruments.day().write(out);
         InstrumentProcessor[] processors = instruments.all().clone();
         Arrays.sort(processors, (a, b) -> Integer.compare(a.instrumentId, b.instrumentId));
         out.putInt(processors.length);
@@ -85,6 +88,7 @@ public final class VenueSnapshots {
         SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
         int version = readHeader(in);
         long seqNo = in.getLong();
+        instruments.day().restore(in);
         int count = in.getInt();
         for (int i = 0; i < count; i++) {
             int instrumentId = in.getInt();
@@ -117,6 +121,12 @@ public final class VenueSnapshots {
             throw new IllegalStateException("Not a venue snapshot (magic " + Integer.toHexString(magic) + ")");
         }
         if (version == OLDEST_READ - 1) {
+            throw new IllegalStateException("Venue snapshot version " + version + " has no business date"
+                    + " (T-0523, ADR 061). Start without it, and without the command and event logs beside it,"
+                    + " which carry no format version and are of the same older release: move or delete the"
+                    + " snapshot, command log and event log directories.");
+        }
+        if (version == OLDEST_READ - 2) {
             throw new IllegalStateException("Venue snapshot version " + version + " has no sessions in its book"
                     + " entries (T-0522, ADR 057). Start without it: move or delete the snapshot directory.");
         }

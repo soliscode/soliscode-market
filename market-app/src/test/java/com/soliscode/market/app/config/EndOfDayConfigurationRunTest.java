@@ -59,15 +59,18 @@ class EndOfDayConfigurationRunTest {
         }
         ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport = mock(ObjectProvider.class);
         when(rfqTransport.getIfAvailable()).thenReturn(rfq);
-        return new EndOfDayConfiguration().endOfDayRun(matching, new DailyVolumeStore(),
+        ShardDays days = new ShardDays(1);
+        FakeShards shards = new FakeShards(days);
+        return new EndOfDayConfiguration().endOfDayRun(shards, new DailyVolumeStore(),
                 new InstrumentsProperties(null),
                 new TradingSessions(id -> Schedule.equityDefaults(), ZoneOffset.UTC, () -> TradingCalendar.WEEKDAYS),
                 VenueClock.of(Clock.fixed(Instant.parse("2026-01-05T22:00:00Z"), ZoneOffset.UTC)),
-                new EndOfDayLedger(null), beans.getBeanProvider(EodController.class),
+                VenueCommandSender.direct(shards, 1L), days, beans.getBeanProvider(EodController.class),
                 beans.getBeanProvider(EodProperties.class), beans.getBeanProvider(
                         com.soliscode.market.session.ArtioOutboundEventPoller.class),
                 beans.getBeanProvider(TestResetService.class), beans, rfqTransport,
-                beans.getBeanProvider(MatchingChannelCluster.class));
+                beans.getBeanProvider(MatchingChannelCluster.class),
+                beans.getBeanProvider(EodConfiguration.RfqSettlementSource.class));
     }
 
     @Test
@@ -78,7 +81,6 @@ class EndOfDayConfigurationRunTest {
             EndOfDayRun.Result result = run.run(MONDAY, "operator", "test");
 
             assertThat(result.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
-            assertThat(result.detail()).contains("settlement cut run");
             assertThat(run.trigger()).isEqualTo(EndOfDayRun.Trigger.SCHEDULE);
             verify(controller).settle(MONDAY);
             verify(rfq).send(any());
@@ -88,13 +90,28 @@ class EndOfDayConfigurationRunTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void theStartUpRunsAtOnceOffAClusterAndAfterTheReadBackOnOne() throws Exception {
+        EndOfDayRun run = mock(EndOfDayRun.class);
+        ObjectProvider<MatchingChannelCluster> none = mock(ObjectProvider.class);
+        new EndOfDayConfiguration().endOfDayCatchUp(run, none).run(null);
+        verify(run).catchUp();
+
+        EndOfDayRun clustered = mock(EndOfDayRun.class);
+        ObjectProvider<MatchingChannelCluster> cluster = mock(ObjectProvider.class);
+        when(cluster.getIfAvailable()).thenReturn(mock(MatchingChannelCluster.class));
+        new EndOfDayConfiguration().endOfDayCatchUp(clustered, cluster).run(null);
+        verify(clustered, never()).catchUp();
+    }
+
+    @Test
     void withoutThemTheRunNeitherSettlesNorCutsAnRfqDay() {
         EndOfDayRun run = run(null, false);
         try {
             EndOfDayRun.Result result = run.run(MONDAY, "operator", "test");
 
             assertThat(result.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
-            assertThat(result.detail()).doesNotContain("settlement");
+            assertThat(result.detail()).contains("no settlement configured");
             verify(rfq, never()).send(any());
         } finally {
             run.stop();

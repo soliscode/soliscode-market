@@ -120,6 +120,9 @@ public class GatewayReadBackConfiguration {
     /// @param validator T-0584: the pre-trade checks, which read the published totals
     /// @param meters T-0584: where the copy's gauges go, where there is a registry
     /// @param breachDecision T-0587: the breach levels' decider, on gateway 1
+    /// @param venueCommands T-0523: the gateway's venue command sender, for the take-up
+    /// @param shardDays T-0523: what the end-of-day run knows of each shard's date
+    /// @param endOfDayRun T-0523: the end-of-day run, whose start-up follows the read-back on a cluster
     /// @return the read-back
     @Bean(destroyMethod = "close")
     @DependsOn("instrumentBootstrap") // an open order's symbol is its instrument's
@@ -133,7 +136,9 @@ public class GatewayReadBackConfiguration {
             final OeLogonAuthenticationRef logonAuthentication, final SessionRegistry sessionRegistry,
             final ObjectProvider<FirmOpenOrderTracker> firmExposure, final ObjectProvider<PositionStore> positions,
             final ObjectProvider<DailyVolumeStore> dailyVolumes, final ObjectProvider<PreTradeValidator> validator,
-            final ObjectProvider<MeterRegistry> meters, final ObjectProvider<BreachDecision> breachDecision) {
+            final ObjectProvider<MeterRegistry> meters, final ObjectProvider<BreachDecision> breachDecision,
+            final ObjectProvider<VenueCommandSender> venueCommands, final ObjectProvider<ShardDays> shardDays,
+            final ObjectProvider<EndOfDayRun> endOfDayRun) {
         requireReset(environment);
         String answerHost = answerHost(cluster.settings().egressChannel());
         Aeron aeron = cluster.aeron();
@@ -168,6 +173,10 @@ public class GatewayReadBackConfiguration {
                 places -> giveOwnReports(sessionRegistry, waiting, logons, poller, places));
         installer.ownShare(firmExposure.getIfUnique(), positions.getIfUnique(), dailyVolumes.getIfUnique()); // T-0584
         installer.blocks(poller.blockSweep()); // T-0587: the shards' blocks, and the sweep of the orders read back
+        installer.setVenueCommands(venueCommands.getIfAvailable()); // T-0523: the take-up
+        installer.setShardDays(shardDays.getIfAvailable()); // T-0523: each shard's date at start
+        // T-0523: the end of day's start-up once the gateway is the gateway (not while it waits as a spare)
+        installer.setAfterReadBack(() -> endOfDayRun.ifAvailable(EndOfDayRun::catchUpLater));
         List<@Nullable ShardFreshness> evidence = new ArrayList<>();
         cluster.shardTransports().forEach(transport -> evidence.add(transport.freshness()));
         BreachDecision provided = breachDecision.getIfAvailable();

@@ -4,13 +4,12 @@
  */
 package com.soliscode.market.app.config;
 
-import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Consumer;
+import java.util.Optional;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -22,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqCommand;
@@ -29,17 +29,20 @@ import com.soliscode.market.api.RfqCommandType;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.cluster.ClusterSessionTransport;
+import com.soliscode.market.cluster.ShardedClusterTransport;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.MutableRfqCommand;
 
-/// Wires the venue's end of day (T-0238, ADR-040 decision 5) in the session layer's process:
-/// the run, the record of the last completed business date, and its three triggers.
+/// Wires the venue's end of day (T-0238, ADR-040 decision 5) in the session layer's process: the run,
+/// its triggers, and (T-0523, ADR 061) the venue command sender and the view of each shard's date, which
+/// the shards' `DAY_CLOSED` records keep (no process saves a date).
 ///
-/// The run does not depend on settlement being configured (`market.eod.output-dir`): Day
-/// orders are cancelled and the daily counters reset either way.
+/// The run does not depend on settlement being configured (`market.eod.output-dir`): the close is sent and
+/// the daily counters are reset at each shard's close either way.
 @Configuration
 @Profile("session-active")
 public class EndOfDayConfiguration {
@@ -49,35 +52,54 @@ public class EndOfDayConfiguration {
     /// Creates the end-of-day configuration.
     public EndOfDayConfiguration() {}
 
-    /// The record of the last business date for which end of day was completed.
+    /// T-0523 (ADR 061, section 1): the one place in the gateway that sends a venue command. On a matching
+    /// cluster it numbers them with the gateway's producer and queues them for each shard; off one it sends
+    /// them at once.
     ///
-    /// Kept in `market.eod.state-dir` if that is set; otherwise, with persistence enabled, in a
-    /// directory `end-of-day` beside the snapshot directory; otherwise in memory, where a
-    /// restart starts afresh.
-    ///
-    /// @param eod end-of-day properties
-    /// @param persistence persistence properties
-    /// @return the ledger
-    @Bean
-    public EndOfDayLedger endOfDayLedger(final ObjectProvider<EodProperties> eod,
-            final ObjectProvider<PersistenceProperties> persistence) {
-        Path directory = stateDirectory(eod.getIfAvailable(), persistence.getIfAvailable());
-        if (directory == null) {
-            LOG.info("End of day: no state directory; the last completed business date is kept in memory");
-        } else {
-            LOG.info("End of day: the last completed business date is kept in {}", directory);
+    /// @param matchingTransport the session-side matching transport
+    /// @param matchingCluster the matching cluster's channel, where the matching channel is one
+    /// @param venueClock the venue clock
+    /// @return the sender
+    @Bean(destroyMethod = "stop")
+    public VenueCommandSender venueCommandSender(final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final ObjectProvider<MatchingChannelCluster> matchingCluster, final VenueClock venueClock) {
+        MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
+        if (cluster == null) {
+            return VenueCommandSender.direct(matchingTransport, venueClock.instant().toEpochMilli());
         }
-        return new EndOfDayLedger(directory);
+        // Every matching cluster, one shard too: its shards check the venue marks (review of T-0523).
+        List<ClusterSessionTransport> shards = cluster.shardTransports();
+        return VenueCommandSender.cluster(cluster.settings().producerId(), new VenueCommandSender.Shards() {
+            @Override
+            public int count() {
+                return shards.size();
+            }
+
+            @Override
+            public int offer(final int shard, final MatchingCommand command) {
+                return shards.get(shard).offer(command);
+            }
+        });
+    }
+
+    /// T-0523 (ADR 061, section 3): what the end-of-day run knows of each shard's business date.
+    ///
+    /// @param venueCommandSender how many shards a venue command reaches
+    /// @return the view
+    @Bean
+    public ShardDays shardDays(final VenueCommandSender venueCommandSender) {
+        return new ShardDays(venueCommandSender.shardCount());
     }
 
     /// The end-of-day run, told of each instrument's close by the outbound-event poller.
     ///
     /// @param matchingTransport the session-side matching transport
-    /// @param dailyVolumeStore the daily volume counters
+    /// @param dailyVolumeStore the daily volume counters, reset at each shard's close
     /// @param instrumentsProps the venue's instruments
     /// @param tradingSessions the schedules and the trading calendar
     /// @param venueClock the venue clock
-    /// @param endOfDayLedger the record of the last completed business date
+    /// @param venueCommandSender sends the close to every shard
+    /// @param shardDays what the run knows of each shard's date
     /// @param eodController the settlement cut, where settlement is configured
     /// @param eod end-of-day properties (`market.eod.trigger`)
     /// @param poller the outbound-event poller, which reports each instrument's close
@@ -85,6 +107,7 @@ public class EndOfDayConfiguration {
     /// @param beans the bean definitions: whether the RFQ engine runs here (T-0307)
     /// @param rfqTransport the RFQ engine's inbound transport (T-0307)
     /// @param matchingCluster the matching cluster's channel, where the matching channel is one (T-0522)
+    /// @param rfqLatest the RFQ source's latest marker date, where RFQ runs (T-0523)
     /// @return the end-of-day run
     @Bean(destroyMethod = "stop")
     public EndOfDayRun endOfDayRun(
@@ -93,37 +116,67 @@ public class EndOfDayConfiguration {
             final InstrumentsProperties instrumentsProps,
             final TradingSessions tradingSessions,
             final VenueClock venueClock,
-            final EndOfDayLedger endOfDayLedger,
+            final VenueCommandSender venueCommandSender,
+            final ShardDays shardDays,
             final ObjectProvider<EodController> eodController,
             final ObjectProvider<EodProperties> eod,
             final ObjectProvider<ArtioOutboundEventPoller> poller,
             final ObjectProvider<TestResetService> testReset,
             final ListableBeanFactory beans,
             final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport,
-            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
+            final ObjectProvider<MatchingChannelCluster> matchingCluster,
+            final ObjectProvider<EodConfiguration.RfqSettlementSource> rfqLatest) {
         List<Integer> instrumentIds = instrumentIds(instrumentsProps);
         EodController controller = eodController.getIfAvailable();
-        Consumer<LocalDate> settlement = controller == null ? null : controller::settle;
-        EndOfDayRun.Trigger trigger = trigger(eod.getIfAvailable());
-        EndOfDayRun run = new EndOfDayRun(matchingTransport, dailyVolumeStore, instrumentIds, tradingSessions,
-                venueClock, endOfDayLedger, settlement, trigger, adminCutTime(eod.getIfAvailable(), trigger));
+        EndOfDayRun.Settlement settlement = controller == null ? null : new EndOfDayRun.Settlement() {
+            @Override
+            public void settle(final LocalDate businessDate) {
+                controller.settle(businessDate);
+            }
+
+            @Override
+            public boolean isSettled(final LocalDate businessDate) {
+                return controller.isSettled(businessDate);
+            }
+        };
+        EodProperties properties = eod.getIfAvailable();
+        EndOfDayRun.Trigger trigger = trigger(properties);
+        EndOfDayRun run = new EndOfDayRun(matchingTransport, venueCommandSender, shardDays, instrumentIds,
+                tradingSessions, venueClock, settlement, trigger, adminCutTime(properties, trigger),
+                properties == null ? EodProperties.DEFAULT_CLOSE_TIMEOUT : properties.closeTimeoutOrDefault());
         poller.ifAvailable(p -> p.setInstrumentClosedListener(run::onInstrumentClosed));
-        // T-0522 (ADR 057, section 5): on a matching cluster gateway 1 sends the end of day; every
-        // other gateway follows its cut.
+        // T-0523 (ADR 061, sections 3 and 4): every shard's answer to a close tells the run where the shard
+        // is, and a close resets the daily volumes of the shard's instruments, here as in the replica.
         MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
+        Optional<ShardedClusterTransport> sharded = cluster == null ? Optional.empty() : cluster.sharded();
+        poller.ifAvailable(p -> p.setDayClosedListener((shard, event) -> {
+            shardDays.onDayClosed(shard, event);
+            if (DayClose.endsDay(event.execType())) {
+                if (sharded.isPresent()) {
+                    ShardedClusterTransport routes = sharded.get();
+                    dailyVolumeStore.resetInstruments(instrument -> routes.shardOf(instrument) == shard);
+                } else {
+                    dailyVolumeStore.resetAll();
+                }
+            }
+        }));
+        // T-0522 (ADR 057, section 5): on a matching cluster gateway 1 sends the close; the others follow
+        // the shards' records.
         if (cluster != null && cluster.settings().producerId() != 1) {
             run.follow();
-            poller.ifAvailable(p -> p.setCutFollower(run::onCut));
         }
         // T-0307 (ADR 049): where the RFQ engine runs, the end of each day is cut in its journal too.
         // Whether the RFQ engine runs here, from the bean definitions (creating it now would bring its
         // beans forward, before the configuration database is migrated); its transport when the cut is sent.
         if (beans.getBeanNamesForType(RfqEngine.class, false, false).length > 0) {
             run.setRfqCut(date -> sendRfqCut(rfqTransport.getIfAvailable(), date));
+            run.setRfqLatestMarker(() -> {
+                EodConfiguration.RfqSettlementSource latest = rfqLatest.getIfAvailable();
+                return latest == null ? 0L : latest.latestMarkerDate();
+            });
         }
         testReset.ifAvailable(reset -> reset.setEndOfDayRun(run));
-        LOG.info("End of day: trigger {}{}, settlement {}", run.trigger(),
-                cutDescription(eod.getIfAvailable(), trigger),
+        LOG.info("End of day: trigger {}{}, settlement {}", run.trigger(), cutDescription(properties, trigger),
                 settlement == null ? "not configured" : "configured");
         return run;
     }
@@ -159,27 +212,17 @@ public class EndOfDayConfiguration {
     /// Runs a missed end of day once the venue has started (ADR-040 "Catch up").
     ///
     /// @param endOfDayRun the end-of-day run
+    /// @param matchingCluster the matching cluster's channel, where the matching channel is one
     /// @return the start-up hook
     @Bean
-    public ApplicationRunner endOfDayCatchUp(final EndOfDayRun endOfDayRun) {
-        return args -> endOfDayRun.catchUp();
-    }
-
-    /// Where the ledger is kept.
-    ///
-    /// @param eod end-of-day properties, or `null`
-    /// @param persistence persistence properties, or `null`
-    /// @return the directory, or `null` for in memory
-    static @Nullable Path stateDirectory(final @Nullable EodProperties eod,
-            final @Nullable PersistenceProperties persistence) {
-        if (eod != null && eod.stateDir() != null && !eod.stateDir().isBlank()) {
-            return Path.of(eod.stateDir());
-        }
-        if (persistence != null && persistence.enabled() && persistence.snapshotPath() != null
-                && !persistence.snapshotPath().isBlank()) {
-            return Path.of(persistence.snapshotPath()).toAbsolutePath().resolveSibling("end-of-day");
-        }
-        return null;
+    public ApplicationRunner endOfDayCatchUp(final EndOfDayRun endOfDayRun,
+            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
+        // T-0523: on a matching cluster the start-up follows the gateway's read-back (a spare sends nothing)
+        return args -> {
+            if (matchingCluster.getIfAvailable() == null) {
+                endOfDayRun.catchUp();
+            }
+        };
     }
 
     /// `market.eod.trigger`: `SCHEDULE` (default), `MANUAL` or (T-0248) `ADMIN_CUT`.

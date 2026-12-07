@@ -138,7 +138,7 @@ class EndOfDayTriggerSystemTest extends TopologyASystemTest {
                         "2026-01-05,0,1,AAPL,5,5,0,10,2,2026-01-07", "TRAILER,RecordCount=1,ControlSum=0");
         awaitState(AAPL, TradingState.PRE_OPEN);
         assertThat(timedTasks.all()).as("the run reports what it did")
-                .anyMatch(task -> task.name().equals("end-of-day/run/SCHEDULE/last-completed-" + TODAY)
+                .anyMatch(task -> task.name().equals("end-of-day/run/SCHEDULE/closed-by-every-shard-" + TODAY)
                         && task.lastOutcome().startsWith("COMPLETED for " + TODAY));
 
         // The orders that are not Day orders are still open: each can still be cancelled.

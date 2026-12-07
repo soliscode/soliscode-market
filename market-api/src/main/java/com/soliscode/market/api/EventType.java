@@ -24,13 +24,17 @@ public enum EventType {
     /// with session 0, so that every gateway reads it (T-0587, ADR 059). Fields: `orderId` the
     /// target id (session, firm or account), `execType` the [KillSwitchScope] wire value,
     /// `fillPrice` 1 for a block (a kill switch) and 0 for a release, `leavesQuantity` the
-    /// command's sequence number; `clOrdId` is empty.
+    /// command's sequence number, `fillId` (T-0523) the venue command id; `clOrdId` is empty.
     KILL_SWITCH_ACK(6),
-    /// T-0247 (Feature 029 Rule EOD-2): the end of a business day in the matching event stream, one
-    /// per `EOD_CUT` command. `fillPrice` is the business date (`yyyymmdd`), `eventSeqNo` and
-    /// `leavesQuantity` the command's sequence number; `orderId` is 0. Every event before it on its
-    /// shard belongs to that day or an earlier one, every event after it to a later one.
-    EOD_CUT(7),
+    /// T-0523 (ADR 061, section 2): a shard's answer to a [CommandType#CLOSE_DAY], one per command and
+    /// shard, whatever the shard did; with session 0 on a matching cluster. Its fields are those of
+    /// [DayClose]: `fillPrice` the command's date, `cumulativeQuantity` the shard's closed date before
+    /// it, `fillQuantity` after it, `execType` the outcome, `fillId` the venue command id,
+    /// `receiptTimestampNs` the shard's starting point, `orderId` its first close date, `instrumentId` the
+    /// shard's id, `side` 1 if the command was a start (so a replica rebuilds it as one),
+    /// `leavesQuantity` and `eventSeqNo` the command's sequence number. Only the outcome
+    /// [DayClose#CLOSED] ends a day for a reader ([DayClose#endsDay]).
+    DAY_CLOSED(7),
     /// T-0323: an instrument's best bid and best ask after a command that changed either, and once
     /// when matching starts or takes over. `orderId` is the instrument id, `fillPrice` the best bid
     /// and `fillQuantity` the best ask (fixed-point, `PriceScale`), each 0 when that side of the
@@ -59,7 +63,14 @@ public enum EventType {
     /// cluster only, as an output record with session 0: `orderId` the firm id, `execType` the
     /// limit (a [BreachLimit] wire value), `leavesQuantity` the command's sequence number. Its own
     /// record number names the release. `eventSeqNo` is 0, and `clOrdId` is empty.
-    BREACH_RELEASE_ACK(10);
+    BREACH_RELEASE_ACK(10),
+    /// T-0523 (ADR 061, section 1): on a matching cluster, the echo of a venue-wide
+    /// [CommandType#STATE_TRANSITION] (instrument −1), once per command and shard after every
+    /// instrument has applied it, as an output record with session 0: `execType` the target state
+    /// (a [TradingState] wire value), `fillQuantity` the command's `displayQuantity` (the sub-phase
+    /// plus one), `fillPrice` its `minQuantity` (the marker), `fillId` the venue command id,
+    /// `leavesQuantity` the command's sequence number. `eventSeqNo` is 0, and `clOrdId` is empty.
+    STATE_ACK(11);
 
     private final int wireValue;
 
@@ -77,7 +88,8 @@ public enum EventType {
     /// Returns whether an event-log / matching-event `eventType` is an execution report: an order
     /// ack, fill, cancel, reject, replace, expire, bust or correction (T-0190). Readers that act on
     /// orders (session catch-up, audit) must skip every other type — `PHASE_CHANGE`,
-    /// `KILL_SWITCH_ACK`, `BREACH_LEVEL_ACK`, `BREACH_RELEASE_ACK`, `PRICE_REFERENCE`, `EOD_CUT`, `BEST_PRICES`, the
+    /// `KILL_SWITCH_ACK`, `BREACH_LEVEL_ACK`, `BREACH_RELEASE_ACK`, `PRICE_REFERENCE`, `DAY_CLOSED`,
+    /// `STATE_ACK`, `BEST_PRICES`, the
     /// recovery fence — whose `orderId` / `execType` fields carry other data. `0` is accepted as an unset legacy value.
     ///
     /// @param eventType the event's type discriminator

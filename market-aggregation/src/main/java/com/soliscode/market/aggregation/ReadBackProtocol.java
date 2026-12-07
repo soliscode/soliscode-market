@@ -54,6 +54,14 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// answer's own state of the replica between two records: it is assembled on the replica's applying
 /// thread, and sent from another.
 ///
+/// A state's body holds, in order: the heading, the producer's highest count, its open records,
+/// its used `ClOrdID`s, its positions and daily volumes, every shard's kill-switch blocks and breach
+/// states (as a checkpoint holds them), then (version 5, T-0523) the producer's highest venue
+/// command count (long), its outstanding venue commands (a count, then each id, type, instrument,
+/// price, quantity, display quantity, minimum quantity, session, firm, account and its missing
+/// shards as a count and ints, in id order) and every shard's day (a count, then each shard, closed
+/// date, whether at a starting point, starting point and first close date, in shard order).
+///
 /// Thread safety: static methods and immutable values.
 public final class ReadBackProtocol {
 
@@ -64,8 +72,9 @@ public final class ReadBackProtocol {
     /// and order ids that carry the producer. T-0584 (ADR 058): 3, with the producer's own
     /// positions and daily volumes in a state, client blocks of version 3, and the totals' ask.
     /// T-0587 (ADR 059): 4, with every shard's kill-switch blocks and breach states in a state, and
-    /// each open order's origin record.
-    public static final int VERSION = 4;
+    /// each open order's origin record. T-0523 (ADR 061): 5, with the producer's highest venue
+    /// command count and outstanding venue commands, and every shard's day, in a state.
+    public static final int VERSION = 5;
     /// A message's type: a request.
     public static final int REQUEST = 1;
     /// A message's type: a part of an answer.
@@ -249,8 +258,8 @@ public final class ReadBackProtocol {
             long closedAt) {
     }
 
-    /// A replica's state as of a fence: everything of one producer, and every shard's blocks and
-    /// breach states.
+    /// A replica's state as of a fence: everything of one producer, and every shard's blocks, breach
+    /// states and day.
     ///
     /// @param heading the replica's heading when the state was taken: its places are the state's
     /// @param highestCount the highest count (the low 48 bits) among the order ids of the
@@ -263,9 +272,14 @@ public final class ReadBackProtocol {
     ///        order of shard, scope and target
     /// @param breaches T-0587: every shard's breach states, of every firm, in the order of shard,
     ///        firm and limit
+    /// @param highestVenueCount T-0523: the highest count among the producer's venue marks in every
+    ///        shard; 0 if no shard reported a venue command of the producer
+    /// @param venueCommands T-0523: the producer's outstanding venue commands, in id order
+    /// @param days T-0523: every shard's day, in shard order
     public record State(Heading heading, long highestCount, List<Order> orders, List<UsedClOrdId> used,
             List<OwnPosition> positions, List<OwnVolume> volumes, List<KillSwitchBlock> blocks,
-            List<BreachState> breaches) {
+            List<BreachState> breaches, long highestVenueCount, List<VenueCommand> venueCommands,
+            List<ShardDay> days) {
 
         /// Copies the lists.
         public State {
@@ -275,9 +289,29 @@ public final class ReadBackProtocol {
             volumes = List.copyOf(volumes);
             blocks = List.copyOf(blocks);
             breaches = List.copyOf(breaches);
+            venueCommands = List.copyOf(venueCommands);
+            days = List.copyOf(days);
         }
 
-        /// A state with no blocks or breach states.
+        /// A state with no venue commands or days.
+        ///
+        /// @param headingArg the heading
+        /// @param highestCountArg the highest count
+        /// @param ordersArg the open records
+        /// @param usedArg the used `ClOrdID`s
+        /// @param positionsArg the producer's positions
+        /// @param volumesArg the producer's daily volumes
+        /// @param blocksArg the blocked kill-switch targets
+        /// @param breachesArg the breach states
+        public State(final Heading headingArg, final long highestCountArg, final List<Order> ordersArg,
+                final List<UsedClOrdId> usedArg, final List<OwnPosition> positionsArg,
+                final List<OwnVolume> volumesArg, final List<KillSwitchBlock> blocksArg,
+                final List<BreachState> breachesArg) {
+            this(headingArg, highestCountArg, ordersArg, usedArg, positionsArg, volumesArg, blocksArg, breachesArg,
+                    0L, List.of(), List.of());
+        }
+
+        /// A state with no blocks, breach states, venue commands or days.
         ///
         /// @param headingArg the heading
         /// @param highestCountArg the highest count
@@ -291,7 +325,7 @@ public final class ReadBackProtocol {
             this(headingArg, highestCountArg, ordersArg, usedArg, positionsArg, volumesArg, List.of(), List.of());
         }
 
-        /// A state with no positions, daily volumes, blocks or breach states.
+        /// A state with no positions, daily volumes, blocks, breach states, venue commands or days.
         ///
         /// @param headingArg the heading
         /// @param highestCountArg the highest count
@@ -301,6 +335,41 @@ public final class ReadBackProtocol {
                 final List<UsedClOrdId> usedArg) {
             this(headingArg, highestCountArg, ordersArg, usedArg, List.of(), List.of());
         }
+    }
+
+    /// T-0523 (ADR 061, section 1): a venue command of the asking producer that some shard has
+    /// reported and some shard does not have (its mark for the producer is below the id), as its
+    /// first record rebuilds it. The gateway sends it again, with its own id, to the missing shards.
+    ///
+    /// @param id the venue command id
+    /// @param commandType the command's type (`CommandType`'s wire value)
+    /// @param instrumentId the instrument: −1
+    /// @param price the price field: a `CLOSE_DAY`'s date
+    /// @param quantity the quantity field: 1 for a start, a release's scope, a state's target
+    /// @param displayQuantity the display quantity: a state transition's sub-phase
+    /// @param minQuantity the minimum quantity: a state transition's marker
+    /// @param sessionId a session kill switch's target
+    /// @param firmId a firm kill switch's target
+    /// @param accountId an account kill switch's target
+    /// @param missingShards the shards whose mark is below the id, ascending
+    public record VenueCommand(long id, int commandType, int instrumentId, long price, long quantity,
+            long displayQuantity, long minQuantity, int sessionId, int firmId, int accountId,
+            List<Integer> missingShards) {
+
+        /// Copies the list.
+        public VenueCommand {
+            missingShards = List.copyOf(missingShards);
+        }
+    }
+
+    /// T-0523 (ADR 061, section 2): a shard's day, as its latest `DAY_CLOSED` record left it.
+    ///
+    /// @param shard the shard
+    /// @param closedDate the last date it closed (`yyyymmdd`); 0 if none
+    /// @param atStart whether that date was set by a start with no close after it
+    /// @param startDate the shard's starting point; 0 if none
+    /// @param firstClosedDate its first close date; 0 if none
+    public record ShardDay(int shard, long closedDate, boolean atStart, long startDate, long firstClosedDate) {
     }
 
     /// T-0587 (ADR 059, sections 3 and 6): a target that a shard holds blocked by a kill switch, as
@@ -483,7 +552,79 @@ public final class ReadBackProtocol {
             }
             writeOwnTotals(out, state.totals(), producerId);
             state.blockStates().write(out); // T-0587
+            writeVenue(out, state.venueCommands(), producerId); // T-0523
         });
+    }
+
+    /// T-0523: the producer's highest venue count, its outstanding venue commands, every shard's day.
+    private static void writeVenue(final DataOutputStream out, final VenueCommands venue, final int producerId)
+            throws IOException {
+        out.writeLong(venue.highestCount(producerId));
+        List<VenueCommand> commands = venue.outstanding(producerId);
+        out.writeInt(commands.size());
+        for (final VenueCommand command : commands) {
+            out.writeLong(command.id());
+            out.writeInt(command.commandType());
+            out.writeInt(command.instrumentId());
+            out.writeLong(command.price());
+            out.writeLong(command.quantity());
+            out.writeLong(command.displayQuantity());
+            out.writeLong(command.minQuantity());
+            out.writeInt(command.sessionId());
+            out.writeInt(command.firmId());
+            out.writeInt(command.accountId());
+            out.writeInt(command.missingShards().size());
+            for (final int shard : command.missingShards()) {
+                out.writeInt(shard);
+            }
+        }
+        List<ShardDay> days = venue.days();
+        out.writeInt(days.size());
+        for (final ShardDay day : days) {
+            out.writeInt(day.shard());
+            out.writeLong(day.closedDate());
+            out.writeBoolean(day.atStart());
+            out.writeLong(day.startDate());
+            out.writeLong(day.firstClosedDate());
+        }
+    }
+
+    private static List<VenueCommand> readVenueCommands(final DataInputStream in) throws IOException {
+        int count = in.readInt();
+        List<VenueCommand> commands = new ArrayList<>(Math.max(0, Math.min(count, 1 << 16)));
+        for (int i = 0; i < count; i++) {
+            long id = in.readLong();
+            int type = in.readInt();
+            int instrument = in.readInt();
+            long price = in.readLong();
+            long quantity = in.readLong();
+            long display = in.readLong();
+            long min = in.readLong();
+            int session = in.readInt();
+            int firm = in.readInt();
+            int account = in.readInt();
+            int missingCount = in.readInt();
+            List<Integer> missing = new ArrayList<>(Math.max(0, Math.min(missingCount, 1 << 12)));
+            for (int j = 0; j < missingCount; j++) {
+                missing.add(in.readInt());
+            }
+            commands.add(new VenueCommand(id, type, instrument, price, quantity, display, min, session, firm, account,
+                    missing));
+        }
+        return commands;
+    }
+
+    private static List<ShardDay> readDays(final DataInputStream in) throws IOException {
+        int count = in.readInt();
+        List<ShardDay> days = new ArrayList<>(Math.max(0, Math.min(count, 1 << 12)));
+        for (int i = 0; i < count; i++) {
+            int shard = in.readInt();
+            long closed = in.readLong();
+            boolean atStart = in.readBoolean();
+            long start = in.readLong();
+            days.add(new ShardDay(shard, closed, atStart, start, in.readLong()));
+        }
+        return days;
     }
 
     private static List<KillSwitchBlock> readBlocks(final DataInputStream in) throws IOException {
@@ -660,7 +801,11 @@ public final class ReadBackProtocol {
                 volumes.add(new OwnVolume(account, instrument, shard, quantity, in.readLong()));
             }
             List<KillSwitchBlock> blocks = readBlocks(in);
-            return new State(heading, highestCount, orders, used, positions, volumes, blocks, readBreaches(in));
+            List<BreachState> breaches = readBreaches(in);
+            long highestVenueCount = in.readLong();
+            List<VenueCommand> venueCommands = readVenueCommands(in);
+            return new State(heading, highestCount, orders, used, positions, volumes, blocks, breaches,
+                    highestVenueCount, venueCommands, readDays(in));
         });
     }
 

@@ -129,4 +129,13 @@ public final class PositionStore {
     static long compositeKey(final int highBits, final int lowBits) {
         return ((long) highBits << 32) | (lowBits & 0xFFFFFFFFL);
     }
+
+    /// T-0523: the instrument (the low half) of a key made by [#compositeKey] from an account and an
+    /// instrument.
+    ///
+    /// @param key the key
+    /// @return the instrument
+    static int instrumentOf(final long key) {
+        return (int) key;
+    }
 }

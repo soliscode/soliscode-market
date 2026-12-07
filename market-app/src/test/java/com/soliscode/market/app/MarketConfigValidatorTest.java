@@ -246,6 +246,16 @@ class MarketConfigValidatorTest {
         assertValidates(cut);
     }
 
+    /// T-0523 (ADR 061): the closed business date is in each matching shard's state; the setting that said
+    /// where the ledger was kept stops the venue, naming it.
+    @Test
+    @DisplayName("the retired end of day state directory is refused")
+    void theRetiredEndOfDayStateDirectoryIsRefused() {
+        Cfg dir = new Cfg();
+        dir.environment = environment("market.eod.state-dir", "/var/venue/eod");
+        assertFails(dir, "market.eod.state-dir was retired by T-0523");
+    }
+
     /// T-0513 (ADR 056, section 7): the session replication of ADR 043 is removed; a process that is
     /// given one of its settings does not start, and the message names the setting.
     @Test

@@ -137,6 +137,12 @@ and in fact reads no exit status at all (it keeps only a `ProcessHandle`, and re
   commands (`CANCEL_ALL_DAY`, `EOD_CUT`, `PRE_OPEN`). **Every gateway runs the end of day's local
   steps when it sees the cut**: it resets its daily volume counters, records the business date,
   and resets its session numbers once.
+  *As built by T-0523 (ADR 061):* gateway 1 sends one venue command, `CLOSE_DAY`, to every shard
+  (and the move to `PRE_OPEN`); the run's `CANCEL_ALL_DAY` and `EOD_CUT` are gone. The other gateways
+  have no run, no ledger and no `onCut`: each follows the shards' `DAY_CLOSED` records, resetting the
+  daily volumes of a shard's instruments and its sessions' sequence numbers at each record with
+  outcome closed, and records no business date. A gateway 1 that is lost is replaced by its spare,
+  which takes up an outstanding `CLOSE_DAY` from its read-back.
 - **What waits for its own step while there is more than one gateway.** Each of these runs today
   inside the gateway on the assumption that it sees the whole venue's executions, and gets it
   wrong when it sees only its own sessions. The orchestrator passes the number of gateways to

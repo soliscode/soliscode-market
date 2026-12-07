@@ -33,6 +33,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MembershipService;
@@ -43,6 +44,7 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.EndOfDayRun;
+import com.soliscode.market.app.config.ShardDays;
 import com.soliscode.market.app.config.TimedTaskStatus;
 import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
@@ -603,8 +605,9 @@ class PersistenceRestartSystemTest {
 
             Assertions.assertThat(endOfDay.run(monday, "test-operator", "first run").outcome())
                     .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
-            Assertions.assertThat(dir.resolve("end-of-day").resolve("end-of-day.last"))
-                    .as("the completed date is recorded beside the snapshots").hasContent("2026-01-05");
+            Assertions.assertThat(ctx1.getBean(ShardDays.class).closedByAll())
+                    .as("T-0523: the shard reports the date closed (no file holds it)").isEqualTo(monday);
+            Assertions.assertThat(dir.resolve("end-of-day")).as("no saved date").doesNotExist();
 
             // A Day order entered after the run: it belongs to the next end of day.
             client1.send(limit(laterId, '1', "10", "1"), laterId);
@@ -627,7 +630,9 @@ class PersistenceRestartSystemTest {
         try {
             ctx2.getBean(MarketStateManager.class).open();
             EndOfDayRun endOfDay = ctx2.getBean(EndOfDayRun.class);
-            Assertions.assertThat(endOfDay.lastResult()).as("nothing was run at start-up").isNull();
+            EndOfDayRun.Result atStart = endOfDay.lastResult();
+            Assertions.assertThat(atStart == null || atStart.outcome() == EndOfDayRun.Outcome.ALREADY_COMPLETED)
+                    .as("T-0523: the start-up's close changed nothing (%s)", atStart).isTrue();
 
             Assertions.assertThat(endOfDay.run(monday, "test-operator", "after the restart").outcome())
                     .as("not run again on the same day").isEqualTo(EndOfDayRun.Outcome.ALREADY_COMPLETED);
@@ -654,7 +659,7 @@ class PersistenceRestartSystemTest {
             Assertions.assertThat(caughtUp).as("the missed end of day was run at start-up").isNotNull();
             Assertions.assertThat(caughtUp.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
             Assertions.assertThat(caughtUp.businessDate()).isEqualTo(LocalDate.of(2026, 1, 6));
-            Assertions.assertThat(dir.resolve("end-of-day").resolve("end-of-day.last")).hasContent("2026-01-06");
+            Assertions.assertThat(ctx3.getBean(ShardDays.class).closedByAll()).isEqualTo(LocalDate.of(2026, 1, 6));
         } finally {
             ctx3.close();
         }
@@ -762,12 +767,13 @@ class PersistenceRestartSystemTest {
         }
     }
 
-    /// T-0247: the business dates of the `EOD_CUT` commands in the command log, in order.
+    /// T-0247, T-0523: the business dates of the `CLOSE_DAY` commands in the command log that are not starts,
+    /// in order.
     private static List<Long> eodCutCommands(final String commandLogPath) {
         List<Long> dates = new ArrayList<>();
         try (SequencerLogReplayer replayer = new SequencerLogReplayer(commandLogPath, new SbeCodec())) {
             replayer.replay(1L, (seqNo, command) -> {
-                if (command.commandType() == CommandType.EOD_CUT.wireValue()) {
+                if (command.commandType() == CommandType.CLOSE_DAY.wireValue() && command.quantity() == 0L) {
                     dates.add(command.price());
                 }
             });
@@ -775,7 +781,7 @@ class PersistenceRestartSystemTest {
         return dates;
     }
 
-    /// T-0247: the `EOD_CUT` markers in the event log, in order: `{business date, index}`.
+    /// T-0247, T-0523: the closes (`DAY_CLOSED` that closed) in the event log, in order: `{business date, index}`.
     private static List<long[]> eodCutMarkers(final String eventLogPath) {
         List<long[]> markers = new ArrayList<>();
         try (ChronicleQueue queue = ChronicleQueue.singleBuilder(eventLogPath).rollCycle(LegacyRollCycles.DAILY)
@@ -783,7 +789,7 @@ class PersistenceRestartSystemTest {
             ChronicleEventLogTailer tailer = new ChronicleEventLogTailer(queue.createTailer());
             MatchingEvent event;
             while ((event = tailer.poll()) != null) {
-                if (event.eventType() == EventType.EOD_CUT.wireValue()) {
+                if (event.eventType() == EventType.DAY_CLOSED.wireValue() && DayClose.endsDay(event.execType())) {
                     markers.add(new long[] {event.fillPrice(), tailer.currentPosition()});
                 }
             }
@@ -894,9 +900,11 @@ class PersistenceRestartSystemTest {
         try {
             registerSettlementAccounts(ctx1);
             ctx1.getBean(MarketStateManager.class).open();
-            // Started mid-session with no record, the venue starts from Friday (T-0238).
-            Assertions.assertThat(ctx1.getBean(EndOfDayRun.class).timedTask().name())
-                    .endsWith("last-completed-" + friday);
+            // Started mid-session on a new log, the shard takes Friday as its starting point (T-0238, T-0523).
+            ShardDays.Day start = ctx1.getBean(ShardDays.class).days()[0];
+            Assertions.assertThat(start).isNotNull();
+            Assertions.assertThat(start.atStart()).isTrue();
+            Assertions.assertThat(start.closedDate()).isEqualTo(DayClose.toNumber(friday));
             client = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
             trade(client, "AAPL", "10", "RC_ALPHA", "RC_BETA");
             trade(client, "MSFT", "20", "RC_ALPHA", "RC_BETA");

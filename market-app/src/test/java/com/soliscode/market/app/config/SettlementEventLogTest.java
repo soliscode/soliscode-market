@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.OrderContext;
@@ -69,8 +70,8 @@ class SettlementEventLogTest {
             writer.append(fill(UNKNOWN_ORDER, 7L).attribution(3, 0, 9));
             writer.append(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
                     .orderId(KNOWN_ORDER).execType(ExecType.NEW.wireValue()).clOrdId(""));
-            writer.append(new MutableMatchingEvent().eventType(EventType.EOD_CUT.wireValue()).fillPrice(20260105L)
-                    .clOrdId(""));
+            writer.append(new MutableMatchingEvent().eventType(EventType.DAY_CLOSED.wireValue())
+                    .execType(DayClose.CLOSED).fillPrice(20260105L).fillQuantity(20260105L).clOrdId(""));
         }
         OrderContextStore contexts = new OrderContextStore();
         contexts.put(context(KNOWN_ORDER));

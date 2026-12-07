@@ -167,7 +167,11 @@ member.
    the primary reached, so the feed's sequence numbers have no gaps or repeats.
 4. **Resends are idempotent, by request identity.** The order id cannot be the key: a cancel and a
    replace carry the id of the order they act on (`ArtioFixTranslator`), and scheduler transitions,
-   kill switches and end-of-day cancels carry none. Every ingress message carries a request
+   kill switches and end-of-day cancels carry none. *(T-0523, [ADR 061](061-venue-commands-and-close-day.md):
+   a venue command (`CLOSE_DAY`, a kill switch or its release, a venue-wide transition) sent by a gateway
+   carries an id of its own in `orderId`, and the service keeps each producer's highest such id, its venue
+   marks, beside the request marks: a venue command at or below its producer's mark is passed over, whatever
+   its request number, so a gateway's next instance can send it again.)* Every ingress message carries a request
    identity: `(producerId, producerEpoch, requestNumber)`, where the producer is a session or admin
    process and the epoch changes when one is replaced. The service keeps, per producer, the highest
    request number applied, in its snapshotted state (bounded by the number of producers), discards
@@ -194,7 +198,9 @@ member.
    `VenueSnapshots` already serialises (books, order state, stops, pegs, auctions, the fill index),
    framed for a publication with a version, and the service restores it in `onStart` from the
    snapshot's image. The snapshot also holds what is new: the command number, the per-producer
-   request marks, the collar configuration and the reference data that are now in the log.
+   request marks, the collar configuration and the reference data that are now in the log. *(T-0523: and
+   the venue marks, service snapshot version 9; the venue snapshot, version 5, holds the shard's closed
+   business date, ADR 061 section 2.)*
    `VenueSnapshotter` (its file writer) and `MatchingRecoveryCoordinator` are retired in the cluster
    topologies.
 6. **Topologies.** Topology A stays single-process and in-memory, with no cluster and none of the
@@ -363,7 +369,7 @@ and audits them, and reaches the agent over the session process's REST surface.
 
 | ADR-028 phase | What happens |
 |---------------|--------------|
-| SUBSCRIBE | The agent sends `MIGRATE_BEGIN(X)` into `S`'s log. From that command on, `S` taps every command that changes `X`: `X`'s own, and the venue-wide ones (kill switches, all-instrument transitions). Each tap record goes on `S`'s output stream with the command's number, its log timestamp and its bytes. |
+| SUBSCRIBE | The agent sends `MIGRATE_BEGIN(X)` into `S`'s log. From that command on, `S` taps every command that changes `X`: `X`'s own, and the venue-wide ones (kill switches, all-instrument transitions; T-0523: a `CLOSE_DAY` only when `S` closed a date with it, as `X`'s Day-order cancel, ADR 061). Each tap record goes on `S`'s output stream with the command's number, its log timestamp and its bytes. |
 | INITIAL_SNAPSHOT | At `MIGRATE_BEGIN`, `S` writes `X`'s book (open orders, stops, auction and peg state: `BookSnapshotProvider`) to its output stream, in chunks, as of that command. The agent sends the chunks into `T`'s log (`MIGRATE_LOAD`). `T` restores `X` muted: it applies `X`'s commands but publishes none of `X`'s events. |
 | CATCH_UP | The agent forwards the tap records into `T`'s log (`MIGRATE_APPLY`). `T` applies each one with the source's timestamp as the clock, and only once: it keeps the last source command number it applied for `X`, and a resend after a leader change is skipped. The tap is `InstrumentEventStream`: its applied number is `T`'s, and its lag is `S`'s head minus that. |
 | SYNC | Ends when the lag is under `catchUpGapThreshold`. A lag over the abort threshold aborts the migration. Nothing is lost: `S` still owns `X`. |

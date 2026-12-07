@@ -41,8 +41,19 @@ class VenueSnapshotVersionTest {
                 .hasMessageContaining("move or delete the snapshot directory");
     }
 
+    @Test
+    @DisplayName("T-0523: a version 4 snapshot, which has no business date, is refused, never misread")
+    void aVersion4SnapshotIsRefused() {
+        byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(4).putLong(42L)
+                .toByteArray();
+        assertThatThrownBy(() -> VenueSnapshots.seqNo(bytes))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("version 4 has no business date")
+                .hasMessageContaining("move or delete the snapshot, command log and event log directories");
+    }
+
     @ParameterizedTest
-    @ValueSource(ints = {0, 5})
+    @ValueSource(ints = {0, 6})
     @DisplayName("an unknown version is refused")
     void anUnknownVersionIsRefused(final int version) {
         byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(version).putLong(42L)

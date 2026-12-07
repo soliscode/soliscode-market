@@ -15,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
@@ -38,7 +39,7 @@ import static org.mockito.Mockito.when;
 
 /// T-0237 — the outbound-event poller's reports for a participant who is logged off go to its
 /// session held offline, where Artio keeps them for the participant's resend request; and each
-/// `EOD_CUT` marker tells the end of the business day, for the daily sequence reset.
+/// shard's close (`DAY_CLOSED`, T-0523) tells the end of the business day, for the daily sequence reset.
 @Tag("unit")
 class ArtioOutboundEventPollerOfflineTest {
 
@@ -125,17 +126,27 @@ class ArtioOutboundEventPollerOfflineTest {
     }
 
     @Test
-    @DisplayName("an eod cut marker tells the end of its business day")
-    void anEodCutMarkerTellsTheEndOfItsBusinessDay() {
+    @DisplayName("a close tells the end of the last day it closed; an already or a start tells nothing")
+    void aCloseTellsTheEndOfTheLastDayItClosed() {
         List<LocalDate> ended = new ArrayList<>();
         poller.setDayEndListener(ended::add);
 
-        MatchingEvent marker = mock(MatchingEvent.class);
-        when(marker.eventType()).thenReturn(EventType.EOD_CUT.wireValue());
-        when(marker.fillPrice()).thenReturn(20260105L);
-        poller.route(marker);
+        poller.route(dayClosed(DayClose.ALREADY, 20260105L));
+        poller.route(dayClosed(DayClose.STARTED, 20260105L));
+        poller.route(dayClosed(DayClose.ALREADY_AT_START, 20260105L));
+        assertThat(ended).as("T-0523: no session is reset mid-day by a repeat or a start").isEmpty();
 
-        assertThat(ended).containsExactly(LocalDate.of(2026, 1, 5));
+        poller.route(dayClosed(DayClose.CLOSED, 20260107L));
+        assertThat(ended).containsExactly(LocalDate.of(2026, 1, 7));
+    }
+
+    private static MatchingEvent dayClosed(final int outcome, final long closedDate) {
+        MatchingEvent marker = mock(MatchingEvent.class);
+        when(marker.eventType()).thenReturn(EventType.DAY_CLOSED.wireValue());
+        when(marker.execType()).thenReturn(outcome);
+        when(marker.fillPrice()).thenReturn(closedDate);
+        when(marker.fillQuantity()).thenReturn(closedDate);
+        return marker;
     }
 
     private static MatchingEvent fill() {

@@ -224,7 +224,11 @@ class GatewayStateInstallerTest {
         GatewayStateInstaller installer = new GatewayStateInstaller(store, null, null, id -> "AAPL", acceptor,
                 execIds, null, null, clock, waiting, beforeRelease::add);
 
+        List<String> after = new java.util.ArrayList<>();
+        installer.setAfterReadBack(() -> after.add("end of day"));
         installer.install(new State(new Heading(true, false, 0L, 0L, PLACES), 0L, List.of(), List.of()), FENCES);
+        installer.done();
+        assertThat(after).as("T-0523: the end of day's start-up follows the read-back").containsExactly("end of day");
         installer.reset();
 
         verify(acceptor).raiseOrderIdFloor(0L);
@@ -314,6 +318,48 @@ class GatewayStateInstallerTest {
         installer.reset();
         assertThat(blocks.view().isEmpty()).isTrue();
         assertThat(sweep.sweeping()).isZero();
+    }
+
+    @Test
+    @DisplayName("T-0523: the read-back seeds the shards' dates and takes up the producer's venue commands")
+    void theReadBackSeedsTheShardsDatesAndTakesUpTheVenueCommands() {
+        when(clock.millis()).thenReturn(NOW);
+        GatewayStateInstaller installer = installer(null, null);
+        ShardDays days = new ShardDays(2);
+        List<List<Long>> offered = List.of(new java.util.ArrayList<>(), new java.util.ArrayList<>());
+        VenueCommandSender sender = VenueCommandSender.cluster(3, new VenueCommandSender.Shards() {
+            @Override
+            public int count() {
+                return 2;
+            }
+
+            @Override
+            public int offer(final int shard, final com.soliscode.market.api.MatchingCommand command) {
+                offered.get(shard).add(command.orderId());
+                return com.soliscode.market.cluster.ClusterSessionTransport.OFFERED;
+            }
+        });
+        installer.setShardDays(days);
+        installer.setVenueCommands(sender);
+        long id = com.soliscode.market.api.VenueCommandIds.of(3, 4);
+        State state = new State(new Heading(true, false, 0L, 0L, PLACES), 0L, List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), 4L,
+                List.of(new ReadBackProtocol.VenueCommand(id, com.soliscode.market.api.CommandType.CLOSE_DAY
+                        .wireValue(), -1, 20260105L, 0L, 0L, 0L, 0, 0, 0, List.of(1))),
+                List.of(new ReadBackProtocol.ShardDay(0, 20260105L, false, 0L, 20260102L),
+                        new ReadBackProtocol.ShardDay(1, 0L, false, 0L, 0L)));
+        try {
+            installer.install(state, FENCES);
+            assertThat(offered.get(0)).isEmpty();
+            assertThat(offered.get(1)).containsExactly(id);
+            assertThat(days.days()[0]).isNotNull();
+            assertThat(days.days()[1]).as("a shard with no date stays unknown").isNull();
+            assertThat(com.soliscode.market.api.VenueCommandIds.count(sender.send(new com.soliscode.market.transport
+                    .inprocess.MutableMatchingCommand().commandType(com.soliscode.market.api.CommandType
+                    .KILL_SWITCH_FIRM.wireValue()).instrumentId(-1)))).isEqualTo(5L);
+        } finally {
+            sender.stop();
+        }
     }
 
     private GatewayStateInstaller installer(final @Nullable GtdExpiryMonitor monitor,

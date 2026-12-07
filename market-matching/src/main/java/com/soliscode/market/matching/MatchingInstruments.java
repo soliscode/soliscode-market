@@ -13,8 +13,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 
 /// The per-instrument `InstrumentProcessor`s of the matching layer, and the one place that decides
@@ -73,9 +75,17 @@ public final class MatchingInstruments {
     /// T-0209: one fill-id allocator for every instrument (all on the matching thread).
     private final FillIdAllocator fillIds = new FillIdAllocator();
     private volatile long lastSequence;
-    /// T-0247: the `EOD_CUT` marker, reused (dispatch is single-threaded; routing copies it).
-    private final ClobMatchingEngine.MutableMatchingEventImpl eodCut =
+    /// T-0523 (ADR 061): the `DAY_CLOSED` record, reused (dispatch is single-threaded; routing copies
+    /// it).
+    private final ClobMatchingEngine.MutableMatchingEventImpl dayClosed =
             new ClobMatchingEngine.MutableMatchingEventImpl();
+    /// T-0523 (ADR 061, section 2): the business date this shard has closed.
+    private final DayState day = new DayState();
+    /// T-0523: where a `DAY_CLOSED` goes instead of the first processor's route, on a matching
+    /// cluster (its output, written by the clustered service whether or not the shard has instruments).
+    private @Nullable Consumer<MatchingEvent> dayClosedSink;
+    /// T-0523: this shard's id, 0 off a cluster; a `DAY_CLOSED` names it in its instrument field.
+    private int shardId;
     /// T-0190 / T-0587: the acknowledgement of a kill switch, release or breach level, reused.
     private final ControlAck controlAck = new ControlAck();
     /// ADR 041: the clock every instrument reads (see [MatchingClock]).
@@ -389,7 +399,7 @@ public final class MatchingInstruments {
         if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
             return false;
         }
-        return isFanOut(commandType) || commandType == CommandType.EOD_CUT.wireValue()
+        return isFanOut(commandType) || commandType == CommandType.CLOSE_DAY.wireValue()
                 || (commandType == CommandType.STATE_TRANSITION.wireValue() && command.instrumentId() == -1);
     }
 
@@ -533,6 +543,7 @@ public final class MatchingInstruments {
     /// @param shard the shard id
     public void fillIdShard(final int shard) {
         fillIds.shard(shard);
+        this.shardId = shard; // T-0523: named in each DAY_CLOSED, for settlement's per-shard cuts
     }
 
     private void rebuildActive() {
@@ -563,41 +574,84 @@ public final class MatchingInstruments {
         first.emitControlAck(controlAck);
     }
 
-    /// T-0247 (Feature 029 Rule EOD-2): the end of a business day. One `EOD_CUT` event, after every
-    /// command before it, routed like an execution (the event log and the session stream) through
-    /// the first processor. Nothing in the book changes, so applying it again changes nothing; during
-    /// a replay of the command log it is not emitted again ([InstrumentProcessor#routeEvent]).
+    /// T-0523 (ADR 061, section 2): applies a `CLOSE_DAY`. The day state decides; on a close every
+    /// active instrument cancels its Day orders (the command itself, which [InstrumentProcessor] takes as
+    /// a `CANCEL_ALL_DAY`); then one `DAY_CLOSED` answers it, whatever the outcome. During a replay of
+    /// the command log the record is not emitted again ([InstrumentProcessor#routeEvent]).
     ///
     /// @param seqNo the command's sequence number
-    /// @param command the `EOD_CUT`: `price` is the business date, `yyyymmdd`
-    private void emitEodCut(final long seqNo, final MatchingCommand command) {
-        InstrumentProcessor[] targets = active;
-        if (targets.length == 0) {
-            LOG.warn("EOD_CUT seqNo={} businessDate={}: no instrument on this shard; no marker", seqNo,
-                    command.price());
-            return;
+    /// @param command the `CLOSE_DAY`
+    /// @return the outcome, a [DayClose] constant
+    private int applyCloseDay(final long seqNo, final MatchingCommand command) {
+        long date = command.price();
+        if (date <= 0) {
+            LOG.warn("CLOSE_DAY seqNo={} without a date ({}); passed over", seqNo, date);
+            return DayClose.ALREADY;
         }
-        InstrumentProcessor first = targets[0];
-        eodCut.reset();
-        eodCut.eventType(EventType.EOD_CUT.wireValue())
-                .orderId(0L)
-                .fillPrice(command.price())
+        int outcome = day.apply(date, command.quantity() == 1L);
+        InstrumentProcessor[] targets = active;
+        if (outcome == DayClose.CLOSED) {
+            for (int i = 0; i < targets.length; i++) {
+                targets[i].processCommand(seqNo, command);
+            }
+        }
+        long timestamp = targets.length > 0 ? targets[0].matchingEngine.clock().nanos() : clock.nanos();
+        dayClosed.reset();
+        dayClosed.eventType(EventType.DAY_CLOSED.wireValue())
+                .orderId(day.firstClosedDate())
+                .execType(outcome)
+                .fillPrice(date)
+                .fillQuantity(day.closedDate())
+                .cumulativeQuantity(day.previousClosedDate())
+                .fillId(command.orderId())
+                .receiptTimestampNs(day.startDate())
                 .leavesQuantity(seqNo)
                 .eventSeqNo(seqNo)
-                .executionTimestampNs(first.matchingEngine.clock().nanos())
+                .executionTimestampNs(timestamp)
+                .attribution(shardId, command.quantity() == 1L ? 1 : 0, 0)
                 .clOrdId("");
-        first.routeEvent(eodCut);
-        LOG.info("EOD_CUT seqNo={} businessDate={}: marker emitted", seqNo, command.price());
+        Consumer<MatchingEvent> sink = dayClosedSink;
+        if (sink != null) {
+            sink.accept(dayClosed);
+        } else if (targets.length > 0) {
+            targets[0].routeEvent(dayClosed);
+        } else {
+            LOG.warn("CLOSE_DAY seqNo={} businessDate={}: no instrument on this shard; no DAY_CLOSED", seqNo, date);
+        }
+        LOG.info("CLOSE_DAY seqNo={} businessDate={}: outcome {}, closed date {} (was {})", seqNo, date, outcome,
+                day.closedDate(), day.previousClosedDate());
+        return outcome;
     }
 
-    /// The commands that no instrument applies: the end of a business day, one marker; and (T-0588,
+    /// T-0523 (ADR 061, section 2): the business date this shard has closed. Matching thread only.
+    ///
+    /// @return the day state
+    public DayState day() {
+        return day;
+    }
+
+    /// T-0523: on a matching cluster, where each `DAY_CLOSED` goes: the clustered service writes it to
+    /// the shard's output, whether or not the shard has instruments. Off a cluster none is set, and the
+    /// record takes the first processor's route (the event log and the session stream).
+    ///
+    /// @param sink the clustered service's writer
+    public void setDayClosedSink(final Consumer<MatchingEvent> sink) {
+        this.dayClosedSink = sink;
+    }
+
+    /// The commands that the registry applies, not each instrument: the close of a business day
+    /// (T-0523), which reaches the instruments only when it closes; and (T-0588,
     /// ADR 060, section 4) a breach level's release, which is for the deciding replica through the
     /// shard's output, echoed by the clustered service (nothing sends it off a cluster).
     private boolean appliedWithoutInstruments(final long seqNo, final MatchingCommand command) {
         int commandType = command.commandType();
-        if (commandType == CommandType.EOD_CUT.wireValue()) {
-            emitEodCut(seqNo, command);
+        if (commandType == CommandType.CLOSE_DAY.wireValue()) {
+            applyCloseDay(seqNo, command);
             return true;
+        }
+        if (commandType == CommandType.RESET.wireValue()) {
+            day.reset(); // T-0523: a test that moves the clock back closes its dates again; the instruments reset too
+            return false;
         }
         return commandType == CommandType.BREACH_RELEASE.wireValue();
     }

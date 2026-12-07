@@ -45,8 +45,10 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// as moved (a count, then a shard and an instrument each); then the records (a count as a long,
 /// then each record, in the order of its name); then T-0543's read-back state; then T-0584's
 /// totals (each table a count, then each row's key and two longs, in key order); then T-0587's
-/// blocks and breach states (each table a count, then each row's key and values, in key order); and
-/// last a CRC-32C of every byte before it.
+/// blocks and breach states (each table a count, then each row's key and values, in key order); then
+/// T-0588's pending breach releases of shard 0; then T-0523's venue commands (each shard's day, the
+/// venue marks of each producer and the outstanding venue commands, [VenueCommands]); and last a
+/// CRC-32C of every byte before it.
 ///
 /// A state has one file, byte for byte: nothing in it depends on when, by which replica or from
 /// which member it was made. The format version also covers the client block's version, the
@@ -60,8 +62,9 @@ public final class CheckpointFile {
     /// 32-bit (`(producer << 16) | local number`) and whose order ids carry the producer. T-0584
     /// (ADR 058): 4, with the totals after the read-back state, and client blocks of version 3.
     /// T-0587 (ADR 059): 5, with the blocks and breach states after the totals. T-0588 (ADR 060): 6,
-    /// with shard 0's pending breach releases after them.
-    public static final int FORMAT_VERSION = 6;
+    /// with shard 0's pending breach releases after them. T-0523 (ADR 061): 7, with each shard's day,
+    /// the venue marks and the outstanding venue commands after them.
+    public static final int FORMAT_VERSION = 7;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;
@@ -136,6 +139,7 @@ public final class CheckpointFile {
         writeTotals(records.totals(), out);
         records.blockStates().write(out); // T-0587
         records.blockStates().writePendingReleases(out); // T-0588
+        records.venueCommands().write(out); // T-0523
         out.flush();
     }
 
@@ -584,6 +588,7 @@ public final class CheckpointFile {
         readTotals(in, records.totals());
         readBlockStates(in, records.blockStates());
         readPendingReleases(in, records.blockStates());
+        records.venueCommands().read(in, heading.places().size()); // T-0523
         return records;
     }
 

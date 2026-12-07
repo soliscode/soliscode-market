@@ -213,7 +213,7 @@ class EodResetSystemTest extends TopologyASystemTest {
     /// After a fill occurs (accumulating daily volume) and the EOD reset
     /// runs, the DailyVolumeStore counters are zeroed.
     @Test
-    @DisplayName("daily volume store reset at reset time")
+    @DisplayName("daily volume store reset at the shard's close of the day")
     void dailyVolumeStoreResetAtResetTime() {
         ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
@@ -243,7 +243,11 @@ class EodResetSystemTest extends TopologyASystemTest {
         pause(50);
         scheduler.triggerClosingAuctionUncrossing(AAPL);
         pause(200);
-        scheduler.runEndOfDayReset();
+        // T-0523 (ADR 061, section 4): the volumes are reset at the shard's close of the day, from its record,
+        // and no longer by the legacy reset.
+        com.soliscode.market.app.config.EndOfDayRun endOfDay = applicationContext.getBean(
+                com.soliscode.market.app.config.EndOfDayRun.class);
+        endOfDay.run(endOfDay.defaultBusinessDate(), "test", "the volumes' reset");
         pause(200);
 
         // Volume values should be reset to zero (records remain but zeroed).

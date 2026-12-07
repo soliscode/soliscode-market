@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
@@ -297,8 +298,10 @@ class ArtioOutboundEventPollerRoutingTest {
         List<java.time.LocalDate> ended = new ArrayList<>();
         bare.setDayEndListener(ended::add);
         MatchingEvent cut = mock(MatchingEvent.class);
-        when(cut.eventType()).thenReturn(EventType.EOD_CUT.wireValue());
+        when(cut.eventType()).thenReturn(EventType.DAY_CLOSED.wireValue());
+        when(cut.execType()).thenReturn(DayClose.CLOSED);
         when(cut.fillPrice()).thenReturn(20260105L);
+        when(cut.fillQuantity()).thenReturn(20260105L);
         bare.route(cut);
         assertThat(ended).containsExactly(java.time.LocalDate.of(2026, 1, 5));
         assertThat(states.getState(5)).as("untouched").isEqualTo(TradingState.CLOSED);

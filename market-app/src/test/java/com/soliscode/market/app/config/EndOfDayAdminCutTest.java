@@ -5,33 +5,27 @@
 package com.soliscode.market.app.config;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
-import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingCalendar;
-import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.EndOfDayRun.Outcome;
 import com.soliscode.market.app.config.EndOfDayRun.Result;
 import com.soliscode.market.app.config.EndOfDayRun.Trigger;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Schedule;
-import com.soliscode.market.session.DailyVolumeStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -55,44 +49,50 @@ class EndOfDayAdminCutTest {
     private static final LocalDate SATURDAY = LocalDate.of(2026, 1, 10);
 
     private final AtomicReference<Instant> now = new AtomicReference<>(at(MONDAY, 12, 0));
-    private final RecordingTransport transport = new RecordingTransport();
-    private final List<LocalDate> settled = new ArrayList<>();
-    private final EndOfDayLedger ledger = new EndOfDayLedger(null);
+    private final ShardDays days = new ShardDays(1);
+    private final FakeShards transport = new FakeShards(days);
+    private final FakeShards.FakeSettlement settlement = new FakeShards.FakeSettlement();
 
     @Test
     @DisplayName("at the cut the days end of day runs while trading goes on and only once")
     void atTheCutTheDaysEndOfDayRunsWhileTradingGoesOnAndOnlyOnce() {
-        ledger.markCompleted(FRIDAY);
+        transport.closedBefore(0, FRIDAY);
+        settlement.files.add(FRIDAY);
         EndOfDayRun run = run();
 
         now.set(at(MONDAY, 19, 59));
-        assertThat(run.onAdminCutCheck()).as("before the cut").isNull();
+        run.catchUp(); // the process's start learns where the shard is
+        transport.commands.clear();
+        assertThat(run.onAdminCutCheck()).as("before the cut: Friday is closed, nothing to do").isNull();
+        assertThat(transport.commands).isEmpty();
 
         now.set(at(MONDAY, 20, 0));
         Result result = run.onAdminCutCheck();
         assertThat(result).isNotNull();
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
         assertThat(result.businessDate()).isEqualTo(MONDAY);
-        assertThat(settled).containsExactly(MONDAY);
-        assertThat(commandTypes()).as("Day orders cancelled and the day's end marked")
-                .startsWith(CommandType.CANCEL_ALL_DAY.wireValue(), CommandType.EOD_CUT.wireValue());
+        assertThat(settlement.settled).containsExactly(MONDAY);
+        assertThat(commandTypes()).as("one close for every shard").startsWith(CommandType.CLOSE_DAY.wireValue());
 
+        transport.commands.clear();
         now.set(at(MONDAY, 20, 1));
         assertThat(run.onAdminCutCheck()).as("once per business date").isNull();
-        assertThat(settled).containsExactly(MONDAY);
+        assertThat(transport.commands).as("no close for a date every shard has closed").isEmpty();
+        assertThat(settlement.settled).containsExactly(MONDAY);
     }
 
     @Test
-    @DisplayName("cuts missed while the venue was down are caught up oldest first on trading days only")
-    void cutsMissedWhileTheVenueWasDownAreCaughtUpOldestFirstOnTradingDaysOnly() {
-        ledger.markCompleted(FRIDAY);
+    @DisplayName("cuts missed while the venue was down are caught up in one close and settled oldest first")
+    void cutsMissedWhileTheVenueWasDownAreCaughtUp() {
+        transport.closedBefore(0, FRIDAY);
+        settlement.files.add(FRIDAY);
         EndOfDayRun run = run();
         now.set(at(WEDNESDAY, 21, 0));
 
-        assertThat(run.tradingDaysBehind(now.get())).isEqualTo(3);
         Result last = run.onAdminCutCheck();
 
-        assertThat(settled).as("the weekend has no cut").containsExactly(MONDAY, TUESDAY, WEDNESDAY);
+        assertThat(transport.ofType(CommandType.CLOSE_DAY)).hasSize(1);
+        assertThat(settlement.settled).as("the weekend has no cut").containsExactly(MONDAY, TUESDAY, WEDNESDAY);
         assertThat(last).isNotNull();
         assertThat(last.businessDate()).isEqualTo(WEDNESDAY);
         assertThat(run.onAdminCutCheck()).isNull();
@@ -102,33 +102,38 @@ class EndOfDayAdminCutTest {
     @Test
     @DisplayName("on a day that does not trade there is no cut")
     void onADayThatDoesNotTradeThereIsNoCut() {
-        ledger.markCompleted(NEXT_FRIDAY);
+        transport.closedBefore(0, NEXT_FRIDAY);
         EndOfDayRun run = run();
         now.set(at(SATURDAY, 21, 0));
+        run.catchUp();
+        transport.commands.clear();
 
         assertThat(run.onAdminCutCheck()).isNull();
-        assertThat(settled).isEmpty();
+        assertThat(transport.commands).isEmpty();
     }
 
     @Test
-    @DisplayName("a venue with no end of day on record starts from the last cut")
-    void aVenueWithNoEndOfDayOnRecordStartsFromTheLastCut() {
+    @DisplayName("a venue on a new log starts from the last cut at start up and the check sends nothing more")
+    void aVenueOnANewLogStartsFromTheLastCut() {
         EndOfDayRun run = run();
         now.set(at(MONDAY, 21, 0));
 
+        Result start = run.catchUp();
+        assertThat(start).isNotNull();
+        assertThat(start.outcome()).isEqualTo(Outcome.STARTED);
+        assertThat(settlement.settled).as("nothing from before the venue's start is settled").isEmpty();
+        transport.commands.clear();
         assertThat(run.onAdminCutCheck()).isNull();
-        assertThat(settled).as("nothing from before the venue's start is settled").isEmpty();
-        assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);
+        assertThat(transport.commands).as("no close for a starting point every minute").isEmpty();
 
         now.set(at(TUESDAY, 20, 0));
         assertThat(run.onAdminCutCheck()).isNotNull();
-        assertThat(settled).containsExactly(TUESDAY);
+        assertThat(settlement.settled).containsExactly(TUESDAY);
     }
 
     @Test
     @DisplayName("the timed task says when the next cut is")
     void theTimedTaskSaysWhenTheNextCutIs() {
-        ledger.markCompleted(FRIDAY);
         EndOfDayRun run = run();
         now.set(at(FRIDAY, 21, 0));
 
@@ -140,8 +145,8 @@ class EndOfDayAdminCutTest {
     @Test
     @DisplayName("another trigger has no administrative cut")
     void anotherTriggerHasNoAdministrativeCut() {
-        EndOfDayRun run = new EndOfDayRun(transport, new DailyVolumeStore(), List.of(1), sessions(), clock(), ledger,
-                settled::add, Trigger.SCHEDULE, CUT);
+        EndOfDayRun run = new EndOfDayRun(transport, VenueCommandSender.direct(transport, 1L), days, List.of(1),
+                sessions(), clock(), settlement, Trigger.SCHEDULE, CUT, Duration.ofMillis(200));
         now.set(at(MONDAY, 21, 0));
         assertThat(run.onAdminCutCheck()).isNull();
         assertThat(run.nextAdminCut(now.get())).isNull();
@@ -164,8 +169,8 @@ class EndOfDayAdminCutTest {
     }
 
     private EndOfDayRun run() {
-        return new EndOfDayRun(transport, new DailyVolumeStore(), List.of(1), sessions(), clock(), ledger,
-                settled::add, Trigger.ADMIN_CUT, CUT);
+        return new EndOfDayRun(transport, VenueCommandSender.direct(transport, 1L), days, List.of(1), sessions(),
+                clock(), settlement, Trigger.ADMIN_CUT, CUT, Duration.ofMillis(200));
     }
 
     private static EodProperties eod(final String trigger, final String cutTime) {
@@ -201,29 +206,5 @@ class EndOfDayAdminCutTest {
 
     private static Instant at(final LocalDate date, final int hour, final int minute) {
         return ZonedDateTime.of(date, LocalTime.of(hour, minute), NY).toInstant();
-    }
-
-    private static final class RecordingTransport implements Transport<MatchingCommand, MatchingEvent> {
-        private final ConcurrentLinkedQueue<MatchingCommand> commands = new ConcurrentLinkedQueue<>();
-
-        @Override
-        public boolean send(final MatchingCommand command) {
-            commands.add(command);
-            return true;
-        }
-
-        @Override
-        public @Nullable MatchingEvent poll() {
-            return null;
-        }
-
-        @Override
-        public int drain(final Consumer<MatchingEvent> handler, final int limit) {
-            return 0;
-        }
-
-        @Override
-        public void close() {
-        }
     }
 }

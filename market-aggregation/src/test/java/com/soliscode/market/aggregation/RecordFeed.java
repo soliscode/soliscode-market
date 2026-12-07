@@ -271,9 +271,18 @@ final class RecordFeed {
         return exec(orderId, ExecType.REJECTED, 0, 0, 0, clOrdId).refusal(commandType, 1);
     }
 
-    /// A shard's day end.
-    static MutableMatchingEvent dayEnd() {
-        return new MutableMatchingEvent().eventType(EventType.EOD_CUT.wireValue()).clOrdId("");
+    /// T-0523: a shard's `DAY_CLOSED` record of an outcome ([com.soliscode.market.api.DayClose]), with no
+    /// venue command id.
+    static MutableMatchingEvent dayEnd(final int outcome) {
+        return dayClosed(outcome, 0L, 0L, 0L, 0L);
+    }
+
+    /// T-0523: a shard's `DAY_CLOSED` record: the command's date, the closed date before and after,
+    /// the outcome and the venue command id.
+    static MutableMatchingEvent dayClosed(final int outcome, final long date, final long before, final long after,
+            final long id) {
+        return new MutableMatchingEvent().eventType(EventType.DAY_CLOSED.wireValue()).execType(outcome)
+                .fillPrice(date).cumulativeQuantity(before).fillQuantity(after).fillId(id).clOrdId("");
     }
 
     /// Gives a state a report directly, without an applier: the report of an entry with no block, of

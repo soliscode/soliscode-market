@@ -4,16 +4,13 @@
  */
 package com.soliscode.market.app.config;
 
-import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -22,17 +19,13 @@ import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
-import com.soliscode.market.api.MatchingCommand;
-import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingCalendar;
-import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Schedule;
-import com.soliscode.market.session.DailyVolumeStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0238 — the admin command `END_OF_DAY`, and where the end-of-day state is kept.
+/// T-0238 — the admin command `END_OF_DAY` (T-0523: the date is in the shards).
 @Tag("unit")
 class EndOfDayAdminTransportTest {
 
@@ -40,31 +33,14 @@ class EndOfDayAdminTransportTest {
     // Monday 2026-01-05, 18:00 UTC: the default schedule's day ended at 16:30.
     private static final Instant NOW = Instant.parse("2026-01-05T18:00:00Z");
 
-    private final List<LocalDate> settled = new ArrayList<>();
-    private boolean accept = true;
-    private final EndOfDayRun run = new EndOfDayRun(new Transport<MatchingCommand, MatchingEvent>() {
-        @Override
-        public boolean send(final MatchingCommand command) {
-            return accept;
-        }
-
-        @Override
-        public @Nullable MatchingEvent poll() {
-            return null;
-        }
-
-        @Override
-        public int drain(final Consumer<MatchingEvent> handler, final int limit) {
-            return 0;
-        }
-
-        @Override
-        public void close() {
-        }
-    }, new DailyVolumeStore(), List.of(1),
+    private final ShardDays days = new ShardDays(1);
+    private final FakeShards shards = new FakeShards(days);
+    private final FakeShards.FakeSettlement settlement = new FakeShards.FakeSettlement();
+    private final List<LocalDate> settled = settlement.settled;
+    private final EndOfDayRun run = new EndOfDayRun(shards, VenueCommandSender.direct(shards, 1L), days, List.of(1),
             new TradingSessions(instrumentId -> Schedule.equityDefaults(), UTC, () -> TradingCalendar.WEEKDAYS),
-            VenueClock.of(Clock.fixed(NOW, UTC)), new EndOfDayLedger(null), settled::add,
-            EndOfDayRun.Trigger.SCHEDULE);
+            VenueClock.of(Clock.fixed(NOW, UTC)), settlement, EndOfDayRun.Trigger.SCHEDULE, null,
+            Duration.ofMillis(200));
     private final EndOfDayAdminTransport transport = new EndOfDayAdminTransport(run);
 
     @Test
@@ -102,7 +78,7 @@ class EndOfDayAdminTransportTest {
     @Test
     @DisplayName("a run that does not complete is answered as an error")
     void aRunThatDoesNotCompleteIsAnsweredAsAnError() {
-        accept = false;
+        shards.accept = false;
 
         AdminResponse response = transport.send(endOfDay(20260105L));
 
@@ -118,24 +94,6 @@ class EndOfDayAdminTransportTest {
         assertThat(response.status()).isNotEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(response.payload()).contains("not a date");
         assertThat(settled).isEmpty();
-    }
-
-    @Test
-    @DisplayName("the state directory is the configured one or beside the snapshots or none")
-    void theStateDirectoryIsTheConfiguredOneOrBesideTheSnapshotsOrNone() {
-        assertThat(EndOfDayConfiguration.stateDirectory(
-                new EodProperties("/out", "17:00", "UTC", null, null, "/var/venue/eod"),
-                new PersistenceProperties(true, 60, "/p/commands", "/p/events", "/p/snapshots")))
-                .isEqualTo(Path.of("/var/venue/eod"));
-        assertThat(EndOfDayConfiguration.stateDirectory(
-                new EodProperties("/out", "17:00", "UTC", null, null, null),
-                new PersistenceProperties(true, 60, "/p/commands", "/p/events", "/p/snapshots")))
-                .as("not the settlement output directory").isEqualTo(Path.of("/p/end-of-day"));
-        assertThat(EndOfDayConfiguration.stateDirectory(
-                new EodProperties("/out", "17:00", "UTC", null, null, null),
-                new PersistenceProperties(false, 60, null, null, "/p/snapshots")))
-                .as("no persistence: in memory").isNull();
-        assertThat(EndOfDayConfiguration.stateDirectory(null, null)).isNull();
     }
 
     @Test

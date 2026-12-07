@@ -278,7 +278,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `ArtioFixTranslator` | Artio sibling of FIXTranslator — decodes inbound FIX 4.4 bytes into |
 | `ArtioKillSwitchNotifier` | Artio sibling of KillSwitchNotifier — constructs `TradingSessionStatus` |
 | `ArtioMarketAcceptor` | Artio sibling of MarketAcceptor. T-0129 Slice 3 — implements |
-| `ArtioOutboundEventPoller` | Artio replacement for the former QFJ `SessionResponsePoller`. T-0129 slice 4c2b. |
+| `ArtioOutboundEventPoller` | Artio replacement for the former QFJ `SessionResponsePoller`. T-0129 slice 4c2b. T-0523 (ADR 061): routes each `DAY_CLOSED`, with its shard, to the settlement capture, to the daily sequence reset (outcome closed only, once for the last date closed) and to its `DayClosedListener` (`setDayClosedListener`; `ShardDays` in `market-app`); passes over `STATE_ACK`. |
 | `ArtioRfqResponsePoller` | Artio replacement for the former QFJ `RfqResponsePoller`. T-0129 Slice 3 — drains the |
 | `ArtioSecurityStatusBroadcaster` | Artio sibling of SecurityStatusBroadcaster — fans |
 | `ArtioSecurityStatusRequestHandler` | Artio sibling of SecurityStatusRequestHandler — handles inbound |
@@ -313,7 +313,7 @@ refunded on venue-busy (token consumption IS the backpressure).
 | `CertificateCompIdValidator` | Validates that the client certificate CN matches the FIX SenderCompID when mTLS is enabled |
 | `CinbBestPriceMonitor` | T-0046 — Runtime enforcement of FIX `ExecInst='d' (CINB / Cancel If Not Best)`. On each best-price change it reads only the instrument's CINB orders, from `OrderContextStore`'s CINB index (T-0346), never the whole store. |
 | `DailyVolumeRecord` | Tracks daily cumulative filled quantity and notional for a single |
-| `DailyVolumeStore` | Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair. T-0307: written by the outbound poller (fills) and the RFQ response poller (RFQ legs); records in a copy-on-write map, a lock on a miss only. |
+| `DailyVolumeStore` | Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair. T-0307: written by the outbound poller (fills) and the RFQ response poller (RFQ legs); records in a copy-on-write map, a lock on a miss only. T-0523 (ADR 061): reset at each shard's `DAY_CLOSED` with outcome closed, not by the end-of-day run: `resetInstruments` (the rows of the shard's instruments) on a matching cluster, `resetAll` off one. |
 | `DealerListLoader` | Loads per-instrument dealer allowlists for the RFQ engine. |
 | `DropCopyConsumerThread` | Single daemon thread (T-DC) that drains all drop copy session MPSC queues in round-robin and |
 | `DropCopyDispatcher` | Routes paired trade records to all active drop copy sessions for each relevant firm. T-0307 (Rule DC-7): `hold` gives every configured drop-copy session a subscription from start-up; `remove` on a clean logout only unbinds a configured session, keeping its queue; `reset` holds them again. |

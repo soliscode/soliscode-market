@@ -40,7 +40,7 @@ What the venue already has (T-0278's survey of the code):
   few the session never sees (price references, kill-switch acknowledgements, the recovery
   fence). It exists only where persistence is on: required in Topologies B and C, forbidden in A,
   chosen per role in `ROLE_DRIVEN`. Events carry no sequence number of their own (`eventSeqNo` is
-  0 except on `EOD_CUT`); the Chronicle index is the only position.
+  0 except on `EOD_CUT`, since T-0523 `DAY_CLOSED`, ADR 061); the Chronicle index is the only position.
 - **Its readers**: settlement (`SettlementEventLog`), the event feed (ADR 037), and the session
   layer's start-up catch-up (`EventLogCatchUpReader`), which re-applies fills to the order
   contexts and sends nothing. The catch-up's watermark (`SessionEventLogWatermark`) is written
@@ -84,7 +84,7 @@ that has stopped.
 
 `routeEvent` appends the event to the journal and no longer hands it to the session layer. Every
 event the session layer reads is in the journal: executions, refusals, busts and corrections,
-phase changes, `EOD_CUT`. The rules on what is written are unchanged: nothing while the lease is
+phase changes, `EOD_CUT` (since T-0523 `DAY_CLOSED`, ADR 061). The rules on what is written are unchanged: nothing while the lease is
 not held (a standby) or during recovery replay, except (T-0404) the events of a command logged
 before a stop that it did not get to write. Each record says which command wrote it and its
 index within the command; recovery reads the log back to the last command with events and how many

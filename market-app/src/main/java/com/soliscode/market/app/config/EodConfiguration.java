@@ -258,6 +258,30 @@ public class EodConfiguration {
     /// @param records the records
     /// @param watermark the cuts
     record RfqSettlementSource(@Nullable SettlementRecords records, @Nullable EodWatermark watermark) {
+
+        /// T-0523 (ADR 061, section 3): the latest date of any RFQ marker after the floor, which keeps the
+        /// RFQ cuts in date order.
+        ///
+        /// @return the date, `yyyymmdd`, or 0 if there is none (or RFQ does not run)
+        long latestMarkerDate() {
+            SettlementRecords all = records;
+            if (all == null) {
+                return 0L;
+            }
+            if (all instanceof InProcessSettlementCapture capture) {
+                return capture.highestCut(); // it lets go of the records a settled date read
+            }
+            long latest = 0L;
+            long from = watermark == null ? 0L : watermark.floor();
+            try (SettlementRecordReader reader = all.openAfter(from)) {
+                while (reader.next()) {
+                    if (reader.kind() == SettlementRecordReader.CUT) {
+                        latest = Math.max(latest, reader.price());
+                    }
+                }
+            }
+            return latest;
+        }
     }
 
     /// Closes the event log settlement reads, when the venue stops.
@@ -384,20 +408,25 @@ public class EodConfiguration {
     /// @param settlementRecords the settlement records
     /// @param environment the matching channel's type and shards
     /// @param rfqSettlement the RFQ trades' settlement source (T-0307)
+    /// @param testReset the test reset, where it is enabled (T-0523: it forgets the cuts read)
     /// @return EOD controller
     @Bean
     public EodController eodController(
             final EodProcessor eodProcessor,
             final SettlementRecords settlementRecords,
             final Environment environment,
-            final RfqSettlementSource rfqSettlement) {
-        EodController controller = new EodController(
-                new SettlementCuts(settlementRecords, matchingShards(environment), CUT_TIMEOUT),
-                eodProcessor);
+            final RfqSettlementSource rfqSettlement,
+            final ObjectProvider<TestResetService> testReset) {
+        SettlementCuts cuts = new SettlementCuts(settlementRecords, matchingShards(environment), CUT_TIMEOUT);
+        EodController controller = new EodController(cuts, eodProcessor);
+        // T-0523: the cuts read are forgotten with the records, at the test reset
+        testReset.ifAvailable(reset -> reset.addSettlementReset(cuts::reset));
         // T-0307: the RFQ engine's marker too (one), in its own records.
         SettlementRecords rfqRecords = rfqSettlement.records();
         if (rfqRecords != null && eodProcessor.sourceCount() > 1) {
-            controller.addSourceCuts(1, new SettlementCuts(rfqRecords, 1, CUT_TIMEOUT));
+            SettlementCuts rfqCuts = new SettlementCuts(rfqRecords, 1, CUT_TIMEOUT);
+            controller.addSourceCuts(1, rfqCuts);
+            testReset.ifAvailable(reset -> reset.addSettlementReset(rfqCuts::reset));
         }
         return controller;
     }

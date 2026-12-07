@@ -727,6 +727,7 @@ public enum CommandType {
 | 6 | KILL_SWITCH_SESSION | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for a session |
 | 7 | KILL_SWITCH_FIRM | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for a firm |
 | 8 | KILL_SWITCH_ACCOUNT | Admin layer (via sequencer) | Matching layer | Bulk cancel + block for an account |
+| 9 | CLOSE_DAY | `EndOfDayRun` through `VenueCommandSender` (gateway 1 on a matching cluster) | Every shard | T-0523 (ADR 061), replaces `EOD_CUT`: `price` the business date `yyyymmdd`, `quantity` 1 for a start, `orderId` the venue command id (`VenueCommandIds`). A shard closes every date up to it that it has not closed, cancelling its Day orders once, and answers one `DAY_CLOSED` whatever it did |
 | 13 | BREACH_LEVEL | The breach-level decider (the deciding replica on a matching cluster, T-0588; the session process elsewhere) | Every instrument of every shard | T-0587 (ADR 059): the whole breach state of one firm's limit, in reused fields (`firmId`; `side` the `BreachLimit`; `quantity` the bit set; `orderType` the `BreachAction`; `minQuantity` the list's digest; `stopPrice` the gap in ns; `price` the operator limit; T-0588: `orderId` the last release applied). Cancels the firm's orders when the action `isCancelling()`; acknowledged by `BREACH_LEVEL_ACK` (the release in `executionTimestampNs`) |
 | 14 | BREACH_RELEASE | A gateway on a matching cluster (T-0588, ADR 060) | Shard 0 | An operator's release of a firm's limit (`firmId`, `side` the `BreachLimit`). No instrument applies it; the clustered service echoes it as `BREACH_RELEASE_ACK` (10), which the deciding replica reads |
 
@@ -760,6 +761,8 @@ public enum EventType {
 | 4 | BUST_CORRECTION | Matching → Session / event log | Trade bust or correction |
 | 5 | PHASE_CHANGE | Matching → Session + event log | Instrument phase transition (Feature 016); updates `SessionTradingStateCache` |
 | 6 | KILL_SWITCH_ACK | Matching → event log | Kill switch / release completed on every instrument (Feature 020, T-0190) |
+| 7 | DAY_CLOSED | Matching → event log and session layer; on a cluster the shard's output, session 0 | T-0523 (ADR 061), replaces `EOD_CUT`: a shard's answer to a `CLOSE_DAY` |
+| 11 | STATE_ACK | On a matching cluster, the shard's output, session 0 | T-0523 (ADR 061): the echo of a venue-wide `STATE_TRANSITION`; gateways pass over it |
 
 **Venue-state event encodings (T-0190).** `PHASE_CHANGE`, `PRICE_REFERENCE` and `KILL_SWITCH_ACK` reuse
 the `MatchingEvent` fields as below. `PRICE_REFERENCE` and `KILL_SWITCH_ACK` are written to the event
@@ -775,6 +778,8 @@ all three via `EventType.isExecutionReport`. The market event feed projects them
 | `KILL_SWITCH_ACK` | target id (session / firm / account) | `KillSwitchScope` wire value (1 session, 2 firm, 3 account) | 1 = blocked, 0 = released | `leavesQuantity` = the command's sequence number |
 | `BREACH_LEVEL_ACK` (9, T-0587) | firm id | `BreachLimit` wire value (1 open exposure, 2 resting orders) | `BreachAction` wire value | `fillQuantity` = bit set; `cumulativeQuantity` = gap in ns; `receiptTimestampNs` = operator limit; `fillId` = list digest; `leavesQuantity` = the command's sequence number; `executionTimestampNs` = the last release its decider applied (T-0588); `eventSeqNo` = 0 |
 | `BREACH_RELEASE_ACK` (10, T-0588) | firm id | `BreachLimit` wire value | — | `leavesQuantity` = the command's number; on a matching cluster only; its record number names the release |
+| `DAY_CLOSED` (7, T-0523) | the shard's first close date (0 if none) | the outcome, `DayClose` (0 already, 1 closed, 2 started, 3 already at a starting point) | the command's date | `cumulativeQuantity` = closed date before; `fillQuantity` = closed date after; `fillId` = venue command id; `receiptTimestampNs` = the shard's starting point (0 if none); `instrumentId` = the shard's id (0 off a cluster); `leavesQuantity` and `eventSeqNo` = the command's sequence number |
+| `STATE_ACK` (11, T-0523) | — | the target `TradingState` wire value | the command's `minQuantity` (the marker) | `fillQuantity` = the command's `displayQuantity` (sub-phase plus one); `fillId` = venue command id; `leavesQuantity` = the command's sequence number; `eventSeqNo` = 0 |
 
 **On a matching cluster (T-0587, ADR 059)** a member has no event log: the clustered service writes each
 `KILL_SWITCH_ACK` and `BREACH_LEVEL_ACK` to the shard's output with session 0 (`ControlAck` in
@@ -785,6 +790,12 @@ a higher wire value is stronger; `isCancelling`, `refusesNew`) and `BreachLimit`
 `FIRM_RESTING_ORDERS` 2). `RejectCause.BREACH_LEVEL` is a breach level's refusal (`OrdRejReason` 99 in the
 FIX preset). `AdminCommandType.BREACH_RELEASE` (72) is an operator's release, `firmId` and the limit in
 `parameter`, not sequenced.
+
+**T-0523 types (ADR 061).** `VenueCommandIds`: a venue command id, `[0:1][producer:12][count:51]`, carried in the
+`orderId` of `CLOSE_DAY`, the kill switches, `KILL_SWITCH_RELEASE` and a venue-wide `STATE_TRANSITION`
+(instrument -1); 0 is none, never passed over. `DayClose`: the outcomes of a `CLOSE_DAY` and the reading of
+a `DAY_CLOSED` record (dates `yyyymmdd` as a number, 0 for none); `endsDay` is true for closed only, and
+already at a starting point counts as already. `KILL_SWITCH_ACK` carries the venue command id in `fillId`.
 
 A `PHASE_CHANGE` is emitted for every transition — scheduled, admin (halt / resume / resume-auction /
 suspend / unsuspend / intraday-auction trigger, sequenced as `STATE_TRANSITION`) and automatic; an

@@ -45,6 +45,8 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
     private int count;
     /// T-0271: records released from the front (their positions are at or below it).
     private int base;
+    /// T-0523: the highest cut date kept ([#highestCut]).
+    private long highestCut;
 
     /// Creates an empty capture.
     ///
@@ -79,7 +81,9 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
             instrumentId = context.instrumentId();
             side = context.side();
         }
-        record(kind, event.orderId(), fillId, accountId, instrumentId, side, event.fillPrice(), event.fillQuantity());
+        // T-0523: a cut's quantity is the date before the first it ends (the shard's previous date)
+        long quantity = kind == SettlementRecordReader.CUT ? event.cumulativeQuantity() : event.fillQuantity();
+        record(kind, event.orderId(), fillId, accountId, instrumentId, side, event.fillPrice(), quantity);
     }
 
     /// T-0307 (ADR 049): keeps an RFQ event settlement counts: a trade leg (a fill of the leg's
@@ -93,7 +97,10 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
             record(SettlementRecordReader.FILL, event.rfqId(), event.tradeId(), event.accountId(),
                     event.instrumentId(), event.side(), event.price(), event.quantity());
         } else if (event.eventType() == RfqEvent.EOD_CUT) {
-            record(SettlementRecordReader.CUT, 0L, 0L, 0, 0, 0, event.price(), 0L);
+            record(SettlementRecordReader.CUT, 0L, 0L, 0, 0, 0, event.price(), SettlementRecordReader.ANY_EARLIER);
+            synchronized (lock) {
+                highestCut = Math.max(highestCut, event.price());
+            }
         }
     }
 
@@ -162,9 +169,20 @@ final class InProcessSettlementCapture implements SettlementRecords, Consumer<Ma
         return false;
     }
 
+    /// T-0523 (ADR 061, section 3): the highest date of any cut kept, released or not (a release lets go of
+    /// the records a settled date read, not of what they said).
+    ///
+    /// @return the date, `yyyymmdd`, or 0 if none
+    long highestCut() {
+        synchronized (lock) {
+            return highestCut;
+        }
+    }
+
     @Override
     public void reset() {
         synchronized (lock) {
+            highestCut = 0L;
             count = 0;
             base = 0;
         }

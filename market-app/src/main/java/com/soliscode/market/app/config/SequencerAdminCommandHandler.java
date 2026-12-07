@@ -28,6 +28,7 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueCommandIds;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -73,6 +74,8 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
     private final SessionTradingStateCache sessionTradingStateCache;
     private final List<Integer> instrumentIds;
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
+    /// T-0523: the gateway's venue command sender, on a matching cluster.
+    private volatile @Nullable VenueCommandSender venueCommands;
     private final Duration applyTimeout;
     private @Nullable TradingSessions sessions;
     private @Nullable VenueClock venueClock;
@@ -137,7 +140,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
                     .quantity(target.wireValue())
                     .displayQuantity(AuctionSubPhase.NONE.wireValue() + 1L)
                     .stopPrice(token);
-            if (!matchingTransport.send(transition)) {
+            if (!sendVenueWide(transition)) {
                 return queueFull(command, "STATE_TRANSITION");
             }
             List<Integer> refused = applyToSessionCache(command.instrumentId(), target, token);
@@ -248,6 +251,25 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
         return target;
     }
 
+    /// T-0523 (ADR 061, sections 1 and 5): on a matching cluster a kill switch, its release and a
+    /// venue-wide state change go through the gateway's venue command sender (an id, applied once in each
+    /// shard, taken up by the gateway's next instance); every other command, and every command off a
+    /// cluster, as before.
+    ///
+    /// @param venueCommandsArg the sender, or `null` for none
+    public void setVenueCommands(final @Nullable VenueCommandSender venueCommandsArg) {
+        this.venueCommands = venueCommandsArg;
+    }
+
+    private boolean sendVenueWide(final MutableMatchingCommand command) {
+        VenueCommandSender venue = venueCommands;
+        if (venue != null && venue.onCluster()
+                && VenueCommandIds.isVenueCommand(command.commandType(), command.instrumentId())) {
+            return venue.send(command) > 0L;
+        }
+        return matchingTransport.send(command);
+    }
+
     private AdminResponse sequence(final AdminCommand command, final int commandType,
             final KillSwitchScope scope, final long quantity, final String label) {
         MutableMatchingCommand kill = new MutableMatchingCommand()
@@ -259,7 +281,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
             case FIRM -> kill.firmId(command.firmId());
             case ACCOUNT -> kill.accountId(command.accountId());
         }
-        if (!matchingTransport.send(kill)) {
+        if (!sendVenueWide(kill)) {
             return queueFull(command, label);
         }
         return SimpleAdminResponse.ok(command.correlationId(), 0L);

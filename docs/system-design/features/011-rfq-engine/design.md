@@ -2559,6 +2559,13 @@ flowchart LR
   price field). `EndOfDayRun.doRun` sends it to the RFQ transport after matching's `EOD_CUT` when the
   RFQ transport exists (`market.rfq.enabled`, not the profile alone); a full queue fails the run as
   matching's does ("the RFQ end-of-day marker was not taken; try again").
+- *As implemented (T-0523, ADR 061 section 3):* matching's `EOD_CUT` is replaced by `CLOSE_DAY`. The run
+  sends each date's RFQ cut with that date's close, at once and without waiting for the shards' replies;
+  before it, the RFQ cut of every trading date after the latest marker date in the RFQ source and before
+  the run's date, oldest first. One that the RFQ engine does not take stops the rest, and the new date's
+  cut is not sent; the next trigger or operator's run retries it. So the RFQ markers are always in date
+  order. An RFQ marker for a date ends every unsettled date up to it: a date's lookup takes the first
+  marker after the previous date's committed cut whose date is at or after it (Feature 029 Rule EOD-11).
 - The engine logs it, as every command, and writes `RfqEvent.EOD_CUT` (14), journal-only: no target
   session (participant 0), the date in `price`. The poller skips it, in `dispatch` and in `catchUp`'s
   list of journal-only events (with `ENDED_RECORD`), except to give it to the settlement capture
@@ -2575,7 +2582,7 @@ One settlement file per date, from two sources:
 | Records, with persistence | `SettlementEventLog` (matching's Chronicle journal) | `RfqSettlementJournal` (market-app): a reader of the RFQ event journal opened for each read |
 | Records, without | `InProcessSettlementCapture` (the outbound poller) | a second `InProcessSettlementCapture`, filled through `acceptRfq` by the RFQ response poller's trade listener (`onJournaled`) with each `TRADE_EXECUTED` leg and `EOD_CUT`, released as matching's (T-0271) |
 | Committed cuts | `FileEodWatermark(outputDir, 0)` / in memory | `FileEodWatermark(outputDir, 15)` / in memory |
-| Cut marker | `EOD_CUT` (one per matching shard) | `EOD_CUT` (one) |
+| Cut marker | `EOD_CUT` (one per matching shard); since T-0523 each shard's `DAY_CLOSED` record whose range covers the date | `EOD_CUT` (one; since T-0523 the first at or after the date) |
 
 - **Each leg is a `FillEvent`**: seqNo the RFQ trade id (shard 15, so never a matching fill id),
   orderId the RFQ id, the leg's account, instrument and side (RFQ's 0 buy, 1 sell, as settlement

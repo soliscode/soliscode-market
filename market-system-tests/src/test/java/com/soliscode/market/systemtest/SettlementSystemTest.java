@@ -115,8 +115,12 @@ class SettlementSystemTest extends TopologyASystemTest {
         assertThat(endOfDay.run(MONDAY, "test-operator", "settlement test").outcome())
                 .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
 
-        // What trades after Monday's end of day is settled with the next one. An operator runs
-        // that for Monday 2026-01-12; Tuesday the 13th is a closed date of the calendar.
+        // What trades after an end of day is settled with the next one. T-0523: a close that skips trading
+        // days settles them as one range whose first date has the trades (ADR 061, section 6), so the days
+        // up to Friday the 9th are closed first, with nothing traded. An operator then runs the end of day
+        // for Monday 2026-01-12; Tuesday the 13th is a closed date of the calendar.
+        assertThat(endOfDay.run(LocalDate.of(2026, 1, 9), "test-operator", "settlement test").outcome())
+                .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
         trade("AAPL", "SETTLE_ALPHA", "SETTLE_BETA", "2", "100");
         trade("MSFT", "SETTLE_ALPHA", "SETTLE_BETA", "5", "50");
         assertThat(endOfDay.run(NEXT_MONDAY, "test-operator", "settlement test").outcome())

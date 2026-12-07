@@ -36,6 +36,7 @@ import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.ReadBackInstaller;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.WaitingReports;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 /// T-0513 (ADR 056, section 4, step 4, and section 1) — builds a gateway's state from a replica's
 /// answer ([ReadBackInstaller]) and sets the ids that the gateway makes:
@@ -70,6 +71,10 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
     private final VenueClock clock;
     private final WaitingReports waiting;
     private final Consumer<List<RecordId>> beforeRelease;
+    /// T-0523: the take-up's sender and the shards' dates; `null` until set.
+    private volatile @Nullable VenueCommandSender venueCommands;
+    private volatile @Nullable ShardDays shardDays;
+    private volatile @Nullable Runnable afterReadBack;
     private @Nullable ReadBackInstaller built;
     private @Nullable FirmOpenOrderTracker firmExposure;
     private @Nullable PositionStore positions;
@@ -180,6 +185,7 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
             installer.usedClOrdId(used.clOrdId(), used.orderId(), nowMillis);
         }
         int swept = installBlocks(state);
+        installVenueCommands(state);
         acceptor.raiseOrderIdFloor(state.highestCount());
         acceptor.raiseSessionIdFloor(installer.highestSession());
         RecordId fence = fences.get(0);
@@ -204,6 +210,47 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
                 installer.orders(), installer.suspended(), installer.goodTillDate().size(),
                 installer.usedClOrdIds(), installer.clashes(), state.highestCount(), installer.highestSession(),
                 state.blocks().size(), state.breaches().size(), swept);
+    }
+
+    /// T-0523 (ADR 061, sections 1 and 3): before the acceptor opens and before any new venue command,
+    /// what each shard's date is, and the take-up: the producer's venue commands that some shard has and
+    /// another lacks are queued for the shards that lack them, and the count goes on above the highest.
+    private void installVenueCommands(final State state) {
+        ShardDays known = shardDays;
+        if (known != null) {
+            for (final ReadBackProtocol.ShardDay day : state.days()) {
+                if (day.closedDate() > 0L) {
+                    known.seed(day.shard(), new ShardDays.Day(day.closedDate(), day.atStart(), day.startDate(),
+                            day.firstClosedDate()));
+                }
+            }
+        }
+        VenueCommandSender sender = venueCommands;
+        if (sender != null) {
+            List<VenueCommandSender.Outstanding> outstanding = new ArrayList<>();
+            for (final ReadBackProtocol.VenueCommand each : state.venueCommands()) {
+                outstanding.add(new VenueCommandSender.Outstanding(new MutableMatchingCommand()
+                        .commandType(each.commandType()).instrumentId(each.instrumentId()).price(each.price())
+                        .quantity(each.quantity()).displayQuantity(each.displayQuantity())
+                        .minQuantity(each.minQuantity()).sessionId(each.sessionId()).firmId(each.firmId())
+                        .accountId(each.accountId()).orderId(each.id()).clOrdId(""), each.missingShards()));
+            }
+            sender.takeUp(state.highestVenueCount(), outstanding);
+        }
+    }
+
+    /// T-0523: sets the gateway's venue command sender, for the take-up.
+    ///
+    /// @param sender the sender, or `null`
+    void setVenueCommands(final @Nullable VenueCommandSender sender) {
+        this.venueCommands = sender;
+    }
+
+    /// T-0523: sets the end-of-day run's view of each shard's date, seeded from the read-back.
+    ///
+    /// @param days the view, or `null`
+    void setShardDays(final @Nullable ShardDays days) {
+        this.shardDays = days;
     }
 
     /// T-0587 (ADR 059, sections 3 and 6): installs every shard's blocks and breach states, then
@@ -242,6 +289,19 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
             LOG.info("Read-back: the gateway's state is built and the shards' output is released: {} open orders",
                     installer.orders());
         }
+        Runnable after = afterReadBack;
+        if (after != null) {
+            after.run();
+        }
+    }
+
+    /// T-0523 (ADR 061, section 3): what runs once the gateway has read its state back and holds its
+    /// epochs in every shard: the end-of-day run's start-up (a spare that is not yet the gateway sends
+    /// nothing before it).
+    ///
+    /// @param task the task, or `null`
+    void setAfterReadBack(final @Nullable Runnable task) {
+        this.afterReadBack = task;
     }
 
     /// The good-till-date orders are registered for expiry, and those already due, or whose last

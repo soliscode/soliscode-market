@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.PriceBasis;
@@ -153,7 +154,7 @@ class TotalsRecordsTest {
         feed.event(0, command(OTHER, EPOCH, 12, CANCEL, null), exec(40, ExecType.PARTIAL_FILL, 10, 1_000L, 90, ""));
         feed.event(1, command(OTHER, EPOCH, 13, CANCEL, null), exec(41, ExecType.PARTIAL_FILL, 20, 1_000L, 80, ""));
 
-        feed.event(0, command(OTHER, EPOCH, 14, 0, null), RecordFeed.dayEnd());
+        feed.event(0, command(OTHER, EPOCH, 14, 0, null), RecordFeed.dayEnd(DayClose.CLOSED));
 
         assertThat(totals().volumes()).containsOnlyKeys(new Totals.VolumeKey(7, 4, GATEWAY, 1));
         assertThat(totals().volumes().get(new Totals.VolumeKey(7, 4, GATEWAY, 1)).first()).isEqualTo(20L);
@@ -208,7 +209,7 @@ class TotalsRecordsTest {
             case 4 -> f -> f.event(0, command(GATEWAY, EPOCH, 14, REPLACE, RecordFeed.counted(
                     ClientBlock.TYPE_REPLACE, 40, "S1", "A2", 60, BUY, 7, 60L, false, NotionalBasis.DEFAULT)),
                     exec(40, ExecType.REPLACE, 0, 0, 60, "A2"));
-            case 5 -> f -> f.event(1, command(OTHER, EPOCH, 15, 0, null), RecordFeed.dayEnd());
+            case 5 -> f -> f.event(1, command(OTHER, EPOCH, 15, 0, null), RecordFeed.dayEnd(DayClose.CLOSED));
             case 6 -> f -> f.record(0, RecordFeed.suspended(OTHER, EPOCH, 16,
                     counted(ClientBlock.TYPE_SUSPENDED, 42, "G", 25, BUY, 25L)), ClusterProtocol.OUT_SUSPENDED);
             case 7 -> f -> f.event(1, command(GATEWAY, EPOCH, 17, CANCEL, null),

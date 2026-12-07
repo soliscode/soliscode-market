@@ -1,6 +1,6 @@
 # ADR 040 — Scheduled tasks: component-owned timers under common rules, a trading calendar, and an operator-triggerable end of day
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes end of day, which becomes one command for every shard, with no saved business date (step 5, T-0523). Until that merges, this ADR describes the venue as it is.
+> **Changed by [ADR 061](061-venue-commands-and-close-day.md) (T-0523, the first half of [ADR 054](054-shard-log-only-truth.md)'s step 5; built 2026-12-06).** End of day is one command for every shard, `CLOSE_DAY`, and no process saves a business date: the end of day's catch-up is guarded by the shards' dates (each shard keeps the last date it closed and refuses to close it again), not by a ledger, and settlement settles every date that every shard has closed and that has no file. The calendar, the triggers and the run stay in the session process, as below.
 
 **Status:** Accepted (2026-10-11) — decided by the user on #239. Implemented in part: the
 trading calendar from the config files (#240) and the misfire policies, the session-layer close
@@ -99,7 +99,7 @@ What does not hold:
    | Schedule boundaries (trading states) | Reconcile at start-up; Skip when the clock is moved | At start-up each instrument is put into the state its schedule and the calendar give for now (for example `CLOSED` after the post-close end, or on a non-trading day). An auction whose time has passed is not run late; entering a matching state over a crossed book is handled by ADR-039. A clock adjustment keeps today's behaviour: boundaries moved past are not fired. |
    | Good-till-date expiry at the order's own time | Catch up | As now: overdue orders are expired at recovery, before logons (F-009 Rule P-20). |
    | Good-till-date expiry at the close | Catch up | If the instrument is found past its close at start-up, the close expiry runs then. |
-   | End of day (Day-order cancel, cut, settlement, reset) | Catch up, once per business date | If the last completed business date is earlier than the latest trading day whose end-of-day time has passed, every trading day in between is run at start-up (and by the schedule's trigger), oldest first, each with its own cut and settlement file; the first takes the events since the last cut (T-0254). Guarded by the business date, so a restart on the same day does not run it again. Its timed task says whether it is behind. |
+   | End of day (close, settlement) | Catch up, once per business date | At start-up (and by the schedule's trigger) one `CLOSE_DAY` is sent for the latest trading day whose end-of-day time has passed; a shard that missed several dates closes them all in one record, and settlement then settles every date that every shard has closed and that has no settlement file, oldest first; the first takes the events since the last cut (T-0254, T-0523). Guarded by the shards' dates (ADR 061), so a restart on the same day closes nothing again: every shard answers already. Daily volumes are reset at each shard's close, not by the run. Its timed task says whether it is behind. |
    | Auction uncross deadline and freeze windows | Skip | They belong to an auction call; a call that was not opened has no deadline. |
    | Settlement scan and other polls | Catch up | A poll does its work whenever it next wakes. |
    | RFQ quote windows and quote expiry | Unchanged | Not in the scope of this ADR. |
@@ -191,6 +191,9 @@ What does not hold:
      cancel through the matching command path), and settlement reads up to that marker; the
      guard is still the record, and a run started again sends the marker again (Feature 029
      Rules EOD-2, EOD-11, EOD-14).
+     T-0523 (ADR 061): the record and the marker are gone. The run sends one `CLOSE_DAY` to
+     every shard, each shard keeps the last date it closed and answers `DAY_CLOSED`, and the
+     guard is the shards' dates.
    - *Rejected:* an outside scheduler as the only trigger. The venue would not complete its
      own trading day without another system being up.
 

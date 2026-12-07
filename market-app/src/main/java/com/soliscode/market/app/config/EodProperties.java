@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.app.config;
 
+import java.time.Duration;
+
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -18,8 +20,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// @param trigger what starts the end-of-day run: `SCHEDULE` (default; every instrument's trading
 ///        day has ended), `MANUAL` (only the admin command) (T-0238), or `ADMIN_CUT` (at
 ///        `market.eod.admin-cut-time` each trading day; T-0248)
-/// @param stateDir where the last completed business date is recorded; absent for the default
-///        (beside the snapshot directory when persistence is enabled, otherwise in memory)
+/// @param closeTimeout T-0523 (ADR 061, section 3): how long a run waits for every matching shard's
+///        answer to its close before it answers `WAITING`; absent for 30 s
 @ConfigurationProperties(prefix = "market.eod")
 public record EodProperties(
         String outputDir,
@@ -27,5 +29,17 @@ public record EodProperties(
         String timezone,
         @Nullable String settlementMode,
         @Nullable String trigger,
-        @Nullable String stateDir
-) {}
+        @Nullable Duration closeTimeout
+) {
+
+    /// The default of [#closeTimeout].
+    public static final Duration DEFAULT_CLOSE_TIMEOUT = Duration.ofSeconds(30);
+
+    /// [#closeTimeout], or its default.
+    ///
+    /// @return the timeout
+    public Duration closeTimeoutOrDefault() {
+        return closeTimeout == null || closeTimeout.isNegative() || closeTimeout.isZero() ? DEFAULT_CLOSE_TIMEOUT
+                : closeTimeout;
+    }
+}

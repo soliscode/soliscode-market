@@ -190,6 +190,12 @@ take-up below is the same, from the replica's tables.*
     finds the order gone and is refused by the engine as today.
 - **Not on a cluster** the session process applies a block itself before it sends the command (Feature
   020's first step), there is one gateway and one path into matching, and no sweep is needed.
+- *Since T-0523 (ADR 061):* a kill switch's record (`KILL_SWITCH_ACK`) carries the command's venue
+  command id in `fillId` (0 for none). On a cluster `KILL_SWITCH_*` and `KILL_SWITCH_RELEASE` sent by a
+  gateway are venue commands: the id is in the command's `orderId`, each shard applies it once (a repeat
+  with its id is passed over and writes no record), and the gateway's next instance takes up one that
+  some shard lacks. From the admin process they keep id 0 until #594. What each does in a shard, and how
+  gateways enforce a block, do not change.
 
 ### 4. Releases
 

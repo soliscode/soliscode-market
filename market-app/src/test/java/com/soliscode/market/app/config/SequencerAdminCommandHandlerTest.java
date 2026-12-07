@@ -72,6 +72,41 @@ class SequencerAdminCommandHandlerTest {
     }
 
     @Test
+    @DisplayName("T-0523: on a cluster a kill switch and a change of every instrument go through the venue sender")
+    void onAClusterVenueCommandsGoThroughTheVenueSender() {
+        List<MatchingCommand> viaSender = new ArrayList<>();
+        VenueCommandSender sender = VenueCommandSender.cluster(2, new VenueCommandSender.Shards() {
+            @Override
+            public int count() {
+                return 1;
+            }
+
+            @Override
+            public int offer(final int shard, final MatchingCommand command) {
+                viaSender.add(command);
+                return com.soliscode.market.cluster.ClusterSessionTransport.OFFERED;
+            }
+        });
+        try {
+            sender.takeUp(0L, List.of());
+            handler.setVenueCommands(sender);
+            handler.handle(command(AdminCommandType.KILL_SWITCH_ACCOUNT).withAccountId(9));
+            handler.handle(command(AdminCommandType.SUSPEND_INSTRUMENT).withInstrumentId(-1));
+            handler.handle(command(AdminCommandType.HALT_INSTRUMENT).withInstrumentId(2));
+            assertThat(viaSender).extracting(MatchingCommand::commandType).containsExactly(
+                    CommandType.KILL_SWITCH_ACCOUNT.wireValue(), CommandType.STATE_TRANSITION.wireValue());
+            assertThat(viaSender).allSatisfy(c -> assertThat(c.orderId()).as("a venue id").isPositive());
+            assertThat(matching.only().instrumentId()).as("one instrument's change as before").isEqualTo(2);
+
+            handler.setVenueCommands(VenueCommandSender.direct(matching, 1L));
+            handler.handle(command(AdminCommandType.KILL_SWITCH_ACCOUNT).withAccountId(9));
+            assertThat(viaSender).as("off a cluster, the transport").hasSize(2);
+        } finally {
+            sender.stop();
+        }
+    }
+
+    @Test
     @DisplayName("kill switch is sequenced with its target")
     void killSwitchIsSequencedWithItsTarget() {
         handler.handle(command(AdminCommandType.KILL_SWITCH_ACCOUNT).withAccountId(9));

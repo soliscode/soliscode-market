@@ -371,6 +371,11 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
                 errors.add("market.eod.reset-time was retired by T-0248: the daily volume counters are reset by "
                         + "each end-of-day run (market.eod.trigger, market.eod.admin-cut-time)");
             }
+            // T-0523 (ADR 061): the business date is in each matching shard's state, not in a file.
+            if (environment.containsProperty("market.eod.state-dir")) {
+                errors.add("market.eod.state-dir was retired by T-0523: the closed business date is kept by each "
+                        + "matching shard, in its snapshot (ADR 061); remove the setting");
+            }
         }
     }
 

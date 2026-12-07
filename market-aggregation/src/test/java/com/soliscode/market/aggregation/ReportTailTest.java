@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.cluster.ClientBlockReader;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
@@ -295,7 +296,7 @@ class ReportTailTest {
         order(feed, 1, 1_030, 42, "S2");
         ClientBlockReader.Entry admin = command(9, 1, 1_040, 0, null);
 
-        Place cut = feed.event(0, admin, RecordFeed.dayEnd());
+        Place cut = feed.event(0, admin, RecordFeed.dayEnd(DayClose.CLOSED));
 
         assertThat(tail(0, "S1")).as("logged on").hasSize(1);
         assertThat(tail(0, "S2")).as("logged off, in the shard of the day end").isEmpty();

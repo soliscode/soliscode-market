@@ -227,7 +227,10 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
         pause(50);
         scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
-        scheduler().runEndOfDayReset();
+        // T-0523 (ADR 061, section 4): the volumes are reset at the shard's close of the day, from its record.
+        com.soliscode.market.app.config.EndOfDayRun endOfDay = primaryContext().getBean(
+                com.soliscode.market.app.config.EndOfDayRun.class);
+        endOfDay.run(endOfDay.defaultBusinessDate(), "test", "the volumes' reset");
         pause(200);
 
         assertThat(dailyVolumeStore().checkLimits(0, INSTRUMENT_ID, 1_000_000L, 1_000_000_000L,

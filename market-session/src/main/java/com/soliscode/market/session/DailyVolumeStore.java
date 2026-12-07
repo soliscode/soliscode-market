@@ -5,11 +5,12 @@
 package com.soliscode.market.session;
 
 import java.util.function.BiConsumer;
+import java.util.function.IntPredicate;
 
 import org.agrona.collections.Long2ObjectHashMap;
 
 /// Tracks daily cumulative filled quantity and notional per (accountId, instrumentId) pair.
-/// Reset at market open via `.resetAll()`.
+/// Reset at each shard's close of a day (T-0523): [#resetInstruments], or [#resetAll] off a cluster.
 ///
 /// Thread safety: a record's reads and writes acquire `synchronized` on the record. The map is
 /// copy-on-write (T-0307): no store-wide lock on a read.
@@ -61,6 +62,18 @@ public final class DailyVolumeStore {
     /// Resets all records to zero atomically per-record (market open signal).
     public void resetAll() {
         records.forEachLong((key, record) -> record.reset());
+    }
+
+    /// T-0523 (ADR 061, section 4): resets the records of the instruments a shard's close ends, at that
+    /// shard's `DAY_CLOSED`, as the aggregation replica resets the shard's rows.
+    ///
+    /// @param instruments whether an instrument is one of the shard's
+    public void resetInstruments(final IntPredicate instruments) {
+        records.forEachLong((key, record) -> {
+            if (instruments.test(PositionStore.instrumentOf(key))) {
+                record.reset();
+            }
+        });
     }
 
     /// Resets a single record to zero (admin reset command).

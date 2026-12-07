@@ -26,12 +26,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.CollarReference;
 import com.soliscode.market.matching.ControlAck;
+import com.soliscode.market.matching.DayState;
 import com.soliscode.market.matching.InstrumentBookSnapshots;
 import com.soliscode.market.matching.MarketOrderPriceProtection;
 import com.soliscode.market.matching.MatchingClock;
@@ -108,7 +110,9 @@ public final class MatchingClusteredService implements ClusteredService {
     private static final Logger LOG = LoggerFactory.getLogger(MatchingClusteredService.class);
     /// T-0522 (ADR 057): 7, with each book entry's and indexed fill's session (venue snapshot 4).
     /// T-0588 (ADR 060): 8, with each producer's highest lease token.
-    private static final int SNAPSHOT_VERSION = 8;
+    /// T-0523 (ADR 061): 9 adds the venue marks after the producer marks (and the venue snapshot's day
+    /// state, version 5).
+    private static final int SNAPSHOT_VERSION = 9;
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     /// T-0511: the command number at which the member warns that the fill id's range runs out.
     private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;
@@ -129,6 +133,10 @@ public final class MatchingClusteredService implements ClusteredService {
     private final OutputStream output;
     private final int ringCapacity;
     private final ProducerMarks marks = new ProducerMarks();
+    /// T-0523 (ADR 061, section 1): each producer's highest venue command id applied.
+    private final VenueMarks venueMarks = new VenueMarks();
+    /// T-0523: the echo of a venue-wide state change, reused.
+    private final MutableMatchingEvent stateAck = new MutableMatchingEvent();
     private final SbeCodec codec = new SbeCodec();
     /// The command of the entry being applied. T-0520: the command alone, never a client block.
     private final ByteBuffer commandBuffer = BufferUtil.allocateDirectAligned(256, 64);
@@ -315,6 +323,7 @@ public final class MatchingClusteredService implements ClusteredService {
     MatchingVenue createVenue() {
         MatchingVenue built = venueFactory.create(output, output);
         built.instruments().setClock(clock);
+        built.instruments().setDayClosedSink(output::send); // T-0523: every shard answers, with session 0
         this.venue = built;
         this.bookSnapshots = new InstrumentBookSnapshots(built.instruments());
         return built;
@@ -746,6 +755,14 @@ public final class MatchingClusteredService implements ClusteredService {
     private void applyCommand(final DirectBuffer buffer, final int body) {
         commandView.putBytes(0, buffer, body, ClusterProtocol.COMMAND_LENGTH);
         MatchingCommand command = codec.decodeCommand(commandBuffer, 0);
+        // T-0523 (ADR 061, section 1): a venue command at or below its producer's mark is passed over.
+        if (!venueMarks.admit(command)) {
+            LOG.debug("Venue command {} of type {} passed over at command {}: at or below its producer's mark",
+                    command.orderId(), command.commandType(), commandNumber);
+            return;
+        }
+        DayState day = venue().instruments().day();
+        long closedBefore = day.closedDate();
         // T-0269: the order's events carry the command's ClOrdID (the matching engine leaves it out).
         output.echoClOrdId(command.orderId(), commandView, CLORDID_OFFSET);
         try {
@@ -755,10 +772,33 @@ public final class MatchingClusteredService implements ClusteredService {
         }
         if (controlAck.set(command, commandNumber, clockNanos)) {
             output.send(controlAck);
+        } else if (command.commandType() == CommandType.STATE_TRANSITION.wireValue() && command.instrumentId() == -1) {
+            sendStateAck(command); // T-0523: a venue-wide state change is reported once per shard
         }
         if (!tapped.isEmpty()) {
-            tap(command, buffer, body);
+            // T-0523 (ADR 061, section 2): a close reaches a moving instrument's shadow only when this
+            // shard closed, as the close's effect on it (the shadow takes it as its Day-order cancel).
+            boolean closed = day.closedDate() > closedBefore && !day.atStart();
+            if (command.commandType() != CommandType.CLOSE_DAY.wireValue() || closed) {
+                tap(command, buffer, body);
+            }
         }
+    }
+
+    /// T-0523 (ADR 061, section 1): the echo of a venue-wide `STATE_TRANSITION`, laid out as
+    /// [EventType#STATE_ACK] says, with session 0 so that every gateway keeps it.
+    private void sendStateAck(final MatchingCommand command) {
+        stateAck.reset();
+        stateAck.eventType(EventType.STATE_ACK.wireValue())
+                .orderId(0L)
+                .execType((int) command.quantity())
+                .fillQuantity(command.displayQuantity())
+                .fillPrice(command.minQuantity())
+                .fillId(command.orderId())
+                .leavesQuantity(commandNumber)
+                .executionTimestampNs(clockNanos)
+                .clOrdId("");
+        output.send(stateAck);
     }
 
     /// Source: a tap record for each instrument being copied out that the command changes. T-0520:
@@ -1069,6 +1109,7 @@ public final class MatchingClusteredService implements ClusteredService {
         }
         out.putBoolean(collarSet).putInt(collarProtection).putInt(collarWidthBps).putInt(collarReference);
         marks.write(out);
+        venueMarks.write(out);
         writeMigrations(out, current.instruments());
         VenueSnapshots.write(out, commandNumber, current.instruments(), current.admin());
     }
@@ -1149,6 +1190,7 @@ public final class MatchingClusteredService implements ClusteredService {
         collarWidthBps = in.getInt();
         collarReference = in.getInt();
         marks.read(in);
+        venueMarks.read(in);
         readMigrations(in);
         int[] retired = readIds(in);
         int[] shadows = readIds(in);

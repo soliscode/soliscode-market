@@ -174,9 +174,9 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
             position = index;
             kind = eventKind;
             if (eventKind == CUT) {
-                // T-0247: the end of a business day; no order.
+                // T-0247: the end of business dates; no order. T-0523: the instrument field names the shard.
                 accountId = 0;
-                instrumentId = 0;
+                instrumentId = event.instrumentId();
                 side = 0;
                 return FOUND;
             }
@@ -241,7 +241,8 @@ final class SettlementEventLog implements SettlementRecords, AutoCloseable {
 
         @Override
         public long quantity() {
-            return event.fillQuantity();
+            // T-0523: a cut's quantity is the date before the first it ends (the shard's previous date)
+            return kind == CUT ? event.cumulativeQuantity() : event.fillQuantity();
         }
 
         @Override

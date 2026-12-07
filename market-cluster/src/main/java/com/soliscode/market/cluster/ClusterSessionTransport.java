@@ -30,6 +30,13 @@ import io.aeron.Aeron;
 /// is valid until the [#RING]-th following one.
 public final class ClusterSessionTransport implements Transport<MatchingCommand, MatchingEvent> {
 
+    /// T-0523 (ADR 061, section 1): [#offer] put the command in the outbox.
+    public static final int OFFERED = 0;
+    /// T-0523: [#offer] found the outbox full; offer it again later.
+    public static final int FULL = 1;
+    /// T-0523: [#offer] cannot send: the transport is closed or its producer fenced.
+    public static final int REFUSED = 2;
+
     /// T-0543: the first of the streams on which a process's shards answer its clients: each shard's
     /// client has its own, this plus the shard's index.
     public static final int EGRESS_STREAM = 4260;
@@ -164,6 +171,26 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
                 Thread.onSpinWait();
             }
             return polled();
+        }
+    }
+
+    /// T-0523 (ADR 061, section 1): offers a command without waiting: a venue command sender keeps
+    /// what the outbox cannot take now and offers it again, so that a shard that cannot acknowledge
+    /// holds up no other shard.
+    ///
+    /// @param command the command
+    /// @return [#OFFERED], [#FULL] or [#REFUSED]
+    public int offer(final MatchingCommand command) {
+        synchronized (lock) {
+            if (closed) {
+                return REFUSED;
+            }
+            long request = client.send(command, 0L);
+            if (request == ClusterCommandClient.FENCED) {
+                return REFUSED;
+            }
+            client.poll();
+            return request < 0 ? FULL : OFFERED;
         }
     }
 

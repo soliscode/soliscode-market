@@ -99,7 +99,6 @@ public class TradingScheduler {
     private final List<Integer> allInstrumentIds;
     @SuppressWarnings("UnusedVariable") // reserved for future GTD expiry scan / GTC re-validation
     private final OrderContextStore orderContextStore;
-    private final DailyVolumeStore dailyVolumeStore;
     /// ADR-040 — the trading calendar; see [#setTradingCalendar].
     private volatile TradingCalendar calendar = TradingCalendar.WEEKDAYS;
     /// ADR-040 — the schedules and the calendar, asked about a moment in time.
@@ -176,7 +175,8 @@ public class TradingScheduler {
     /// @param sessionTradingStateCacheArg session trading state cache
     /// @param allInstrumentIdsArg all instrument IDs
     /// @param orderContextStoreArg order context store
-    /// @param dailyVolumeStoreArg daily volume store
+    /// @param dailyVolumeStoreArg daily volume store (T-0523: not used; the volumes are reset at each shard's
+    ///        close, from the log)
     public TradingScheduler(
             final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
             final SessionTradingStateCache sessionTradingStateCacheArg,
@@ -196,7 +196,8 @@ public class TradingScheduler {
     /// @param sessionTradingStateCacheArg session trading state cache
     /// @param allInstrumentIdsArg all instrument IDs
     /// @param orderContextStoreArg order context store
-    /// @param dailyVolumeStoreArg daily volume store
+    /// @param dailyVolumeStoreArg daily volume store (T-0523: not used; the volumes are reset at each shard's
+    ///        close, from the log)
     /// @param schedulesArg per-instrument schedule map (empty = no
     ///        boundaries are scheduled by `start()`)
     /// @param zoneIdArg venue zone for the schedule
@@ -226,7 +227,7 @@ public class TradingScheduler {
     /// @param sessionTradingStateCacheArg session trading-state cache
     /// @param allInstrumentIdsArg         all instrument ids the scheduler arms
     /// @param orderContextStoreArg        order context store
-    /// @param dailyVolumeStoreArg         daily volume store
+    /// @param dailyVolumeStoreArg         daily volume store (T-0523: not used)
     /// @param schedulesArg                per-instrument schedules
     /// @param zoneIdArg                   venue time zone
     /// @param clockArg                    wall-clock source
@@ -255,7 +256,7 @@ public class TradingScheduler {
     /// @param sessionTradingStateCacheArg session-layer trading state cache
     /// @param allInstrumentIdsArg         all known instrument IDs
     /// @param orderContextStoreArg        order context store
-    /// @param dailyVolumeStoreArg         daily volume store
+    /// @param dailyVolumeStoreArg         daily volume store (T-0523: not used)
     /// @param schedulesArg                per-instrument schedules
     /// @param zoneIdArg                   venue time zone
     /// @param venueClockArg               the venue clock
@@ -276,7 +277,6 @@ public class TradingScheduler {
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
         this.allInstrumentIds = List.copyOf(allInstrumentIdsArg);
         this.orderContextStore = orderContextStoreArg;
-        this.dailyVolumeStore = dailyVolumeStoreArg;
         this.schedules = new ConcurrentHashMap<>(schedulesArg);
         this.zoneId = zoneIdArg;
         this.venueClock = venueClockArg;
@@ -1040,9 +1040,8 @@ public class TradingScheduler {
             LOG.info("TradingScheduler: CANCEL_ALL_DAY sent to matching engine");
         }
 
-        // 2. Reset daily volume counters.
-        dailyVolumeStore.resetAll();
-        LOG.info("TradingScheduler: DailyVolumeStore reset");
+        // 2. T-0523 (ADR 061, section 4): the daily volume counters are reset at each shard's close
+        //    (DAY_CLOSED), from the log, and nowhere else.
 
         // 3. Take all instruments to PRE_OPEN, by a path the matching layer allows from the state
         //    each is in (an instrument still trading is closed first). T-0250: an instrument that is

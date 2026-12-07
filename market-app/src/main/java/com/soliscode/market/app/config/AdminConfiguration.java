@@ -189,6 +189,7 @@ public class AdminConfiguration {
     /// @param tradingSessions the schedules: a resume goes to the state they give for the moment
     ///        (T-0250)
     /// @param venueClock the venue clock
+    /// @param venueCommands T-0523: the gateway's venue command sender, where this process is a gateway
     /// @return sequencer admin transport
     @Bean
     public static AdminTransport sequencerAdminTransport(
@@ -197,10 +198,13 @@ public class AdminConfiguration {
             final InstrumentsProperties instrumentsProps,
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final ObjectProvider<TradingSessions> tradingSessions,
-            final ObjectProvider<VenueClock> venueClock) {
+            final ObjectProvider<VenueClock> venueClock,
+            final ObjectProvider<VenueCommandSender> venueCommands) {
         List<Integer> instrumentIds = EndOfDayConfiguration.instrumentIds(instrumentsProps);
         SequencerAdminCommandHandler handler = new SequencerAdminCommandHandler(
                 adminCommandProcessor, sessionTradingStateCache, instrumentIds, matchingTransport);
+        // T-0523 (ADR 061, section 5): a gateway's venue command sender, where this process is a gateway
+        handler.setVenueCommands(venueCommands.getIfAvailable());
         TradingSessions sessions = tradingSessions.getIfAvailable();
         VenueClock clock = venueClock.getIfAvailable();
         if (sessions != null && clock != null) {

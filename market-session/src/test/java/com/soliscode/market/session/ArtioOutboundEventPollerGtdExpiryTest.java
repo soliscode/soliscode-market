@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
@@ -153,20 +154,25 @@ class ArtioOutboundEventPollerGtdExpiryTest {
         assertThat(reportedExecTypes).containsExactly(ExecType.FILL.wireValue());
     }
 
-    /// T-0247: an `EOD_CUT` marker carries no order. The execution listener (the settlement
-    /// capture) is given it, to know where the day ends, and nothing is reported.
+    /// T-0523: a shard's `DAY_CLOSED` carries no order. The execution listener (the settlement
+    /// capture) is given it, to know where dates end, the day-closed listener is told with its shard, and
+    /// nothing is reported.
     @Test
-    @DisplayName("an eod cut marker goes to the execution listener only")
-    void anEodCutMarkerGoesToTheExecutionListenerOnly() {
+    @DisplayName("a day closed record goes to the execution and day-closed listeners only")
+    void aDayClosedRecordGoesToTheExecutionAndDayClosedListenersOnly() {
         List<Integer> seen = new ArrayList<>();
+        List<Integer> shards = new ArrayList<>();
         poller.setExecutionListener(event -> seen.add(event.eventType()));
+        poller.setDayClosedListener((shard, event) -> shards.add(shard));
 
         MatchingEvent marker = mock(MatchingEvent.class);
-        when(marker.eventType()).thenReturn(EventType.EOD_CUT.wireValue());
+        when(marker.eventType()).thenReturn(EventType.DAY_CLOSED.wireValue());
+        when(marker.execType()).thenReturn(DayClose.ALREADY);
         when(marker.fillPrice()).thenReturn(20260105L);
         poller.route(marker);
 
-        assertThat(seen).containsExactly(EventType.EOD_CUT.wireValue());
+        assertThat(seen).containsExactly(EventType.DAY_CLOSED.wireValue());
+        assertThat(shards).containsExactly(0);
         assertThat(reportedExecTypes).isEmpty();
     }
 

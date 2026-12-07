@@ -95,7 +95,7 @@ final class RfqSettlementJournal implements SettlementRecords {
         @Override public int instrumentId() { return current.instrumentId(); }
         @Override public int side() { return current.side(); }
         @Override public long price() { return current.price(); }
-        @Override public long quantity() { return current.quantity(); }
+        @Override public long quantity() { return kind == CUT ? ANY_EARLIER : current.quantity(); }
 
         @Override
         public void close() {

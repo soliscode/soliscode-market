@@ -28,7 +28,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
-import com.soliscode.market.app.config.EndOfDayLedger;
+import com.soliscode.market.app.config.EndOfDayRun;
+import com.soliscode.market.app.config.ShardDays;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.MarketStateManager;
@@ -239,10 +240,13 @@ class TreasuryWeekSystemTest {
     }
 
     private static void awaitEndOfDay(final LocalDate date) {
-        EndOfDayLedger ledger = venue.getBean(EndOfDayLedger.class);
+        ShardDays days = venue.getBean(ShardDays.class); // T-0523: the shards' dates, from their records
+        EndOfDayRun run = venue.getBean(EndOfDayRun.class);
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
-        while (ledger.lastCompleted() == null || ledger.lastCompleted().isBefore(date)) {
-            assertThat(System.nanoTime()).as("the end of day for %s completes (last %s)", date, ledger.lastCompleted())
+        // The shards report the close before the run has settled the date: wait for the run's result too.
+        while (!days.closedByAll(date) || run.lastResult() == null || run.lastResult().businessDate().isBefore(date)
+                || run.lastResult().outcome() == EndOfDayRun.Outcome.WAITING) {
+            assertThat(System.nanoTime()).as("the end of day for %s completes (closed %s)", date, days.closedByAll())
                     .isLessThan(deadline);
             LockSupport.parkNanos(10_000_000L);
         }

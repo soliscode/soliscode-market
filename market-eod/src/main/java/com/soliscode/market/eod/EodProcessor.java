@@ -587,6 +587,29 @@ public class EodProcessor {
         }
     }
 
+    /// T-0523 (ADR 061, section 3): whether a business date is settled: its settlement file is in the output
+    /// directory, or an in-memory source has let go of its records after the date's cut. The files are
+    /// settlement's record of what is settled: a file moved out has its date settled again, where the records
+    /// are still held.
+    ///
+    /// @param businessDate the date
+    /// @return `true` if its file exists
+    public boolean isSettled(final LocalDate businessDate) {
+        if (Files.exists(settlementFilePath(businessDate))) {
+            return true;
+        }
+        // Codex's branch review: a date whose records an in-memory source let go after its cut was settled
+        // once, and cannot be settled again (a file moved out would be written again empty): it counts as
+        // settled.
+        for (final Source source : sources) {
+            long cut = source.watermark.lastCommittedPosition(businessDate);
+            if (source.release != null && cut >= 0L && source.released >= cut) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private Path settlementFilePath(final LocalDate businessDate) {
         return outputDir.resolve(settlementFileName(businessDate) + "." + format.fileExtension());
     }

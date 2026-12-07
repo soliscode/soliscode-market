@@ -63,6 +63,8 @@ class ContinuousTradingModeTest {
     private static final LocalDate SATURDAY = LocalDate.of(2026, 1, 10);
     private static final LocalDate MONDAY = LocalDate.of(2026, 1, 12);
 
+    private final ShardDays days = new ShardDays(1);
+    private final FakeShards fakeShards = new FakeShards(days);
     private final RecordingTransport transport = new RecordingTransport();
     private @Nullable TradingScheduler scheduler;
     private @Nullable EndOfDayRun endOfDay;
@@ -194,36 +196,35 @@ class ContinuousTradingModeTest {
     @Test
     @DisplayName("a venue all continuous has no end of day at start up or by the schedule")
     void aVenueAllContinuousHasNoEndOfDayAtStartUpOrByTheSchedule() {
-        EndOfDayLedger ledger = new EndOfDayLedger(null);
-        ledger.markCompleted(LocalDate.of(2026, 1, 2));
-        EndOfDayRun run = endOfDay(List.of(CONTINUOUS), instant(MONDAY, 23, 0), ledger);
+        EndOfDayRun run = endOfDay(List.of(CONTINUOUS), instant(MONDAY, 23, 0));
+        fakeShards.closedBefore(0, LocalDate.of(2026, 1, 2));
 
         assertThat(run.catchUp()).as("however many days have gone by").isNull();
         run.onInstrumentClosed(CONTINUOUS);
 
-        assertThat(transport.commands).isEmpty();
-        assertThat(ledger.lastCompleted()).isEqualTo(LocalDate.of(2026, 1, 2));
+        assertThat(fakeShards.commands).isEmpty();
+        assertThat(fakeShards.closedDate(0)).isEqualTo(20260102L);
     }
 
     @Test
     @DisplayName("an operators end of day in a venue all continuous is for the calendar date and leaves the "
             + "instruments trading")
     void anOperatorsEndOfDayInAVenueAllContinuousIsForTheCalendarDateAndLeavesTheInstrumentsTrading() {
-        EndOfDayRun run = endOfDay(List.of(CONTINUOUS), instant(SATURDAY, 2, 30), new EndOfDayLedger(null));
+        EndOfDayRun run = endOfDay(List.of(CONTINUOUS), instant(SATURDAY, 2, 30));
 
         assertThat(run.defaultBusinessDate()).isEqualTo(SATURDAY);
         Result result = run.run(run.defaultBusinessDate(), "operator", "test");
 
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(transport.commands).extracting(MatchingCommand::commandType)
-                .as("the Day-order cancel, the day's end marked (T-0247), and no instrument moved to PRE_OPEN")
-                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(), CommandType.EOD_CUT.wireValue());
+        assertThat(fakeShards.commands).extracting(MatchingCommand::commandType)
+                .as("the close (T-0523), and no instrument moved to PRE_OPEN")
+                .containsExactly(CommandType.CLOSE_DAY.wireValue());
     }
 
     @Test
     @DisplayName("in a mixed venue the scheduled end of day waits on the daily instruments only")
     void inAMixedVenueTheScheduledEndOfDayWaitsOnTheDailyInstrumentsOnly() {
-        EndOfDayRun run = endOfDay(List.of(EQUITY, CONTINUOUS), instant(MONDAY, 17, 0), new EndOfDayLedger(null));
+        EndOfDayRun run = endOfDay(List.of(EQUITY, CONTINUOUS), instant(MONDAY, 17, 0));
 
         run.onInstrumentClosed(EQUITY);
         awaitResult(run);
@@ -232,7 +233,7 @@ class ContinuousTradingModeTest {
         assertThat(result).isNotNull();
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
         assertThat(result.businessDate()).isEqualTo(MONDAY);
-        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
+        assertThat(fakeShards.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
                 .extracting(MatchingCommand::instrumentId).as("the daily instrument only goes to PRE_OPEN")
                 .containsExactly(EQUITY);
     }
@@ -240,7 +241,7 @@ class ContinuousTradingModeTest {
     @Test
     @DisplayName("in a mixed venue started after the close the day that ended is closed out")
     void inAMixedVenueStartedAfterTheCloseTheDayThatEndedIsClosedOut() {
-        EndOfDayRun run = endOfDay(List.of(EQUITY, CONTINUOUS), instant(MONDAY, 17, 0), new EndOfDayLedger(null));
+        EndOfDayRun run = endOfDay(List.of(EQUITY, CONTINUOUS), instant(MONDAY, 17, 0));
 
         Result result = run.catchUp();
 
@@ -286,9 +287,10 @@ class ContinuousTradingModeTest {
         return s;
     }
 
-    private EndOfDayRun endOfDay(final List<Integer> instrumentIds, final Instant now, final EndOfDayLedger ledger) {
-        EndOfDayRun run = new EndOfDayRun(transport, new DailyVolumeStore(), instrumentIds, sessions(),
-                VenueClock.of(Clock.fixed(now, NY)), ledger, null, Trigger.SCHEDULE);
+    private EndOfDayRun endOfDay(final List<Integer> instrumentIds, final Instant now) {
+        EndOfDayRun run = new EndOfDayRun(fakeShards, VenueCommandSender.direct(fakeShards, 1L), days, instrumentIds,
+                sessions(), VenueClock.of(Clock.fixed(now, NY)), null, Trigger.SCHEDULE, null,
+                java.time.Duration.ofMillis(200));
         endOfDay = run;
         return run;
     }

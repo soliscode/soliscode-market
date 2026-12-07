@@ -44,6 +44,8 @@ public final class OrderRecords {
     private final NavigableMap<Name, OrderRecord> records = new TreeMap<>();
     private final Totals totals = new Totals();
     private final BlockStates blockStates = new BlockStates();
+    /// T-0523 (ADR 061): the venue marks, the outstanding venue commands and each shard's day.
+    private final VenueCommands venueCommands;
     /// For each shard, the open records of an order id. More than one is a clash (section 5).
     private final List<Map<Long, List<OrderRecord>>> byOrderId = new ArrayList<>();
     private final Map<Key, List<OrderRecord>> byKey = new HashMap<>();
@@ -105,6 +107,7 @@ public final class OrderRecords {
     public OrderRecords(final int shardCountArg, final long clOrdIdRetentionNanos, final long reportHoldNanos) {
         this.readBack = new ReadBackState(shardCountArg, clOrdIdRetentionNanos, reportHoldNanos);
         this.shardCount = shardCountArg;
+        this.venueCommands = new VenueCommands(shardCountArg);
         this.places = new Place[shardCountArg];
         this.reportsPassedBy = new long[shardCountArg];
         this.clashes = new long[shardCountArg];
@@ -140,6 +143,14 @@ public final class OrderRecords {
     /// @return the blocks and breach states
     public BlockStates blockStates() {
         return blockStates;
+    }
+
+    /// T-0523 (ADR 061, sections 1 and 2): the venue marks and outstanding venue commands that the
+    /// shards' records hold, and each shard's day.
+    ///
+    /// @return the venue commands' tables
+    public VenueCommands venueCommands() {
+        return venueCommands;
     }
 
     /// Whether an output record is the first of its entry that this state meets: its log position

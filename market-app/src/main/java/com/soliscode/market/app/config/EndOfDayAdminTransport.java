@@ -55,7 +55,10 @@ public final class EndOfDayAdminTransport implements AdminTransport {
         }
         String payload = "{\"businessDate\":\"" + result.businessDate() + "\",\"outcome\":\"" + result.outcome()
                 + "\",\"detail\":\"" + result.detail().replace("\"", "'") + "\"}";
-        return new SimpleAdminResponse(AdminResponseStatus.OK.wireValue(), command.correlationId(), 0L, payload);
+        // T-0523 (ADR 061): a close that a shard has not reported yet is accepted (HTTP 202); the rest follows
+        int status = result.outcome() == EndOfDayRun.Outcome.WAITING ? AdminResponseStatus.ACCEPTED.wireValue()
+                : AdminResponseStatus.OK.wireValue();
+        return new SimpleAdminResponse(status, command.correlationId(), 0L, payload);
     }
 
     @Override

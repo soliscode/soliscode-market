@@ -2,6 +2,8 @@
 
 > Source: `docs/system-design/features/029-end-of-day-processing/requirements.md`, `docs/system-design/features/029-end-of-day-processing/design.md`, `docs/tech-design/features/029-end-of-day-processing.md`
 > Test framework: JUnit 5 + AssertJ + Mockito + JMH
+>
+> **As implemented (T-0523, ADR 061).** This test design predates the implementation. `EOD_CUT`, the injection pair and `EndOfDayLedgerTest` are gone: end of day is one `CLOSE_DAY` per shard, answered by `DAY_CLOSED`, with no saved date. The tests that cover it are listed under "Tests added by T-0523" below; where the tables name `EOD_CUT` or the injection pair, they describe the design before it.
 
 ---
 
@@ -42,6 +44,26 @@
 | `EodSettlementAccumulatorBenchmark` | `com.soliscode.market.eod` | perf | 3 | JMH throughput benchmark for `SettlementPositionAccumulator` fill accumulation across varying account×instrument cardinality |
 
 ---
+
+### Tests added by T-0523 (ADR 061)
+
+| Test class | Module | Category | What it covers |
+|------------|--------|----------|----------------|
+| `CloseDayTest` | `market-matching` | unit | A close cancels every instrument's Day orders and answers one `DAY_CLOSED` (closed); the same date again, or an earlier one, cancels nothing (already); a shard behind by several dates closes them in one record (`aShardBehindBySeveralDatesClosesThemAllInOneRecord`); a start on a new shard is its starting point and cancels nothing, on a shard that has closed a date an ordinary close; `RESET` forgets the date; a replayed close emits nothing; the day state is in the venue snapshot |
+| `VenueSnapshotVersionTest` | `market-matching` | unit | Venue snapshot version 5; a version-4 snapshot is refused, with the message that names the command and event logs |
+| `VenueCommandIdsTest` | `market-api` | unit | The id's layout, `[0:1][producer:12][count:51]`, and 0 as none |
+| `VenueCommandServiceTest` | `market-cluster` | unit | A venue command is applied once in a shard (a repeat with its id writes nothing; a new id does); a close answers one `DAY_CLOSED`; a venue-wide `STATE_TRANSITION` is echoed as `STATE_ACK`; a close is tapped to a moving instrument's shadow only when the shard closed |
+| `VenueCommandClusterTest` | `market-cluster` | integration | Two three-member shards in one process: a close sent twice and again by the next instance cancels once; a close that reached one shard reaches the other at the take-up; a kill switch and a state change sent again change nothing |
+| `VenueCommandsTest` | `market-aggregation` | unit | The replica's marks, outstanding commands and shard days from the records: only closed ends a day (volumes, report tails); a command is outstanding until every shard has it; marks per producer; each kind rebuilt; a start stays a start; the checkpoint (format 7) and the read-back state keep them |
+| `VenueCommandSenderTest` | `market-app` | unit | Each venue command gets the next id and goes to every shard; a shard whose outbox is full holds up only its own queue; the take-up sends the outstanding commands first (`theTakeUpSendsTheOutstandingCommandsFirst`); off a cluster the command is sent at once |
+| `EndOfDayRunTest` | `market-app` | unit | Rewritten: a run closes the date, settles it and prepares the next day; a date every shard has closed changes nothing (`ALREADY_COMPLETED`); a failed settlement is retried by the next trigger and an operator's run; a failing date holds back the next dates' settlement but not their close; a shard that missed dates closes them in one record (`aShardThatMissedDatesClosesThemInOneRecord`); a venue's first close settles its own date alone; a shard that does not answer leaves the run `WAITING`; the RFQ cut goes with the close and the missing cuts go before, and a refused one stops the later ones; start-up after the close, inside trading hours (a starting point; a shard behind is closed as usual), after a start before the first close (nothing settled), after a failed settlement (the owed date first); the timed task; a gateway other than gateway 1 sends nothing; the test reset forgets the shards' dates |
+| `EodCutSettlementTest` | `market-app` | unit | Range tests through the real `SettlementCuts` and `FileEodWatermark`: one close of three dates gives the first the trades and the others nothing (`oneCloseOfThreeDatesGivesTheFirstTheTradesAndTheOthersNothing`); a start or an already is no cut, and a first close ends its own date alone |
+| `ArtioOutboundEventPollerOfflineTest` | `market-session` | unit | No session's sequence numbers are reset by an already or a start; a closed record resets them once for the last date closed |
+| `MarketConfigValidatorTest` | `market-app` | unit | `market.eod.state-dir` stops the venue at start-up, naming it |
+| `PersistenceRestartSystemTest` | `market-system-tests` | system | An operator's run for a closed date after a restart changes nothing and resets no session |
+| `EodResetSystemTest`, `TopologyCEodResetSystemTest` | `market-system-tests` | system | The daily volumes are reset at the shard's close, from its record |
+
+Removed: `EndOfDayLedgerTest` (with `EndOfDayLedger`).
 
 ## Fixtures and Builders
 

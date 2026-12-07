@@ -165,7 +165,7 @@ class CheckpointFileTest {
     }
 
     @Test
-    @DisplayName("a file of version 5, the format before the pending breach releases (T-0588), is refused "
+    @DisplayName("a file of version 6, the format before the venue commands (T-0523), is refused "
             + "before a record of it is read, though its checksum is right")
     void anotherVersionIsRefused() throws IOException {
         Path file = dir.resolve("old.ckpt");
@@ -177,8 +177,8 @@ class CheckpointFileTest {
         ByteBuffer.wrap(bytes).putInt(bytes.length - Integer.BYTES, (int) checksum.getValue());
         Files.write(file, bytes);
 
-        assertThat(CheckpointFile.FORMAT_VERSION).isEqualTo(6);
-        assertRefused(file, "is of format version 5; this release reads version 6");
+        assertThat(CheckpointFile.FORMAT_VERSION).isEqualTo(7);
+        assertRefused(file, "is of format version 6; this release reads version 7");
         assertThat(CheckpointFile.parseHeading(bytes)).as("its heading is not read either").isNull();
     }
 

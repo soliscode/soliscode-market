@@ -66,9 +66,9 @@ class CommandTypeTest {
     }
 
     @Test
-    @DisplayName("should have correct wire value for eod cut")
-    void shouldHaveCorrectWireValueForEodCut() {
-        assertThat(CommandType.EOD_CUT.wireValue()).isEqualTo(9);
+    @DisplayName("should have correct wire value for close day")
+    void shouldHaveCorrectWireValueForCloseDay() {
+        assertThat(CommandType.CLOSE_DAY.wireValue()).isEqualTo(9);
     }
 
     @Test

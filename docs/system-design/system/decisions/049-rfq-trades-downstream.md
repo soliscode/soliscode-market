@@ -27,7 +27,8 @@ audit, Q2; the T-0307 code map):
   ExecutionReport takes TransactTime and TradeDate from the clock when it is built, so a resend can
   differ.
 - **Settlement dates fills by position.** A fill belongs to the date of the first `EOD_CUT` marker
-  after it in matching's journal (T-0246, T-0247). A position in RFQ's journal says nothing about
+  after it in matching's journal (T-0246, T-0247; since T-0523, ADR 061, each shard's first `DAY_CLOSED`
+  record whose range covers the date). A position in RFQ's journal says nothing about
   matching's markers.
 
 ## Decision
@@ -56,7 +57,10 @@ a trade for them (audit fed by the pollers excepted, §4).
 ### 2. The end of day cuts the RFQ journal
 
 The end-of-day run sends `EOD_CUT` to the RFQ engine (a new `RfqCommandType`, logged and numbered
-like every command) after matching's, with the same business date. The engine writes an `EOD_CUT`
+like every command) after matching's, with the same business date. (T-0523, ADR 061 section 3:
+matching's command is now `CLOSE_DAY`; the RFQ cut goes with each close, and before it the RFQ cut
+of every trading date after the RFQ source's latest marker date, oldest first. An RFQ marker for a
+date ends every unsettled date up to it, ADR 061 section 6.) The engine writes an `EOD_CUT`
 event to its journal, journal-only (the poller skips it, as it skips `ENDED_RECORD`). Settlement
 dates an RFQ trade exactly as it dates a fill: by the first cut after it in its own journal. Each
 journal has its own committed cuts (`settlement` watermark files per source: matching's as today,

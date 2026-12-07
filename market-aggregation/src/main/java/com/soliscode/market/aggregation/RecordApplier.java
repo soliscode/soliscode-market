@@ -16,6 +16,8 @@ import com.soliscode.market.aggregation.AggregationException.Reason;
 import com.soliscode.market.api.BreachAction;
 import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingEvent;
@@ -128,11 +130,13 @@ public final class RecordApplier {
             boolean ofThisOrder = block != null && replaceBlock != null && block.order().orderId() == event.orderId();
             records.report(shard, place, event, entry, record, ofThisOrder ? replaceBlock : null,
                     ofThisOrder ? block.order().clOrdId() : "");
-        } else if (event.eventType() == EventType.EOD_CUT.wireValue()) {
-            records.readBack().dayEnd(shard); // T-0543: a logged-off session's tail is cut at the day end
-            records.totals().dayEnd(shard); // T-0584: the shard's daily volumes
+        } else if (event.eventType() == EventType.DAY_CLOSED.wireValue()) {
+            dayClosed(shard, event);
         } else if (event.eventType() == EventType.KILL_SWITCH_ACK.wireValue()) {
             killSwitch(shard, place, event);
+        } else if (event.eventType() == EventType.STATE_ACK.wireValue()) {
+            reported(shard, event.fillId(), new VenueCommands.Command(CommandType.STATE_TRANSITION.wireValue(), -1,
+                    0L, event.execType(), event.fillQuantity(), event.fillPrice(), 0, 0, 0));
         } else if (event.eventType() == EventType.BREACH_LEVEL_ACK.wireValue()) {
             breach(shard, place, event);
         } else if (event.eventType() == EventType.BREACH_RELEASE_ACK.wireValue()) {
@@ -140,16 +144,59 @@ public final class RecordApplier {
         }
     }
 
+    /// T-0523 (ADR 061, sections 2 and 4): a shard's `DAY_CLOSED`: only the outcome `closed` ends a
+    /// day (the report tails and the daily volumes); every outcome gives the shard's day, and a
+    /// venue command id its report.
+    private void dayClosed(final int shard, final MatchingEvent event) {
+        int outcome = event.execType();
+        if (DayClose.endsDay(outcome)) {
+            records.readBack().dayEnd(shard); // T-0543: a logged-off session's tail is cut at the day end
+            records.totals().dayEnd(shard); // T-0584: the shard's daily volumes
+        }
+        boolean started = outcome == DayClose.STARTED;
+        records.venueCommands().day(new ReadBackProtocol.ShardDay(shard, event.fillQuantity(),
+                started || outcome == DayClose.ALREADY_AT_START, event.receiptTimestampNs(), event.orderId()));
+        // the command's own start flag (its side), whatever this shard made of it
+        boolean start = started || event.side() == 1;
+        reported(shard, event.fillId(), new VenueCommands.Command(CommandType.CLOSE_DAY.wireValue(), -1,
+                event.fillPrice(), start ? 1L : 0L, 0L, 0L, 0, 0, 0));
+    }
+
+    /// T-0523 (ADR 061, section 1): a shard's report of a venue command; id 0 is none.
+    private void reported(final int shard, final long id, final VenueCommands.Command command) {
+        if (id != 0L) {
+            records.venueCommands().reported(shard, id, command);
+        }
+    }
+
     /// T-0587 (ADR 059, section 6): a kill switch's or its release's record: the target in the
     /// order id, the scope in the exec type, and 1 for a block or 0 for a release in the fill price.
+    /// T-0523: the venue command id in the fill id.
     private void killSwitch(final int shard, final Place place, final MatchingEvent event) {
         KillSwitchScope scope = KillSwitchScope.fromWireValue(event.execType());
         if (scope == null || event.fillPrice() < 0L || event.fillPrice() > 1L) {
             throw new AggregationException(Reason.BAD_RECORD, "the kill switch's record " + place.recordNumber()
                     + " of shard " + shard + " has scope " + event.execType() + " and state " + event.fillPrice());
         }
-        records.blockStates().killSwitch(new BlockStates.BlockKey(shard, scope, (int) event.orderId()),
-                event.fillPrice() == 1L, place.recordNumber());
+        int target = (int) event.orderId();
+        boolean blocked = event.fillPrice() == 1L;
+        records.blockStates().killSwitch(new BlockStates.BlockKey(shard, scope, target), blocked,
+                place.recordNumber());
+        reported(shard, event.fillId(), killSwitchCommand(scope, target, blocked));
+    }
+
+    /// T-0523: a kill switch's command as its record gives it: a block's type is its scope's, a
+    /// release carries its scope in the quantity; the target is in the scope's field.
+    private static VenueCommands.Command killSwitchCommand(final KillSwitchScope scope, final int target,
+            final boolean blocked) {
+        CommandType type = switch (scope) {
+            case SESSION -> CommandType.KILL_SWITCH_SESSION;
+            case FIRM -> CommandType.KILL_SWITCH_FIRM;
+            case ACCOUNT -> CommandType.KILL_SWITCH_ACCOUNT;
+        };
+        return new VenueCommands.Command(blocked ? type.wireValue() : CommandType.KILL_SWITCH_RELEASE.wireValue(),
+                -1, 0L, blocked ? 0L : scope.wireValue(), 0L, 0L, scope == KillSwitchScope.SESSION ? target : 0,
+                scope == KillSwitchScope.FIRM ? target : 0, scope == KillSwitchScope.ACCOUNT ? target : 0);
     }
 
     /// T-0587 (ADR 059, section 6): a breach level's record: the firm in the order id, the limit in

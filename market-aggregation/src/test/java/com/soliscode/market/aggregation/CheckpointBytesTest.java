@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.ClientBlock;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.cluster.ClientBlockReader;
 import com.soliscode.market.cluster.ClusterProtocol;
@@ -96,7 +97,8 @@ class CheckpointBytesTest {
                 ClusterProtocol.OUT_SUSPENDED_END)));
         steps.add(new Step(0, feed -> feed.fence(0, 6, 5, 1_200))); // S2 is logged off, its tail intact
         steps.add(new Step(0, feed -> feed.alive(0, 9, 1, 2_051))); // order 42's ClOrdIDs are past the retention
-        steps.add(new Step(0, feed -> feed.event(0, command(9, 1, 2_060, 0, null), RecordFeed.dayEnd())));
+        steps.add(new Step(0, feed -> feed.event(0, command(9, 1, 2_060, 0, null),
+                RecordFeed.dayEnd(DayClose.CLOSED))));
         ClientBlockReader.Entry third = RecordFeed.order(5, 2, 2_070, order(47, "S1", "F"));
         steps.add(new Step(0, feed -> feed.event(0, third, exec(47, ExecType.NEW, 0, 0, 100, "F"))));
         steps.add(new Step(0, feed -> feed.event(0, third, exec(47, ExecType.PARTIAL_FILL, 10, 1_010, 90, ""))));
@@ -126,7 +128,8 @@ class CheckpointBytesTest {
         steps.add(new Step(1, feed -> feed.event(1, command(5, 2, 3_001, CANCEL, null),
                 exec(41, ExecType.CANCELLED, 0, 0, 0, "X"))));
         steps.add(new Step(1, feed -> feed.alive(1, 9, 1, 5_000)));
-        steps.add(new Step(1, feed -> feed.event(1, command(9, 1, 5_001, 0, null), RecordFeed.dayEnd())));
+        steps.add(new Step(1, feed -> feed.event(1, command(9, 1, 5_001, 0, null),
+                RecordFeed.dayEnd(DayClose.CLOSED))));
         steps.add(new Step(1, feed -> feed.order(1, 5, 2, 5_002, order(46, "S1", "P"))));
     }
 

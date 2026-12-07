@@ -60,6 +60,14 @@ public class EodController {
         eodProcessor.run(cutSeqNos, businessDate);
     }
 
+    /// T-0523 (ADR 061, section 3): whether a business date has its settlement file.
+    ///
+    /// @param businessDate the date
+    /// @return `true` if it is settled
+    public boolean isSettled(final LocalDate businessDate) {
+        return eodProcessor.isSettled(businessDate);
+    }
+
     private long cutOf(final int source, final EodCutLocator locator, final LocalDate businessDate) {
         long cut = eodProcessor.committedCut(source, businessDate);
         if (cut < 0) {

@@ -513,9 +513,9 @@ class ReadBackAnswersTest {
         assertThat(raw(ReadBackProtocol.VERSION + 1, ReadBackProtocol.ASK_HEADING, new byte[0], 0))
                 .isEqualTo(Status.OTHER_VERSION);
         assertThat(raw(0, 77, new byte[] {1, 2, 3}, 3)).isEqualTo(Status.OTHER_VERSION);
-        assertThat(ReadBackProtocol.VERSION).isEqualTo(4);
+        assertThat(ReadBackProtocol.VERSION).isEqualTo(5);
         assertThat(raw(ReadBackProtocol.VERSION - 1, ReadBackProtocol.ASK_STATE, new byte[0], 0))
-                .as("version 3, before the blocks and breach states (T-0587)").isEqualTo(Status.OTHER_VERSION);
+                .as("version 4, before the venue commands (T-0523)").isEqualTo(Status.OTHER_VERSION);
         assertThat(answered(3)).isEqualTo(3);
         assertThat(client.heading(TIMEOUT).status()).as("the server goes on").isEqualTo(Status.OK);
     }

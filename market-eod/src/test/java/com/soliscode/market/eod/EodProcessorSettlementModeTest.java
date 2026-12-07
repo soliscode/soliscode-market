@@ -153,6 +153,24 @@ class EodProcessorSettlementModeTest {
         assertThat(rows(WEDNESDAY)).containsExactly("2025-01-22,7,2,MSFT,20,0,20,20,1,2025-01-22");
     }
 
+    /// T-0523 (ADR 061, section 3): a date whose records the source let go of counts as settled, so a file moved
+    /// out is not written again empty; a date whose records are held is settled again.
+    @Test
+    @DisplayName("a date whose records were let go counts as settled when its file is moved out")
+    void aDateWhoseRecordsWereLetGoCountsAsSettled() throws IOException {
+        List<Long> released = new ArrayList<>();
+        processor.onRelease(released::add, 1);
+        source.add(fill(1, 7, AAPL, 100));
+        processor.run(0L, MONDAY);
+        assertThat(processor.isSettled(MONDAY)).isTrue();
+        assertThat(processor.isSettled(TUESDAY)).isFalse();
+        processor.run(0L, TUESDAY);
+        processor.run(0L, WEDNESDAY);
+        Files.delete(dir.resolve("settlement_" + MONDAY + "_0.csv"));
+        assertThat(released).as("Monday's records were let go").isNotEmpty();
+        assertThat(processor.isSettled(MONDAY)).as("not settled again from nothing").isTrue();
+    }
+
     private static FillEvent fill(final long seq, final int account, final int instrument, final long quantity) {
         return new FillEvent(seq, 1000L + seq, account, instrument, 0, 10_000L, quantity, 0L);
     }

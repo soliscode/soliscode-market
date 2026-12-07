@@ -46,15 +46,17 @@
 | market-api | `TimeInForce` | Enum: `DAY`, `GTC`, `IOC`, `FOK`, `GTD` |
 | market-api | `TradingMode` | Enum: `ORDER`, `RFQ`, `BOTH` — per-instrument execution mode (default `ORDER`) |
 | market-api | `ParticipantRole` | Enum: `REQUESTER`, `DEALER`, `BOTH` — RFQ role for `DealerRouter` eligibility |
-| market-api | `CommandType` | Enum: `NEW_ORDER(1)`, `CANCEL(2)`, `CANCEL_REPLACE(3)`, `CANCEL_ALL(4)`, `STATE_TRANSITION(5)`, `KILL_SWITCH_SESSION(6)`, `KILL_SWITCH_FIRM(7)`, `KILL_SWITCH_ACCOUNT(8)`, `EOD_CUT(9)`, `RESET(10)` |
-| market-api | `EventType` | Enum: `EXEC_REPORT(1)`, `BOOK_CHANGED(2)`, `PRICE_REFERENCE(3)`, `BUST_CORRECTION(4)`, `PHASE_CHANGE(5)`, `KILL_SWITCH_ACK(6)` |
+| market-api | `CommandType` | Enum: `NEW_ORDER(1)`, `CANCEL(2)`, `CANCEL_REPLACE(3)`, `CANCEL_ALL(4)`, `STATE_TRANSITION(5)`, `KILL_SWITCH_SESSION(6)`, `KILL_SWITCH_FIRM(7)`, `KILL_SWITCH_ACCOUNT(8)`, `CLOSE_DAY(9)` (T-0523; was `EOD_CUT`), `RESET(10)`, `CANCEL_ALL_DAY(11)`, `KILL_SWITCH_RELEASE(12)`, `BREACH_LEVEL(13)`, `BREACH_RELEASE(14)` |
+| market-api | `EventType` | Enum: `EXEC_REPORT(1)`, `BOOK_CHANGED(2)`, `PRICE_REFERENCE(3)`, `BUST_CORRECTION(4)`, `PHASE_CHANGE(5)`, `KILL_SWITCH_ACK(6)`, `DAY_CLOSED(7)` (T-0523; was `EOD_CUT`), `BEST_PRICES(8)`, `BREACH_LEVEL_ACK(9)`, `BREACH_RELEASE_ACK(10)`, `STATE_ACK(11)` (T-0523) |
+| market-api | `DayClose` | T-0523 (ADR 061): the outcomes of a `CLOSE_DAY` (`ALREADY`, `CLOSED`, `STARTED`, `ALREADY_AT_START`) and the reading of a `DAY_CLOSED` record; `endsDay` (closed only) |
+| market-api | `VenueCommandIds` | T-0523 (ADR 061): a venue command id, `[0:1][producer:12][count:51]`, in the command's `orderId`; 0 is none |
 | market-api | `AdminCommandType` | Enum: values 1–26 per Rule AD-9; helpers `isSequenced()`, `isStateMutating()`, `isRateLimited()`, `isKillSwitch()` |
 | market-api | `AdminResponseStatus` | Enum: `OK(0)`, `ERROR(1)`, `INVALID_STATE(2)`, `NOT_FOUND(3)`, `TIMEOUT(4)`, `NOT_LEADER(5)`, `UNAUTHORIZED(6)`, `BAD_REQUEST(7)`, `RATE_LIMITED(8)` |
 | market-api | `NanosecondClock` | Interface: `long nanoTime()` — abstraction for Feature 028 audit timestamps; `System.nanoTime()` default impl; `ControllableNanosecondClock` for testing |
 | market-api | `AuditRejectionNotification` | Interface: session-layer rejection record for Feature 028 rejection log; carries `orderId`, `clOrdId`, `receiptTimestampNs`, `rejectReason` |
 | market-api | `CancelReasonCode` | Enum: 12 values for Feature 028 audit trail cancel reason classification |
 | market-api | `FillRecordStore` | Interface: lookup fill records by `TradeReportID` for Feature 022 bust/correction eligibility |
-| market-api | `SequencerInjectionPort` | Interface: `InjectionResult inject(ByteBuffer frame)` — used by `market-eod` to inject `EOD_CUT` marker into the sequencer log (Feature 029) |
+| market-api | `SequencerInjectionPort` | Interface: `InjectionResult inject(ByteBuffer frame)` — used by `market-eod` to inject `EOD_CUT` marker into the sequencer log (Feature 029). Not built: T-0247 removed it, and T-0523 replaced `EOD_CUT` by `CLOSE_DAY` |
 | market-api | `InjectionResult` | Record: `sequenceNumber`, `status` — returned by `SequencerInjectionPort.inject()` |
 | market-api | `PegType` | Enum: `BID_PEG`, `ASK_PEG`, `MID_PEG` — peg order reference side (Feature 025) |
 | market-api | `LeaseManager` | Interface: `tryAcquire() → long` / `heartbeat(token)` / `release(token)` / `isHeld() → boolean` / `currentFencingToken() → long`; fencing token is monotonically increasing across all acquisitions |
@@ -343,9 +345,9 @@
 
 | Module | Class | Responsibility |
 |--------|-------|---------------|
-| market-eod | `EodController` | Orchestrates EOD sequence: injects `CancelAll(Day)` + `EOD_CUT` marker into sequencer, triggers settlement, manages crash recovery |
+| market-eod | `EodController` | Settles a business date from the settlement sources up to their cuts (`settle`), and says whether a date is settled (`isSettled`, its file exists; T-0523). The end-of-day run itself is `EndOfDayRun` in `market-app`, which sends `CLOSE_DAY` (T-0523, ADR 061) |
 | market-eod | `EodProcessor` | Accumulates settlement positions from audit store/event log; writes settlement file; manages watermark |
-| market-eod | `ContinuousSettlementJob` | Independent scheduled job for T+N settlement; runs on separate wall-clock schedule from `EOD_CUT` |
+| market-eod | `ContinuousSettlementJob` | Independent scheduled job for T+N settlement; runs on separate wall-clock schedule from the end-of-day cut |
 | market-eod | `SettlementPositionAccumulator` | Per-`(accountId, instrumentId)` net position and gross traded quantity computation from fill events |
 | market-eod | `SettlementFormat` | Interface: `write(SettlementData, Path)` — pluggable file format (default CSV); atomic temp-then-rename |
 | market-eod | `EodWatermark` | Flat-file watermark tracking settlement processing position; no mid-run checkpointing |
@@ -489,10 +491,10 @@ ZGC (`-XX:+UseZGC -XX:+ZGenerational`) is required in Topology B/C to keep GC pa
 
 | Field | Values |
 |-------|--------|
-| `MatchingCommand.commandType` | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll, 5=StateTransition, 6=KillSwitchSession, 7=KillSwitchFirm, 8=KillSwitchAccount, 9=EodCut, 10=Reset |
+| `MatchingCommand.commandType` | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll, 5=StateTransition, 6=KillSwitchSession, 7=KillSwitchFirm, 8=KillSwitchAccount, 9=CloseDay (T-0523; was EodCut), 10=Reset, 11=CancelAllDay, 12=KillSwitchRelease, 13=BreachLevel, 14=BreachRelease |
 | `MatchingCommand.orderType` | 0=Limit, 1=Market, 2=IOC, 3=FOK, 4=Stop, 5=StopLimit |
 | `MatchingCommand.side` | 0=Buy, 1=Sell |
-| `MatchingEvent.eventType` | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference (session SPSC), 4=PhaseChange, 5=KillSwitchAck |
+| `MatchingEvent.eventType` | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference, 4=BustCorrection, 5=PhaseChange, 6=KillSwitchAck, 7=DayClosed (T-0523; was EodCut), 8=BestPrices, 9=BreachLevelAck, 10=BreachReleaseAck, 11=StateAck (T-0523) |
 | `MatchingEvent.execType` | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired |
 | SBE template IDs | 1=MatchingCommand, 2=MatchingEvent, 3=PriceReference, 4=BookChanged, 5=RfqCommand, 6=RfqEvent, 7=AdminCommand, 8=AdminResponse |
 

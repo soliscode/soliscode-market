@@ -25,6 +25,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.EndOfDayRun;
+import com.soliscode.market.app.config.ShardDays;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.session.MarketStateManager;
@@ -144,8 +145,11 @@ class ContinuousTradingModeSystemTest {
         try {
             awaitContinuous(venue);
             EndOfDayRun endOfDay = venue.getBean(EndOfDayRun.class);
-            assertThat(endOfDay.timedTask().name()).as("no end of day on record: it starts from Friday's cut")
-                    .isEqualTo("end-of-day/run/ADMIN_CUT/last-completed-2026-01-09");
+            // T-0523: a new log: the shard takes Friday's cut as its starting point.
+            ShardDays.Day start = venue.getBean(ShardDays.class).days()[0];
+            assertThat(start).as("the start-up's close is answered").isNotNull();
+            assertThat(start.atStart()).isTrue();
+            assertThat(start.closedDate()).isEqualTo(20260109L);
             client = startClient(venue, oePort, venue.getBean(MediaDriver.class));
             trade(client, "5");
             String day = id();
@@ -156,7 +160,9 @@ class ContinuousTradingModeSystemTest {
             // the wait below, and the polls in it, stay before the cut.)
             VenueTestClock.setTime(Instant.parse("2026-01-12T16:59:57Z"), venue);
             LockSupport.parkNanos(PAST_THE_BOUNDARY.toNanos());
-            assertThat(endOfDay.lastResult()).as("no end of day before the cut").isNull();
+            EndOfDayRun.Result beforeCut = endOfDay.lastResult();
+            assertThat(beforeCut == null || beforeCut.outcome() == EndOfDayRun.Outcome.STARTED)
+                    .as("no end of day before the cut, only the starting point (%s)", beforeCut).isTrue();
 
             // Past it: Monday's end of day, by itself.
             VenueTestClock.setTime(Instant.parse("2026-01-12T17:00:00.500Z"), venue);

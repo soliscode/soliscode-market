@@ -4,18 +4,18 @@
  */
 package com.soliscode.market.app.config;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 import java.util.function.LongPredicate;
+import java.util.function.LongSupplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -23,272 +23,340 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.BreakState;
-import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
-/// The venue's end of day (ADR-040 decision 5, Feature 029): one run per business date, started
-/// by the schedule, by an operator, or at start-up for a day that was missed.
+/// The venue's end of day (ADR-040 decision 5, Feature 029; T-0523, ADR 061 section 3): started by the
+/// schedule, by an operator, by the administrative cut, or at start-up for a day that was missed.
 ///
-/// **What a run does**, for business date `D`:
+/// It has two jobs that do not depend on each other *(user, 2026-12-06: "Settlement owns its catch-up")*:
 ///
-///   1. cancels every resting Day order (`CANCEL_ALL_DAY`); GTC and later-dated GTD orders stay,
-///      then marks the end of `D` in the matching event stream (`EOD_CUT`, T-0247): every event
-///      before the marker is `D`'s or an earlier date's, every one after it a later date's,
-///   2. runs the settlement cut for `D` up to that marker, where settlement is configured,
-///   3. resets the daily volume counters,
-///   4. moves each instrument that is outside its trading hours to `PRE_OPEN`, for its next
-///      trading day, unless its schedule's break state is `CLOSED` (T-0291),
-///   5. records `D` in the [EndOfDayLedger].
+///   - **Closing a date in every shard** ([#run]): one `CLOSE_DAY(D)`, a venue command
+///     ([VenueCommandSender]), that every shard applies once. The shard decides: a date it has closed
+///     changes nothing, a later one closes every date up to it and cancels its Day orders. The date is in
+///     each shard's state; nothing here saves one. What the run knows of each shard comes from the
+///     shards' `DAY_CLOSED` records ([ShardDays]).
+///   - **Settling every date that every shard has closed** ([#settleClosedDates]): each trading date that
+///     has no settlement file, from the shards' first settled date up to the latest date every shard has
+///     closed (`C`), oldest first, stopping at the first that fails. The files and the shards' state are
+///     durable, so every path (a run, a trigger, an operator, a start-up after any failure) finds the same
+///     dates.
 ///
-/// A run for a date the ledger already holds does nothing and says so. That is what makes the
-/// three triggers safe together, and a restart on the same day harmless.
+/// **RFQ cuts go out in date order** ([#sendRfqCuts]): with a date's close, the RFQ engine's cut for it,
+/// and before it the cut of every trading date after the RFQ source's latest marker; a refused one stops
+/// the rest.
 ///
-/// **The triggers.**
+/// **The triggers.** The schedule ([#onInstrumentClosed]), the administrative cut ([#onAdminCutCheck]),
+/// an operator ([#run]) and start-up ([#catchUp]). The triggers send no close for a date every shard has
+/// closed, and settle what is owed.
 ///
-///   - *The schedule* ([#onInstrumentClosed]): the session layer reports each instrument's
-///     `PHASE_CHANGE` to `CLOSED`. When that comes at or after the end of the instrument's
-///     trading day, the instrument's Day orders are cancelled at once; when every instrument's
-///     trading day has ended, the run for that date is started. Off with trigger `MANUAL`.
-///   - *The administrative cut* ([#onAdminCutCheck], T-0248, trigger `ADMIN_CUT`): at
-///     `market.eod.admin-cut-time` on each trading day of the calendar, in the venue's zone and on
-///     the venue clock, the run for that date starts, while the instruments keep trading. It is
-///     for a market that never closes, whose trading days do not end by the schedule. A cut that
-///     passed while the venue was down is caught up, once per business date.
-///   - *An operator* ([#run]), at any time, for any date.
-///   - *Start-up* ([#catchUp]): if the ledger's date is earlier than the latest trading day that
-///     has ended, every trading day after the ledger's date up to that one is run, oldest first
-///     (T-0254).
-///
-/// **Catching up** (T-0254, ADR-040 "Catch up"). The schedule's trigger and start-up run every
-/// trading day the ledger is behind, in date order, each with its own cut and settlement file,
-/// and stop at the first that fails (the next trigger resumes there). The events after the last
-/// cut are the first missed day's: right when the venue was down on the days after it. The
-/// matching events carry no date, so a venue that traded through several days without an end
-/// of day has that backlog settled on the first of them.
-///
-/// **Continuous trading** (T-0256): an instrument that trades continuously has no trading day
-/// that ends, so it plays no part in the schedule's and the start-up triggers, which wait on the
-/// instruments that follow the daily schedule only. A venue whose instruments all trade
-/// continuously has an end of day only when an operator runs one, for the venue-zone calendar
-/// date unless another is named. A run cancels Day orders and resets the counters on every
-/// instrument; it moves none that trades continuously, which keeps trading.
-///
-/// It lives in the session layer's process: that is where the daily volume counters and the
-/// settlement are, and an instrument's close reaches it there whichever process runs the
-/// trading scheduler (ADR-040 rule 2.3).
+/// **Followers** (gateways other than gateway 1 on a matching cluster, ADR 057 section 5) run nothing:
+/// every gateway resets its daily volumes and sessions from the shards' records.
 ///
 /// Thread safety: [#run] is serialised; [#onInstrumentClosed] does not block.
 public final class EndOfDayRun {
 
     private static final Logger LOG = LoggerFactory.getLogger(EndOfDayRun.class);
-    /// T-0248: how far a search for a trading day goes (a calendar with no trading day for a year
-    /// has no administrative cut).
+    /// T-0248: how far a search for a trading day goes (a calendar with no trading day for a year has no
+    /// administrative cut).
     private static final int MAX_DAYS_TO_A_TRADING_DAY = 400;
     /// `quantity` of a `CANCEL_ALL_DAY` for one instrument (`MatchingInstruments.ONE_INSTRUMENT`).
     private static final long ONE_INSTRUMENT = 1L;
 
+    /// Settlement as the run uses it.
+    public interface Settlement {
+
+        /// Settles a business date (writes nothing when its file exists).
+        ///
+        /// @param businessDate the date
+        void settle(LocalDate businessDate);
+
+        /// Whether a date has its settlement file (settlement's record of what is settled).
+        ///
+        /// @param businessDate the date
+        /// @return `true` if it is settled
+        boolean isSettled(LocalDate businessDate);
+    }
+
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
-    private final DailyVolumeStore dailyVolumeStore;
+    private final VenueCommandSender venue;
+    private final ShardDays days;
     private final List<Integer> instrumentIds;
     /// The instruments that follow the daily schedule (T-0256): the ones whose close ends a day.
     private final List<Integer> dailyInstrumentIds;
     private final TradingSessions sessions;
     private final VenueClock venueClock;
-    private final EndOfDayLedger ledger;
-    private final @Nullable Consumer<LocalDate> settlement;
-    /// T-0307: sends the RFQ engine its end-of-day cut; `null` where RFQ does not run.
-    private volatile @Nullable LongPredicate rfqCut;
-    /// T-0522 (ADR 057, section 5): another gateway (gateway 1) sends the end of day's commands; this
-    /// one only runs the local steps when it sees the cut ([#onCut]).
-    private volatile boolean follower;
+    private final @Nullable Settlement settlement;
     private final Trigger trigger;
     /// T-0248: the administrative cut's time of day, with trigger `ADMIN_CUT`.
     private final @Nullable LocalTime adminCutTime;
+    private final Duration closeTimeout;
+    /// T-0307: sends the RFQ engine its end-of-day cut (`yyyymmdd`); `null` where RFQ does not run.
+    private volatile @Nullable LongPredicate rfqCut;
+    /// T-0523: the latest date of any RFQ marker the RFQ source holds (`yyyymmdd`, 0 if none).
+    private volatile LongSupplier rfqLatestMarker = () -> 0L;
+    /// The latest date whose RFQ cut this process has sent and the engine took (`yyyymmdd`, 0 if none).
+    private long rfqCutThrough;
+    private volatile boolean follower;
 
     private final Object closedLock = new Object();
-    /// The business date the instruments in [#closedInstruments] have ended.
     private @Nullable LocalDate closingDate;
     private final Set<Integer> closedInstruments = new HashSet<>();
+    private final Object executorLock = new Object();
     private @Nullable ExecutorService executor;
     private volatile @Nullable Result lastResult;
     private volatile @Nullable Instant lastRunAt;
+    /// The close a run is waiting on: its date and venue id; 0 for none.
+    /// The closes a run waits on, by venue id: each one's date (review of T-0523: a later date's close does
+    /// not replace an earlier one's, whose late answers then complete its own run).
+    private final java.util.concurrent.ConcurrentHashMap<Long, LocalDate> waiting =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /// Creates the end-of-day run.
     ///
-    /// @param matchingTransportArg the session-side matching transport
-    /// @param dailyVolumeStoreArg the daily volume counters
+    /// @param matchingTransportArg the session-side matching transport (one instrument's Day-order
+    ///        cancel, the moves to `PRE_OPEN`)
+    /// @param venueArg sends the close to every shard
+    /// @param daysArg what the run knows of each shard's date
     /// @param instrumentIdsArg every instrument of the venue
     /// @param sessionsArg the schedules and the trading calendar
     /// @param venueClockArg the venue clock
-    /// @param ledgerArg the record of the last completed business date
-    /// @param settlementArg runs the settlement cut for a business date, or `null` where
-    ///        settlement is not configured
-    /// @param triggerArg whether the schedule starts the run
-    public EndOfDayRun(
-            final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
-            final DailyVolumeStore dailyVolumeStoreArg,
-            final List<Integer> instrumentIdsArg,
-            final TradingSessions sessionsArg,
-            final VenueClock venueClockArg,
-            final EndOfDayLedger ledgerArg,
-            final @Nullable Consumer<LocalDate> settlementArg,
-            final Trigger triggerArg) {
-        this(matchingTransportArg, dailyVolumeStoreArg, instrumentIdsArg, sessionsArg, venueClockArg, ledgerArg,
-                settlementArg, triggerArg, null);
-    }
-
-    /// Creates the end-of-day run, with the administrative cut's time (T-0248).
-    ///
-    /// @param matchingTransportArg the session-side matching transport
-    /// @param dailyVolumeStoreArg the daily volume counters
-    /// @param instrumentIdsArg every instrument of the venue
-    /// @param sessionsArg the schedules and the trading calendar
-    /// @param venueClockArg the venue clock
-    /// @param ledgerArg the record of the last completed business date
-    /// @param settlementArg runs the settlement cut for a business date, or `null` where
-    ///        settlement is not configured
+    /// @param settlementArg settlement, or `null` where it is not configured
     /// @param triggerArg what starts the run
-    /// @param adminCutTimeArg the administrative cut's time of day in the venue's zone; required
-    ///        with trigger `ADMIN_CUT`, ignored otherwise
+    /// @param adminCutTimeArg the administrative cut's time of day; required with trigger `ADMIN_CUT`
+    /// @param closeTimeoutArg how long a run waits for every shard's answer (`market.eod.close-timeout`)
     public EndOfDayRun(
             final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
-            final DailyVolumeStore dailyVolumeStoreArg,
+            final VenueCommandSender venueArg,
+            final ShardDays daysArg,
             final List<Integer> instrumentIdsArg,
             final TradingSessions sessionsArg,
             final VenueClock venueClockArg,
-            final EndOfDayLedger ledgerArg,
-            final @Nullable Consumer<LocalDate> settlementArg,
+            final @Nullable Settlement settlementArg,
             final Trigger triggerArg,
-            final @Nullable LocalTime adminCutTimeArg) {
+            final @Nullable LocalTime adminCutTimeArg,
+            final Duration closeTimeoutArg) {
         if (triggerArg == Trigger.ADMIN_CUT && adminCutTimeArg == null) {
             throw new IllegalArgumentException("trigger ADMIN_CUT needs market.eod.admin-cut-time");
         }
         this.adminCutTime = triggerArg == Trigger.ADMIN_CUT ? adminCutTimeArg : null;
         this.matchingTransport = matchingTransportArg;
-        this.dailyVolumeStore = dailyVolumeStoreArg;
+        this.venue = venueArg;
+        this.days = daysArg;
         this.instrumentIds = List.copyOf(instrumentIdsArg);
         this.dailyInstrumentIds = instrumentIdsArg.stream().filter(id -> !sessionsArg.isContinuous(id)).toList();
         this.sessions = sessionsArg;
         this.venueClock = venueClockArg;
-        this.ledger = ledgerArg;
         this.settlement = settlementArg;
         this.trigger = triggerArg;
+        this.closeTimeout = closeTimeoutArg;
+        daysArg.onComplete(this::closeCompleted);
     }
 
-    /// Runs end of day for `businessDate`, unless it was already completed for that date or a
-    /// later one.
+    /// Closes `businessDate` in every shard, and settles what every shard has closed.
     ///
     /// @param businessDate the business date
     /// @param principal who started it (an operator, `schedule`, `start-up`)
     /// @param reason why
     /// @return what happened
     public synchronized Result run(final LocalDate businessDate, final String principal, final String reason) {
+        return close(businessDate, false, false, principal, reason);
+    }
+
+    private synchronized Result close(final LocalDate businessDate, final boolean start, final boolean startUp,
+            final String principal, final String reason) {
         Instant now = venueClock.instant();
         Result result;
-        if (follower) {
-            result = new Result(Outcome.FAILED, businessDate, "gateway 1 runs the end of day; this gateway follows "
-                    + "its cut (ADR 057)");
+        if (!venue.ready()) {
+            result = new Result(Outcome.FAILED, businessDate, "this gateway has not read its state back (a spare): "
+                    + "the end of day runs on the gateway that holds the binding");
             LOG.warn("END_OF_DAY: businessDate={} principal={}: {}", businessDate, principal, result.detail());
-        } else if (ledger.isCompleted(businessDate)) {
-            result = new Result(Outcome.ALREADY_COMPLETED, businessDate,
-                    "end of day was already completed for " + ledger.lastCompleted());
-            LOG.info("END_OF_DAY: businessDate={} principal={} reason='{}': {}", businessDate, principal, reason,
-                    result.detail());
+        } else if (follower) {
+            result = new Result(Outcome.FAILED, businessDate, "gateway 1 runs the end of day; this gateway follows "
+                    + "the shards' records (ADR 057)");
+            LOG.warn("END_OF_DAY: businessDate={} principal={}: {}", businessDate, principal, result.detail());
+        } else if (waitingFor(businessDate) != 0L) {
+            result = new Result(Outcome.WAITING, businessDate, "waiting for shard(s) "
+                    + days.missing(waitingFor(businessDate))
+                    + " to report the close of " + businessDate + "; the rest follows when they do");
         } else {
-            result = doRun(businessDate, principal, reason, now);
+            result = doClose(businessDate, start, startUp, principal, reason, now);
         }
         lastResult = result;
         lastRunAt = now;
         return result;
     }
 
-    /// T-0522 (ADR 057, section 5): makes this run a follower: on a matching cluster with several
-    /// gateways only gateway 1 sends the end of day's commands, and every other gateway runs the
-    /// local steps when it sees the cut ([#onCut]). Its triggers do nothing, and an operator's run
-    /// is refused.
-    public void follow() {
-        this.follower = true;
+    private Result doClose(final LocalDate businessDate, final boolean start, final boolean startUp,
+            final String principal, final String reason, final Instant now) {
+        LOG.info("END_OF_DAY: businessDate={} principal={} reason='{}': close sent{}", businessDate, principal,
+                reason, start ? " as a start" : "");
+        long date = DayClose.toNumber(businessDate);
+        long id;
+        MutableMatchingCommand command = new MutableMatchingCommand().commandType(CommandType.CLOSE_DAY.wireValue())
+                .instrumentId(-1).price(date).quantity(start ? 1L : 0L).clOrdId("");
+        long[] given = new long[1];
+        id = venue.send(command, expected -> { // the answers are expected before they can come
+            given[0] = expected;
+            days.expect(expected);
+        });
+        if (id < 0) {
+            days.forget(given[0]);
+            return new Result(Outcome.FAILED, businessDate, "the close was not taken (queue full); try again");
+        }
+        String rfq = sendRfqCuts(businessDate);
+        // What the run waits on is set before it waits: an answer that completes the close as the wait times
+        // out finds it, and its completion task runs once this run has let go of the monitor.
+        waiting.put(id, businessDate);
+        int[] answers = days.await(id, closeTimeout);
+        if (answers == null) {
+            LOG.warn("END_OF_DAY: businessDate={}: shard(s) {} have not reported the close in {}; the rest follows "
+                    + "when they do", businessDate, days.missing(id), closeTimeout);
+            return new Result(Outcome.WAITING, businessDate, "waiting for shard(s) " + days.missing(id)
+                    + " to report the close; the rest follows when they do" + rfq);
+        }
+        waiting.remove(id);
+        days.forget(id);
+        return afterClose(businessDate, answers, startUp, rfq, now);
     }
 
-    /// Whether this run follows gateway 1's end of day (T-0522).
-    ///
-    /// @return whether a follower
-    public boolean isFollower() {
-        return follower;
+    private Result afterClose(final LocalDate businessDate, final int[] answers, final boolean startUp,
+            final String rfq, final Instant now) {
+        boolean closed = false;
+        boolean started = true;
+        for (final int outcome : answers) {
+            closed |= outcome == DayClose.CLOSED;
+            started &= outcome == DayClose.STARTED || outcome == DayClose.ALREADY_AT_START;
+        }
+        if (started && !closed) {
+            LOG.info("END_OF_DAY: businessDate={}: a starting point; nothing to settle", businessDate);
+            return new Result(Outcome.STARTED, businessDate, "starting point " + businessDate + rfq);
+        }
+        int preOpened = closed || startUp ? preOpen(now) : 0;
+        String settled = settleClosedDates();
+        // a refused RFQ cut leaves the run incomplete until a trigger sends it again (Codex's branch review)
+        boolean failed = settled.startsWith("settlement failed") || !rfq.isEmpty();
+        Outcome outcome = failed ? Outcome.FAILED : closed ? Outcome.COMPLETED : Outcome.ALREADY_COMPLETED;
+        String detail = (closed ? "closed in every shard" : "every shard had closed " + businessDate)
+                + rfq + "; " + settled + (preOpened > 0 ? "; " + preOpened + " instrument(s) moved to PRE_OPEN" : "");
+        LOG.info("END_OF_DAY: businessDate={}: {} ({})", businessDate, outcome, detail);
+        return new Result(outcome, businessDate, detail);
     }
 
-    /// T-0522 (ADR 057, section 5): a follower's local steps at the end of `businessDate`, when it sees
-    /// the cut that gateway 1 sent: its daily volume counters are reset and the date is recorded.
-    /// Called on the outbound poller's thread; does nothing on gateway 1, whose run did both.
-    ///
-    /// @param businessDate the cut's business date
-    public synchronized void onCut(final LocalDate businessDate) {
-        if (!follower || ledger.isCompleted(businessDate)) {
+    /// The close the run stopped waiting on has been reported by every shard: the rest of its run.
+    private void closeCompleted(final long id) {
+        if (!waiting.containsKey(id)) {
             return;
         }
-        dailyVolumeStore.resetAll();
-        ledger.markCompleted(businessDate);
-        lastResult = new Result(Outcome.COMPLETED, businessDate, "followed gateway 1's cut: daily volumes reset");
-        lastRunAt = venueClock.instant();
-        LOG.info("END_OF_DAY: businessDate={}: followed gateway 1's cut (daily volumes reset)", businessDate);
+        submitTask(() -> {
+            synchronized (this) {
+                LocalDate date = waiting.remove(id);
+                if (date == null) {
+                    return;
+                }
+                int[] answers = days.forget(id);
+                if (answers != null) {
+                    Result result = afterClose(date, answers, false, "", venueClock.instant());
+                    lastResult = result;
+                    lastRunAt = venueClock.instant();
+                }
+            }
+        });
     }
 
-    /// T-0307 (ADR 049): where the run sends the RFQ engine its `EOD_CUT`, where RFQ runs: told the
-    /// business date (`yyyymmdd`), returns whether the engine took it.
-    ///
-    /// @param cut sends the RFQ cut, or `null` where RFQ does not run
-    public void setRfqCut(final @Nullable LongPredicate cut) {
-        this.rfqCut = cut;
-    }
-
-    private Result doRun(final LocalDate businessDate, final String principal, final String reason,
-            final Instant now) {
-        LOG.info("END_OF_DAY: businessDate={} principal={} reason='{}': started", businessDate, principal, reason);
-        if (!matchingTransport.send(new MutableMatchingCommand()
-                .commandType(CommandType.CANCEL_ALL_DAY.wireValue()))) {
-            LOG.error("END_OF_DAY: businessDate={}: the Day-order cancel was not taken (queue full); not completed",
-                    businessDate);
-            return new Result(Outcome.FAILED, businessDate, "the Day-order cancel was not taken; try again");
-        }
-        // T-0247: the end of the day in the command log and the event stream, after the cancel.
-        if (!matchingTransport.send(new MutableMatchingCommand()
-                .commandType(CommandType.EOD_CUT.wireValue())
-                .price(businessDate.getYear() * 10_000L + businessDate.getMonthValue() * 100L
-                        + businessDate.getDayOfMonth()))) {
-            LOG.error("END_OF_DAY: businessDate={}: the EOD_CUT marker was not taken (queue full); not completed",
-                    businessDate);
-            return new Result(Outcome.FAILED, businessDate, "the end-of-day marker was not taken; try again");
-        }
-        // T-0307 (ADR 049): the end of the day in the RFQ engine's log and journal too, after matching's.
-        LongPredicate rfq = rfqCut;
-        if (rfq != null && !rfq.test(businessDate.getYear() * 10_000L + businessDate.getMonthValue() * 100L
-                + businessDate.getDayOfMonth())) {
-            LOG.error("END_OF_DAY: businessDate={}: the RFQ EOD_CUT marker was not taken (queue full); not completed",
-                    businessDate);
-            return new Result(Outcome.FAILED, businessDate, "the RFQ end-of-day marker was not taken; try again");
-        }
-        Consumer<LocalDate> settle = settlement;
-        if (settle != null) {
-            try {
-                settle.accept(businessDate);
-            } catch (final RuntimeException e) {
-                LOG.error("END_OF_DAY: businessDate={}: settlement failed; not completed", businessDate, e);
-                return new Result(Outcome.FAILED, businessDate, "settlement failed: " + e);
+    /// The venue id of the close a run waits on for `date`, 0 for none.
+    private long waitingFor(final LocalDate date) {
+        for (final java.util.Map.Entry<Long, LocalDate> each : waiting.entrySet()) {
+            if (each.getValue().equals(date)) {
+                return each.getKey();
             }
         }
-        dailyVolumeStore.resetAll();
+        return 0L;
+    }
+
+    /// T-0523 (ADR 061, section 3): sends the RFQ engine its cut for `businessDate`, and before it the
+    /// cut of every trading date after the RFQ source's latest marker, oldest first; a refused one stops
+    /// the rest.
+    ///
+    /// @return a note for the result, empty if all went
+    private String sendRfqCuts(final LocalDate businessDate) {
+        LongPredicate cut = rfqCut;
+        long wanted = DayClose.toNumber(businessDate);
+        if (cut == null || rfqCutThrough >= wanted) {
+            return ""; // taken in this process already: no scan of the RFQ source (the triggers poll)
+        }
+        long latest = rfqLatestMarker.getAsLong();
+        // With no marker yet, from the shards' first settled date, so a refused first cut is sent again before a
+        // later date's (Codex's branch review).
+        LocalDate firstOwed = firstSettled(businessDate);
+        LocalDate from = latest > 0L ? DayClose.toDate(latest).plusDays(1)
+                : firstOwed != null && firstOwed.isBefore(businessDate) ? firstOwed : businessDate;
+        for (LocalDate date = from; !date.isAfter(businessDate); date = date.plusDays(1)) {
+            if (!date.equals(businessDate) && !sessions.isTradingDay(date)) {
+                continue;
+            }
+            if (!cut.test(DayClose.toNumber(date))) {
+                LOG.error("END_OF_DAY: the RFQ end-of-day marker for {} was not taken (queue full)", date);
+                return "; the RFQ cut for " + date + " was not taken (it is sent again by the next run)";
+            }
+        }
+        rfqCutThrough = wanted;
+        return "";
+    }
+
+    /// T-0523 (ADR 061, section 3): settles every trading date with no settlement file from the shards'
+    /// first settled date up to `C`, oldest first, stopping at the first that fails.
+    ///
+    /// @return what was done, for the result: "settlement failed ..." on a failure
+    synchronized String settleClosedDates() {
+        Settlement settle = settlement;
+        LocalDate upTo = days.closedByAll();
+        if (settle == null || upTo == null) {
+            return settle == null ? "no settlement configured" : "nothing every shard has closed yet";
+        }
+        LocalDate first = firstSettled(upTo);
+        if (first == null) {
+            return "settled up to " + upTo;
+        }
+        int done = 0;
+        for (LocalDate date = first; !date.isAfter(upTo); date = date.plusDays(1)) {
+            if (!sessions.isTradingDay(date) || settle.isSettled(date)) {
+                continue;
+            }
+            try {
+                settle.settle(date);
+                done++;
+            } catch (final RuntimeException e) {
+                LOG.error("END_OF_DAY: settlement of {} failed; it is retried by the next trigger", date, e);
+                return "settlement failed for " + date + ": " + e.getMessage();
+            }
+        }
+        return done == 0 ? "settled up to " + upTo : done + " date(s) settled up to " + upTo;
+    }
+
+    /// The first date this log can settle: the latest of the shards' first settled dates (the trading day
+    /// after a starting point, or the date of a first close); a date before it has no record in this log, so
+    /// an older log's file, or one a test left, does not reach back into it. `null` if a shard is unknown.
+    private @Nullable LocalDate firstSettled(final LocalDate upTo) {
+        LocalDate first = LocalDate.MIN; // no cap: an old unsettled date is settled too (Codex's branch review)
+        for (final ShardDays.Day day : days.days()) {
+            LocalDate own = day == null ? upTo.plusDays(1) : day.firstSettled(upTo);
+            first = own.isAfter(first) ? own : first;
+        }
+        return first.isAfter(upTo) ? null : first;
+    }
+
+    /// Moves each instrument outside its trading hours to `PRE_OPEN`, as the schedule's move (T-0250: a
+    /// halted one stays; T-0291: one whose break is `CLOSED` stays closed until its open).
+    private int preOpen(final Instant now) {
         int preOpened = 0;
         for (final Integer instrumentId : instrumentIds) {
-            // An instrument still in its session (an operator ran end of day early, or a day
-            // that was missed is caught up mid-session) keeps trading; the schedule moves it.
-            // T-0250: marked as the schedule's move, so that a halted instrument stays halted.
-            // T-0291: an instrument whose break is CLOSED stays closed until its open.
             if (sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED
                     && sessions.breakState(instrumentId) == BreakState.PRE_OPEN) {
                 MutableMatchingCommand preOpen = new MutableMatchingCommand()
@@ -302,28 +370,45 @@ public final class EndOfDayRun {
                 }
             }
         }
-        ledger.markCompleted(businessDate);
-        String detail = "Day orders cancelled" + (settle != null ? ", settlement cut run" : "")
-                + ", daily volumes reset, " + preOpened + " instrument(s) moved to PRE_OPEN";
-        LOG.info("END_OF_DAY: businessDate={}: completed ({})", businessDate, detail);
-        return new Result(Outcome.COMPLETED, businessDate, detail);
+        return preOpened;
     }
 
-    /// The schedule's trigger: the matching layer has reported the instrument `CLOSED`, or held
-    /// halted or suspended at the end of its trading day, whose day is closed out all the same
-    /// (T-0250, Feature 016 Rule PH-9). Called on the thread that delivers the instrument's
-    /// `PHASE_CHANGE`; does not block.
+    /// T-0522 (ADR 057, section 5): makes this run a follower: on a matching cluster with several
+    /// gateways only gateway 1 sends the close. Its triggers do nothing, and an operator's run is refused.
+    public void follow() {
+        this.follower = true;
+    }
+
+    /// Whether this run follows gateway 1's end of day (T-0522).
     ///
-    /// Nothing happens unless the instrument's trading day has ended by the schedule: an
-    /// instrument closed by an operator inside its session, or after the closing uncross but
-    /// before the post-close end, is not at its end of day.
+    /// @return whether a follower
+    public boolean isFollower() {
+        return follower;
+    }
+
+    /// T-0307 (ADR 049): where the run sends the RFQ engine its `EOD_CUT`, where RFQ runs: told the
+    /// business date (`yyyymmdd`), returns whether the engine took it.
+    ///
+    /// @param cut sends the RFQ cut, or `null` where RFQ does not run
+    public void setRfqCut(final @Nullable LongPredicate cut) {
+        this.rfqCut = cut;
+    }
+
+    /// T-0523: the latest date of any RFQ marker the RFQ source holds.
+    ///
+    /// @param latest gives it (`yyyymmdd`, 0 if none)
+    public void setRfqLatestMarker(final LongSupplier latest) {
+        this.rfqLatestMarker = latest;
+    }
+
+    /// The schedule's trigger: the matching layer has reported the instrument `CLOSED`, or held halted or
+    /// suspended at the end of its trading day (T-0250). Called on the thread that delivers the
+    /// instrument's `PHASE_CHANGE`; does not block. Nothing happens unless its trading day has ended by
+    /// the schedule.
     ///
     /// @param instrumentId the instrument that closed
     public void onInstrumentClosed(final int instrumentId) {
-        if (follower) {
-            return;
-        }
-        if (trigger != Trigger.SCHEDULE) {
+        if (follower || trigger != Trigger.SCHEDULE || !venue.ready()) {
             return;
         }
         Instant now = venueClock.instant();
@@ -331,11 +416,10 @@ public final class EndOfDayRun {
             return;
         }
         LocalDate ended = sessions.lastSessionEnded(instrumentId, now);
-        if (ended == null || ledger.isCompleted(ended)) {
+        if (ended == null || days.reached(ended)) {
             return;
         }
-        // A later session has opened since that day ended: this close belongs to the session
-        // now running (its closing uncross, before its post-close end), not to that day.
+        // A later session has opened since that day ended: this close belongs to the session now running.
         if (sessions.nextOpenMillis(instrumentId, sessions.sessionEndOf(instrumentId, ended)) <= now.toEpochMilli()) {
             return;
         }
@@ -350,121 +434,82 @@ public final class EndOfDayRun {
             all = closedInstruments.containsAll(dailyInstrumentIds);
         }
         if (first) {
-            // The instrument's own Day orders go when it closes; the rest waits for the last one.
             matchingTransport.send(new MutableMatchingCommand()
                     .commandType(CommandType.CANCEL_ALL_DAY.wireValue())
                     .instrumentId(instrumentId).quantity(ONE_INSTRUMENT));
             LOG.info("END_OF_DAY: instrument {} closed for {}; its Day orders are cancelled", instrumentId, ended);
         }
         if (all) {
-            submit(ended, "schedule", "every instrument's trading day has ended");
+            submitTask(() -> trigger(ended, "schedule", "every instrument's trading day has ended"));
         }
     }
 
-    /// The start-up trigger (ADR-040 "Catch up"): if a trading day ended while the venue was
-    /// down, its end of day is run now.
-    ///
-    /// A venue with no record of a completed end of day has nothing to catch up. Started inside
-    /// trading hours, it records the latest trading day that has ended as its starting point
-    /// and runs nothing. Started outside them, it runs the end of day of the day that just
-    /// ended: its instruments are about to be reported closed, and that day is closed out once.
-    ///
-    /// @return what was done, or `null` if nothing was due
-    public @Nullable Result catchUp() {
-        // T-0522: a follower catches nothing up; gateway 1 does.
-        return follower ? null : catchUpDue();
+    /// A trigger's run: no close for a date every shard has closed; otherwise a close. The settlement
+    /// catch-up runs either way while it owes dates.
+    private synchronized @Nullable Result trigger(final LocalDate due, final String principal, final String reason) {
+        if (follower) {
+            return null;
+        }
+        if (days.reached(due)) {
+            String rfq = sendRfqCuts(due); // a cut refused earlier goes again before settlement needs it
+            String settled = settleClosedDates();
+            if (settled.startsWith("settlement failed") || !rfq.isEmpty()) {
+                Result failed = new Result(Outcome.FAILED, due, settled + rfq);
+                lastResult = failed;
+                lastRunAt = venueClock.instant();
+                return failed;
+            }
+            return null;
+        }
+        return run(due, principal, reason);
     }
 
-    private @Nullable Result catchUpDue() {
-        LocalDate due = lastDayEnded(venueClock.instant());
+    /// The start-up trigger (ADR-040 "Catch up"): closes the latest trading day that has ended, as a
+    /// start when the venue starts inside trading hours or with the administrative cut, then moves the
+    /// closed instruments to `PRE_OPEN` and settles what every shard has closed.
+    ///
+    /// @return what was done, or `null` if nothing was due
+    public synchronized @Nullable Result catchUp() {
+        if (follower) {
+            return null;
+        }
+        Instant now = venueClock.instant();
+        LocalDate due = lastDayEnded(now);
         if (due == null) {
             return null;
         }
-        if (ledger.lastCompleted() == null && trigger == Trigger.ADMIN_CUT) {
-            // T-0248: a venue with no end of day on record starts from the last cut that passed.
-            ledger.markCompleted(due);
-            LOG.info("END_OF_DAY: no end of day on record; starting from {}, the last administrative cut ({})", due,
-                    ledger.isDurable() ? "recorded" : "in memory only: a restart starts afresh");
-            return null;
+        boolean allClosed = true;
+        for (final Integer instrumentId : dailyInstrumentIds) {
+            allClosed &= sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED;
         }
-        if (ledger.lastCompleted() == null) {
-            Instant now = venueClock.instant();
-            boolean allClosed = true;
-            for (final Integer instrumentId : dailyInstrumentIds) {
-                allClosed &= sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED;
+        if (days.reached(due)) {
+            // Every shard is known to be at or past the date (the schedule's trigger closed it as the venue
+            // came up): no close; the steps the process cannot know were done, and the result stays.
+            if (!days.closedByAll(due)) {
+                return lastResult;
             }
-            if (allClosed) {
-                // Started outside trading hours with no record: the day that just ended is closed
-                // out now, as its close would have done, instead of leaving it to chance whether
-                // an instrument's CLOSED report gets here first.
-                return run(due, "start-up", "started after the trading day ended, with no end of day on record");
+            preOpen(now);
+            String settled = settleClosedDates();
+            if (settled.startsWith("settlement failed")) {
+                lastResult = new Result(Outcome.FAILED, due, settled);
+                lastRunAt = now;
             }
-            ledger.markCompleted(due);
-            LOG.info("END_OF_DAY: no end of day on record; starting from {} ({})", due,
-                    ledger.isDurable() ? "recorded" : "in memory only: a restart starts afresh");
-            return null;
+            return lastResult;
         }
-        if (ledger.isCompleted(due)) {
-            return null;
-        }
-        List<Result> results = catchUpTo(due, "start-up", "end of day was missed");
-        return results.isEmpty() ? null : results.get(results.size() - 1);
+        boolean start = trigger == Trigger.ADMIN_CUT || !allClosed;
+        return close(due, start, true, "start-up", "the venue started");
     }
 
-    /// T-0254 — runs every trading day after the last completed one up to `upTo`, oldest first,
-    /// and stops at the first that fails. With no completed day on record, runs `upTo` only.
-    ///
-    /// @param upTo the last business date to run
-    /// @param principal who started it
-    /// @param reason why
-    /// @return what each run did, in date order
-    public synchronized List<Result> catchUpTo(final LocalDate upTo, final String principal, final String reason) {
-        List<Result> results = new ArrayList<>();
-        LocalDate last = ledger.lastCompleted();
-        if (last == null) {
-            results.add(run(upTo, principal, reason));
-            return results;
-        }
-        for (LocalDate date = last.plusDays(1); !date.isAfter(upTo); date = date.plusDays(1)) {
-            if (!sessions.isTradingDay(date)) {
-                continue;
-            }
-            String why = date.equals(upTo) ? reason : reason + " (catching up to " + upTo + ")";
-            Result result = run(date, principal, why);
-            results.add(result);
-            if (result.outcome() == Outcome.FAILED) {
-                LOG.warn("END_OF_DAY: catching up stopped at {}: {}", date, result.detail());
-                break;
-            }
-        }
-        return results;
+    /// T-0523: the start-up trigger on the end-of-day thread, for a gateway on a matching cluster once it
+    /// has read its state back (it holds its epochs in every shard then).
+    public void catchUpLater() {
+        submitTask(this::catchUp);
     }
 
-    /// T-0254 — the trading days that have ended and have no end of day yet.
+    /// The latest trading day that has ended for every instrument that follows the daily schedule.
     ///
     /// @param at the moment
-    /// @return how many; 0 when up to date or with no completed day on record
-    public int tradingDaysBehind(final Instant at) {
-        LocalDate last = ledger.lastCompleted();
-        LocalDate ended = lastDayEnded(at);
-        if (last == null || ended == null) {
-            return 0;
-        }
-        int behind = 0;
-        for (LocalDate date = last.plusDays(1); !date.isAfter(ended); date = date.plusDays(1)) {
-            if (sessions.isTradingDay(date)) {
-                behind++;
-            }
-        }
-        return behind;
-    }
-
-    /// The latest trading day that has ended for every instrument that follows the daily
-    /// schedule by `at`.
-    ///
-    /// @param at the moment
-    /// @return that date, or `null` if there is none (as in a venue whose instruments all trade
-    ///         continuously)
+    /// @return that date, or `null` if there is none
     public @Nullable LocalDate lastDayEnded(final Instant at) {
         LocalTime cutTime = adminCutTime;
         if (cutTime != null) {
@@ -483,29 +528,46 @@ public final class EndOfDayRun {
         return latest;
     }
 
-    /// T-0248 — the trigger `ADMIN_CUT`: runs the end of day of each trading day whose
-    /// administrative cut has passed and has none yet, oldest first (ADR-040: catch up, once per
-    /// business date). Called by a poll every `market.eod.admin-cut-check-interval-ms` (default
-    /// 60 s), so a cut is run within that of its time.
+    /// The trading days that have ended after the latest date every shard is known to have closed.
     ///
-    /// @return what the last run did, or `null` if none was due (or the trigger is another)
+    /// @param at the moment
+    /// @return how many, or -1 if a shard's date is not known yet
+    public int tradingDaysBehind(final Instant at) {
+        LocalDate known = days.lowestKnown();
+        LocalDate ended = lastDayEnded(at);
+        if (known == null) {
+            return -1;
+        }
+        if (ended == null) {
+            return 0;
+        }
+        int behind = 0;
+        for (LocalDate date = known.plusDays(1); !date.isAfter(ended); date = date.plusDays(1)) {
+            if (sessions.isTradingDay(date)) {
+                behind++;
+            }
+        }
+        return behind;
+    }
+
+    /// T-0248 — the trigger `ADMIN_CUT`, polled every `market.eod.admin-cut-check-interval-ms`.
+    ///
+    /// @return what a run did, or `null` if none was due (or the trigger is another)
     public @Nullable Result onAdminCutCheck() {
-        if (follower) {
-            return null;
-        }
         LocalTime cutTime = adminCutTime;
-        if (cutTime == null) {
-            return null;
+        if (follower || cutTime == null || !venue.ready()) {
+            return null; // a spare (no read-back yet) sends nothing: its close would fence the gateway
         }
-        LocalDate due = lastCut(venueClock.instant(), cutTime);
-        if (due == null || ledger.isCompleted(due)) {
-            return null;
-        }
-        if (ledger.lastCompleted() == null) {
+        if (days.lowestKnown() == null) {
+            // Before the start-up's close has been answered (a poll that comes first): the start-up's rule,
+            // so that a venue on a new log takes the last cut as its starting point.
             return catchUp();
         }
-        List<Result> results = catchUpTo(due, "admin-cut", "the administrative cut at " + cutTime);
-        return results.isEmpty() ? null : results.get(results.size() - 1);
+        LocalDate due = lastCut(venueClock.instant(), cutTime);
+        if (due == null) {
+            return null;
+        }
+        return trigger(due, "admin-cut", "the administrative cut at " + cutTime);
     }
 
     /// T-0248 — the next administrative cut after `at`.
@@ -527,7 +589,6 @@ public final class EndOfDayRun {
         return null;
     }
 
-    /// The latest trading day whose administrative cut is at or before `at`.
     private @Nullable LocalDate lastCut(final Instant at, final LocalTime cutTime) {
         ZonedDateTime local = at.atZone(sessions.zone());
         LocalDate date = local.toLocalDate();
@@ -542,8 +603,8 @@ public final class EndOfDayRun {
         return null;
     }
 
-    /// The business date an operator's run is for when none is named: the latest trading day
-    /// that has ended, or today if none has.
+    /// The business date an operator's run is for when none is named: the latest trading day that has
+    /// ended, or today if none has.
     ///
     /// @return the date
     public LocalDate defaultBusinessDate() {
@@ -552,7 +613,7 @@ public final class EndOfDayRun {
         return ended != null ? ended : now.atZone(sessions.zone()).toLocalDate();
     }
 
-    /// Whether the schedule starts the run.
+    /// What starts the run.
     ///
     /// @return the trigger
     public Trigger trigger() {
@@ -571,14 +632,14 @@ public final class EndOfDayRun {
     /// @return its status
     public TimedTaskStatus timedTask() {
         Result last = lastResult;
-        LocalDate completed = ledger.lastCompleted();
-        // T-0254: whether it is behind, and by how much.
+        LocalDate closed = days.closedByAll();
         int behind = tradingDaysBehind(venueClock.instant());
-        String state = behind == 0 ? "up to date" : "behind: " + behind + " trading day(s) not run";
+        String state = behind < 0 ? "not known yet" : behind == 0 ? "up to date"
+                : "behind: " + behind + " trading day(s) not closed";
         return new TimedTaskStatus(
-                "end-of-day/run/" + trigger + "/last-completed-" + (completed == null ? "none" : completed),
+                "end-of-day/run/" + trigger + "/closed-by-every-shard-" + (closed == null ? "none" : closed),
                 nextAdminCut(venueClock.instant()), lastRunAt,
-                last == null && behind == 0 ? TimedTaskStatus.NOT_YET : lastOutcome(last) + "; " + state);
+                last == null && behind <= 0 ? TimedTaskStatus.NOT_YET : lastOutcome(last) + "; " + state);
     }
 
     private static String lastOutcome(final @Nullable Result last) {
@@ -586,29 +647,42 @@ public final class EndOfDayRun {
                 : last.outcome() + " for " + last.businessDate() + ": " + last.detail();
     }
 
-    /// Forgets every completed end of day and every close seen. For the test reset between
-    /// system tests (`TestResetService`), which move the venue clock across business dates in
-    /// both directions; never called in a venue that is not under test.
+    /// Forgets every close seen and every shard's date (the test reset between system tests, which also
+    /// resets the shards' dates with `RESET`); never called in a venue that is not under test.
     public synchronized void reset() {
         synchronized (closedLock) {
             closingDate = null;
             closedInstruments.clear();
         }
-        ledger.reset();
+        days.reset();
+        waiting.keySet().forEach(days::forget);
+        waiting.clear();
+        rfqCutThrough = 0L;
         lastResult = null;
         lastRunAt = null;
     }
 
     /// Stops the thread that runs schedule-triggered end of days.
-    public synchronized void stop() {
-        ExecutorService running = executor;
-        if (running != null) {
-            running.shutdownNow();
-            executor = null;
+    public void stop() {
+        synchronized (executorLock) {
+            ExecutorService running = executor;
+            if (running != null) {
+                running.shutdownNow();
+                executor = null;
+            }
         }
     }
 
-    private synchronized void submit(final LocalDate businessDate, final String principal, final String reason) {
+    /// Hands a task to the end-of-day thread. Under a lock of its own, not the run's monitor: it is called on
+    /// the outbound poller's thread (a close's completion, an instrument's close), which must not wait while a
+    /// run settles (review of T-0523).
+    private void submitTask(final Runnable task) {
+        synchronized (executorLock) {
+            submitLocked(task);
+        }
+    }
+
+    private void submitLocked(final Runnable task) {
         ExecutorService runOn = executor;
         if (runOn == null) {
             runOn = Executors.newSingleThreadExecutor(r -> {
@@ -620,32 +694,35 @@ public final class EndOfDayRun {
         }
         runOn.execute(() -> {
             try {
-                // T-0254: and any day before it the ledger is behind on.
-                catchUpTo(businessDate, principal, reason);
+                task.run();
             } catch (final RuntimeException e) {
-                LOG.error("END_OF_DAY: businessDate={}: failed", businessDate, e);
+                LOG.error("END_OF_DAY: failed", e);
             }
         });
     }
 
-    /// Whether the schedule starts the end-of-day run (`market.eod.trigger`).
+    /// What starts the end-of-day run (`market.eod.trigger`).
     public enum Trigger {
         /// The run starts when every instrument's trading day has ended.
         SCHEDULE,
         /// Only an operator (or a scheduler outside the venue, through the admin API) starts it.
         MANUAL,
-        /// T-0248: the administrative cut, at `market.eod.admin-cut-time` on each trading day, while
-        /// the instruments keep trading (Feature 029 Rule EOD-1).
+        /// T-0248: the administrative cut, at `market.eod.admin-cut-time` on each trading day, while the
+        /// instruments keep trading (Feature 029 Rule EOD-1).
         ADMIN_CUT
     }
 
     /// How a run ended.
     public enum Outcome {
-        /// The run was done.
+        /// Some shard closed the date, and what every shard has closed is settled.
         COMPLETED,
-        /// End of day had already been completed for the date; nothing was done.
+        /// Every shard had closed the date: nothing changed in any shard (what was owed is settled).
         ALREADY_COMPLETED,
-        /// The run did not complete; it can be started again.
+        /// T-0523: a starting point (a venue on a new log); nothing to settle.
+        STARTED,
+        /// T-0523: a shard has not reported the close in time; the rest follows when it does.
+        WAITING,
+        /// The run did not complete (the close not taken, settlement failed); it is retried.
         FAILED
     }
 

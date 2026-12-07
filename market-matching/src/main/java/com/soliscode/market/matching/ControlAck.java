@@ -87,6 +87,7 @@ public final class ControlAck implements MatchingEvent {
             clear(EventType.KILL_SWITCH_ACK, targetId);
             execType = scope.wireValue();
             fillPrice = commandType == CommandType.KILL_SWITCH_RELEASE.wireValue() ? 0L : 1L;
+            fillId = command.orderId(); // T-0523 (ADR 061, section 1): the venue command id
         }
         leavesQuantity = seqNo;
         executionTimestampNs = executionField;

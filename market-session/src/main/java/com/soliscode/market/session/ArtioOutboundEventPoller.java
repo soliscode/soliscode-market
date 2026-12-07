@@ -29,6 +29,7 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.BreachAction;
 import com.soliscode.market.api.BreachLimit;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
@@ -130,8 +131,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// T-0237: the sinks of the sessions held offline, by participant; none until wired.
     private volatile Function<String, @Nullable OrderEntrySink> offlineSinks = compId -> null;
     private volatile @Nullable Consumer<LocalDate> dayEndListener;
-    /// T-0522: told of each end-of-day cut too (a follower's end-of-day steps); `null` for none.
-    private volatile @Nullable Consumer<LocalDate> cutFollower;
+    /// T-0523 (ADR 061): told of every shard's `DAY_CLOSED`, with its shard (the end-of-day run's view
+    /// of each shard's date, and the daily volumes' reset); `null` for none.
+    private volatile @Nullable DayClosedListener dayClosedListener;
     /// T-0323: kept up to date from matching's `BEST_PRICES` events; `null` until wired.
     private volatile @Nullable BestPriceCache bestPrices;
     private final ExpiredView expiredView = new ExpiredView();
@@ -793,15 +795,26 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.sessionIds = sessionIdsArg;
     }
 
-    /// T-0522 (ADR 057, section 5): sets what is told of each end-of-day cut besides the day-end
-    /// listener: a gateway's end-of-day steps when gateway 1 sends the end of day.
+    /// T-0523 (ADR 061, sections 3 and 4): sets what is told of every shard's `DAY_CLOSED`, whatever its
+    /// outcome, with the shard it came from.
     ///
-    /// @param follower the follower, or `null` for none
-    public void setCutFollower(final @Nullable Consumer<LocalDate> follower) {
-        this.cutFollower = follower;
+    /// @param listener the listener, or `null` for none
+    public void setDayClosedListener(final @Nullable DayClosedListener listener) {
+        this.dayClosedListener = listener;
     }
 
-    /// The events that are not an order's: PHASE_CHANGE, BEST_PRICES, EOD_CUT, and (T-0587) the
+    /// T-0523: told of a shard's answer to a close.
+    @FunctionalInterface
+    public interface DayClosedListener {
+
+        /// A shard's `DAY_CLOSED`.
+        ///
+        /// @param shard the shard it came from (0 off a matching cluster)
+        /// @param event the record; valid only during the call
+        void onDayClosed(int shard, MatchingEvent event);
+    }
+
+    /// The events that are not an order's: PHASE_CHANGE, BEST_PRICES, DAY_CLOSED, STATE_ACK, and (T-0587) the
     /// KILL_SWITCH_ACK and BREACH_LEVEL_ACK that a matching cluster writes to its output with
     /// session 0. Their `orderId` is a target id, never an order's, so they must not reach the
     /// order path.
@@ -823,8 +836,12 @@ public final class ArtioOutboundEventPoller implements Runnable {
             }
             return true;
         }
-        if (event.eventType() == EventType.EOD_CUT.wireValue()) {
-            routeEodCut(event);
+        if (event.eventType() == EventType.DAY_CLOSED.wireValue()) {
+            routeDayClosed(event);
+            return true;
+        }
+        if (event.eventType() == EventType.STATE_ACK.wireValue()) {
+            // T-0523: a venue-wide state change's echo; the instruments' PHASE_CHANGEs carry its effect
             return true;
         }
         if (event.eventType() == EventType.KILL_SWITCH_ACK.wireValue()
@@ -909,21 +926,20 @@ public final class ArtioOutboundEventPoller implements Runnable {
         return blockSweep;
     }
 
-    /// T-0247: the end of a business day. No order, no report: the execution listener (the
-    /// settlement capture) is given it, to know where the day ends.
-    private void routeEodCut(final MatchingEvent event) {
+    /// T-0523 (ADR 061, section 2): a shard's answer to a close. No order, no report. The execution
+    /// listener (the settlement capture) is given it, to know where dates end; only a close ends a day
+    /// for the order-entry sessions' numbers (T-0237), once for the last date it closed; and the
+    /// day-closed listener is told of every answer, with its shard.
+    private void routeDayClosed(final MatchingEvent event) {
         notifyExecution(event);
-        // T-0237: the order-entry sessions' numbers start again for the next day.
-        final long date = event.fillPrice();
-        final LocalDate day = LocalDate.of((int) (date / 10_000L), (int) (date / 100L % 100L), (int) (date % 100L));
+        final int shard = routedShard == OrderEntrySink.NO_SHARD ? 0 : routedShard;
         final Consumer<LocalDate> dayEnd = dayEndListener;
-        if (dayEnd != null) {
-            dayEnd.accept(day);
+        if (dayEnd != null && DayClose.endsDay(event.execType()) && event.fillQuantity() > 0L) {
+            dayEnd.accept(DayClose.toDate(event.fillQuantity()));
         }
-        // T-0522 (ADR 057, section 5): a gateway other than gateway 1 runs its end-of-day steps here.
-        final Consumer<LocalDate> follower = cutFollower;
-        if (follower != null) {
-            follower.accept(day);
+        final DayClosedListener listener = dayClosedListener;
+        if (listener != null) {
+            listener.onDayClosed(shard, event);
         }
     }
 

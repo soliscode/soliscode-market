@@ -1714,6 +1714,12 @@
       "type": "java.lang.Integer",
       "defaultValue": 16384,
       "description": "T-0355: the largest FIX message an order-entry session sends (Artio's session buffer, given to the order-entry engine and its library), 16,384 to 1,048,576 bytes, else refused at start-up. It bounds a WHOLE_LIST invitation and a whole-list QuoteRequestReject (see market.rfq.list.max-lines), and the fragments of a SecurityList (T-0343), less 2 KB for the header."
+    },
+    {
+      "name": "market.eod.close-timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "30s",
+      "description": "T-0523 (ADR 061, section 3): how long an end-of-day run waits for every matching shard's answer to its close before it answers WAITING (the rest of the run follows when the last shard answers)."
     }
   ]
 }

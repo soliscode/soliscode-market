@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.app.config;
 
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
@@ -27,9 +28,15 @@ interface SettlementRecordReader extends AutoCloseable {
     int BUST = 2;
     /// One side of a trade that was corrected: the price and quantity are the corrected ones.
     int CORRECTION = 3;
-    /// T-0247: the end of a business day (an `EOD_CUT` marker). [#price] is the business date
-    /// (`yyyymmdd`) and [#fillId] the `EOD_CUT` command's sequence number; it has no order.
+    /// The end of business dates: a matching shard's `DAY_CLOSED` that closed (T-0523, ADR 061), or an
+    /// RFQ `EOD_CUT` marker. [#price] is the last date it ends (`yyyymmdd`), [#quantity] the date before
+    /// the first it ends ([#ANY_EARLIER] for an RFQ marker, which ends every date up to its own; 0 for a
+    /// shard's first close, which ends its own date alone), [#fillId] its command's sequence number, and
+    /// [#instrumentId] the shard that wrote it (0 off a cluster and for an RFQ marker); it has no order.
+    /// [#covers] says whether it ends a date.
     int CUT = 4;
+    /// [#quantity] of an RFQ marker's cut: it ends every unsettled date up to its own (ADR 061, section 6).
+    long ANY_EARLIER = -1L;
 
     /// Moves to the next record.
     ///
@@ -85,13 +92,38 @@ interface SettlementRecordReader extends AutoCloseable {
     @Override
     void close();
 
+    /// T-0523 (ADR 061, section 6): whether the current record, a [#CUT], ends `date`: an RFQ marker
+    /// every date up to its own; a shard's close each date after the one before it, up to its own; a
+    /// shard's first close its own date alone.
+    ///
+    /// @param date the date, `yyyymmdd`
+    /// @return `true` if it ends the date
+    default boolean covers(final long date) {
+        return kind() == CUT && covers(quantity(), price(), date);
+    }
+
+    /// T-0523: whether a cut from `from` (exclusive; [#ANY_EARLIER], or 0 for a first close) to `to` ends
+    /// `date`.
+    ///
+    /// @param from the date before the first it ends
+    /// @param to the last date it ends
+    /// @param date the date
+    /// @return `true` if it ends the date
+    static boolean covers(final long from, final long to, final long date) {
+        if (from == ANY_EARLIER || from == 0L) {
+            return from == 0L ? date == to : date <= to;
+        }
+        return from < date && date <= to;
+    }
+
     /// What settlement makes of a matching event.
     ///
     /// @param event the event
     /// @return [#FILL], [#BUST], [#CORRECTION], [#CUT] or [#NONE]
     static int kindOf(final MatchingEvent event) {
-        if (event.eventType() == EventType.EOD_CUT.wireValue()) {
-            return CUT;
+        if (event.eventType() == EventType.DAY_CLOSED.wireValue()) {
+            // T-0523: only a close ends dates; a start or an already is no record of settlement's
+            return DayClose.endsDay(event.execType()) ? CUT : NONE;
         }
         if (!EventType.isExecutionReport(event.eventType()) || event.isRequestRefusal()) {
             return NONE;

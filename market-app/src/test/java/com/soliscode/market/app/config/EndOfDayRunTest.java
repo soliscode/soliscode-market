@@ -5,6 +5,7 @@
 package com.soliscode.market.app.config;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -12,10 +13,8 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
-import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -24,25 +23,25 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.MatchingCommand;
-import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.TradingState;
-import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.EndOfDayRun.Outcome;
 import com.soliscode.market.app.config.EndOfDayRun.Result;
 import com.soliscode.market.app.config.EndOfDayRun.Trigger;
+import com.soliscode.market.app.config.FakeShards.FakeSettlement;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Schedule;
-import com.soliscode.market.session.DailyVolumeStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0238 (ADR-040 decision 5) — the venue's end of day: what a run does, that it happens once
-/// per business date, and its three triggers.
+/// T-0523 (ADR 061, section 3) — the venue's end of day without a saved date: a run closes a date in
+/// every shard with one `CLOSE_DAY`, which the shards decide; what every shard has closed is settled
+/// from settlement's own files; RFQ cuts go out in date order; and the triggers.
 ///
-/// January 2026: Friday the 2nd, Monday the 5th, Tuesday the 6th. Two instruments: the equity
-/// one ends its day at 16:30, the futures one at 17:10.
+/// January 2026: Friday the 2nd, Monday the 5th, Tuesday the 6th. Two instruments: the equity one ends
+/// its day at 16:30, the futures one at 17:10.
 @Tag("unit")
 class EndOfDayRunTest {
 
@@ -58,11 +57,11 @@ class EndOfDayRunTest {
             LocalTime.of(8, 0), LocalTime.of(8, 5), LocalTime.of(16, 45), LocalTime.of(17, 0),
             LocalTime.of(17, 10), List.of());
 
-    private final RecordingTransport transport = new RecordingTransport();
-    private final DailyVolumeStore volumes = new DailyVolumeStore();
-    private final EndOfDayLedger ledger = new EndOfDayLedger(null);
-    private final List<LocalDate> settled = new ArrayList<>();
     private final AtomicReference<Instant> now = new AtomicReference<>(instant(MONDAY, 18, 0));
+    private final FakeSettlement settlement = new FakeSettlement();
+    private final List<Long> rfqCuts = new ArrayList<>();
+    private ShardDays days = new ShardDays(1);
+    private FakeShards shards = new FakeShards(days);
     private @Nullable EndOfDayRun endOfDay;
 
     @AfterEach
@@ -72,457 +71,626 @@ class EndOfDayRunTest {
         }
     }
 
-    // ---- what a run does ----
+    // ---- closing a date ----
 
     @Test
-    @DisplayName("a run cancels day orders settles resets volumes and prepares the next day")
-    void aRunCancelsDayOrdersSettlesResetsVolumesAndPreparesTheNextDay() {
-        volumes.onFill(7, EQUITY, 100L, 1_000_000L);
+    @DisplayName("a run closes the date in every shard settles it and prepares the next day")
+    void aRunClosesTheDateSettlesItAndPreparesTheNextDay() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
 
         Result result = run.run(MONDAY, "operator", "test");
 
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(result.businessDate()).isEqualTo(MONDAY);
-        assertThat(commandTypes()).as("the Day-order cancel, the end of the day (T-0247), then each closed "
-                + "instrument to PRE_OPEN").containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(),
-                CommandType.EOD_CUT.wireValue(), CommandType.STATE_TRANSITION.wireValue(),
-                CommandType.STATE_TRANSITION.wireValue());
-        assertThat(transport.commands.peek().quantity()).as("for every instrument").isZero();
-        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.EOD_CUT.wireValue())
-                .singleElement().satisfies(c -> assertThat(c.price()).as("the business date")
-                        .isEqualTo(20260105L));
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).singleElement().satisfies(c -> {
+            assertThat(c.price()).as("the business date").isEqualTo(20260105L);
+            assertThat(c.quantity()).as("not a start").isZero();
+            assertThat(c.instrumentId()).isEqualTo(-1);
+            assertThat(c.orderId()).as("a venue command id").isPositive();
+        });
+        assertThat(shards.ofType(CommandType.CANCEL_ALL_DAY)).as("the shard cancels; no separate cancel").isEmpty();
         assertThat(preOpened()).containsExactly(EQUITY, FUTURES);
-        assertThat(transport.commands).filteredOn(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue())
+        assertThat(shards.ofType(CommandType.STATE_TRANSITION))
                 .as("T-0250: marked as the schedule's move, which leaves a halted instrument halted")
                 .allSatisfy(c -> assertThat(c.minQuantity()).isEqualTo(TradingScheduler.SCHEDULED_MARKER));
-        assertThat(settled).containsExactly(MONDAY);
-        assertThat(volumes.getOrCreate(7, EQUITY).dailyCumQty()).as("the daily volume is reset").isZero();
-        assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);
+        assertThat(settlement.settled).containsExactly(MONDAY);
         assertThat(run.lastResult()).isEqualTo(result);
     }
 
     @Test
-    @DisplayName("a run for a date already completed does nothing and says so")
-    void aRunForADateAlreadyCompletedDoesNothingAndSaysSo() {
+    @DisplayName("a run for a date every shard has closed changes nothing and says so")
+    void aRunForADateEveryShardHasClosedChangesNothing() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
         run.run(MONDAY, "operator", "first");
-        transport.commands.clear();
-        settled.clear();
-        volumes.onFill(7, EQUITY, 50L, 500_000L);
+        shards.commands.clear();
+        settlement.settled.clear();
 
         Result again = run.run(MONDAY, "operator", "second");
         Result earlier = run.run(FRIDAY, "operator", "an earlier date");
 
         assertThat(again.outcome()).isEqualTo(Outcome.ALREADY_COMPLETED);
-        assertThat(again.detail()).contains("2026-01-05");
         assertThat(earlier.outcome()).isEqualTo(Outcome.ALREADY_COMPLETED);
-        assertThat(transport.commands).isEmpty();
-        assertThat(settled).isEmpty();
-        assertThat(volumes.getOrCreate(7, EQUITY).dailyCumQty()).as("volume since the run is kept").isEqualTo(50L);
+        assertThat(shards.ofType(CommandType.STATE_TRANSITION)).as("no instrument moved").isEmpty();
+        assertThat(settlement.settled).as("nothing settled twice").isEmpty();
+        assertThat(shards.closedDate(0)).isEqualTo(20260105L);
     }
 
     @Test
     @DisplayName("an instrument still in its session is not moved to pre open")
     void anInstrumentStillInItsSessionIsNotMovedToPreOpen() {
-        // 16:40 on Monday: the equity instrument's day has ended, the futures one still trades.
         now.set(instant(MONDAY, 16, 40));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        run.run(MONDAY, "operator", "early");
-
+        endOfDay(Trigger.SCHEDULE).run(MONDAY, "operator", "early");
         assertThat(preOpened()).containsExactly(EQUITY);
     }
 
     @Test
-    @DisplayName("without settlement configured the run still cancels and resets")
-    void withoutSettlementConfiguredTheRunStillCancelsAndResets() {
-        volumes.onFill(7, EQUITY, 100L, 1_000_000L);
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY, FUTURES), sessions(),
-                clock(), ledger, null, Trigger.SCHEDULE);
+    @DisplayName("without settlement configured the run still closes")
+    void withoutSettlementConfiguredTheRunStillCloses() {
+        EndOfDayRun run = new EndOfDayRun(shards, VenueCommandSender.direct(shards, 1L), days,
+                List.of(EQUITY, FUTURES), sessions(), clock(), null, Trigger.SCHEDULE, null, Duration.ofSeconds(1));
         endOfDay = run;
+        assertThat(run.run(MONDAY, "operator", "test").outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(shards.closedDate(0)).isEqualTo(20260105L);
+    }
+
+    @Test
+    @DisplayName("a close that is not taken fails and can be started again")
+    void aCloseThatIsNotTakenFails() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        shards.accept = false;
+        assertThat(run.run(MONDAY, "operator", "test").outcome()).isEqualTo(Outcome.FAILED);
+        shards.accept = true;
+        assertThat(run.run(MONDAY, "operator", "again").outcome()).isEqualTo(Outcome.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("a failed settlement is retried by the next trigger with no close that changes anything")
+    void aFailedSettlementIsRetriedByTheNextTrigger() {
+        EndOfDayRun run = endOfDay(Trigger.ADMIN_CUT, LocalTime.of(17, 30));
+        settlement.failing.add(MONDAY);
+
+        Result first = run.run(MONDAY, "operator", "test");
+        assertThat(first.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(first.detail()).contains("settlement failed for 2026-01-05");
+        assertThat(shards.closedDate(0)).as("the shard closed it all the same").isEqualTo(20260105L);
+
+        settlement.failing.clear();
+        shards.commands.clear();
+        assertThat(run.onAdminCutCheck()).as("the trigger settles what is owed and answers nothing").isNull();
+        assertThat(settlement.settled).containsExactly(MONDAY);
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).as("no close for a date every shard has closed").isEmpty();
+    }
+
+    @Test
+    @DisplayName("an operator's run for a closed date settles what is owed")
+    void anOperatorsRunForAClosedDateSettlesWhatIsOwed() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        settlement.failing.add(MONDAY);
+        run.run(MONDAY, "operator", "test");
+        settlement.failing.clear();
+
+        Result again = run.run(MONDAY, "operator", "again");
+        assertThat(again.outcome()).isEqualTo(Outcome.ALREADY_COMPLETED);
+        assertThat(settlement.settled).containsExactly(MONDAY);
+    }
+
+    @Test
+    @DisplayName("a failing date holds back the next dates' settlement but not their close")
+    void aFailingDateHoldsBackTheNextDatesSettlementButNotTheirClose() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.run(FRIDAY, "operator", "friday");
+        settlement.failing.add(MONDAY);
+        now.set(instant(MONDAY, 18, 0));
+        run.run(MONDAY, "operator", "monday");
+        now.set(instant(TUESDAY, 18, 0));
+        Result tuesday = run.run(TUESDAY, "operator", "tuesday");
+
+        assertThat(tuesday.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(shards.closedDate(0)).as("Tuesday is closed").isEqualTo(20260106L);
+        assertThat(settlement.files).as("Tuesday waits behind Monday").containsExactly(FRIDAY);
+
+        settlement.failing.clear();
+        run.run(TUESDAY, "operator", "again");
+        assertThat(settlement.settled).containsExactly(FRIDAY, MONDAY, TUESDAY);
+    }
+
+    @Test
+    @DisplayName("a shard that missed dates closes them in one record and each date is settled oldest first")
+    void aShardThatMissedDatesClosesThemInOneRecord() {
+        shards.closedBefore(0, FRIDAY);
+        settlement.files.add(FRIDAY);
+        now.set(instant(THURSDAY, 18, 0));
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+
+        Result result = run.run(THURSDAY, "operator", "back after days");
+
+        assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).as("one command").hasSize(1);
+        assertThat(settlement.settled).containsExactly(MONDAY, TUESDAY, WEDNESDAY, THURSDAY);
+    }
+
+    @Test
+    @DisplayName("a venue's first close settles its own date alone")
+    void aVenuesFirstCloseSettlesItsOwnDateAlone() {
+        now.set(instant(THURSDAY, 18, 0));
+        endOfDay(Trigger.SCHEDULE).run(THURSDAY, "operator", "first ever");
+        assertThat(settlement.settled).containsExactly(THURSDAY);
+    }
+
+    @Test
+    @DisplayName("a shard that does not answer leaves the run waiting and the rest follows when it does")
+    void aShardThatDoesNotAnswerLeavesTheRunWaiting() {
+        days = new ShardDays(2);
+        shards = new FakeShards(days);
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        shards.down(1);
 
         Result result = run.run(MONDAY, "operator", "test");
+        assertThat(result.outcome()).isEqualTo(Outcome.WAITING);
+        assertThat(result.detail()).contains("shard(s) 1");
+        assertThat(run.run(MONDAY, "operator", "again").outcome()).as("not sent again").isEqualTo(Outcome.WAITING);
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).hasSize(1);
+        assertThat(settlement.settled).isEmpty();
 
-        assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(result.detail()).doesNotContain("settlement");
-        assertThat(commandTypes()).startsWith(CommandType.CANCEL_ALL_DAY.wireValue());
-        assertThat(volumes.getOrCreate(7, EQUITY).dailyCumQty()).isZero();
+        shards.up(1);
+        awaitOutcome(run, Outcome.COMPLETED);
+        assertThat(settlement.settled).containsExactly(MONDAY);
     }
 
     @Test
-    @DisplayName("a run whose cancel is not taken fails and can be started again")
-    void aRunWhoseCancelIsNotTakenFailsAndCanBeStartedAgain() {
+    @DisplayName("after a starting point the first close settles the trading days after it")
+    void afterAStartingPointTheFirstCloseSettlesTheDaysAfterIt() {
+        now.set(instant(MONDAY, 12, 0));
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-        transport.accept = false;
-
-        Result failed = run.run(MONDAY, "operator", "queue full");
-
-        assertThat(failed.outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(ledger.lastCompleted()).as("not recorded as done").isNull();
-        assertThat(settled).isEmpty();
-
-        transport.accept = true;
-        assertThat(run.run(MONDAY, "operator", "again").outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(run.catchUp()).isNotNull();
+        now.set(instant(TUESDAY, 18, 0));
+        run.run(TUESDAY, "operator", "the first close");
+        assertThat(settlement.settled).as("Monday and Tuesday, after Friday's starting point")
+                .containsExactly(MONDAY, TUESDAY);
     }
 
     @Test
-    @DisplayName("a run whose settlement fails fails and is not recorded")
-    void aRunWhoseSettlementFailsFailsAndIsNotRecorded() {
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
-                date -> {
-                    throw new IllegalStateException("disk full");
-                }, Trigger.SCHEDULE);
+    @DisplayName("a shard not yet heard of settles nothing")
+    void aShardNotYetHeardOfSettlesNothing() {
+        days = new ShardDays(2);
+        shards = new FakeShards(days);
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        days.onDayClosed(0, closedRecord(MONDAY));
+        assertThat(run.settleClosedDates()).isEqualTo("nothing every shard has closed yet");
+        assertThat(settlement.settled).isEmpty();
+    }
+
+    @Test
+    @DisplayName("the poller that delivers the last answer does not wait while the run settles")
+    void thePollerThatDeliversTheLastAnswerDoesNotWaitWhileTheRunSettles() throws Exception {
+        java.util.concurrent.CountDownLatch settling = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch delivered = new java.util.concurrent.CountDownLatch(1);
+        EndOfDayRun.Settlement slow = new EndOfDayRun.Settlement() {
+            @Override
+            public void settle(final LocalDate businessDate) {
+                settling.countDown();
+                try {
+                    release.await();
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            @Override
+            public boolean isSettled(final LocalDate businessDate) {
+                return false;
+            }
+        };
+        // The shard answers on another thread, as the outbound poller does.
+        com.soliscode.market.api.Transport<MatchingCommand, com.soliscode.market.api.MatchingEvent> poller =
+                new com.soliscode.market.api.Transport<>() {
+                    @Override
+                    public boolean send(final MatchingCommand command) {
+                        if (command.commandType() == CommandType.CLOSE_DAY.wireValue()) {
+                            long id = command.orderId();
+                            Thread answer = new Thread(() -> {
+                                com.soliscode.market.transport.inprocess.MutableMatchingEvent event =
+                                        closedRecord(MONDAY);
+                                event.fillId(id);
+                                days.onDayClosed(0, event);
+                                delivered.countDown();
+                            });
+                            answer.start();
+                        }
+                        return true;
+                    }
+
+                    @Override
+                    public com.soliscode.market.api.@Nullable MatchingEvent poll() {
+                        return null;
+                    }
+
+                    @Override
+                    public int drain(final java.util.function.Consumer<com.soliscode.market.api.MatchingEvent> h,
+                            final int limit) {
+                        return 0;
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+                };
+        EndOfDayRun run = new EndOfDayRun(poller, VenueCommandSender.direct(poller, 1L), days, List.of(EQUITY),
+                sessions(), clock(), slow, Trigger.SCHEDULE, null, Duration.ofSeconds(5));
         endOfDay = run;
-
-        Result failed = run.run(MONDAY, "operator", "test");
-
-        assertThat(failed.outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(failed.detail()).contains("disk full");
-        assertThat(ledger.lastCompleted()).isNull();
+        Thread running = new Thread(() -> run.run(MONDAY, "operator", "test"));
+        running.start();
+        assertThat(settling.await(5, java.util.concurrent.TimeUnit.SECONDS)).as("the run settles").isTrue();
+        assertThat(delivered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                .as("the answer's delivery returned while the run still settles").isTrue();
+        release.countDown();
+        running.join(5_000L);
     }
 
     @Test
-    @DisplayName("a run whose end-of-day marker is not taken fails")
-    void aRunWhoseEndOfDayMarkerIsNotTakenFails() {
+    @DisplayName("two closes waiting on a shard each complete their own run when it answers")
+    void twoClosesWaitingOnAShardEachCompleteTheirOwnRun() {
+        days = new ShardDays(2);
+        shards = new FakeShards(days);
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-        transport.remaining = 1;
+        shards.down(1);
+        assertThat(run.run(MONDAY, "operator", "monday").outcome()).isEqualTo(Outcome.WAITING);
+        now.set(instant(TUESDAY, 18, 0));
+        assertThat(run.run(TUESDAY, "operator", "tuesday").outcome()).isEqualTo(Outcome.WAITING);
+        assertThat(run.run(MONDAY, "operator", "monday again").outcome()).as("Monday still waits, not sent again")
+                .isEqualTo(Outcome.WAITING);
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).hasSize(2);
 
-        Result failed = run.run(MONDAY, "operator", "queue full");
-
-        assertThat(failed.outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(failed.detail()).isEqualTo("the end-of-day marker was not taken; try again");
-        assertThat(settled).isEmpty();
-        assertThat(ledger.lastCompleted()).isNull();
+        shards.up(1);
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (settlement.settled.size() < 2) {
+            assertThat(System.nanoTime()).as("both dates settle").isLessThan(deadline);
+            LockSupport.parkNanos(5_000_000L);
+        }
+        assertThat(settlement.settled).containsExactly(MONDAY, TUESDAY);
     }
 
     @Test
-    @DisplayName("the RFQ engine is sent the end of the day after matching and a refusal fails the run")
-    void theRfqEngineIsSentTheEndOfTheDayAfterMatchingAndARefusalFailsTheRun() {
+    @DisplayName("a trigger sends again an RFQ cut that was refused after every shard closed the date")
+    void aTriggerSendsAgainARefusedRfqCut() {
+        EndOfDayRun run = endOfDay(Trigger.ADMIN_CUT, LocalTime.of(17, 30));
+        java.util.concurrent.atomic.AtomicLong latest = new java.util.concurrent.atomic.AtomicLong(20260102L);
+        java.util.concurrent.atomic.AtomicBoolean refuse = new java.util.concurrent.atomic.AtomicBoolean(true);
+        run.setRfqCut(date -> {
+            rfqCuts.add(date);
+            if (refuse.get()) {
+                return false;
+            }
+            latest.set(date);
+            return true;
+        });
+        run.setRfqLatestMarker(latest::get);
+        run.run(MONDAY, "operator", "monday"); // the shard closes Monday, the RFQ cut is refused
+        refuse.set(false);
+        rfqCuts.clear();
+        run.onAdminCutCheck();
+        assertThat(rfqCuts).as("Monday's RFQ cut goes again").containsExactly(20260105L);
+    }
+
+    // ---- RFQ cuts ----
+
+    @Test
+    @DisplayName("the RFQ cut goes with the close and the missing dates' cuts go before it in date order")
+    void theRfqCutGoesWithTheCloseAndMissingCutsGoBefore() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.setRfqCut(date -> rfqCuts.add(date));
+        run.setRfqLatestMarker(() -> 20260102L);
+        now.set(instant(WEDNESDAY, 18, 0));
+
+        run.run(WEDNESDAY, "operator", "test");
+
+        assertThat(rfqCuts).containsExactly(20260105L, 20260106L, 20260107L);
+    }
+
+    @Test
+    @DisplayName("with no RFQ marker yet a refused first cut goes before a later date's")
+    void withNoRfqMarkerYetARefusedFirstCutGoesBeforeALaterDates() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        java.util.concurrent.atomic.AtomicBoolean refuse = new java.util.concurrent.atomic.AtomicBoolean(true);
+        run.setRfqCut(date -> {
+            rfqCuts.add(date);
+            return !refuse.get();
+        });
+        run.setRfqLatestMarker(() -> 0L); // the source has no marker: Monday's was refused
+        run.run(MONDAY, "operator", "monday");
+        refuse.set(false);
+        rfqCuts.clear();
+        now.set(instant(TUESDAY, 18, 0));
+        run.run(TUESDAY, "operator", "tuesday");
+        assertThat(rfqCuts).as("Monday's first, then Tuesday's").containsExactly(20260105L, 20260106L);
+    }
+
+    @Test
+    @DisplayName("a refused RFQ cut leaves the run incomplete even without settlement")
+    void aRefusedRfqCutLeavesTheRunIncomplete() {
+        EndOfDayRun run = new EndOfDayRun(shards, VenueCommandSender.direct(shards, 1L), days,
+                List.of(EQUITY, FUTURES), sessions(), clock(), null, Trigger.SCHEDULE, null, Duration.ofMillis(200));
+        endOfDay = run;
         run.setRfqCut(date -> false);
-
-        Result failed = run.run(MONDAY, "operator", "rfq queue full");
-
-        assertThat(failed.outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(failed.detail()).isEqualTo("the RFQ end-of-day marker was not taken; try again");
-        assertThat(settled).isEmpty();
-
-        List<Long> rfqCuts = new ArrayList<>();
-        run.setRfqCut(rfqCuts::add);
-        assertThat(run.run(MONDAY, "operator", "again").outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(rfqCuts).containsExactly(20260105L);
+        Result result = run.run(MONDAY, "operator", "test");
+        assertThat(result.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(shards.closedDate(0)).as("the close itself stands").isEqualTo(20260105L);
     }
 
     @Test
-    @DisplayName("an instrument whose pre-open is not taken is not counted")
-    void anInstrumentWhosePreOpenIsNotTakenIsNotCounted() {
+    @DisplayName("a refused RFQ cut stops the later ones")
+    void aRefusedRfqCutStopsTheLaterOnes() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-        transport.remaining = 3;
+        run.setRfqCut(date -> {
+            rfqCuts.add(date);
+            return date != 20260105L;
+        });
+        run.setRfqLatestMarker(() -> 20260102L);
+        now.set(instant(TUESDAY, 18, 0));
 
-        Result result = run.run(MONDAY, "operator", "queue fills");
+        Result result = run.run(TUESDAY, "operator", "test");
 
-        assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(result.detail()).endsWith(", 1 instrument(s) moved to PRE_OPEN");
-        assertThat(preOpened()).containsExactly(EQUITY);
+        assertThat(rfqCuts).as("Tuesday's not sent after Monday's was refused").containsExactly(20260105L);
+        assertThat(result.detail()).contains("the RFQ cut for 2026-01-05 was not taken");
     }
 
     // ---- the schedule's trigger ----
 
     @Test
-    @DisplayName("when an instruments day ends its day orders are cancelled and the run waits for the last instrument")
-    void whenAnInstrumentsDayEndsItsDayOrdersAreCancelledAndTheRunWaitsForTheLastInstrument() {
-        ledger.markCompleted(FRIDAY);
+    @DisplayName("when an instruments day ends its day orders are cancelled and the run waits for the last")
+    void whenAnInstrumentsDayEndsItsDayOrdersAreCancelledAndTheRunWaitsForTheLast() {
+        now.set(instant(MONDAY, 16, 40));
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
 
-        // 16:30: the equity instrument's post-close ends.
-        now.set(instant(MONDAY, 16, 30));
         run.onInstrumentClosed(EQUITY);
+        assertThat(shards.ofType(CommandType.CANCEL_ALL_DAY)).singleElement()
+                .satisfies(c -> assertThat(c.instrumentId()).isEqualTo(EQUITY));
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).isEmpty();
 
-        assertThat(transport.commands).hasSize(1);
-        MatchingCommand equityCancel = transport.commands.peek();
-        assertThat(equityCancel.commandType()).isEqualTo(CommandType.CANCEL_ALL_DAY.wireValue());
-        assertThat(equityCancel.instrumentId()).isEqualTo(EQUITY);
-        assertThat(equityCancel.quantity()).as("that instrument only").isEqualTo(1L);
-        assertThat(run.lastResult()).as("the futures instrument still trades").isNull();
-
-        // 17:10: the futures instrument's post-close ends. That was the last one.
-        now.set(instant(MONDAY, 17, 10));
+        now.set(instant(MONDAY, 17, 15));
         run.onInstrumentClosed(FUTURES);
+        awaitOutcome(run, Outcome.COMPLETED);
+        assertThat(shards.closedDate(0)).isEqualTo(20260105L);
 
-        awaitResult(run);
-        assertThat(run.lastResult().outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(run.lastResult().businessDate()).isEqualTo(MONDAY);
-        assertThat(settled).containsExactly(MONDAY);
-        assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);
+        shards.commands.clear();
+        run.onInstrumentClosed(FUTURES);
+        LockSupport.parkNanos(50_000_000L);
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).as("a later close of a closed date sends nothing")
+                .isEmpty();
     }
 
     @Test
     @DisplayName("an instrument closed before its day has ended is not at its end of day")
     void anInstrumentClosedBeforeItsDayHasEndedIsNotAtItsEndOfDay() {
-        ledger.markCompleted(FRIDAY);
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
-                settled::add, Trigger.SCHEDULE);
-        endOfDay = run;
-
-        // An operator closes it at noon.
         now.set(instant(MONDAY, 12, 0));
-        run.onInstrumentClosed(EQUITY);
-        // The closing uncross at 16:00 leaves it CLOSED; its post-close ends at 16:30.
-        now.set(instant(MONDAY, 16, 0));
-        run.onInstrumentClosed(EQUITY);
-
-        assertThat(transport.commands).isEmpty();
-        assertThat(run.lastResult()).isNull();
+        endOfDay(Trigger.SCHEDULE).onInstrumentClosed(EQUITY);
+        assertThat(shards.commands).isEmpty();
     }
 
     @Test
     @DisplayName("a close inside a later session is not the end of an earlier day")
     void aCloseInsideALaterSessionIsNotTheEndOfAnEarlierDay() {
-        // No end of day on record at all, and it is Tuesday 16:00: the closing uncross has left
-        // the instrument CLOSED, half an hour before its day ends. The last day that ended is
-        // Monday, but Tuesday's session has opened since: this close is Tuesday's.
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
-                settled::add, Trigger.SCHEDULE);
+        // Tuesday 16:00: the closing uncross has left the instrument CLOSED, half an hour before its day
+        // ends. The last day that ended is Monday, but Tuesday's session has opened since: this close is Tuesday's.
+        EndOfDayRun run = new EndOfDayRun(shards, VenueCommandSender.direct(shards, 1L), days, List.of(EQUITY),
+                sessions(), clock(), settlement, Trigger.SCHEDULE, null, Duration.ofMillis(200));
         endOfDay = run;
         now.set(instant(TUESDAY, 16, 0));
-
         run.onInstrumentClosed(EQUITY);
         LockSupport.parkNanos(100_000_000L);
+        assertThat(shards.commands).isEmpty();
 
-        assertThat(transport.commands).isEmpty();
-        assertThat(run.lastResult()).isNull();
-
-        // At 16:30 its day ends.
         now.set(instant(TUESDAY, 16, 30));
         run.onInstrumentClosed(EQUITY);
-        awaitResult(run);
+        awaitOutcome(run, Outcome.COMPLETED);
         assertThat(run.lastResult().businessDate()).isEqualTo(TUESDAY);
-    }
-
-    @Test
-    @DisplayName("the same close reported twice starts one run")
-    void theSameCloseReportedTwiceStartsOneRun() {
-        ledger.markCompleted(FRIDAY);
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY), sessions(), clock(), ledger,
-                settled::add, Trigger.SCHEDULE);
-        endOfDay = run;
-        now.set(instant(MONDAY, 16, 30));
-
-        run.onInstrumentClosed(EQUITY);
-        awaitResult(run);
-        run.onInstrumentClosed(EQUITY);
-        LockSupport.parkNanos(100_000_000L);
-
-        assertThat(settled).containsExactly(MONDAY);
     }
 
     @Test
     @DisplayName("with the manual trigger a close starts nothing")
     void withTheManualTriggerACloseStartsNothing() {
-        ledger.markCompleted(FRIDAY);
+        now.set(instant(MONDAY, 17, 15));
         EndOfDayRun run = endOfDay(Trigger.MANUAL);
-        now.set(instant(MONDAY, 17, 10));
-
         run.onInstrumentClosed(EQUITY);
         run.onInstrumentClosed(FUTURES);
-        LockSupport.parkNanos(100_000_000L);
-
-        assertThat(transport.commands).isEmpty();
-        assertThat(run.lastResult()).isNull();
-        assertThat(run.run(MONDAY, "operator", "by hand").outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(shards.commands).isEmpty();
     }
 
     // ---- start-up ----
 
     @Test
-    @DisplayName("at start up a missed end of day is run")
-    void atStartUpAMissedEndOfDayIsRun() {
-        ledger.markCompleted(FRIDAY);
-        // Tuesday 10:00: Monday's end of day was missed.
-        now.set(instant(TUESDAY, 10, 0));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        Result caughtUp = run.catchUp();
-
-        assertThat(caughtUp).isNotNull();
-        assertThat(caughtUp.outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(caughtUp.businessDate()).isEqualTo(MONDAY);
-        assertThat(commandTypes()).as("mid-session: Day orders cancelled, the day's end marked, no instrument moved "
-                + "to PRE_OPEN")
-                .containsExactly(CommandType.CANCEL_ALL_DAY.wireValue(), CommandType.EOD_CUT.wireValue());
-    }
-
-    /// T-0254: every trading day the ledger is behind on is run, oldest first, each on its own.
-    @Test
-    @DisplayName("at start up several missed days are run in order each on its own")
-    void atStartUpSeveralMissedDaysAreRunInOrderEachOnItsOwn() {
-        ledger.markCompleted(FRIDAY);
-        // Thursday 10:00: Monday's, Tuesday's and Wednesday's ends of day were missed.
-        now.set(instant(THURSDAY, 10, 0));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-        assertThat(run.tradingDaysBehind(now.get())).isEqualTo(3);
-        assertThat(run.timedTask().lastOutcome())
-                .isEqualTo(TimedTaskStatus.NOT_YET + "; behind: 3 trading day(s) not run");
-
-        Result last = run.catchUp();
-
-        assertThat(last).isNotNull();
-        assertThat(last.businessDate()).isEqualTo(WEDNESDAY);
-        assertThat(settled).containsExactly(MONDAY, TUESDAY, WEDNESDAY);
-        assertThat(ledger.lastCompleted()).isEqualTo(WEDNESDAY);
-        assertThat(run.tradingDaysBehind(now.get())).isZero();
-        assertThat(run.timedTask().lastOutcome()).endsWith("; up to date");
-    }
-
-    /// T-0254: a day that fails stops the catch-up; the days after it wait for the next trigger.
-    @Test
-    @DisplayName("a failing day stops the catch up and the next trigger resumes there")
-    void aFailingDayStopsTheCatchUpAndTheNextTriggerResumesThere() {
-        ledger.markCompleted(FRIDAY);
-        now.set(instant(THURSDAY, 10, 0));
-        boolean[] failTuesday = {true};
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY, FUTURES), sessions(), clock(), ledger,
-                date -> {
-                    if (failTuesday[0] && date.equals(TUESDAY)) {
-                        throw new IllegalStateException("disk full");
-                    }
-                    settled.add(date);
-                }, Trigger.SCHEDULE);
-        endOfDay = run;
-
-        List<Result> first = run.catchUpTo(WEDNESDAY, "start-up", "test");
-
-        assertThat(first).extracting(Result::outcome).containsExactly(Outcome.COMPLETED, Outcome.FAILED);
-        assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);
-        failTuesday[0] = false;
-        assertThat(run.catchUpTo(WEDNESDAY, "start-up", "again")).extracting(Result::businessDate)
-                .containsExactly(TUESDAY, WEDNESDAY);
-        assertThat(settled).containsExactly(MONDAY, TUESDAY, WEDNESDAY);
-    }
-
-    /// T-0254: the schedule's trigger runs a day missed while the venue ran before the day that
-    /// just ended.
-    @Test
-    @DisplayName("the schedules trigger catches up a day missed while the venue ran")
-    void theSchedulesTriggerCatchesUpADayMissedWhileTheVenueRan() {
-        ledger.markCompleted(FRIDAY);
-        // Tuesday 18:00: Monday's end of day did not run; Tuesday's day has just ended.
-        now.set(instant(TUESDAY, 18, 0));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        run.onInstrumentClosed(EQUITY);
-        run.onInstrumentClosed(FUTURES);
-        awaitCompleted(TUESDAY);
-
-        assertThat(settled).containsExactly(MONDAY, TUESDAY);
-    }
-
-    @Test
-    @DisplayName("at start up with the last day completed nothing is run")
-    void atStartUpWithTheLastDayCompletedNothingIsRun() {
-        ledger.markCompleted(MONDAY);
-        now.set(instant(TUESDAY, 10, 0));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        assertThat(run.catchUp()).isNull();
-        assertThat(transport.commands).isEmpty();
-    }
-
-    @Test
-    @DisplayName("at start up a venue with no record starts from the last day that ended and runs nothing")
-    void atStartUpAVenueWithNoRecordStartsFromTheLastDayThatEndedAndRunsNothing() {
-        now.set(instant(TUESDAY, 10, 0));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        assertThat(run.catchUp()).isNull();
-
-        assertThat(transport.commands).isEmpty();
-        assertThat(ledger.lastCompleted()).isEqualTo(MONDAY);
-    }
-
-    @Test
-    @DisplayName("at start up a venue with no record started after the close runs the day that just ended")
-    void atStartUpAVenueWithNoRecordStartedAfterTheCloseRunsTheDayThatJustEnded() {
-        // Monday 18:00: both instruments' days have ended.
-        now.set(instant(MONDAY, 18, 0));
-        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        Result result = run.catchUp();
-
+    @DisplayName("at start up after the close the day that ended is closed as an ordinary close")
+    void atStartUpAfterTheCloseTheDayThatEndedIsClosed() {
+        Result result = endOfDay(Trigger.SCHEDULE).catchUp();
         assertThat(result).isNotNull();
         assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
-        assertThat(result.businessDate()).isEqualTo(MONDAY);
-        assertThat(preOpened()).containsExactly(EQUITY, FUTURES);
-        assertThat(run.catchUp()).as("once").isNull();
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).singleElement()
+                .satisfies(c -> assertThat(c.quantity()).as("not a start: the venue is outside its hours").isZero());
     }
+
+    @Test
+    @DisplayName("on a cluster the start-up runs on the end-of-day thread after the read-back")
+    void onAClusterTheStartUpRunsOnTheEndOfDayThread() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.catchUpLater();
+        awaitOutcome(run, Outcome.COMPLETED);
+        assertThat(shards.closedDate(0)).isEqualTo(20260105L);
+    }
+
+    @Test
+    @DisplayName("at start up inside trading hours a new venue takes the last day as its starting point")
+    void atStartUpInsideTradingHoursANewVenueTakesTheLastDayAsItsStartingPoint() {
+        now.set(instant(TUESDAY, 12, 0));
+        Result result = endOfDay(Trigger.SCHEDULE).catchUp();
+        assertThat(result).isNotNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.STARTED);
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).singleElement()
+                .satisfies(c -> assertThat(c.quantity()).as("a start").isEqualTo(1L));
+        assertThat(settlement.settled).as("a starting point settles nothing").isEmpty();
+    }
+
+    @Test
+    @DisplayName("at start up inside trading hours a shard behind is closed as usual")
+    void atStartUpInsideTradingHoursAShardBehindIsClosedAsUsual() {
+        shards.closedBefore(0, FRIDAY);
+        settlement.files.add(FRIDAY);
+        now.set(instant(TUESDAY, 12, 0));
+        Result result = endOfDay(Trigger.SCHEDULE).catchUp();
+        assertThat(result).isNotNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(shards.closedDate(0)).isEqualTo(20260105L);
+        assertThat(settlement.settled).containsExactly(MONDAY);
+    }
+
+    @Test
+    @DisplayName("a restart before the first close after a start settles nothing")
+    void aRestartBeforeTheFirstCloseAfterAStartSettlesNothing() {
+        now.set(instant(TUESDAY, 12, 0));
+        endOfDay(Trigger.SCHEDULE).catchUp();
+        restart();
+        Result result = endOfDay(Trigger.SCHEDULE).catchUp();
+        assertThat(result).isNotNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.STARTED);
+        assertThat(settlement.settled).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a restart after settlement failed settles the owed date first")
+    void aRestartAfterSettlementFailedSettlesTheOwedDateFirst() {
+        shards.closedBefore(0, FRIDAY);
+        settlement.files.add(FRIDAY);
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        settlement.failing.add(MONDAY);
+        run.run(MONDAY, "operator", "monday");
+        settlement.failing.clear();
+
+        restart();
+        now.set(instant(TUESDAY, 18, 0));
+        Result result = endOfDay(Trigger.SCHEDULE).catchUp();
+        assertThat(result).isNotNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(settlement.settled).as("Monday, then Tuesday").containsExactly(MONDAY, TUESDAY);
+    }
+
+    @Test
+    @DisplayName("at start up with every shard closed the owed steps are done again")
+    void atStartUpWithEveryShardClosedTheOwedStepsAreDoneAgain() {
+        shards.closedBefore(0, MONDAY);
+        Result result = endOfDay(Trigger.SCHEDULE).catchUp();
+        assertThat(result).isNotNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.ALREADY_COMPLETED);
+        assertThat(preOpened()).as("the move, which the process cannot know was made").containsExactly(EQUITY,
+                FUTURES);
+        assertThat(settlement.settled).containsExactly(MONDAY);
+    }
+
+    // ---- the rest ----
 
     @Test
     @DisplayName("the last day that ended is the one every instrument has finished")
     void theLastDayThatEndedIsTheOneEveryInstrumentHasFinished() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-
-        // 16:40 on Monday: the futures instrument has not finished Monday.
         assertThat(run.lastDayEnded(instant(MONDAY, 16, 40))).isEqualTo(FRIDAY);
-        assertThat(run.lastDayEnded(instant(MONDAY, 17, 10))).isEqualTo(MONDAY);
-        // Over the weekend it is still Friday.
-        assertThat(run.lastDayEnded(instant(LocalDate.of(2026, 1, 4), 12, 0))).isEqualTo(FRIDAY);
-        now.set(instant(MONDAY, 12, 0));
-        assertThat(run.defaultBusinessDate()).isEqualTo(FRIDAY);
+        assertThat(run.lastDayEnded(instant(MONDAY, 17, 15))).isEqualTo(MONDAY);
     }
 
-    // ---- what it says about itself ----
-
     @Test
-    @DisplayName("the run is a timed task that says what it last did")
-    void theRunIsATimedTaskThatSaysWhatItLastDid() {
+    @DisplayName("the run is a timed task that says where the shards are")
+    void theRunIsATimedTaskThatSaysWhereTheShardsAre() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
-        assertThat(run.timedTask().name()).isEqualTo("end-of-day/run/SCHEDULE/last-completed-none");
         assertThat(run.timedTask().lastOutcome()).isEqualTo(TimedTaskStatus.NOT_YET);
-
+        assertThat(run.tradingDaysBehind(now.get())).as("not known yet").isEqualTo(-1);
         run.run(MONDAY, "operator", "test");
-
-        TimedTaskStatus status = run.timedTask();
-        assertThat(status.name()).isEqualTo("end-of-day/run/SCHEDULE/last-completed-2026-01-05");
-        assertThat(status.lastFired()).isEqualTo(now.get());
-        assertThat(status.lastOutcome()).startsWith("COMPLETED for 2026-01-05");
+        assertThat(run.timedTask().name()).contains("closed-by-every-shard-2026-01-05");
+        assertThat(run.timedTask().lastOutcome()).contains("COMPLETED").contains("up to date");
     }
 
     @Test
-    @DisplayName("T-0522: a gateway other than gateway 1 sends nothing: its triggers do nothing, an operator's run is "
-            + "refused, and at gateway 1's cut it resets its daily volumes and records the date, once")
-    void aFollowerRunsOnlyTheLocalStepsAtTheCut() {
+    @DisplayName("T-0522: a gateway other than gateway 1 sends nothing")
+    void aGatewayOtherThanGatewayOneSendsNothing() {
         EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
         run.follow();
-        assertThat(run.isFollower()).isTrue();
-        volumes.onFill(1, EQUITY, 100L, 1_000L);
-
+        assertThat(run.run(MONDAY, "operator", "test").outcome()).isEqualTo(Outcome.FAILED);
         assertThat(run.catchUp()).isNull();
-        assertThat(run.onAdminCutCheck()).isNull();
+        now.set(instant(MONDAY, 17, 15));
         run.onInstrumentClosed(EQUITY);
-        assertThat(run.run(LocalDate.of(2026, 1, 5), "ops", "test").outcome()).isEqualTo(Outcome.FAILED);
-        assertThat(transport.commands).as("a follower sends no command").isEmpty();
-        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).isEqualTo(100L);
+        run.onInstrumentClosed(FUTURES);
+        assertThat(shards.commands).isEmpty();
+    }
 
-        run.onCut(LocalDate.of(2026, 1, 5));
-        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).as("reset at the cut").isZero();
-        assertThat(ledger.isCompleted(LocalDate.of(2026, 1, 5))).isTrue();
-        volumes.onFill(1, EQUITY, 7L, 70L);
-        run.onCut(LocalDate.of(2026, 1, 5));
-        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).as("the same cut seen again changes nothing")
-                .isEqualTo(7L);
+    @Test
+    @DisplayName("a spare that has not read its state back sends nothing and its triggers do nothing")
+    void aSpareSendsNothing() {
+        VenueCommandSender spare = VenueCommandSender.cluster(1, new VenueCommandSender.Shards() {
+            @Override
+            public int count() {
+                return 1;
+            }
 
-        EndOfDayRun gatewayOne = endOfDay(Trigger.SCHEDULE);
-        gatewayOne.onCut(LocalDate.of(2026, 1, 6));
-        assertThat(volumes.getOrCreate(1, EQUITY).dailyCumQty()).as("gateway 1's run resets; its cut does nothing")
-                .isEqualTo(7L);
+            @Override
+            public int offer(final int shard, final MatchingCommand command) {
+                throw new AssertionError("a spare offers nothing");
+            }
+        });
+        EndOfDayRun run = new EndOfDayRun(shards, spare, days, List.of(EQUITY, FUTURES), sessions(), clock(),
+                settlement, Trigger.ADMIN_CUT, LocalTime.of(17, 30), Duration.ofMillis(200));
+        endOfDay = run;
+        assertThat(run.run(MONDAY, "operator", "test").outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(run.onAdminCutCheck()).isNull();
+        EndOfDayRun scheduled = new EndOfDayRun(shards, spare, days, List.of(EQUITY, FUTURES), sessions(), clock(),
+                settlement, Trigger.SCHEDULE, null, Duration.ofMillis(200));
+        now.set(instant(MONDAY, 17, 15));
+        scheduled.onInstrumentClosed(EQUITY);
+        assertThat(shards.commands).as("a spare's triggers send nothing").isEmpty();
+        scheduled.stop();
+        spare.stop();
+    }
+
+    @Test
+    @DisplayName("the test reset forgets the shards' dates")
+    void theTestResetForgetsTheShardsDates() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.run(MONDAY, "operator", "test");
+        run.reset();
+        assertThat(days.closedByAll()).isNull();
+        assertThat(run.lastResult()).isNull();
+    }
+
+    @Test
+    @DisplayName("the shard days keep each shard's state from its records")
+    void theShardDaysKeepEachShardsStateFromItsRecords() {
+        days = new ShardDays(2);
+        shards = new FakeShards(days);
+        shards.closedBefore(1, MONDAY);
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.run(MONDAY, "operator", "test");
+        assertThat(days.closedByAll()).isEqualTo(MONDAY);
+        ShardDays.Day[] each = days.days();
+        assertThat(each[0]).isNotNull();
+        assertThat(each[0].firstClosedDate()).isEqualTo(DayClose.toNumber(MONDAY));
     }
 
     // ---- helpers ----
 
+    /// A new process: a new view of the shards, the same shards and files.
+    private void restart() {
+        if (endOfDay != null) {
+            endOfDay.stop();
+        }
+        ShardDays fresh = new ShardDays(days.shards());
+        FakeShards same = shards;
+        days = fresh;
+        shards = new FakeShards(fresh);
+        shards.copyStateFrom(same);
+    }
+
     private EndOfDayRun endOfDay(final Trigger trigger) {
-        EndOfDayRun run = new EndOfDayRun(transport, volumes, List.of(EQUITY, FUTURES), sessions(), clock(),
-                ledger, settled::add, trigger);
+        return endOfDay(trigger, null);
+    }
+
+    private EndOfDayRun endOfDay(final Trigger trigger, final @Nullable LocalTime cut) {
+        EndOfDayRun run = new EndOfDayRun(shards, VenueCommandSender.direct(shards, 1L), days,
+                List.of(EQUITY, FUTURES), sessions(), clock(), settlement, trigger, cut, Duration.ofMillis(200));
         endOfDay = run;
         return run;
     }
@@ -552,65 +720,31 @@ class EndOfDayRunTest {
         });
     }
 
-    private List<Integer> commandTypes() {
-        return transport.commands.stream().map(MatchingCommand::commandType).toList();
-    }
-
     private List<Integer> preOpened() {
-        return transport.commands.stream()
+        return shards.commands.stream()
                 .filter(c -> c.commandType() == CommandType.STATE_TRANSITION.wireValue()
                         && c.quantity() == TradingState.PRE_OPEN.wireValue())
                 .map(MatchingCommand::instrumentId).toList();
     }
 
-    private static void awaitResult(final EndOfDayRun run) {
+    private static void awaitOutcome(final EndOfDayRun run, final Outcome outcome) {
         long deadline = System.nanoTime() + 5_000_000_000L;
-        while (run.lastResult() == null) {
-            assertThat(System.nanoTime()).as("the scheduled run finishes").isLessThan(deadline);
+        while (run.lastResult() == null || run.lastResult().outcome() != outcome) {
+            assertThat(System.nanoTime()).as("the run comes to %s", outcome).isLessThan(deadline);
             LockSupport.parkNanos(5_000_000L);
         }
     }
 
-    private void awaitCompleted(final LocalDate date) {
-        long deadline = System.nanoTime() + 5_000_000_000L;
-        while (!date.equals(ledger.lastCompleted())) {
-            assertThat(System.nanoTime()).as("the end of day of %s completes", date).isLessThan(deadline);
-            LockSupport.parkNanos(5_000_000L);
-        }
+    private static com.soliscode.market.transport.inprocess.MutableMatchingEvent closedRecord(final LocalDate date) {
+        com.soliscode.market.transport.inprocess.MutableMatchingEvent event =
+                new com.soliscode.market.transport.inprocess.MutableMatchingEvent();
+        event.eventType(com.soliscode.market.api.EventType.DAY_CLOSED.wireValue()).execType(DayClose.CLOSED)
+                .fillPrice(DayClose.toNumber(date)).fillQuantity(DayClose.toNumber(date))
+                .orderId(DayClose.toNumber(date));
+        return event;
     }
 
     private static Instant instant(final LocalDate date, final int hour, final int minute) {
         return ZonedDateTime.of(date, LocalTime.of(hour, minute), NY).toInstant();
-    }
-
-    private static final class RecordingTransport implements Transport<MatchingCommand, MatchingEvent> {
-        private final ConcurrentLinkedQueue<MatchingCommand> commands = new ConcurrentLinkedQueue<>();
-        private volatile boolean accept = true;
-        /// How many more commands are taken.
-        private volatile int remaining = Integer.MAX_VALUE;
-
-        @Override
-        public boolean send(final MatchingCommand command) {
-            boolean taken = accept && remaining > 0;
-            if (taken) {
-                remaining--;
-                commands.add(command);
-            }
-            return taken;
-        }
-
-        @Override
-        public @Nullable MatchingEvent poll() {
-            return null;
-        }
-
-        @Override
-        public int drain(final Consumer<MatchingEvent> handler, final int limit) {
-            return 0;
-        }
-
-        @Override
-        public void close() {
-        }
     }
 }

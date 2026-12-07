@@ -4,6 +4,8 @@
 > Status: In scope, not yet implemented.
 >
 > **As implemented (T-0238 to T-0248).** This design predates the implementation; where they differ, [requirements.md](../../system-design/features/029-end-of-day-processing/requirements.md) Rule EOD-1a is the reference. In particular: the end-of-day run (`EndOfDayRun`, session layer) has three triggers (`market.eod.trigger`: `SCHEDULE`, `MANUAL`, `ADMIN_CUT` with `market.eod.admin-cut-time`); it sends `CANCEL_ALL_DAY` and `EOD_CUT` through the matching command path (no sequencer injection port, T-0247) and settles up to the `EOD_CUT` marker; the daily volume counters are reset by each run. `market.eod.trigger-mode` and `market.eod.reset-time` are retired (T-0248).
+>
+> **As implemented (T-0523, ADR 061).** `EOD_CUT` (command and event) and the run's venue-wide `CANCEL_ALL_DAY` are replaced by one venue command, `CLOSE_DAY` (command type 9), answered by each shard's `DAY_CLOSED` (event type 7); `EndOfDayLedger`, `end-of-day.last` and `market.eod.state-dir` are removed, and no process saves a business date. The run's knowledge of each shard comes from its records, settlement settles each date every shard has closed that has no file, and the daily volumes are reset at each shard's close, from its record. "The end-of-day run, as implemented (T-0523)" below names the classes; where this design names `EOD_CUT`, `EodCutEvent` or the cut's injection, read it as that section says.
 
 ---
 
@@ -482,13 +484,36 @@ The two `EodEventSource` implementations designed below (`ChronicleQueueEodEvent
 In `market-eod`:
 
 - `EodWatermark` is now the record of the settlement cuts: `committed()` (cut position by business date) and `positionBefore(date)`. `FileEodWatermark` is used where persistence is enabled, `InMemoryEodWatermark` otherwise. `FileEodWatermark` caches nothing, and a cut that cannot be written is an error.
-- `EodProcessor.run(cutSeqNo, businessDate)` reads from `positionBefore(businessDate)` to the date's cut, or to the end of the source when the date has none (`cutSeqNo` 0: there is no `EOD_CUT` marker, #247), commits the cut, then writes the file. A file that cannot be written is an `UncheckedIOException`, which `EndOfDayRun` reports as `FAILED`. Busts and corrections are applied only for fills counted in the same run.
+- `EodProcessor.run(cutSeqNo, businessDate)` reads from `positionBefore(businessDate)` to the date's cut, or to the end of the source when the date has none (`cutSeqNo` 0: there is no `EOD_CUT` marker, #247; since T-0523 the marker is each shard's `DAY_CLOSED`), commits the cut, then writes the file. A file that cannot be written is an `UncheckedIOException`, which `EndOfDayRun` reports as `FAILED`. Busts and corrections are applied only for fills counted in the same run.
 - `TradeDates` maps a position to the business date whose cut closed it out.
 - `CsvSettlementFormat` ends every file with the trailer `TRAILER,RecordCount=N,ControlSum=S` (T-0252), and `EodProcessor` names the file `settlement_{businessDate}_{shardId}.csv`; a file under the earlier name `settlement-{businessDate}.csv` is not looked for. The continuous file is `continuous-settlement-{date}.csv`, not the `settlement_{today}_{shardId}.csv` of the flow below.
 - `SettlementPositionAccumulator.buildRecords` orders the records and takes the settlement date and symbol for each instrument.
 - `ContinuousSettlementJob` includes a fill on the day it matures only, applies corrections, and ignores a bust or correction of a fill that does not mature that day.
 
 Positions in `EodEventSource`: `seekTo(p)` starts after `p`, `hasNext(max)` is true while another event lies at or before `max`, `currentPosition()` is the position of the last event returned.
+
+### The end-of-day run, as implemented (T-0523, ADR 061)
+
+The run's behaviour is Feature 029 Rule EOD-1a ("As implemented (T-0523, ADR 061)"); the classes:
+
+| Module | Class | Role |
+|--------|-------|------|
+| `market-api` | `CommandType.CLOSE_DAY` (9), `EventType.DAY_CLOSED` (7), `EventType.STATE_ACK` (11) | The close (`price` the date `yyyymmdd`, `quantity` 1 for a start, `orderId` the venue command id), each shard's answer, and the echo of a venue-wide `STATE_TRANSITION` on a cluster (`api-contracts.md`). `EOD_CUT` is gone. |
+| `market-api` | `DayClose` | The outcomes of a `CLOSE_DAY` (already, closed, started, already at a starting point) and the reading of a `DAY_CLOSED` record; `endsDay` is true for closed only. |
+| `market-api` | `VenueCommandIds` | A venue command id, `[0:1][producer:12][count:51]`, carried in `orderId`; 0 is none. |
+| `market-matching` | `DayState` | The shard's closed date, whether it is a starting point, its starting point and its first close date; applies a `CLOSE_DAY` in log order. In the venue snapshot (version 5) and so in the cluster's (version 9); `RESET` clears it. `MatchingInstruments` writes the one `DAY_CLOSED` (off a cluster through the first instrument's route, on a cluster through the service's sink, so a shard with no instrument answers too); on a close each active instrument takes the command as its Day-order cancel. |
+| `market-cluster` | `VenueMarks` | For each producer, the highest venue command id the shard has applied; a venue command at or below it is passed over before the engine sees it, writing nothing. In the service's snapshot (version 9). |
+| `market-cluster` | `ClusterSessionTransport.offer` | Sends a command to a shard's client without waiting: `OFFERED`, `FULL` or `REFUSED`. |
+| `market-aggregation` | `VenueCommands` | The replica's view: each producer's mark in each shard, the outstanding venue commands rebuilt from their records, and each shard's day (`ShardDay`); in the checkpoint (format 7) and the read-back answer (protocol 5). |
+| `market-app` | `VenueCommandSender` | The one place in a gateway that sends a venue command: takes the id and queues the command for each shard under one lock, offers each queue every millisecond while it is not empty, and at a gateway's start takes up the read-back's outstanding commands first (`takeUp`). Off a cluster it sends at once, with an id from a count that starts at the venue clock's milliseconds. |
+| `market-app` | `ShardDays` | What the run knows of each shard, from its `DAY_CLOSED` records only (and the read-back at a gateway's start), in memory; collects the answers to one close, matched by its id (`expect`, `await`). Implements `ArtioOutboundEventPoller.DayClosedListener`. |
+| `market-app` | `EndOfDayRun` | Rewritten: sends `CLOSE_DAY` through the sender, then the RFQ cuts, waits up to `market.eod.close-timeout` (`EodProperties`, 30 s) and answers `COMPLETED`, `ALREADY_COMPLETED`, `STARTED`, `WAITING` (to the admin command as `ACCEPTED`, HTTP 202) or `FAILED`; then the move to `PRE_OPEN` and the settlement catch-up, which settles each trading date up to the latest every shard has closed that has no file (`EodController.isSettled`), from the shards' first settled date. `onCut` and every reset of the daily volumes are gone. |
+| `market-session` | `ArtioOutboundEventPoller.DayClosedListener` | The poller routes each `DAY_CLOSED`, with its shard, to the settlement capture, to the daily sequence reset (closed only, once for the last date closed) and to this listener; it passes over `STATE_ACK`. |
+| `market-session` | `DailyVolumeStore.resetInstruments` | Removes the rows of a shard's instruments at its close, by the instruments' route, on a cluster; off one, where one shard holds every instrument, `resetAll` at the close. Called from `EndOfDayConfiguration`'s `DAY_CLOSED` listener, not by the run. |
+| `market-eod` | `EodController.isSettled`, `EodProcessor.isSettled` | Whether a date's settlement file exists: the files are settlement's record of what is settled. `EodController.latestSettledDate` is removed. |
+| `market-app` | `SettlementRecordReader.covers`, `SettlementCuts` | A date ends, for each shard, at the first `DAY_CLOSED` with outcome closed whose range covers it, or at its started record; the later dates of one record take the same cut (empty). An RFQ marker ends every unsettled date up to its date. `SettlementCuts` remembers the range of the last cut it found, since the in-memory capture lets go of what a settled date read. |
+
+Removed: `EndOfDayLedger` (and `end-of-day.last`), `EndOfDayRun.onCut`, `EodController.latestSettledDate`, and the venue-wide `CANCEL_ALL_DAY` of the run. `TradingScheduler.runEndOfDayReset` resets no daily volume (its `DailyVolumeStore` parameter is kept and not used). `market.eod.state-dir` stops the venue at start-up (`MarketConfigValidator`).
 
 ### ChronicleQueueEodEventSource (`com.soliscode.market.eod`)
 
