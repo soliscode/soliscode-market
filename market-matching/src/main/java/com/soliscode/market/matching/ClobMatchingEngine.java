@@ -1368,6 +1368,11 @@ public final class ClobMatchingEngine implements MatchingEngine {
         private int accountId;
         private boolean replaceFill;
         private int sessionId;
+        /// T-0606 (ADR 064): the order's `ClOrdID` as bytes, its `ExecInst` flags and its firm, on a fill.
+        private final byte[] clOrdIdBytes = new byte[MatchingEvent.CL_ORD_ID_BYTES];
+        private int clOrdIdLength;
+        private int firmId;
+        private int execInstFlags;
 
         @Override public int eventType()              { return eventType; }
         @Override public long orderId()               { return orderId; }
@@ -1379,7 +1384,24 @@ public final class ClobMatchingEngine implements MatchingEngine {
         @Override public long eventSeqNo()            { return eventSeqNo; }
         @Override public long receiptTimestampNs()    { return receiptTimestampNs; }
         @Override public long executionTimestampNs()  { return executionTimestampNs; }
-        @Override public String clOrdId()             { return clOrdId; }
+        /// The `ClOrdID`; a fill's, held as bytes, is made into a `String` here, off the matching thread's
+        /// path (the matching thread reads [#clOrdIdBytes]).
+        @Override public String clOrdId() {
+            if (clOrdIdLength == 0 || !clOrdId.isEmpty()) {
+                return clOrdId;
+            }
+            return new String(clOrdIdBytes, 0, clOrdIdLength, java.nio.charset.StandardCharsets.US_ASCII);
+        }
+        @Override public int clOrdIdBytes(final byte[] dst) {
+            if (clOrdIdLength == 0) {
+                return MatchingEvent.asciiInto(clOrdId, dst);
+            }
+            int n = Math.min(clOrdIdLength, dst.length);
+            System.arraycopy(clOrdIdBytes, 0, dst, 0, n);
+            return n;
+        }
+        @Override public int firmId()                 { return firmId; }
+        @Override public int execInstFlags()          { return execInstFlags; }
         @Override public long fillId()                { return fillId; }
         @Override public int refusedCommandType()     { return refusedCommandType; }
         @Override public int refusalReason()          { return refusalReason; }
@@ -1388,6 +1410,16 @@ public final class ClobMatchingEngine implements MatchingEngine {
         @Override public int accountId()              { return accountId; }
         @Override public boolean isReplaceFill()      { return replaceFill; }
         @Override public int sessionId()              { return sessionId; }
+
+        /// T-0606 (ADR 064): a fill's order: its `ClOrdID` bytes, its `ExecInst` flags and its firm.
+        MutableMatchingEventImpl order(final byte[] bytes, final int length, final int flags, final int firm) {
+            System.arraycopy(bytes, 0, clOrdIdBytes, 0, length);
+            this.clOrdIdLength = length;
+            this.clOrdId = "";
+            this.execInstFlags = flags;
+            this.firmId = firm;
+            return this;
+        }
 
         /// T-0522: the session of the order the event belongs to.
         MutableMatchingEventImpl sessionId(final int v) {
@@ -1419,7 +1451,11 @@ public final class ClobMatchingEngine implements MatchingEngine {
         MutableMatchingEventImpl eventSeqNo(final long v)           { this.eventSeqNo = v; return this; }
         MutableMatchingEventImpl receiptTimestampNs(final long v)   { this.receiptTimestampNs = v; return this; }
         MutableMatchingEventImpl executionTimestampNs(final long v) { this.executionTimestampNs = v; return this; }
-        MutableMatchingEventImpl clOrdId(final String v)            { this.clOrdId = v != null ? v : ""; return this; }
+        MutableMatchingEventImpl clOrdId(final String v) {
+            this.clOrdId = v != null ? v : "";
+            this.clOrdIdLength = 0;
+            return this;
+        }
         MutableMatchingEventImpl fillId(final long v)               { this.fillId = v; return this; }
         /// T-0219: marks the event as the refusal of a cancel or cancel/replace request.
         MutableMatchingEventImpl refusal(final int commandType, final int reason) {
@@ -1440,6 +1476,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
             accountId = 0;
             replaceFill = false;
             sessionId = 0;
+            clOrdIdLength = 0;
+            firmId = 0;
+            execInstFlags = 0;
         }
 
         /// Copies every field from `src` into this entry (T-0147 — used by
@@ -1458,7 +1497,16 @@ public final class ClobMatchingEngine implements MatchingEngine {
             eventSeqNo           = src.eventSeqNo();
             receiptTimestampNs   = src.receiptTimestampNs();
             executionTimestampNs = src.executionTimestampNs();
-            clOrdId              = src.clOrdId();
+            if (src instanceof MutableMatchingEventImpl held) {
+                clOrdId = held.clOrdId;
+                clOrdIdLength = held.clOrdIdLength;
+                System.arraycopy(held.clOrdIdBytes, 0, clOrdIdBytes, 0, clOrdIdLength);
+            } else {
+                clOrdId = src.clOrdId();
+                clOrdIdLength = 0;
+            }
+            firmId               = src.firmId();
+            execInstFlags        = src.execInstFlags();
             fillId               = src.fillId();
             refusedCommandType   = src.refusedCommandType();
             refusalReason        = src.refusalReason();

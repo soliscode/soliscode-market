@@ -193,8 +193,9 @@ public final class ClusterProtocol {
     /// is T-0543's (the epoch that the shard gives, the client's sequence number in the header, the
     /// session, alive and suspended-end entries), 4 is T-0522's (a command's 32-bit session, a
     /// longer output event with the session; ADR 057), and 5 is T-0588's (the lease token in an
-    /// [#OPEN_EPOCH]; ADR 060).
-    public static final int FORMAT_VERSION = 5;
+    /// [#OPEN_EPOCH]; ADR 060), and 6 is T-0606's (a fill's order's ClOrdID, ExecInst flags, firm and time:
+    /// a longer output event; ADR 064).
+    public static final int FORMAT_VERSION = 6;
 
     /// Outcome: applied, with a new command number.
     public static final int APPLIED = 0;

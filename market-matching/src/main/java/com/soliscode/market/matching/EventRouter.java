@@ -94,22 +94,8 @@ final class EventRouter {
     private ClobMatchingEngine.MutableMatchingEventImpl copy(final MatchingEvent src) {
         ClobMatchingEngine.MutableMatchingEventImpl copy = copies[next];
         next = (next + 1) & (COPY_RING_SIZE - 1);
-        copy.eventType(src.eventType())
-            .orderId(src.orderId())
-            .execType(src.execType())
-            .fillPrice(src.fillPrice())
-            .fillQuantity(src.fillQuantity())
-            .leavesQuantity(src.leavesQuantity())
-            .cumulativeQuantity(src.cumulativeQuantity())
-            .eventSeqNo(src.eventSeqNo())
-            .fillId(src.fillId())
-            .refusal(src.refusedCommandType(), src.refusalReason())
-            .receiptTimestampNs(src.receiptTimestampNs())
-            .executionTimestampNs(src.executionTimestampNs())
-            .clOrdId(src.clOrdId())
-            .replaceFill(src.isReplaceFill())
-            .sessionId(src.sessionId())
-            .attribution(src.instrumentId() != 0 ? src.instrumentId() : instrumentId, src.side(), src.accountId());
+        copy.copyFrom(src);
+        copy.attribution(src.instrumentId() != 0 ? src.instrumentId() : instrumentId, src.side(), src.accountId());
         return copy;
     }
 }

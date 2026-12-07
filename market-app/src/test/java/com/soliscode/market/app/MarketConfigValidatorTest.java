@@ -145,7 +145,8 @@ class MarketConfigValidatorTest {
                 false, 0, 0, null, null, null, null, null, 0, null);
         private AdminProperties admin = new AdminProperties(
                 false, null, null, null, 0, null);
-        private DropCopyProperties dropCopy = new DropCopyProperties(false, 0, 0, null);
+        private DropCopyProperties dropCopy = new DropCopyProperties(false, 0, 2, java.time.Duration.ofSeconds(1),
+                java.time.Duration.ofMinutes(1), "current-date", "subscription", 0, null);
         private QuiescenceProperties quiescence = new QuiescenceProperties(0, 0, 0);
         private InstrumentGroupsProperties instrumentGroups =
                 new InstrumentGroupsProperties(null, null, null);

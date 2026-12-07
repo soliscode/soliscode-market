@@ -96,7 +96,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private volatile SessionIds sessionIds = SessionIds.SINGLE;
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
-    private final @Nullable TradePairingCoordinator tradePairingCoordinator;
+    private final @Nullable DropCopyPairer dropCopyPairer;
     private final @Nullable ExposureReleaseHandler exposureReleaseHandler;
     private final @Nullable PositionFillHandler positionFillHandler;
     private final @Nullable SessionTradingStateCache sessionTradingStateCache;
@@ -176,7 +176,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// @param idToSessionMapArg           live `intSessionId` → Artio [Session]
     ///                                    (sourced from [ArtioMarketAcceptor])
     /// @param pendingCancelAllRegistryArg pending-CancelAll gate
-    /// @param tradePairingCoordinatorArg  drop-copy pairing (nullable)
+    /// @param dropCopyPairerArg           drop copy's pairing, off a matching cluster (T-0606; nullable)
     /// @param exposureReleaseHandlerArg   exposure release on terminal events (nullable)
     /// @param positionFillHandlerArg      position-store updater (nullable)
     /// @param sessionTradingStateCacheArg phase-change cache (nullable)
@@ -191,7 +191,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
             final ArtioExecutionReportBuilder execReportBuilderArg,
             final Map<Integer, Session> idToSessionMapArg,
             final PendingCancelAllRegistry pendingCancelAllRegistryArg,
-            final @Nullable TradePairingCoordinator tradePairingCoordinatorArg,
+            final @Nullable DropCopyPairer dropCopyPairerArg,
             final @Nullable ExposureReleaseHandler exposureReleaseHandlerArg,
             final @Nullable PositionFillHandler positionFillHandlerArg,
             final @Nullable SessionTradingStateCache sessionTradingStateCacheArg,
@@ -205,7 +205,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.orderContextStore = orderContextStoreArg;
         this.execReportBuilder = execReportBuilderArg;
         this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
-        this.tradePairingCoordinator = tradePairingCoordinatorArg;
+        this.dropCopyPairer = dropCopyPairerArg;
         this.exposureReleaseHandler = exposureReleaseHandlerArg;
         this.positionFillHandler = positionFillHandlerArg;
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
@@ -1439,8 +1439,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
     }
 
     private void fireDownstream(final MatchingEvent event) {
-        if (tradePairingCoordinator != null) {
-            tradePairingCoordinator.onEvent(event);
+        if (dropCopyPairer != null) {
+            // T-0606 (ADR 064, section 5): off a cluster, every fill reaches this one gateway.
+            dropCopyPairer.onEvent(event, DropCopyPairer.NO_SHARD, 0L, 0L);
         }
         if (exposureReleaseHandler != null) {
             exposureReleaseHandler.onEvent(event);

@@ -33,6 +33,7 @@ import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
+import com.soliscode.market.session.artiogen.decoder.TradeCaptureReportRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 import com.soliscode.market.session.fixoe.MutableOeRejectView;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
@@ -154,7 +155,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private volatile MatchingDispatchFailureHandler dispatchFailureHandler;
         private final SessionDispatcher sessionDispatcher;
         private final Transport<RfqCommand, RfqEvent> rfqTransport;
-        private final @Nullable DropCopyDispatcher dropCopyDispatcher;
+        private final @Nullable DropCopyService dropCopyService;
         @SuppressWarnings("UnusedVariable")
         private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
     private final ArtioFixTranslator artioFixTranslator;
@@ -212,7 +213,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             = new ConcurrentHashMap<>();
 
     /// Drop-copy sessions tracked by their composite-key string projection,
-    /// mapping to the live Artio `Session` we registered with `DropCopyDispatcher`.
+    /// mapping to the live Artio `Session` we registered with drop copy ([DropCopyService]).
     /// Needed so [#onDisconnect] can unregister using the same Session
     /// reference it registered with. T-0129 slice 4c2g — fully migrated
     /// to Artio (`Session.trySend` consumer path).
@@ -328,7 +329,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param orderContextStoreArg           order-context tracking
     /// @param sessionDispatcherArg           matching-layer dispatch
     /// @param rfqTransportArg                RFQ transport
-    /// @param dropCopyDispatcherArg          DC registration + fan-out
+    /// @param dropCopyServiceArg             drop copy's sessions (T-0606), or `null`
     /// @param cancelOnDisconnectHandlerArg   cancel-on-disconnect
     /// @param artioFixTranslatorArg          inbound decoder (T-0132)
     /// @param execReportBuilderArg           outbound ER encoder (T-0133)
@@ -353,7 +354,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final OrderContextStore orderContextStoreArg,
             final SessionDispatcher sessionDispatcherArg,
             final Transport<RfqCommand, RfqEvent> rfqTransportArg,
-            final @Nullable DropCopyDispatcher dropCopyDispatcherArg,
+            final @Nullable DropCopyService dropCopyServiceArg,
             final CancelOnDisconnectHandler cancelOnDisconnectHandlerArg,
             final ArtioFixTranslator artioFixTranslatorArg,
             final ArtioExecutionReportBuilder execReportBuilderArg,
@@ -380,7 +381,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.dispatchFailureHandler = new MatchingDispatchFailureHandler(this.orderContextStore);
         this.sessionDispatcher = sessionDispatcherArg;
         this.rfqTransport = rfqTransportArg;
-        this.dropCopyDispatcher = dropCopyDispatcherArg;
+        this.dropCopyService = dropCopyServiceArg;
         this.cancelOnDisconnectHandler = cancelOnDisconnectHandlerArg;
         this.artioFixTranslator = artioFixTranslatorArg;
         this.queries = new ArtioQueryRequests(orderContextStoreArg, execReportBuilderArg, oeSenderArg);
@@ -813,12 +814,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
             return;
         }
-        if (dropCopyDispatcher != null) {
-            dropCopyDispatcher.register(compositeKey, session, info.firmId());
+        if (dropCopyService != null) {
+            dropCopyService.logon(compositeKey, session, info.firmId());
             dropCopySessions.put(compositeKey, session);
             LOG.info("Drop-copy session registered: {} firmId={}", compositeKey, info.firmId());
         } else {
-            LOG.warn("Drop-copy session acquired but no DropCopyDispatcher wired: {}", compositeKey);
+            LOG.warn("Drop-copy session acquired but drop copy is not wired: {}", compositeKey);
         }
     }
 
@@ -1060,33 +1061,20 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return Action.CONTINUE;
     }
 
-    /// A drop-copy session's disconnect. On a transient TCP drop the client auto-reconnects with
-    /// preserved sequence numbers, so we RETAIN the subscription and its buffered queue — reports
-    /// for trades that occur while it is offline accumulate and flush on reconnect (AC-DC-06). On a
-    /// clean logout, shutdown or auth failure we tear it down. T-0129 slice 4c2m.
-    @SuppressWarnings("ReferenceEquality") // a late disconnect is told from the live Session by identity
+    /// A drop-copy session's disconnect (T-0606, ADR 064): nothing is kept for it; at its next Logon it gets the
+    /// default subscription, or what it asks for. A late disconnect of a session already replaced changes nothing.
+    @SuppressWarnings({"ReferenceEquality", "UnusedVariable"}) // Artio Sessions by identity; the reason is logged
     private void dropCopyDisconnected(final Session trackedDc, final Session session, final String compositeKey,
             final DisconnectReason reason) {
-        // Guard against a stale disconnect: when the same composite key has already reconnected on a
-        // newer Session (auto-reconnect, or a fresh logon in the next test method sharing this
-        // context), a late onDisconnect for the superseded Session must NOT tear down the live
-        // subscription. T-0129 slice 4c2m.
         if (trackedDc != session) {
-            LOG.info("Ignoring stale drop-copy disconnect ({}) for superseded session: {}",
-                    reason, compositeKey);
+            LOG.info("Ignoring stale drop-copy disconnect ({}) for superseded session: {}", reason, compositeKey);
             return;
         }
-        if (dropCopyDispatcher == null) {
-            return;
+        dropCopySessions.remove(compositeKey);
+        if (dropCopyService != null) {
+            dropCopyService.logoff(compositeKey, session);
         }
-        if (isTransientDisconnect(reason)) {
-            dropCopyDispatcher.markDisconnected(compositeKey);
-            LOG.info("Drop-copy session retained (transient {}): {}", reason, compositeKey);
-        } else {
-            dropCopyDispatcher.remove(compositeKey);
-            dropCopySessions.remove(compositeKey);
-            LOG.info("Drop-copy session unregistered ({}): {}", reason, compositeKey);
-        }
+        LOG.info("Drop-copy session gone ({}): {}", reason, compositeKey);
     }
 
     /// A registered order-entry session's disconnect: its venue-internal state released,
@@ -1135,19 +1123,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 && withdraw) {
             logonGates.rfqLogonGate().withdrawn(rfqDealer);
         }
-    }
-
-    /// Whether a drop-copy disconnect is transient (peer expected to
-    /// auto-reconnect with preserved sequence numbers) rather than permanent.
-    /// Transient drops retain the subscription so buffered reports replay on
-    /// reconnect; everything else (clean logout, engine/library shutdown,
-    /// auth/config failure) tears it down.
-    ///
-    /// @param reason Artio's disconnect reason
-    /// @return `true` for an abrupt drop the client will reconnect from
-    private static boolean isTransientDisconnect(final DisconnectReason reason) {
-        return reason == DisconnectReason.REMOTE_DISCONNECT
-                || reason == DisconnectReason.FIX_HEARTBEAT_TIMEOUT;
     }
 
     @Override
@@ -1210,10 +1185,30 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         return Action.CONTINUE;
     }
 
+    /// T-0606 (ADR 064, section 4): the one application message a drop-copy session may send, to drop copy.
+    ///
+    /// @return whether it was a drop-copy session's TradeCaptureReportRequest
+    private boolean takenByDropCopy(final DirectBuffer buffer, final int offset, final int length,
+            final Session session, final long messageType) {
+        DropCopyService copies = dropCopyService;
+        if (messageType != TradeCaptureReportRequestDecoder.MESSAGE_TYPE || copies == null) {
+            return false;
+        }
+        String key = binding.keyText(session);
+        if (!dropCopySessions.containsKey(key)) {
+            return false;
+        }
+        copies.onRequest(key, buffer, offset, length);
+        return true;
+    }
+
     /// An application message taken: when it arrives, or when a hold after a stall ends (T-0456).
     private void onApplicationMessage(final DirectBuffer buffer, final int offset, final int length,
             final Session session, final int sequenceIndex, final long messageType,
             final @Nullable OnMessageInfo messageInfo, final boolean orderEntryLibrary) {
+        if (takenByDropCopy(buffer, offset, length, session, messageType)) {
+            return;
+        }
         String compositeKey = orderEntryKey(session, messageType, orderEntryLibrary);
         if (compositeKey == null) {
             return;

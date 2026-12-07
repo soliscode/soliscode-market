@@ -113,7 +113,7 @@ class ClusterDirectoryFormatTest {
 
         assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=2")
-                .hasMessageContaining("this release writes market-cluster-format=7")
+                .hasMessageContaining("this release writes market-cluster-format=8")
                 .hasMessageContaining("new directories");
         assertThat(Files.readString(marker, StandardCharsets.US_ASCII)).isEqualTo("market-cluster-format=2\n");
         assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
@@ -130,7 +130,7 @@ class ClusterDirectoryFormatTest {
 
         assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=3")
-                .hasMessageContaining("this release writes market-cluster-format=7")
+                .hasMessageContaining("this release writes market-cluster-format=8")
                 .hasMessageContaining("new directories");
         assertThat(Files.readString(marker, StandardCharsets.US_ASCII)).isEqualTo("market-cluster-format=3\n");
         assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
@@ -145,10 +145,10 @@ class ClusterDirectoryFormatTest {
         Path marker = member.resolve(ClusterDirectoryFormat.MARKER);
         Files.writeString(marker, "market-cluster-format=4\n", StandardCharsets.US_ASCII); // as T-0539 wrote it
 
-        assertThat(ClusterDirectoryFormat.DIRECTORY_FORMAT).isEqualTo(7);
+        assertThat(ClusterDirectoryFormat.DIRECTORY_FORMAT).isEqualTo(8);
         assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=4")
-                .hasMessageContaining("this release writes market-cluster-format=7")
+                .hasMessageContaining("this release writes market-cluster-format=8")
                 .hasMessageContaining("new directories");
         assertThat(Files.readString(marker, StandardCharsets.US_ASCII)).isEqualTo("market-cluster-format=4\n");
         assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
@@ -165,7 +165,7 @@ class ClusterDirectoryFormatTest {
 
         assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=5")
-                .hasMessageContaining("this release writes market-cluster-format=7")
+                .hasMessageContaining("this release writes market-cluster-format=8")
                 .hasMessageContaining("new directories");
         assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
     }
@@ -181,7 +181,23 @@ class ClusterDirectoryFormatTest {
 
         assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=6")
-                .hasMessageContaining("this release writes market-cluster-format=7")
+                .hasMessageContaining("this release writes market-cluster-format=8")
+                .hasMessageContaining("new directories");
+        assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
+    }
+
+    @Test
+    @DisplayName("T-0606: a directory of master before the fills carry their order (format 7) is refused")
+    void aDirectoryOfTheReleaseBeforeTheFillsCarryTheirOrderIsRefused() throws IOException {
+        Path member = base.resolve("t-0524");
+        Files.createDirectories(member.resolve("cluster"));
+        Files.writeString(member.resolve("cluster").resolve("recording.log"), "a log of T-0524");
+        Path marker = member.resolve(ClusterDirectoryFormat.MARKER);
+        Files.writeString(marker, "market-cluster-format=7\n", StandardCharsets.US_ASCII); // as T-0524 wrote it
+
+        assertThatThrownBy(() -> ClusterDirectoryFormat.check(member.toFile(), false))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("market-cluster-format=7")
+                .hasMessageContaining("this release writes market-cluster-format=8")
                 .hasMessageContaining("new directories");
         assertThat(member.resolve("cluster").resolve("recording.log")).as("nothing is touched").exists();
     }

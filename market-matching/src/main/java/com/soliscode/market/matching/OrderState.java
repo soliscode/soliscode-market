@@ -4,7 +4,12 @@
  */
 package com.soliscode.market.matching;
 
+import java.util.Arrays;
+
 import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
 
 /// Minimal per-order lifecycle record maintained by the matching layer.
 ///
@@ -77,8 +82,61 @@ public final class OrderState {
     // position in pegIndex sub-array; -1 when not indexed
     private int pegIndexSlot = -1;
 
+    /// T-0606 (ADR 064, section 1): the order's current `ClOrdID` as bytes (set when it is entered and by
+    /// each cancel/replace), and its `ExecInst` flags, which every fill of the order carries. Made once with
+    /// the pooled state, so nothing is allocated for them on the order path.
+    private final byte[] clOrdId = new byte[MatchingEvent.CL_ORD_ID_BYTES];
+    private int clOrdIdLength;
+    private int execInstFlags;
+
     /// Creates an uninitialized order state (call `reset()` before use).
     public OrderState() {}
+
+    /// T-0606: takes the order's `ClOrdID` and `ExecInst` flags from its command (a new order, or a
+    /// cancel/replace, whose own `ClOrdID` becomes the order's).
+    ///
+    /// @param command the command
+    /// @return this state
+    public OrderState identityFrom(final MatchingCommand command) {
+        clOrdIdLength = command.clOrdIdBytes(clOrdId);
+        // Zero the rest, so that a snapshot of the slot is the same on every member however the state was reused.
+        Arrays.fill(clOrdId, clOrdIdLength, clOrdId.length, (byte) 0);
+        execInstFlags = command.execInstFlags();
+        return this;
+    }
+
+    /// T-0606: sets how many of [#clOrdIdBytes()] are the `ClOrdID`, and the `ExecInst` flags (a snapshot's,
+    /// read into the bytes directly).
+    ///
+    /// @param length how many
+    /// @param flags the flags
+    /// @return this state
+    OrderState identity(final int length, final int flags) {
+        clOrdIdLength = length;
+        execInstFlags = flags;
+        return this;
+    }
+
+    /// T-0606: the order's `ClOrdID` bytes; the first [#clOrdIdLength()] are set.
+    ///
+    /// @return the bytes, not to be changed
+    byte[] clOrdIdBytes() {
+        return clOrdId;
+    }
+
+    /// T-0606: how many of [#clOrdIdBytes()] are set.
+    ///
+    /// @return the length
+    public int clOrdIdLength() {
+        return clOrdIdLength;
+    }
+
+    /// T-0606: the order's `ExecInst` flags.
+    ///
+    /// @return the flags
+    public int execInstFlags() {
+        return execInstFlags;
+    }
 
     // -------------------------------------------------------------------------
     // Accessors
@@ -371,5 +429,8 @@ public final class OrderState {
         isDormant = false;
         pegIndexSlot = -1;
         aonResting = false;
+        clOrdIdLength = 0;
+        Arrays.fill(clOrdId, (byte) 0);
+        execInstFlags = 0;
     }
 }

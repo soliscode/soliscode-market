@@ -32,14 +32,13 @@ import com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor;
 import com.soliscode.market.matching.CollarKeys;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
-import com.soliscode.market.session.DropCopyDispatcher;
+import com.soliscode.market.session.DropCopyService;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PendingCancelAllRegistry;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.RateLimitSettings;
-import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
@@ -49,7 +48,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///
 /// **What is reset (T-0048):**
 /// - `OrderContextStore`, `PendingCancelAllRegistry`, per-`SessionHandler`
-///   counters, `TradePairingCoordinator` — see steps 3–5.
+///   counters, drop copy — see steps 3–5.
 /// - Matching engine state (order books, stop lists, AON registry, the
 ///   auction pending queue's staged MOO/LOO/MOC/LOC orders, etc.) via two
 ///   `CommandType.RESET` commands — steps 6 + 8.
@@ -102,12 +101,9 @@ public class TestResetService implements VenueClockAware {
     private final @Nullable MarketDataArtioAcceptor marketDataFIXAcceptor;
     private final PositionStore positionStore;
     private final DailyVolumeStore dailyVolumeStore;
-    private final @Nullable TradePairingCoordinator
-            tradePairingCoordinator;
-    /// T-0129 slice 4c2m — cleared on reset so drop-copy subscriptions (which
-    /// are now retained across transient disconnects) do not leak between
-    /// system-test methods sharing one Spring context.
-    private final @Nullable DropCopyDispatcher dropCopyDispatcher;
+    /// T-0606: drop copy's kept reports and waiting legs, cleared on reset so that the reports of one
+    /// system-test method do not reach the next one's drop-copy sessions.
+    private final @Nullable DropCopyService dropCopy;
     /// T-0129 — the live Artio outbound poller (replaced the QFJ
     /// session-response poller). Paused during reset so the reset-drain
     /// is the SOLE consumer of the SPSC matching-event queue; otherwise
@@ -173,8 +169,6 @@ public class TestResetService implements VenueClockAware {
     ///     RESET command's BookChanged emission.
     /// @param positionStoreArg position store
     /// @param dailyVolumeStoreArg daily volume store
-    /// @param tradePairingCoordinatorArg drop-copy pairing
-    ///     coordinator; null when drop copy is disabled
     /// @param killSwitchRegistryArg T-0048: cleared in step 12; always
     ///     present
     /// @param tradingSchedulerArg T-0048: used in step 13 to bounce every
@@ -182,8 +176,7 @@ public class TestResetService implements VenueClockAware {
     ///     scheduler bean is not wired (`market.trading-schedule.enabled=false`)
     /// @param membershipServiceArg T-0048: used in step 14 to revert any
     ///     admin-command-induced firm suspensions. Always present
-    /// @param dropCopyDispatcherArg drop-copy dispatcher; null when drop
-    ///     copy is disabled
+    /// @param dropCopyArg drop copy (T-0606); null when drop copy is disabled
     /// @param artioOutboundEventPollerArg outbound event poller; null when
     ///     the poller bean is not wired
     /// @param systemConfigServiceArg runtime system-config service; null in
@@ -205,10 +198,7 @@ public class TestResetService implements VenueClockAware {
             final @Nullable MarketDataArtioAcceptor marketDataFIXAcceptorArg,
             final PositionStore positionStoreArg,
             final DailyVolumeStore dailyVolumeStoreArg,
-            final @Nullable TradePairingCoordinator
-                    tradePairingCoordinatorArg,
-            final @Nullable DropCopyDispatcher
-                    dropCopyDispatcherArg,
+            final @Nullable DropCopyService dropCopyArg,
             final @Nullable ArtioOutboundEventPoller
                     artioOutboundEventPollerArg,
             final KillSwitchRegistry killSwitchRegistryArg,
@@ -228,8 +218,7 @@ public class TestResetService implements VenueClockAware {
         this.marketDataFIXAcceptor = marketDataFIXAcceptorArg;
         this.positionStore = positionStoreArg;
         this.dailyVolumeStore = dailyVolumeStoreArg;
-        this.tradePairingCoordinator = tradePairingCoordinatorArg;
-        this.dropCopyDispatcher = dropCopyDispatcherArg;
+        this.dropCopy = dropCopyArg;
         this.artioOutboundEventPoller = artioOutboundEventPollerArg;
         this.killSwitchRegistry = killSwitchRegistryArg;
         this.tradingScheduler = tradingSchedulerArg;
@@ -358,12 +347,9 @@ public class TestResetService implements VenueClockAware {
         //    map — the Artio acceptor is a single shared SessionHandler with
         //    no per-session reset surface.)
 
-        // 5. Reset trade pairing coordinator + drop-copy subscriptions
-        if (tradePairingCoordinator != null) {
-            tradePairingCoordinator.reset();
-        }
-        if (dropCopyDispatcher != null) {
-            dropCopyDispatcher.reset();
+        // 5. Drop copy's kept reports and waiting legs (T-0606)
+        if (dropCopy != null) {
+            dropCopy.reset();
         }
 
         resetMatching();

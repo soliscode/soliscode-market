@@ -55,6 +55,20 @@ public class FlyweightMatchingCommand implements MatchingCommand {
     @Override public long pegLimitPrice()      { return decoder.pegLimitPrice(); }
 
     @Override
+    public int clOrdIdBytes(final byte[] dst) {
+        // T-0606 (ADR 064): the bytes as they are, with no String (the engine keeps them with the order).
+        int n = Math.min(MatchingCommandDecoder.clOrdIdLength(), dst.length);
+        for (int i = 0; i < n; i++) {
+            byte b = decoder.clOrdId(i);
+            if (b == 0) {
+                return i;
+            }
+            dst[i] = b;
+        }
+        return n;
+    }
+
+    @Override
     public String clOrdId() {
         // SBE char array: trim null padding to get the actual string
         StringBuilder sb = new StringBuilder(64);

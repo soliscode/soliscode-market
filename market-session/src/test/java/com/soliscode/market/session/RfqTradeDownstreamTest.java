@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
@@ -22,7 +23,9 @@ import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /// T-0307 (Feature 011 RQ-7, ADR 049): the RFQ response poller pairs a trade's two legs for the
@@ -182,9 +185,7 @@ class RfqTradeDownstreamTest {
         DailyVolumeStore volumes = new DailyVolumeStore();
         PositionFillHandler fills = new PositionFillHandler(positions, volumes, new OrderContextStore());
         LastTradePriceCache lastPrices = new LastTradePriceCache(4);
-        DropCopyDispatcher dropCopy = new DropCopyDispatcher(16);
-        dropCopy.hold("FIX.4.4:MARKET->DC1", 7);
-        dropCopy.hold("FIX.4.4:MARKET->DC2", 8);
+        DropCopyService dropCopy = mock(DropCopyService.class);
         RfqTradeDownstream downstream = new RfqTradeDownstream(fills, lastPrices, dropCopy,
                 compId -> "REQ".equals(compId) ? 7 : 8, id -> "ACC" + id, id -> "UST10Y", () -> 0L);
 
@@ -197,17 +198,17 @@ class RfqTradeDownstreamTest {
         assertThat(positions.getOrCreate(6, 1).shortQty()).isEqualTo(50L);
         assertThat(lastPrices.get(1).rfqLastPx()).isEqualTo(100_000_000_000L);
         assertThat(lastPrices.getForStopTrigger(1)).as("stop triggers never read the RFQ slot").isZero();
-        assertThat(dropCopy.allSessions()).hasSize(2).allSatisfy(dc -> {
-            DropCopyTradeRecord record = dc.queue().peek();
-            assertThat(record).isNotNull();
-            assertThat(record.mechanism()).isEqualTo(DropCopyTradeRecord.RFQ);
-            assertThat(record.matchId()).isEqualTo(TRADE);
-            assertThat(record.secondaryExecId()).isEqualTo(TRADE);
-            assertThat(record.transactTimeMs()).isEqualTo(TIME);
-            assertThat(record.aggressorSide().orderIdText()).isEqualTo("R4-1");
-            assertThat(record.aggressorSide().account()).isEqualTo("ACC5");
-            assertThat(record.passiveSide().clOrdId()).isEqualTo("Q-1");
-        });
+        ArgumentCaptor<DropCopyTradeRecord> copied = ArgumentCaptor.forClass(
+                DropCopyTradeRecord.class);
+        verify(dropCopy).onRfqTrade(copied.capture(), eq(1));
+        DropCopyTradeRecord record = copied.getValue();
+        assertThat(record.mechanism()).isEqualTo(DropCopyTradeRecord.RFQ);
+        assertThat(record.matchId()).isEqualTo(TRADE);
+        assertThat(record.secondaryExecId()).isEqualTo(TRADE);
+        assertThat(record.transactTimeMs()).isEqualTo(TIME);
+        assertThat(record.aggressorSide().orderIdText()).isEqualTo("R4-1");
+        assertThat(record.aggressorSide().account()).isEqualTo("ACC5");
+        assertThat(record.passiveSide().clOrdId()).isEqualTo("Q-1");
     }
 
     /// T-0313 (RQ-13): the copy is anonymous when the requester's leg names no one, and names both

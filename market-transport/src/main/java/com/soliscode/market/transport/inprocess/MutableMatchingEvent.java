@@ -35,6 +35,11 @@ public class MutableMatchingEvent implements MatchingEvent {
     private int accountId;
     private boolean replaceFill;
     private int sessionId;
+    /// T-0606 (ADR 064): a fill's order's `ClOrdID` as bytes (copied without a `String`), firm and flags.
+    private final byte[] clOrdIdBytes = new byte[MatchingEvent.CL_ORD_ID_BYTES];
+    private int clOrdIdLength;
+    private int firmId;
+    private int execInstFlags;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -51,7 +56,23 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public long eventSeqNo()            { return eventSeqNo; }
     @Override public long receiptTimestampNs()    { return receiptTimestampNs; }
     @Override public long executionTimestampNs()  { return executionTimestampNs; }
-    @Override public String clOrdId()             { return clOrdId; }
+    /// The `ClOrdID`; one copied as bytes is made into a `String` here, when asked for.
+    @Override public String clOrdId() {
+        if (clOrdIdLength == 0 || !clOrdId.isEmpty()) {
+            return clOrdId;
+        }
+        return new String(clOrdIdBytes, 0, clOrdIdLength, java.nio.charset.StandardCharsets.US_ASCII);
+    }
+    @Override public int clOrdIdBytes(final byte[] dst) {
+        if (clOrdIdLength == 0) {
+            return MatchingEvent.asciiInto(clOrdId, dst);
+        }
+        int n = Math.min(clOrdIdLength, dst.length);
+        System.arraycopy(clOrdIdBytes, 0, dst, 0, n);
+        return n;
+    }
+    @Override public int firmId()                 { return firmId; }
+    @Override public int execInstFlags()          { return execInstFlags; }
     @Override public long fillId()                { return fillId; }
     @Override public int refusedCommandType()     { return refusedCommandType; }
     @Override public int refusalReason()          { return refusalReason; }
@@ -108,7 +129,39 @@ public class MutableMatchingEvent implements MatchingEvent {
     /// Sets the client order ID.
     /// @param v the client order ID (null treated as empty)
     /// @return this instance for chaining
-    public MutableMatchingEvent clOrdId(final String v)            { this.clOrdId = v != null ? v : ""; return this; }
+    public MutableMatchingEvent clOrdId(final String v) {
+        this.clOrdId = v != null ? v : "";
+        this.clOrdIdLength = 0;
+        return this;
+    }
+
+    /// T-0606: one byte of the `ClOrdID`, read without a `String` (an event log's entry).
+    /// @param index the byte's place, below [MatchingEvent#CL_ORD_ID_BYTES]
+    /// @param b the byte
+    /// @return this instance for chaining
+    public MutableMatchingEvent clOrdIdByte(final int index, final byte b) {
+        clOrdIdBytes[index] = b;
+        return this;
+    }
+
+    /// T-0606: how many of the bytes set by [#clOrdIdByte] are the `ClOrdID`.
+    /// @param length the length
+    /// @return this instance for chaining
+    public MutableMatchingEvent clOrdIdLength(final int length) {
+        this.clOrdId = "";
+        this.clOrdIdLength = length;
+        return this;
+    }
+
+    /// T-0606: sets a fill's order's firm and `ExecInst` flags.
+    /// @param firm the firm
+    /// @param flags the flags
+    /// @return this instance for chaining
+    public MutableMatchingEvent order(final int firm, final int flags) {
+        this.firmId = firm;
+        this.execInstFlags = flags;
+        return this;
+    }
     /// Sets the fill identity (T-0209; 0 for non-fill events).
     /// @param v the fill ID
     /// @return this instance for chaining
@@ -169,7 +222,11 @@ public class MutableMatchingEvent implements MatchingEvent {
         this.eventSeqNo = source.eventSeqNo();
         this.receiptTimestampNs = source.receiptTimestampNs();
         this.executionTimestampNs = source.executionTimestampNs();
-        clOrdId(source.clOrdId());
+        // T-0606: the bytes, so that copying a fill allocates no String.
+        this.clOrdId = "";
+        this.clOrdIdLength = source.clOrdIdBytes(clOrdIdBytes);
+        this.firmId = source.firmId();
+        this.execInstFlags = source.execInstFlags();
         this.fillId = source.fillId();
         this.refusedCommandType = source.refusedCommandType();
         this.refusalReason = source.refusalReason();
@@ -196,6 +253,9 @@ public class MutableMatchingEvent implements MatchingEvent {
         receiptTimestampNs = 0;
         executionTimestampNs = 0;
         clOrdId = "";
+        clOrdIdLength = 0;
+        firmId = 0;
+        execInstFlags = 0;
         fillId = 0;
         refusedCommandType = 0;
         refusalReason = 0;

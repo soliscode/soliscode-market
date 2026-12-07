@@ -37,17 +37,19 @@ class DeploymentManifestFilesTest {
         "orchestrator");
 
     /// Every token a manifest template has, with a value of the type its field takes.
-    private static final Map<String, String> TOKENS = Map.of(
-        "marketAppJar", "/opt/market-app-boot.jar",
-        "configOverlay", "/etc/market/overlay.yml",
-        "eventFeedJar", "/opt/market-event-feed-boot.jar",
-        "kafkaBootstrapServers", "kafka:9092",
-        "eventFeedPort", "8097",
-        "processBasePort", "42000",
-        "slotBasePort", "42100",
-        "actives", "3",
-        "gatewayTwoPort", "9881",
-        "spareOrderEntryPort", "9882");
+    private static final Map<String, String> TOKENS = Map.ofEntries(
+        Map.entry("marketAppJar", "/opt/market-app-boot.jar"),
+        Map.entry("configOverlay", "/etc/market/overlay.yml"),
+        Map.entry("eventFeedJar", "/opt/market-event-feed-boot.jar"),
+        Map.entry("kafkaBootstrapServers", "kafka:9092"),
+        Map.entry("eventFeedPort", "8097"),
+        Map.entry("processBasePort", "42000"),
+        Map.entry("slotBasePort", "42100"),
+        Map.entry("actives", "3"),
+        Map.entry("gatewayTwoPort", "9881"),
+        Map.entry("spareOrderEntryPort", "9882"),
+        Map.entry("dropCopyPortA", "9883"),
+        Map.entry("dropCopyPortB", "9884"));
 
     private final ManifestValidator validator = new ManifestValidator();
 
@@ -68,7 +70,7 @@ class DeploymentManifestFilesTest {
     @ParameterizedTest(name = "{0} validates")
     @ValueSource(strings = {"topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
         "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
-        "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml"})
+        "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml"})
     void eachSystemTestManifestValidates(final String file) throws IOException {
         ManifestValidator.ValidationResult result = validator.validate(load(file));
 
@@ -82,7 +84,7 @@ class DeploymentManifestFilesTest {
             assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactlyInAnyOrder(
                 "topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
                 "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
-                "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml");
+                "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml");
         }
     }
 

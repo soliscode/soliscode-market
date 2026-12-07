@@ -152,6 +152,9 @@ and in fact reads no exit status at all (it keeps only a `ProcessHandle`, and re
   feature and its step:
   - **drop copy** (it pairs a trade's two legs by their order of arrival, so a leg on another
     gateway pairs the wrong fills): step 6, T-0524; *split off to T-0606 by the user (2026-12-06)*;
+    *lifted by T-0606* ([ADR 064](064-drop-copy-from-the-output.md)): on a matching cluster drop copy is a role
+    of its own that pairs a trade's legs from its shard's output, whichever gateways hold the sessions, and a
+    gateway with drop copy on a cluster is refused at start;
   - **settlement files** (each gateway would write a part of the day's positions): step 5, T-0523;
     *lifted by T-0599* ([ADR 062](062-settlement-from-the-output.md)): settlement reads every shard's output
     from its recording, whichever gateway holds the executions, and gateway 1 writes the files;
@@ -302,7 +305,7 @@ Edge cases and faults found while designing, not built here (the user's rule: fi
   a cluster only; the session in `MatchingCommand`'s padding, the old field kept; the engine takes
   a session from the command or the fill index where no order state is left; sessions assigned to
   a gateway in reference data, refused elsewhere;
-  only gateway 1 runs the end of day; drop copy, settlement files (allowed since T-0599, ADR 062), live
+  only gateway 1 runs the end of day; drop copy (allowed since T-0606, ADR 064), settlement files (allowed since T-0599, ADR 062), live
   moves and RFQ refused with `gateways > 1` until their steps; every session process on a cluster with etcd started as a
   spare; one binding per gateway, a stale one replaced at deploy, etcd out of reach waited for; no
   watermark file on a cluster; the engine's session-transport array removed; the gateway's

@@ -76,7 +76,12 @@ public enum RoleSpec {
     // T-0539: last, for the same reason
     /// A replica of the aggregation cluster (ADR 054, ADR 055): it reads every matching shard's
     /// output from a follower and keeps each client order's record. Only with a matching cluster.
-    AGGREGATION_REPLICA("aggregation-replica");
+    AGGREGATION_REPLICA("aggregation-replica"),
+
+    // T-0606: last, for the same reason
+    /// An instance of a partition of drop copy (ADR 064): it serves the drop-copy sessions of its partition's
+    /// firms ([HostSpec#dropCopy]) from every matching shard's output. Only with a matching cluster.
+    DROP_COPY("drop-copy");
 
     private final String wire;
 

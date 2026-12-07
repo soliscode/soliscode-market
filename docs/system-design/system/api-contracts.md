@@ -76,20 +76,23 @@ Sent from the matching layer to the session layer via the per-session SPSC trans
 | Cumulative quantity | Signed 64-bit integer | 8 bytes | Total filled quantity to date |
 | Event sequence number | Signed 64-bit integer | 8 bytes | Chronicle Queue index in the matching event log at which this event was written; monotonically increasing per shard; 0 in Topology A (no event log) |
 | Receipt timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp copied from `MatchingCommand.receiptTimestampNs`; 0 in Topology A when audit is disabled (Feature 028) |
-| Execution timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp captured by the matching layer at the moment this event is produced; 0 in Topology A when audit is disabled (Feature 028) |
+| Execution timestamp | Signed 64-bit integer | 8 bytes | Nanosecond timestamp captured by the matching layer at the moment this event is produced; 0 in Topology A when audit is disabled (Feature 028). T-0606: on every fill, real epoch nanoseconds (on a matching cluster the log entry's time, the same on every member), whatever audit's setting |
 | Refused command type | Unsigned 8-bit integer | 1 byte | T-0219 / ADR-038: 0 = not a refusal; 2 = a cancel request was refused; 3 = a cancel/replace request was refused. Occupies a former padding byte; absent (read as 0) in records older than schema version 4 |
 | Refusal reason | Unsigned 8-bit integer | 1 byte | T-0219 / ADR-038: why, when the refused command type is set: 1 order no longer open, 2 auction freeze, 3 uncrossing, 4 order-type change, 5 quantity not above filled, 6 trading state, 7 price-level limit, 8 other, 9 order capacity, 10 book invariant. T-0222: values 7 and 9 also appear with the refused command type **unset**, on a `Rejected` or `Cancelled` event of the order itself: the venue turned the order away, or cancelled its remainder, because the book had no room for it. T-0213: value 10 appears the same way on a `Cancelled` event: the venue cancelled the order because it would have left the book crossed while matching was on (a venue fault; F-001 Rule 10). The participant sees `Text (58)` = "Order cancelled by the venue: order book check" |
 | *(padding)* | — | 4 bytes | Alignment to 8-byte boundary |
-| Client order ID | Fixed ASCII string | 64 bytes | Null-padded UTF-8 encoding of FIX tag 11 (ClOrdID); copied from `MatchingCommand.clOrdId`. 0-filled for events with no originating client command (synthetic cancels, stop activations) (Feature 028) |
+| Client order ID | Fixed ASCII string | 64 bytes | Null-padded UTF-8 encoding of FIX tag 11 (ClOrdID); copied from `MatchingCommand.clOrdId`. 0-filled for events with no originating client command (synthetic cancels) (Feature 028). T-0606: a fill carries its own order's current ClOrdID, on both legs: a resting order's, a triggered stop's and an all-or-none order's included, and the replace's own after a cancel/replace |
 | Fill identity | Signed 64-bit integer | 8 bytes | T-0209: venue-unique fill id (TradeReportID / ExecRefID); 0 for non-fill events; absent (read as 0) in records older than schema version 3. T-0234: a fill made by an auction uncross carries one too (it was 0 before), numbered under the sequence number of the state-transition command that uncrossed; such a trade can be busted and corrected like any other, and is published to market data as a trade. An auction trade has no aggressor: the SBE feed's `aggressorSide`, which has no "none" value, carries Buy for it |
-| **Total** | | **144 bytes** | |
+| ExecInst flags | Unsigned 8-bit integer | 1 byte | T-0606 (schema version 18), at offset 150: a fill's order's `ExecInstFlags`; 0 otherwise and in older records |
+| Firm | Signed 32-bit integer | 4 bytes | T-0606 (schema version 18), at offset 156: a fill's order's firm; 0 otherwise and in older records |
+| **Total** | | **160 bytes** (block length, schema version 18) | |
 
 **Semantics:**
 - One event per order state change or fill
 - **Refusals (T-0219 / ADR-038):** an event with execution type 4 (Rejected) **and** a non-zero refused command type reports that a cancel or cancel/replace request was refused. Nothing happened to the order: it is still open if it was open, with the same quantity, price and exposure. Execution type 4 with a zero refused command type means the order itself was rejected on entry. Every consumer that treats execution type 4 as the end of an order must check the refused command type first
 - Fill price and fill quantity are zero for non-fill events (New, Cancelled, Rejected, Replace)
 - `eventSeqNo` is assigned by `EventLogWriter` immediately after the Chronicle Queue append; it is unique and monotonically increasing per shard; the session layer uses it to discard duplicate events after matching-layer unplanned failover (see Feature 009 Rule P-17)
-- `receiptTimestampNs` and `executionTimestampNs` are 0 when `market.audit.enabled=false` (default in Topology A); the `AuditEventConsumer` reads these fields to produce CAT/MiFID II records
+- `receiptTimestampNs` and `executionTimestampNs` are 0 when `market.audit.enabled=false` (default in Topology A), except a fill's `executionTimestampNs`, which T-0606 always sets; the `AuditEventConsumer` reads these fields to produce CAT/MiFID II records
+- T-0606 (schema version 18, ADR 064): each fill carries its order's `ClOrdID`, `ExecInst` flags (offset 150) and firm (offset 156, block 160), and its time, for both legs, so that drop copy is made from fills alone. The engine keeps each order's `ClOrdID` and flags with its state (and in the snapshot). The event log writes the `ClOrdID` from the event's bytes, and appends the firm (`int`) and flags (`byte`) after T-0404's command fields; entries written before have neither (read as 0)
 - `clOrdId` is 0-filled for synthetic events (kill switch, GTD expiry, cancel-on-disconnect) that have no originating client `ClOrdID`
 - **KillSwitchAck (6) and BreachLevelAck (9)** acknowledge a kill switch or its release, and a breach level, once per command and shard. Off a matching cluster they go to the event log only. On a matching cluster (T-0587, ADR 059) the clustered service writes them to the shard's output with session 0, so every gateway and every aggregation replica reads them: they are the record from which every gateway holds a block. KillSwitchAck: `orderId` the target (session, firm or account), `execType` the scope, `fillPrice` 1 for a block and 0 for a release, `leavesQuantity` the command's sequence number. BreachLevelAck: `orderId` the firm, `execType` the limit, `fillPrice` the action, `fillQuantity` the bit set, `cumulativeQuantity` the gap in nanoseconds, `receiptTimestampNs` the operator limit, `fillId` the digest, `leavesQuantity` the command's sequence number, `eventSeqNo` 0. `clOrdId` is empty
 - **KillSwitchAck (6), since T-0523**, carries the command's venue command id in `fillId` (0 for none).
@@ -392,6 +395,7 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | Z | QuoteCancel | A (order entry) | Dealer: withdraw its quote, or all its quotes |
 | AG | QuoteRequestReject | A (order entry) | Dealer: decline to quote (QuoteRequestRejectReason 10, Pass) |
 | a | QuoteStatusRequest | A (order entry) | Requester or dealer: the status of its RFQs or quotes |
+| AD | TradeCaptureReportRequest | C (drop copy) | T-0606: ask for the reports kept since a start, and optionally the later ones tagged with the request's id; see "Recovery on a drop-copy session" below |
 
 #### Outbound (to participants)
 
@@ -410,6 +414,8 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | AI | QuoteStatusReport | A (order entry) | Status only: RFQ open, quote accepted or rejected, removed, expired, cancelled, not found |
 | AG | QuoteRequestReject | A (order entry) | To the requester: its QuoteRequest refused |
 | AE | TradeCaptureReport | C (drop copy) | Post-trade fill report sent to drop copy sessions; see TradeCaptureReport section below |
+| AQ | TradeCaptureReportRequestAck | C (drop copy) | T-0606: the answer to a TradeCaptureReportRequest: accepted with the snapshot's count, or rejected |
+| B | News | C (drop copy) | T-0606: right after each Logon, what the session's default subscription covers, the earliest trading date kept, and that a TradeCaptureReportRequest with `TradeDate (75)` of that date recovers every report kept |
 | j | BusinessMessageReject | A, B | Rejection of a structurally valid message received on the wrong port or with an unsupported MsgType for this session type |
 | 3 | Reject | A, B | Malformed or unrecognised message |
 
@@ -1551,7 +1557,7 @@ Sent to drop copy sessions (port C) for every fill of the order book and every R
 
 | Tag | Name | Notes |
 |-----|------|-------|
-| 571 | TradeReportID | Server-assigned unique report identifier; one counter for every report of both mechanisms, monotonically increasing (Feature 017 Rule DC-13). Not the trade's id: that is TrdMatchID (880) |
+| 571 | TradeReportID | Server-assigned unique report identifier, the same for every recipient and every time the report is sent (T-0606, ADR 064; Feature 017 Rule DC-13). It is not a counter and does not rise one by one: on a matching cluster it is the first leg's `ExecID` (made from that fill record's identity), off a cluster the fill id, and for an RFQ trade (off a cluster) `R` and the trade id. A client drops a repeat by it. Not the trade's id: that is TrdMatchID (880) |
 | 487 | TradeReportTransType | 0=New (normal fill), 1=Cancel (trade bust), 2=Replace (trade correction). **Note:** when `TradeReportTransType=1 (Cancel)` or `2 (Replace)`, the `OrigTradeReportID` (tag 572) carrying the original `TradeReportID` must be included in the report to identify which trade is being corrected. |
 | 828 | TrdType | 0=Regular Trade, on every report (T-0307) |
 | 829 | TrdSubType | T-0307 (ADR 049 §6): a venue-defined value for the trade's mechanism: `market.drop-copy.trd-sub-type.order-book` (default 1) for an order-book trade, `market.drop-copy.trd-sub-type.rfq` (default 2) for an RFQ trade. A setting of `-1` leaves the tag off |
@@ -1561,9 +1567,12 @@ Sent to drop copy sessions (port C) for every fill of the order book and every R
 | 32 | LastQty | Fill quantity |
 | 31 | LastPx | Fill price |
 | 75 | TradeDate | Date of the trade (YYYYMMDD) |
-| 60 | TransactTime | Timestamp of the fill |
-| 17 | ExecID | Execution identity from the matching layer |
+| 60 | TransactTime | Timestamp of the fill: T-0606, the fill record's execution time converted to venue time (`market.clock.*`). It is the time of the execution, not of the ExecutionReport, so the two can differ by the gateway's delay |
+| 17 | ExecID | Execution identity from the matching layer. T-0606: the first leg's `ExecID`, as on its ExecutionReport (the same text as 571); off a cluster the fill id |
 | 552 | NoSides | Always 2 (buy side and sell side) |
+| 97 | PossResend | T-0606: `Y` on a report that may be a repeat (see "Recovery on a drop-copy session"); left off otherwise |
+| 568 | TradeRequestID | T-0606: on the reports a TradeCaptureReportRequest asked for, its id |
+| 912 | LastRptRequested | T-0606: `Y` on the last report of a request's snapshot |
 
 **NoSides repeating group** (two entries per report):
 
@@ -1572,10 +1581,12 @@ Sent to drop copy sessions (port C) for every fill of the order book and every R
 | 54 | Side | 1=Buy, 2=Sell |
 | 37 | OrderID | Server-assigned order identity. An RFQ trade's sides: `R<n>-1` (the requester's) and `R<n>-2` (the dealer's), `R<n>` the RFQ's venue id, as on their ExecutionReports |
 | 11 | ClOrdID | Client-assigned order identity. An RFQ trade's sides: as on their ExecutionReports (the requester's QuoteRespID, or its QuoteReqID under AUTO_BEST; the dealer's QuoteID) |
-| 1 | Account | Client account (omitted if not set) |
+| 1 | Account | Client account (omitted if not set). T-0606: the registered account's name, looked up by the fill's account id; an account that is not registered is not sent |
 | 14 | CumQty | Cumulative filled quantity for this order |
 | 151 | LeavesQty | Remaining open quantity |
 | 39 | OrdStatus | 1=Partially Filled, 2=Filled |
+
+`CumQty` (14), `LeavesQty` (151) and `OrdStatus` (39) are listed by Feature 017 but have never been sent (noted on T-0412).
 
 An RFQ trade's report (T-0307) is one per trade, the requester's side as the aggressor: TransactTime
 (60) is the time the trade executed (the venue time logged with the executing RFQ command), and each
@@ -1583,14 +1594,48 @@ side's Account (1) the one its QuoteRequest or Quote named. It goes to both firm
 sessions, as a fill's does. Under the RFQ's `ANONYMOUS` disclosure model (T-0313, "Who is named")
 each firm's copy leaves out the other side's ClOrdID (11) and Account (1); its OrderID and Side stay.
 A drop-copy session with no firm (firm 0, shared by every session outside `market.firms`) gets
-neither side's.
+neither side's. On a matching cluster a drop-copy session of firm 0 is refused at Logon (T-0606, ADR 064).
 A trade journaled before T-0313 is copied that way too, since its legs name no one.
 
-**Sessions not logged on (T-0307, Feature 017 Rule DC-7).** Every configured drop-copy session has
-a held subscription from start-up. Reports for it queue until its logon, which binds the
-subscription and flushes the queue, whether or not it has logged on since the venue started. A
-clean logout keeps the queue for the next logon. The queue is bounded by
-`market.drop-copy.queue-size`; a full queue drops and counts. This holds for both mechanisms.
+**Where drop copy runs (T-0606, ADR 064).** On a matching cluster, port C is the `drop-copy` role's, not
+a gateway's: each instance serves one partition of firms, two instances a partition, and either serves,
+so a client is given both addresses. A session whose firm is not its partition's, or of firm 0, is
+refused at Logon. An instance accepts Logons only once it has read every shard's output up to its end.
+Off a matching cluster drop copy stays in the session process.
+
+**Sessions not logged on (T-0606, Feature 017 Rule DC-7).** There is no queue and no message store.
+The venue keeps the reports of the last `market.drop-copy.replay-days` trading dates (default 2) in a
+window, and a session that was not logged on gets them at its next Logon: by its default subscription,
+or by a TradeCaptureReportRequest. Before T-0606 reports queued for each configured session from
+start-up (`market.drop-copy.queue-size`, now retired). This holds for both mechanisms.
+
+**Recovery on a drop-copy session (T-0606, ADR 064 section 4).** `market.drop-copy.recovery` is
+`subscription` (sequence-number recovery, `sequence`, is T-0611):
+
+- **At Logon** the session starts at 1 (`ResetSeqNumFlag=Y` is accepted). A ResendRequest is not
+  answered with the earlier messages. The venue sends a **News (35=B)** whose text says what the default
+  subscription covers and the earliest trading date kept, and that a TradeCaptureReportRequest with `TradeDate (75)`
+  of that date recovers
+  anything since then. Then the **default subscription**: every report whose `TradeDate` is its
+  instrument's current trading date or later (`market.drop-copy.default-subscription`: `current-date`, the
+  default, or `none`), then every report as it is read.
+- **TradeCaptureReportRequest (35=AD)** is the one application message a drop-copy session may send.
+  `TradeRequestType (569)` must be 0 (all trades); its start is the `TransactTime` or `TradeDate` in its
+  `NoDates` group, or the window's start without one, moved back by `market.drop-copy.recovery-margin`
+  (default 1 minute) and held at the window's start. `SubscriptionRequestType (263)` 0 is a snapshot of the
+  reports read so far from the start; 1 is the snapshot and the updates, every later report tagged with the
+  request's `TradeRequestID (568)` until a request of type 2 with that id ends the tagging (the live
+  reports go on). A new request replaces the last. Other request types and filters are refused.
+- **TradeCaptureReportRequestAck (35=AQ)** answers it: accepted, with the number of reports in the
+  snapshot, or rejected with a text naming the earliest trading date kept (and that a request with that `TradeDate`
+  recovers every report kept) when the start is older than
+  the window. The snapshot's reports carry its 568, and the last one `LastRptRequested (912)=Y`.
+- **`PossResend (97)=Y`** marks a report whose execution time is before the session's Logon, or the
+  request that asked for it, plus `market.drop-copy.resend-margin` (default 1 second), both in real time.
+  Such a report may already have been sent, by the other instance or by this one before a restart. Later
+  reports are not marked. A report's 571 and 17 are always the same, so a client drops a repeat by 571.
+- **A slow session** loses nothing until its next report leaves the window; it is then sent a Logout whose
+  text says how many reports it was behind and the earliest date kept.
 
 ### Binary Order Entry over FIXP (Feature 042)
 

@@ -14,7 +14,6 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
-import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.TradingDates;
 import com.soliscode.market.api.VenueIds;
@@ -43,7 +42,6 @@ public final class ArtioTradeCaptureReportBuilder {
     @SuppressWarnings("UnusedVariable") // fixed-point scale, reachable once price conversion lands
 
 
-    private final TradeReportIdGenerator tradeReportIdGenerator;
     private final @Nullable InstrumentService instrumentService;
     private volatile @Nullable TradingDates tradingDates;
     /// T-0307: TrdSubType (829) by mechanism; -1 leaves it off.
@@ -51,20 +49,15 @@ public final class ArtioTradeCaptureReportBuilder {
     private volatile int rfqTrdSubType = 2;
     private final FixInstrumentFields instrumentFields = new FixInstrumentFields();
 
-    /// Creates a builder backed by the given ID generator.
-    ///
-    /// @param tradeReportIdGeneratorArg the trade report ID source
-    public ArtioTradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg) {
-        this(tradeReportIdGeneratorArg, null);
+    /// Creates a builder that writes no instrument reference data.
+    public ArtioTradeCaptureReportBuilder() {
+        this(null);
     }
 
     /// Creates a builder that also writes each instrument's reference data (Feature 041).
     ///
-    /// @param tradeReportIdGeneratorArg the trade report ID source
-    /// @param instrumentServiceArg      where the instrument's reference data comes from, or `null`
-    public ArtioTradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg,
-            final @Nullable InstrumentService instrumentServiceArg) {
-        this.tradeReportIdGenerator = tradeReportIdGeneratorArg;
+    /// @param instrumentServiceArg where the instrument's reference data comes from, or `null`
+    public ArtioTradeCaptureReportBuilder(final @Nullable InstrumentService instrumentServiceArg) {
         this.instrumentService = instrumentServiceArg;
     }
 
@@ -76,80 +69,6 @@ public final class ArtioTradeCaptureReportBuilder {
         Instrument instrument = instrumentService.findInstrumentBySymbol(symbol).orElse(null);
         if (instrument != null) {
             instrumentFields.reference(encoder.instrument(), instrument.reference());
-        }
-    }
-
-    /// Builds a `TradeCaptureReport` from an aggressor/passive fill pair.
-    ///
-    /// @param aggressorEvent the fill event for the aggressor side
-    /// @param aggressorCtx   the order context for the aggressor
-    /// @param restingEvent   the fill event for the resting (passive) side
-    /// @param restingCtx     the order context for the resting order
-    /// @param transactTimeMs trade time in epoch milliseconds
-    /// @param transType      0=New, 1=Cancel (bust), 2=Replace (correction)
-    /// @return populated encoder
-    TradeCaptureReportEncoder build(
-            final MatchingEvent aggressorEvent, final MutableOrderContext aggressorCtx,
-            final MatchingEvent restingEvent,   final MutableOrderContext restingCtx,
-            final long transactTimeMs, final int transType) {
-
-        TradeCaptureReportEncoder encoder = new TradeCaptureReportEncoder();
-        encoder.tradeReportID(tradeReportIdGenerator.next());
-        encoder.tradeReportTransType(transType);
-        final long lastPx = aggressorEvent.fillPrice();
-        encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
-        encoder.lastQty(aggressorEvent.fillQuantity(), 0);
-        encoder.tradeDate(tradeDate(aggressorCtx.instrumentId(), transactTimeMs).getBytes(StandardCharsets.US_ASCII));
-        encoder.transactTime(toUtcTimestamp(transactTimeMs).getBytes(StandardCharsets.US_ASCII));
-        encoder.previouslyReported(false);
-        // FIX 4.4 requires the Instrument component (tag 55 Symbol) on
-        // TradeCaptureReport. The QFJ-side builder skips it because
-        // QuickFIX/J doesn't validate required fields at encode time;
-        // Artio's strict encoder rejects messages missing it.
-        // Symbol comes from the aggressor context (passive side carries
-        // the same symbol by construction in CLOB matching).
-        encoder.instrument().symbol(aggressorCtx.symbol());
-        reference(encoder, aggressorCtx.symbol());
-
-        SidesGroupEncoder aggressorGroup = encoder.sidesGroup(2);
-        populateSideGroup(aggressorGroup, aggressorCtx, aggressorEvent);
-        SidesGroupEncoder restingGroup = aggressorGroup.next();
-        populateSideGroup(restingGroup, restingCtx, restingEvent);
-
-        return encoder;
-    }
-
-    private static void populateSideGroup(final SidesGroupEncoder group,
-                                          final MutableOrderContext ctx,
-                                          final MatchingEvent event) {
-        // T-0134: emit FIX 4.4 Side wire value ('1'=Buy, '2'=Sell) from
-        // the market's 0-based domainSide (0=Buy, 1=Sell). Previously
-        // emitted `54=0` for Buy (undefined in FIX 4.4) and `54=1` for
-        // Sell (means Buy to a compliant decoder).
-        group.side(ctx.side() == 0 ? '1' : '2');
-        group.orderID(Long.toString(ctx.orderId()));
-        // T-0387: the ClOrdID the fill's ExecutionReport carries.
-        group.clOrdID(ctx.reportedClOrdId(event));
-        if (ctx.account() != null && !ctx.account().isEmpty()) {
-            group.account(ctx.account());
-        }
-        // T-0028: echo ExecInst (tag 18) parsed flags for the side.
-        if (ctx.execInst() != ExecInstFlags.NONE) {
-            group.execInst(ExecInstFlags.toFixString(ctx.execInst()));
-        }
-        // OrdStatus (39) + CumQty (14) + LeavesQty (151) are NOT in the
-        // FIX 4.4 standard NoSides group definition — the QFJ-side
-        // [TradeCaptureReportBuilder#buildSideGroup] sets them via
-        // `group.setField(...)` (writes unknown-to-the-dictionary fields).
-        // The Artio strict encoder has no setter for them and they're
-        // dropped here. Behavioural divergence noted in the T-0133
-        // closure entry; tests assert on Side / OrderID / ClOrdID parity
-        // only — same as the QFJ-side test.
-        // event is unused but kept in the signature to keep the call site
-        // shape identical to the QFJ-side builder for future T-0129
-        // wiring.
-        if (event.leavesQuantity() < 0) {
-            throw new IllegalStateException("leavesQuantity cannot be negative");
         }
     }
 
@@ -203,31 +122,23 @@ public final class ArtioTradeCaptureReportBuilder {
                 ldt.getNano() / 1_000_000);
     }
 
-    /// Builds a `TradeCaptureReport` from a pre-paired immutable
-    /// [DropCopyTradeRecord]. Called from `DropCopyConsumerThread` on
-    /// the consumer thread (Artio encoders carry their own backing
-    /// buffer and are not safe to share across threads).
+    /// T-0313 (RQ-13, Feature 011 design "Disclosure models"): the copy of a trade for a drop-copy session of
+    /// firm `recipientFirmId`. On an anonymous record, the side that isn't that firm's goes without its Account and
+    /// ClOrdID; a self-trade's copy keeps both. Sessions with no firm all share firm 0, so a firm-0 session's copy
+    /// shows neither side's.
     ///
-    /// T-0129 slice 4c2g — replaces the QFJ-side `Session.sendToTarget`
-    /// path with `Session.trySend(encoder)`.
+    /// T-0606 (ADR 064, section 3): `TradeReportID` (571) and `ExecID` (17) are the report's id, the same every
+    /// time the trade is sent, by whichever process.
     ///
-    /// @param record the paired trade record
-    /// @return populated encoder ready for `Session.trySend`
-    public TradeCaptureReportEncoder build(final DropCopyTradeRecord record) {
-        return build(record, 0);
-    }
-
-    /// T-0313 (RQ-13, Feature 011 design "Disclosure models"): as [#build(DropCopyTradeRecord)], the copy
-    /// for a drop-copy session of firm `recipientFirmId`. On an anonymous record, the side that isn't
-    /// that firm's goes without its Account and ClOrdID; a self-trade's copy keeps both. Sessions with no
-    /// firm all share firm 0, so a firm-0 session's copy shows neither side's.
-    ///
-    /// @param record the paired trade record
+    /// @param record the paired trade record, its time venue time
     /// @param recipientFirmId the firm of the drop-copy session the copy goes to
+    /// @param reportId the report's id
     /// @return populated encoder ready for `Session.trySend`
-    public TradeCaptureReportEncoder build(final DropCopyTradeRecord record, final int recipientFirmId) {
+    public TradeCaptureReportEncoder build(final DropCopyTradeRecord record, final int recipientFirmId,
+            final String reportId) {
         TradeCaptureReportEncoder encoder = new TradeCaptureReportEncoder();
-        encoder.tradeReportID(tradeReportIdGenerator.next());
+        encoder.tradeReportID(reportId);
+        encoder.execID(reportId);
         encoder.tradeReportTransType(record.transType());
         final long lastPx = record.lastPrice();
         encoder.lastPx(PriceScale.mantissa(lastPx), PriceScale.exponent(lastPx));
@@ -238,7 +149,7 @@ public final class ArtioTradeCaptureReportBuilder {
         encoder.previouslyReported(false);
         // T-0307 (ADR 049): every report says its mechanism (TrdType 0, TrdSubType the venue's value),
         // and the id both sides share in TrdMatchID; an RFQ report carries the trade id its
-        // ExecutionReports carry in SecondaryExecID. TradeReportID stays the one counter (DC-13).
+        // ExecutionReports carry in SecondaryExecID.
         encoder.trdType(0);
         int subType = record.mechanism() == DropCopyTradeRecord.RFQ ? rfqTrdSubType : orderBookTrdSubType;
         if (subType >= 0) {

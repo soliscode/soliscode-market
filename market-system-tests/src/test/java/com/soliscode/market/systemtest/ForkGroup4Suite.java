@@ -50,6 +50,7 @@ import org.junit.platform.suite.api.Suite;
         TopologyDSystemTest.class,
         GatewayReadBackSystemTest.class,
         SeveralGatewaysSystemTest.class,
+        DropCopyRoleSystemTest.class,
         FailoverRtoSystemTest.class,
         AggregationReplicaSystemTest.class,
         FencedGatewaySystemTest.class,

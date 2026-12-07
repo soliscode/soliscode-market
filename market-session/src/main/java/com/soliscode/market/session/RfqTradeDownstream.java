@@ -24,7 +24,7 @@ public final class RfqTradeDownstream implements RfqTradeListener {
 
     private final PositionFillHandler positions;
     private final LastTradePriceCache lastPrices;
-    private final @Nullable DropCopyDispatcher dropCopy;
+    private final @Nullable DropCopyService dropCopy;
     private final ToIntFunction<@Nullable String> firmOfCompId;
     private final IntFunction<@Nullable String> accountNames;
     private final IntFunction<String> symbols;
@@ -35,13 +35,13 @@ public final class RfqTradeDownstream implements RfqTradeListener {
     ///
     /// @param positionsArg updates positions and daily volume
     /// @param lastPricesArg the last trade prices
-    /// @param dropCopyArg the drop-copy dispatcher, or `null` when drop copy is off
+    /// @param dropCopyArg drop copy (T-0606), or `null` when drop copy is off
     /// @param firmOfCompIdArg a participant's firm from its CompID (0 for none, or `null`)
     /// @param accountNamesArg an account's name from the venue's id, `null` when unknown
     /// @param symbolsArg an instrument's symbol
     /// @param clockArg the venue clock's milliseconds, for a leg journaled before T-0307 (no time)
     public RfqTradeDownstream(final PositionFillHandler positionsArg, final LastTradePriceCache lastPricesArg,
-                              final @Nullable DropCopyDispatcher dropCopyArg,
+                              final @Nullable DropCopyService dropCopyArg,
                               final ToIntFunction<@Nullable String> firmOfCompIdArg,
                               final IntFunction<@Nullable String> accountNamesArg,
                               final IntFunction<String> symbolsArg, final LongSupplier clockArg) {
@@ -73,9 +73,9 @@ public final class RfqTradeDownstream implements RfqTradeListener {
         // T-0308 (design "Trades in flight"): counted now, so no longer in flight.
         settled.accept(requester.tradeId());
         lastPrices.updateRfq(requester.instrumentId(), requester.price());
-        DropCopyDispatcher dispatcher = dropCopy;
-        if (dispatcher != null) {
-            dispatcher.fanOut(record(trade));
+        DropCopyService copies = dropCopy;
+        if (copies != null) {
+            copies.onRfqTrade(record(trade), requester.instrumentId());
         }
     }
 

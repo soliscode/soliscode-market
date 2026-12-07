@@ -7,6 +7,7 @@ package com.soliscode.market.orchestrator.manifest;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -349,6 +350,53 @@ class ManifestValidatorTest {
             new HostSpec("b-2", "10.2.0.2", List.of(RoleSpec.SESSION_ACTIVE), 2)), base.secrets(),
             base.observability());
         assertThat(validator.validate(b).errors()).anyMatch(e -> e.contains("Topology B has none"));
+    }
+
+    @Test
+    @DisplayName("T-0606: drop-copy partitions name their firms, once each, never firm 0, on a cluster without RFQ")
+    void dropCopyPartitions() {
+        DeploymentManifest base = canonicalTopologyD();
+        List<HostSpec> hosts = base.hosts();
+        assertThat(validator.validate(with(base, List.of(noRfq(hosts.get(0), null),
+            noRfq(hosts.get(1), new HostSpec.DropCopy(0, List.of(5, 6), null)),
+            noRfq(hosts.get(2), new HostSpec.DropCopy(0, List.of(6, 5), null))))).errors()).isEmpty();
+
+        assertThat(validator.validate(with(base, List.of(noRfq(hosts.get(0), new HostSpec.DropCopy(0, List.of(5, 6),
+            null)), noRfq(hosts.get(1), new HostSpec.DropCopy(0, List.of(5), null)),
+            noRfq(hosts.get(2), new HostSpec.DropCopy(1, List.of(6, 0), null))))).errors()).containsExactly(
+            "drop-copy partition 0: its instances serve different firms ([5, 6] and [5])",
+            "host host-3: firm 0 (sessions with no firm) is in no drop-copy partition: its reports would mix "
+                + "unrelated clients",
+            "firm 6 is in drop-copy partitions 0 and 1; a firm is in one partition");
+
+        HostSpec unnamed = new HostSpec("host-3", hosts.get(2).address(), dropCopyRoles(hosts.get(2)),
+            hosts.get(2).gateway(), hosts.get(2).orderEntryPort());
+        assertThat(validator.validate(with(base, List.of(noRfq(hosts.get(0), null), noRfq(hosts.get(1), null),
+            unnamed))).errors()).containsExactly("host host-3: a drop-copy role names its partition and the firms "
+                + "it serves (dropCopy.partition, dropCopy.firms)");
+
+        assertThat(validator.validate(with(base, List.of(hosts.get(0), hosts.get(1),
+            new HostSpec("host-3", hosts.get(2).address(), dropCopyRoles(hosts.get(2)), null, null,
+                new HostSpec.DropCopy(0, List.of(5), null))))).errors()).contains(
+            "drop-copy cannot run with RFQ on a matching cluster yet: RFQ's trades are in no shard's output until "
+                + "RFQ has an output of its own (T-0310)");
+    }
+
+    /// The host without RFQ roles, with a drop-copy role if `spec` is given.
+    private static HostSpec noRfq(final HostSpec host, final HostSpec.@Nullable DropCopy spec) {
+        List<RoleSpec> roles = new java.util.ArrayList<>(host.roles().stream()
+            .filter(r -> r != RoleSpec.RFQ_ACTIVE && r != RoleSpec.RFQ_STANDBY).toList());
+        if (spec != null) {
+            roles.add(RoleSpec.DROP_COPY);
+        }
+        return new HostSpec(host.id(), host.address(), roles, host.gateway(), host.orderEntryPort(), spec);
+    }
+
+    private static List<RoleSpec> dropCopyRoles(final HostSpec host) {
+        List<RoleSpec> roles = new java.util.ArrayList<>(host.roles().stream()
+            .filter(r -> r != RoleSpec.RFQ_ACTIVE && r != RoleSpec.RFQ_STANDBY).toList());
+        roles.add(RoleSpec.DROP_COPY);
+        return roles;
     }
 
     private static DeploymentManifest with(final DeploymentManifest base, final List<HostSpec> hosts) {

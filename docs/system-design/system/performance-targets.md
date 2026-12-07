@@ -716,6 +716,36 @@ without a copy (one gateway) and with the gateway's `TotalsCopy` holding another
 **To run them again:** the cluster as for T-0533 below; the checks with `java -cp
 market-perf-tests/target/classes:<its classpath> org.openjdk.jmh.Main FirmTotalsCheckBenchmark -prof gc`.
 
+### Drop copy's fields on fills — T-0606 measurements
+
+T-0606 (#606) is the second half of step 6 of architecture 1 (ADR 064). On the matching hop the engine keeps each
+order's `ClOrdID` (64 bytes, in its pooled order state) and `ExecInst` flags, and writes them, with the firm and
+the execution time (the log entry's time), into both legs of every fill record, which grows from 156 to 160 bytes.
+The drop-copy role reads the output from followers, off the order path. ADR 064 section 1 asked for this cost to be
+measured before the rest was built. Measured on the development laptop (MacBook Pro M5 Pro; not the production
+target) on 2026-12-07, the same way as T-0588's and T-0587's: `MatchingClusterLatencyBenchmark` with
+`-Dspike.idle=busy`, three members as three processes, from a new order's scheduled send to its `New` event;
+`master` (`39bc0fcb`, in a worktree) against the branch (`6a60f193`, the engine's part), four runs on each tree
+taken in turn.
+
+| The cluster's path | `master` (4 runs) | The branch (4 runs) |
+|---|---|---|
+| 1,000 orders/s, p50 | 261–362 µs | 258–296 µs |
+| 1,000 orders/s, p90 | 437 µs–5.8 ms | 438–472 µs |
+| 5,000 orders/s, p50 | 111–115 µs | 113–115 µs |
+| 5,000 orders/s, p90 | 148–231 µs | 148–165 µs |
+| 5,000 orders/s, p99 | 1.4–6.1 ms | 1.1–2.0 ms |
+| Bytes allocated for a command on the matching thread, 1,000 · 5,000 orders/s | 1–2 · 0 | 1–2 · 0 |
+
+- **No cost is seen at p50 and p90** at either rate, and nothing more is allocated: the `ClOrdID` is copied as
+  bytes into slots made at start.
+- **The p99 and the tails were noisy on both trees:** the laptop was not idle (files were edited during the runs),
+  and one of `master`'s runs at 1,000 orders/s had a p90 of 5.8 ms. Nothing is concluded from them.
+- **What was not measured:** the drop-copy role's reading and sending (off the order path); a gateway's
+  order-to-acknowledgement path over FIX; the production target.
+
+**To run them again:** as T-0587's, below.
+
 ### The deciding replica — T-0588 measurements
 
 T-0588 (#588) is the last part of step 4b of architecture 1 (ADR 060). On the matching hop it adds one type check

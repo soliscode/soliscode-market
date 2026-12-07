@@ -2,6 +2,14 @@
 
 > Source: docs/system-design/features/017-drop-copy/requirements.md, docs/system-design/features/017-drop-copy/design.md, docs/tech-design/features/017-drop-copy.md, docs/system-design/system/constitution.md
 > Test framework: JUnit 5 + AssertJ + Mockito + JMH
+>
+> **T-0606 (ADR 064):** the tests of `DropCopyDispatcher`, `DropCopySessionState`, `DropCopyConsumerThread`,
+> `TradePairingCoordinator` and `TradeReportIdGenerator` went with those classes. Drop copy's unit tests are now
+> `DropCopyServiceTest` (pairing whatever the firms, each session's own firm's trades, ids from the record's identity,
+> `PossResend`, the News first, a request's AQ and snapshot, a request from before the window refused, type 1's
+> tagging, the default subscription off, a slow session logged out) and `ArtioTradeCaptureReportBuilderDropCopyTest`
+> (`market-session`); the system tests `DropCopySystemTest` and `TopologyCDropCopySystemTest` (off a cluster) and
+> `DropCopyRoleSystemTest` (the role on an orchestrated cluster). The inventory below is the design before T-0606.
 
 ---
 

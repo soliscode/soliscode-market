@@ -208,7 +208,7 @@ class ArtioMarketAcceptorSessionReportsTest {
         Transport<RfqCommand, RfqEvent> rfq = mock(Transport.class);
         Map<String, Integer> dealers = new ConcurrentHashMap<>();
         return new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), new OrderContextStore(), dispatcher,
-                rfq, new DropCopyDispatcher(16), cod, translator, mock(ArtioExecutionReportBuilder.class),
+                rfq, mock(DropCopyService.class), cod, translator, mock(ArtioExecutionReportBuilder.class),
                 new PendingCancelAllRegistry(), null, new FeatureSetHolder(allFeatures()), Map.of(), matching, null,
                 true, dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
     }

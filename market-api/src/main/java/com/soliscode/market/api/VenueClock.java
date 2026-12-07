@@ -91,6 +91,19 @@ public interface VenueClock {
         return millis() * 1_000_000L;
     }
 
+    /// T-0606 (ADR 064): what this clock read, or reads, at a real instant, with the clock's settings as they are
+    /// now (`venue = now − (real now − real) × rate`). A clock adjusted since moves the answer. Does not allocate.
+    ///
+    /// @param realEpochMillis a real instant, epoch milliseconds
+    /// @return venue time then, epoch milliseconds
+    default long venueMillisAt(final long realEpochMillis) {
+        long realNow = RealTime.millis();
+        long venueNow = millis();
+        double rate = rate();
+        long realAgo = realNow - realEpochMillis;
+        return rate == 1.0d ? venueNow - realAgo : venueNow - (long) (realAgo * rate);
+    }
+
     /// Venue time as an [Instant]. Allocates; not for the hot path.
     ///
     /// @return the venue's current time

@@ -64,7 +64,8 @@ import io.aeron.driver.MediaDriver;
     "matching-primary", "matching-standby",
     "market-data-primary", "market-data-standby",
     "audit",
-    "rfq-active", "rfq-standby"
+    "rfq-active", "rfq-standby",
+    "drop-copy"
 })
 @ConditionalOnProperty(name = "market.topology", havingValue = "ROLE_DRIVEN")
 public class AdminBroadcastRoleConfiguration {

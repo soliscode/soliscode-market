@@ -566,7 +566,7 @@ quickfix.Message buildBustCorrection(
 The generated report sets:
 - `TradeReportTransType` (tag 487) = `transType`
 - `OrigTradeReportID` (tag 572) = `String.valueOf(fillRecord.fillId())`
-- `TradeReportID` (tag 571) = a new unique ID from `TradeReportIdGenerator`
+- `TradeReportID` (tag 571) = a new unique ID from `TradeReportIdGenerator` (*T-0606:* `TradeReportIdGenerator` and `DropCopyDispatcher` are gone; ADR 064 numbers reports by their fill record, and busts and corrections reach drop copy on a cluster with T-0537)
 - `LastPx` (tag 31) = `PriceScale.format(lastPx)`: the price at full precision without trailing zeros (ADR 046)
 - `LastQty` (tag 32) = `lastQty`
 - `TransactTime` (tag 60) = UTC timestamp formatted per FIX 4.4

@@ -288,7 +288,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validatePriceLevelCap(errors);
         validateStopTriggerBatchSize(errors);
         validateAdminRestBindAddress(errors);
-        validateDropCopyStorePath(errors);
+        validateDropCopy(errors);
         validatePegConfig(errors);
         validateQuiescenceConfig(errors);
         validateTypedConfigKeys(errors);
@@ -822,18 +822,16 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         }
     }
 
-    /// Drop-copy is persistence-backed: `FileStoreFactory` needs a concrete
-    /// directory so seqnums and outbound messages survive reconnects. Fail
-    /// startup if drop-copy is enabled without `market.drop-copy.store-path`
-    /// configured, since missing config would silently fall back to whatever
-    /// QFJ decides (typically cwd) and lose the intended persistence guarantee.
-    private void validateDropCopyStorePath(final List<String> errors) {
-        if (!dropCopy.enabled()) {
+    /// T-0606 (ADR 064): drop copy's settings are checked where it runs (a gateway off a cluster, or the role).
+    private void validateDropCopy(final List<String> errors) {
+        Environment env = environment;
+        if (!dropCopy.enabled() && (env == null || !env.matchesProfiles("drop-copy"))) {
             return;
         }
-        if (dropCopy.storePath() == null || dropCopy.storePath().isBlank()) {
-            errors.add("market.drop-copy.store-path must be set when drop-copy "
-                    + "is enabled (FileStore persistence requires a configured directory)");
+        try {
+            dropCopy.serviceSettings();
+        } catch (final IllegalArgumentException | IllegalStateException e) {
+            errors.add(e.getMessage());
         }
     }
 

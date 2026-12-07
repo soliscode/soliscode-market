@@ -29,7 +29,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
 
     @BeforeEach
     void setUp() {
-        builder = new ArtioTradeCaptureReportBuilder(new TradeReportIdGenerator(0L));
+        builder = new ArtioTradeCaptureReportBuilder();
     }
 
     private static DropCopyTradeRecord.DropCopySideSnapshot side(
@@ -65,7 +65,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 side(0, 1001L, "AGG-1", "ACC-A", ExecInstFlags.NONE),
                 side(1, 2002L, "PAS-1", "ACC-B", ExecInstFlags.NONE));
 
-        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(rec));
+        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(rec, 0, "R-1"));
 
         assertThat(decoder.header().msgTypeAsString()).isEqualTo("AE");
         assertThat(decoder.tradeReportTransType()).isZero();
@@ -92,7 +92,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 side(0, 1L, null, "", ExecInstFlags.NONE),
                 side(1, 2L, null, "", ExecInstFlags.NONE));
 
-        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(rec));
+        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(rec, 0, "R-1"));
 
         SidesGroupDecoder g1 = decoder.sidesGroup();
         // Null clOrdId is written as an empty string -> the strict decoder
@@ -108,7 +108,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 side(0, 1L, "A", "ACC", ExecInstFlags.AON),
                 side(1, 2L, "B", "ACC", ExecInstFlags.NONE));
 
-        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(rec));
+        TradeCaptureReportDecoder decoder = decodeFrom(builder.build(rec, 0, "R-1"));
 
         SidesGroupDecoder g1 = decoder.sidesGroup();
         String execInst = asString(g1.execInst(), g1.execInstLength());
@@ -116,23 +116,23 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
     }
 
     @Test
-    @DisplayName("build from record assigns monotonic trade report ids")
-    void buildFromRecordAssignsMonotonicTradeReportIds() {
+    @DisplayName("T-0606: TradeReportID and ExecID are the report's id, the same every time")
+    void theReportIdIsTradeReportIdAndExecId() {
         DropCopyTradeRecord rec = record(
                 side(0, 1L, "A", "ACC", ExecInstFlags.NONE),
                 side(1, 2L, "B", "ACC", ExecInstFlags.NONE));
 
-        TradeCaptureReportDecoder d1 = decodeFrom(builder.build(rec));
-        String id1 = asString(d1.tradeReportID(), d1.tradeReportIDLength());
-        TradeCaptureReportDecoder d2 = decodeFrom(builder.build(rec));
-        String id2 = asString(d2.tradeReportID(), d2.tradeReportIDLength());
+        TradeCaptureReportDecoder d1 = decodeFrom(builder.build(rec, 0, "EXEC-1"));
+        TradeCaptureReportDecoder d2 = decodeFrom(builder.build(rec, 7, "EXEC-1"));
 
-        assertThat(Long.parseLong(id2)).isGreaterThan(Long.parseLong(id1));
+        assertThat(d1.tradeReportIDAsString()).isEqualTo("EXEC-1");
+        assertThat(d2.tradeReportIDAsString()).as("the same for every recipient and send").isEqualTo("EXEC-1");
+        assertThat(d1.execIDAsString()).isEqualTo("EXEC-1");
     }
 
     /// T-0307 (ADR 049 §6): every report says its mechanism (TrdType 0, TrdSubType the venue's value)
     /// and the id both sides share (TrdMatchID); an RFQ report also carries the trade id in
-    /// SecondaryExecID and its sides' text OrderIDs; TradeReportID stays the one counter.
+    /// SecondaryExecID and its sides' text OrderIDs.
     @Test
     @DisplayName("build marks the mechanism and the shared ids")
     void buildMarksTheMechanismAndTheSharedIds() {
@@ -146,14 +146,11 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),
                 DropCopyTradeRecord.ORDER_BOOK, 55L, 0L);
 
-        String rfqReport = ArtioOutboundTestSupport.encode(builder.build(rfq)).toString().replace('\u0001', '|');
-        String bookReport = ArtioOutboundTestSupport.encode(builder.build(book)).toString().replace('\u0001', '|');
+        String rfqReport = text(builder.build(rfq, 0, "R-1"));
+        String bookReport = text(builder.build(book, 0, "R-1"));
 
         assertThat(rfqReport).contains("|828=0|", "|829=2|", "|880=777|", "|527=777|", "|37=R4-1|", "|37=R4-2|");
         assertThat(bookReport).contains("|828=0|", "|829=1|", "|880=55|").doesNotContain("|527=");
-        long afterRfq = Long.parseLong(decodeFrom(builder.build(rfq)).tradeReportIDAsString());
-        long afterBook = Long.parseLong(decodeFrom(builder.build(book)).tradeReportIDAsString());
-        assertThat(afterBook).as("one increasing counter across mechanisms").isGreaterThan(afterRfq);
     }
 
     /// T-0511: an order-book trade of the matching cluster has a log incarnation, and its TrdMatchID is
@@ -166,13 +163,15 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),
                 DropCopyTradeRecord.ORDER_BOOK, 55L, 0L, false, incarnation);
 
-        String report = ArtioOutboundTestSupport.encode(builder.build(book)).toString().replace('\u0001', '|');
+        String report = text(builder.build(book, 0, "R-1"));
 
         assertThat(report).contains("|880=" + VenueIds.tradeId(incarnation, 55L) + "|");
         assertThat(VenueIds.tradeId(incarnation, 55L)).as("as on the trade's ExecutionReports")
                 .isEqualTo(ArtioExecutionReportBuilder.tradeIdText(fill(incarnation, 55L)));
-        assertThat(Long.parseLong(decodeFrom(builder.build(book)).tradeReportIDAsString()))
-                .as("TradeReportID is still the drop copy's counter").isPositive();
+    }
+
+    private static String text(final TradeCaptureReportEncoder encoder) {
+        return ArtioOutboundTestSupport.encode(encoder).toString().replace('\u0001', '|');
     }
 
     private static MatchingEvent fill(final long logIncarnation, final long fillId) {
@@ -202,7 +201,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 "AAPL", side(0, 1001L, "A", null, ExecInstFlags.NONE), side(1, 2002L, "B", null, ExecInstFlags.NONE),
                 DropCopyTradeRecord.ORDER_BOOK, 0L, 0L);
 
-        String report = ArtioOutboundTestSupport.encode(builder.build(auction)).toString().replace('\u0001', '|');
+        String report = text(builder.build(auction, 0, "R-1"));
 
         assertThat(report).contains("|828=0|").doesNotContain("|880=", "|829=");
     }
@@ -217,7 +216,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
         DropCopyTradeRecord anonymous = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
                 "AAPL", requester, dealer, DropCopyTradeRecord.RFQ, 77L, 77L, true);
 
-        TradeCaptureReportDecoder toRequester = decodeFrom(builder.build(anonymous, 1));
+        TradeCaptureReportDecoder toRequester = decodeFrom(builder.build(anonymous, 1, "R-1"));
         SidesGroupDecoder own = toRequester.sidesGroup();
         assertThat(asString(own.clOrdID(), own.clOrdIDLength())).isEqualTo("QR-RESP");
         assertThat(asString(own.account(), own.accountLength())).isEqualTo("REQ-ACC");
@@ -226,7 +225,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
         assertThat(other.hasClOrdID()).isFalse();
         assertThat(other.hasAccount()).isFalse();
 
-        TradeCaptureReportDecoder toDealer = decodeFrom(builder.build(anonymous, 2));
+        TradeCaptureReportDecoder toDealer = decodeFrom(builder.build(anonymous, 2, "R-1"));
         SidesGroupDecoder theRequester = toDealer.sidesGroup();
         assertThat(theRequester.hasClOrdID()).isFalse();
         assertThat(theRequester.hasAccount()).isFalse();
@@ -235,7 +234,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
 
         DropCopyTradeRecord disclosed = new DropCopyTradeRecord(0, 12_345_000_000L, 50L, 1_700_000_000_000L, 1, 2,
                 "AAPL", requester, dealer, DropCopyTradeRecord.RFQ, 77L, 77L);
-        SidesGroupDecoder named = decodeFrom(builder.build(disclosed, 1)).sidesGroup().next();
+        SidesGroupDecoder named = decodeFrom(builder.build(disclosed, 1, "R-1")).sidesGroup().next();
         assertThat(asString(named.account(), named.accountLength())).isEqualTo("DLR-ACC");
         assertThat(asString(named.clOrdID(), named.clOrdIDLength())).isEqualTo("DLR-Q");
     }
@@ -249,7 +248,7 @@ class ArtioTradeCaptureReportBuilderDropCopyTest {
                 "AAPL", side(0, 0L, "QR-RESP", "REQ-ACC", ExecInstFlags.NONE),
                 side(1, 0L, "DLR-Q", "DLR-ACC", ExecInstFlags.NONE), DropCopyTradeRecord.RFQ, 77L, 77L, true);
 
-        SidesGroupDecoder first = decodeFrom(builder.build(anonymous, 0)).sidesGroup();
+        SidesGroupDecoder first = decodeFrom(builder.build(anonymous, 0, "R-1")).sidesGroup();
         assertThat(first.hasClOrdID()).isFalse();
         assertThat(first.hasAccount()).isFalse();
         SidesGroupDecoder second = first.next();

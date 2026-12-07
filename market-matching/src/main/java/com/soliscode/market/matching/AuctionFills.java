@@ -53,6 +53,11 @@ final class AuctionFills {
         long leaves = orders.applyAuctionFill(orderId, qty, book, processor.matchingEngine.orderEntryPool(),
                 processor.matchingEngine.clock().nanos());
         event.reset();
+        if (state != null) {
+            // T-0606: read before anything below can reuse the released state (applyAuctionFill keeps it
+            // until the next claim, which nothing here makes).
+            event.order(state.clOrdIdBytes(), state.clOrdIdLength(), state.execInstFlags(), state.firmId());
+        }
         event.eventType(1)
                 .orderId(orderId)
                 .execType(leaves > 0 ? ExecType.PARTIAL_FILL.wireValue() : ExecType.FILL.wireValue())
@@ -62,8 +67,7 @@ final class AuctionFills {
                 .cumulativeQuantity(orders.lastAuctionFillCumQty())
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)
-                .executionTimestampNs(processor.matchingEngine.clock().nanos())
-                .clOrdId("")
+                .executionTimestampNs(processor.matchingEngine.clock().epochNanos()) // T-0606: epoch time
                 .fillId(fillId)
                 .sessionId(sessionId) // T-0522
                 .attribution(0, side, accountId); // T-0271

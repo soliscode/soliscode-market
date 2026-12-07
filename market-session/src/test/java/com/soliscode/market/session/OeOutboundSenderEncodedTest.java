@@ -168,7 +168,8 @@ class OeOutboundSenderEncodedTest {
                 }
             }
         }
-        assertThat(found).containsExactly("DropCopyConsumerThread.java", "OeOutboundSender.java",
+        assertThat(found).containsExactly("DropCopyService.java", "DropCopySessionHandler.java",
+                "OeOutboundSender.java",
                 "SessionOutboundWriter.java");
     }
 

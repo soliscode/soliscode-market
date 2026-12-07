@@ -259,7 +259,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         long eventsBefore = restored.service.eventNumber();
         assertThatThrownBy(() -> restored.service.restoreState(out.toByteArray(), restored.venue))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("version 2").hasMessageContaining("reads version 9 only");
+                .hasMessageContaining("version 2").hasMessageContaining("reads version 10 only");
         assertThat(restored.service.commandNumber()).as("nothing of it was read").isEqualTo(commandsBefore);
         assertThat(restored.service.eventNumber()).isEqualTo(eventsBefore);
     }
@@ -272,7 +272,9 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         byte[] wrongMagic = good.clone();
         wrongMagic[0] ^= 1;
         byte[] newer = good.clone();
-        new UnsafeBuffer(newer).putInt(4, 10);
+        new UnsafeBuffer(newer).putInt(4, 11);
+        byte[] beforeFillOrders = good.clone();
+        new UnsafeBuffer(beforeFillOrders).putInt(4, 9); // T-0524's: no ClOrdID or flags in order states (T-0606)
         byte[] beforeVenueMarks = good.clone();
         new UnsafeBuffer(beforeVenueMarks).putInt(4, 8); // T-0588's: no venue marks (T-0523)
         byte[] beforeTokens = good.clone();
@@ -287,8 +289,8 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         new UnsafeBuffer(beforeRecording).putInt(4, 4); // T-0511's: no fork record numbers (T-0533)
         byte[] laterCommand = good.clone();
         new UnsafeBuffer(laterCommand).putLong(8, 5L);
-        for (final byte[] bytes : List.of(wrongMagic, newer, beforeVenueMarks, beforeTokens, beforeSessions,
-                beforeGivenEpochs, older, beforeRecording)) {
+        for (final byte[] bytes : List.of(wrongMagic, newer, beforeFillOrders, beforeVenueMarks, beforeTokens,
+                beforeSessions, beforeGivenEpochs, older, beforeRecording)) {
             Member member = new Member(new int[] {MOVING});
             assertThatThrownBy(() -> member.service.restoreState(bytes, member.venue))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("atching service snapshot");
@@ -297,7 +299,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThatThrownBy(() -> previous.service.restoreState(beforeGivenEpochs, previous.venue))
                 .as("T-0543: a snapshot of version 5, whose marks hold the producers' own epochs")
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("version 5")
-                .hasMessageContaining("reads version 9 only");
+                .hasMessageContaining("reads version 10 only");
         Member member = new Member(new int[] {MOVING});
         assertThatThrownBy(() -> member.service.restoreState(laterCommand, member.venue))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("venue at command 1, service at 5");
@@ -1064,7 +1066,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
                 .isEqualTo(ClusterProtocol.COMMAND_LENGTH);
         assertThat(ClusterProtocol.HEADER_LENGTH + ClusterProtocol.COMMAND_LENGTH + ClientBlock.MAX_LENGTH)
                 .isEqualTo(ClusterProtocol.MAX_MESSAGE_LENGTH);
-        assertThat(ClusterProtocol.FORMAT_VERSION).as("T-0588's formats").isEqualTo(5);
+        assertThat(ClusterProtocol.FORMAT_VERSION).as("T-0606's formats").isEqualTo(6);
         assertThat(ClusterProtocol.MAX_BLOCK_LENGTH).as("the header grew by the client's sequence number")
                 .isEqualTo(1856);
         assertThat(ClusterProtocol.HEADER_LENGTH).isEqualTo(28);

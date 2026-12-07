@@ -125,7 +125,6 @@ market:
   drop-copy:
     enabled: true
     port: 0
-    store-path: ${java.io.tmpdir}/market-test-c-primary-dc-store
   rfq:
     enabled: true
     max-concurrent-rfqs: 64

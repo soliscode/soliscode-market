@@ -91,7 +91,7 @@ class ArtioMarketAcceptorDialectTest {
         @SuppressWarnings("unchecked")
         Transport<RfqCommand, RfqEvent> rfq = mock(Transport.class);
         acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), new OrderContextStore(),
-                mock(SessionDispatcher.class), rfq, mock(DropCopyDispatcher.class),
+                mock(SessionDispatcher.class), rfq, mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class), translator, mock(ArtioExecutionReportBuilder.class),
                 new PendingCancelAllRegistry(), null, new FeatureSetHolder(MarketFeatureSet.empty()), Map.of(),
                 matching, null, true, new ConcurrentHashMap<>(), MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,

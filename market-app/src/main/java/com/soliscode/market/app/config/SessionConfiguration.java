@@ -73,7 +73,7 @@ import com.soliscode.market.session.CancelOnDisconnectHandler;
 import com.soliscode.market.session.CinbBestPriceMonitor;
 import com.soliscode.market.session.DailySequenceReset;
 import com.soliscode.market.session.DailyVolumeStore;
-import com.soliscode.market.session.DropCopyDispatcher;
+import com.soliscode.market.session.DropCopyService;
 import com.soliscode.market.session.DuplicateEventFilter;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.ExecIdGenerator;
@@ -116,7 +116,6 @@ import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
-import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.session.fixoe.OeSessionDialects;
 import com.soliscode.market.session.fixp.FixpAcceptor;
 import com.soliscode.market.session.fixp.FixpOrderEntry;
@@ -467,6 +466,17 @@ public class SessionConfiguration {
             final InstrumentsProperties instrumentsProps,
             final TradingScheduleProperties tradingSchedule,
             final TradingCalendar tradingCalendar) {
+        return tradingSessionsOf(instrumentsProps, tradingSchedule, tradingCalendar);
+    }
+
+    /// T-0606: the sessions view, for a process with no session layer (the drop-copy role).
+    ///
+    /// @param instrumentsProps instrument definitions (per-instrument schedules)
+    /// @param tradingSchedule trading schedule properties (the venue's time zone)
+    /// @param tradingCalendar the trading calendar
+    /// @return the sessions view
+    static TradingSessions tradingSessionsOf(final InstrumentsProperties instrumentsProps,
+            final TradingScheduleProperties tradingSchedule, final TradingCalendar tradingCalendar) {
         Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new HashMap<>();
         if (instrumentsProps.instruments() != null) {
             for (final InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
@@ -693,7 +703,7 @@ public class SessionConfiguration {
     /// @param orderContextStore order context store
     /// @param sessionDispatcher session dispatcher
     /// @param rfqTransport RFQ transport (null when RFQ disabled)
-    /// @param dropCopyDispatcher drop-copy dispatcher (null when DC disabled)
+    /// @param dropCopyService drop copy (T-0606; null when drop copy is off)
     /// @param cancelOnDisconnectHandler cancel-on-disconnect handler
     /// @param artioFixTranslator inbound FIX → command translator
     /// @param artioExecutionReportBuilder outbound execution-report builder
@@ -718,7 +728,7 @@ public class SessionConfiguration {
             final OrderContextStore orderContextStore,
             final SessionDispatcher sessionDispatcher,
             final @Autowired(required = false) Transport<RfqCommand, RfqEvent> rfqTransport,
-            final @Autowired(required = false) DropCopyDispatcher dropCopyDispatcher,
+            final @Autowired(required = false) DropCopyService dropCopyService,
             final CancelOnDisconnectHandler cancelOnDisconnectHandler,
             final ArtioFixTranslator artioFixTranslator,
             final ArtioExecutionReportBuilder artioExecutionReportBuilder,
@@ -756,7 +766,7 @@ public class SessionConfiguration {
                 orderContextStore,
                 sessionDispatcher,
                 rfqTransport,
-                dropCopyDispatcher,
+                dropCopyService,
                 cancelOnDisconnectHandler,
                 artioFixTranslator,
                 artioExecutionReportBuilder,
@@ -1039,7 +1049,7 @@ public class SessionConfiguration {
     /// @param artioExecutionReportBuilder execution-report builder
     /// @param acceptor Artio market acceptor (session resolution)
     /// @param pendingCancelAllRegistry pending cancel-all registry
-    /// @param tradePairingCoordinator trade-pairing coordinator (nullable)
+    /// @param dropCopyService drop copy (T-0606; nullable), whose pairer the poller feeds
     /// @param exposureReleaseHandler exposure release handler
     /// @param positionFillHandler position fill handler
     /// @param sessionTradingStateCache trading-state cache
@@ -1072,7 +1082,7 @@ public class SessionConfiguration {
             final ArtioExecutionReportBuilder artioExecutionReportBuilder,
             final @Qualifier("artioMarketAcceptor") ArtioMarketAcceptor acceptor,
             final PendingCancelAllRegistry pendingCancelAllRegistry,
-            final @Autowired(required = false) TradePairingCoordinator tradePairingCoordinator,
+            final @Autowired(required = false) DropCopyService dropCopyService,
             final ExposureReleaseHandler exposureReleaseHandler,
             final PositionFillHandler positionFillHandler,
             final SessionTradingStateCache sessionTradingStateCache,
@@ -1101,7 +1111,7 @@ public class SessionConfiguration {
                 artioExecutionReportBuilder,
                 acceptor.idToSessionMap(),
                 pendingCancelAllRegistry,
-                tradePairingCoordinator,
+                dropCopyService != null ? dropCopyService.pairer() : null,
                 exposureReleaseHandler,
                 positionFillHandler,
                 sessionTradingStateCache,
@@ -1221,8 +1231,7 @@ public class SessionConfiguration {
     /// @param marketDataAcceptor market-data acceptor (nullable)
     /// @param positionStore position store
     /// @param dailyVolumeStore daily volume store
-    /// @param tradePairingCoordinator trade-pairing coordinator (nullable)
-    /// @param dropCopyDispatcher drop-copy dispatcher (nullable)
+    /// @param dropCopyService drop copy (T-0606; nullable)
     /// @param killSwitchRegistry kill-switch registry
     /// @param tradingScheduler trading scheduler (nullable)
     /// @param membershipService membership service
@@ -1248,8 +1257,7 @@ public class SessionConfiguration {
             final @Autowired(required = false) MarketDataArtioAcceptor marketDataAcceptor,
             final PositionStore positionStore,
             final DailyVolumeStore dailyVolumeStore,
-            final @Autowired(required = false) TradePairingCoordinator tradePairingCoordinator,
-            final @Autowired(required = false) DropCopyDispatcher dropCopyDispatcher,
+            final @Autowired(required = false) DropCopyService dropCopyService,
             final KillSwitchRegistry killSwitchRegistry,
             final @Autowired(required = false) TradingScheduler tradingScheduler,
             final MembershipService membershipService,
@@ -1268,8 +1276,7 @@ public class SessionConfiguration {
                 matchingTransport,
                 depthCacheStore, marketDataAcceptor,
                 positionStore, dailyVolumeStore,
-                tradePairingCoordinator,
-                dropCopyDispatcher,
+                dropCopyService,
                 artioOutboundEventPoller,
                 killSwitchRegistry,
                 tradingScheduler,

@@ -61,7 +61,7 @@ class ArtioOutboundEventPollerRoutingTest {
     private final OeOutboundSender sender = mock(OeOutboundSender.class);
     private final ArtioExecutionReportBuilder builder = mock(ArtioExecutionReportBuilder.class);
     private final PendingCancelAllRegistry cancelAll = mock(PendingCancelAllRegistry.class);
-    private final TradePairingCoordinator pairing = mock(TradePairingCoordinator.class);
+    private final DropCopyPairer pairing = mock(DropCopyPairer.class);
     private final ExposureReleaseHandler exposure = mock(ExposureReleaseHandler.class);
     private final PositionFillHandler positions = mock(PositionFillHandler.class);
     private final ArtioMarketAcceptor acceptor = mock(ArtioMarketAcceptor.class);
@@ -95,7 +95,7 @@ class ArtioOutboundEventPollerRoutingTest {
 
         verify(cancelAll).decrementBySessionId(1);
         verify(gtd).onEvent(cancel, null);
-        verify(pairing).onEvent(cancel);
+        verify(pairing).onEvent(cancel, DropCopyPairer.NO_SHARD, 0L, 0L);
         verify(exposure).onEvent(cancel);
         verify(positions).onEvent(cancel);
         assertThat(executions).as("both listeners").containsExactly(cancel, cancel);

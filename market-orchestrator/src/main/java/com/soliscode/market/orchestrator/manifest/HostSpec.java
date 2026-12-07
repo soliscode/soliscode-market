@@ -27,13 +27,41 @@ import org.jspecify.annotations.Nullable;
 /// @param orderEntryPort T-0522: for a host with a session role, the FIX order-entry port of its session
 ///   process, in place of the overlay's `market.order-entry.port`; null = the overlay's. Each gateway's
 ///   clients reach it at its own host's port, so this is needed only where gateways share an address.
+/// @param dropCopy T-0606 (ADR 064, section 2): for a host with the drop-copy role, its partition, the firms the
+///   partition serves and its FIX port; null otherwise
 public record HostSpec(
     String id,
     String address,
     List<RoleSpec> roles,
     @Nullable Integer gateway,
-    @Nullable Integer orderEntryPort
+    @Nullable Integer orderEntryPort,
+    @Nullable DropCopy dropCopy
 ) {
+    /// T-0606: a drop-copy instance's partition.
+    ///
+    /// @param partition the partition's number; its instances (two, on two hosts) share it
+    /// @param firms the firms the partition serves (not 0)
+    /// @param port the drop-copy FIX port of the instance, or null for the overlay's `market.drop-copy.port`
+    public record DropCopy(int partition, List<Integer> firms, @Nullable Integer port) {
+
+        /// Copies the firms.
+        public DropCopy {
+            firms = firms == null ? List.of() : List.copyOf(firms);
+        }
+    }
+
+    /// A host as of T-0522, with no drop-copy instance.
+    ///
+    /// @param idArg stable host identifier
+    /// @param addressArg routable address
+    /// @param rolesArg the roles the agent on this host supervises
+    /// @param gatewayArg the gateway of its session process, or null for 1
+    /// @param orderEntryPortArg its session process's order-entry port, or null
+    public HostSpec(final String idArg, final String addressArg, final List<RoleSpec> rolesArg,
+            final @Nullable Integer gatewayArg, final @Nullable Integer orderEntryPortArg) {
+        this(idArg, addressArg, rolesArg, gatewayArg, orderEntryPortArg, null);
+    }
+
     /// A host as before T-0522: a session process on it is gateway 1.
     ///
     /// @param idArg stable host identifier

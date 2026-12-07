@@ -27,6 +27,35 @@ public interface MatchingClock {
     ///
     /// @return the clock
     static MatchingClock system() {
-        return System::nanoTime;
+        return ProcessClock.INSTANCE;
+    }
+
+    /// T-0606 (ADR 064, section 1): the time stamped on a fill, in nanoseconds since the epoch (real time,
+    /// not the venue's). In a cluster it is [#nanos()], the log entry's time, which is epoch time; the
+    /// process clock answers from the wall clock, since `System.nanoTime()` has no epoch.
+    ///
+    /// @return epoch nanoseconds
+    default long epochNanos() {
+        return nanos();
+    }
+
+    /// The process clock: `System.nanoTime()` for what it times, the wall clock for [#epochNanos()].
+    final class ProcessClock implements MatchingClock {
+
+        /// The one instance.
+        static final ProcessClock INSTANCE = new ProcessClock();
+
+        private ProcessClock() {
+        }
+
+        @Override
+        public long nanos() {
+            return System.nanoTime();
+        }
+
+        @Override
+        public long epochNanos() {
+            return com.soliscode.market.api.RealTime.millis() * 1_000_000L;
+        }
     }
 }

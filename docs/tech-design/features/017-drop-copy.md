@@ -2,6 +2,17 @@
 
 > Source: docs/system-design/features/017-drop-copy/
 > Status: Design complete, implementation not started.
+>
+> **As built (T-0606, [ADR 064](../../system-design/system/decisions/064-drop-copy-from-the-output.md)):** the design
+> below, with `DropCopyDispatcher`, `DropCopySessionState`, `DropCopyConsumerThread`, `TradePairingCoordinator`,
+> `TradeReportIdGenerator`, the per-session queues, `market.drop-copy.queue-size` and `.store-path`, is replaced.
+> Drop copy is made from the fill records, which carry each side's `ClOrdID`, `ExecInst` flags, firm and time:
+> `DropCopyPairer` pairs a trade's two records, `DropCopyService` keeps the reports in `DropCopyWindow` and sends
+> them on its `drop-copy-sender` thread, and `DropCopySessionHandler` takes the `drop-copy` role's sessions
+> (`market-session`). On a matching cluster the `drop-copy` role runs it (`DropCopyRoleConfiguration`,
+> `DropCopyRoleReader` in `market-app`); off one, a gateway (`DropCopyConfiguration`). Recovery is by the default
+> subscription and TradeCaptureReportRequest; 571 is the first leg's `ExecID` on a cluster. The module documents
+> (`market-session.md`, `market-app.md`) and `concurrency.md` have the classes and threads.
 
 ---
 

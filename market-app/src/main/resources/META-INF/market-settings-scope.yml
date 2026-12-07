@@ -116,13 +116,23 @@ scopes:
   - prefix: market.audit.best-execution-feed-capacity
     applies: "Where audit takes the RFQ best-execution records from the RFQ response poller, the RFQ journal not being durable: Topology A, and Topology C without persistence (T-0309)."
   - prefix: market.drop-copy
-    applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true."
+    applies: "Off a matching cluster, every topology's session-active role when market.drop-copy.enabled=true; on a matching cluster, only processes running the drop-copy role (T-0606, ADR 064)."
+  - prefix: market.drop-copy.partition
+    applies: "Only processes running the drop-copy role (T-0606); the orchestrator sets it."
+  - prefix: market.drop-copy.firms
+    applies: "Only processes running the drop-copy role (T-0606); the orchestrator sets it."
+  - prefix: market.drop-copy.replay-endpoint
+    applies: "Only processes running the drop-copy role (T-0606); the orchestrator sets it."
+  - prefix: market.drop-copy.archive-response-endpoint
+    applies: "Only processes running the drop-copy role (T-0606)."
+  - prefix: market.drop-copy.egress-endpoint
+    applies: "Only processes running the drop-copy role (T-0606)."
+  - prefix: market.drop-copy.aeron-dir
+    applies: "Only processes running the drop-copy role (T-0606)."
   - prefix: market.drop-copy.enabled
     applies: "Every topology's session-active role, and the readiness report of every main venue process."
   - prefix: market.drop-copy.trd-sub-type
-    applies: "Every topology's session-active role; read only when market.drop-copy.enabled=true (T-0307)."
-  - prefix: market.drop-copy.store-path
-    applies: "Validated at start-up by every main venue process; no component reads it."
+    applies: "Wherever drop copy runs: a session-active role with market.drop-copy.enabled=true off a matching cluster, or the drop-copy role (T-0307, T-0606)."
   - prefix: market.eod
     applies: "Every topology's session-active role (the end-of-day run and the settlement file)."
   - prefix: market.eod.enabled

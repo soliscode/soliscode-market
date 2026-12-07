@@ -120,7 +120,8 @@ class OrderManagerCancelReplacePriceCrossTest {
                 .filter(e -> e.orderId() == 20L && e.fillQuantity() > 0)
                 .findFirst().orElseThrow();
         assertThat(aggressorFill.isReplaceFill()).isTrue();
-        assertThat(aggressorFill.clOrdId()).isEmpty();
+        // T-0606 (ADR 064): a fill carries its order's ClOrdID, which is the replace's from the replace on.
+        assertThat(aggressorFill.clOrdId()).isEqualTo("RPL-1");
         MatchingEvent restingFill = events.stream()
                 .filter(e -> e.orderId() == 11L && e.fillQuantity() > 0)
                 .findFirst().orElseThrow();

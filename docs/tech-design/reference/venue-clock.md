@@ -83,7 +83,7 @@ Every time-of-day read in venue production code, as classified and left by T-021
 
 **Stamping — reads the venue clock**
 
-`ArtioExecutionReportBuilder` and `ArtioMarketAcceptor` (`TransactTime`), `ArtioAdminHandler` (`TransactTime`), `AdminResponseConverter`, `TradePairingCoordinator` (drop-copy trade time), `JdbcReferencePriceStore`, `BroadcastAdminAuditSink`, `TradingScheduler` (market-state broadcast), `CommandLogInstrumentService`, `CommandLogInstrumentGroupService`, `CommandLogMembershipService`, `CommandLogSystemConfigService`, `InMemoryInstrumentService`, `InMemoryInstrumentGroupService`, `InMemoryMembershipService`, `TestResetService`.
+`ArtioExecutionReportBuilder` and `ArtioMarketAcceptor` (`TransactTime`), `ArtioAdminHandler` (`TransactTime`), `AdminResponseConverter`, `DropCopyPairer` (drop-copy trade time: the fill's epoch stamp converted to venue time; T-0606), `JdbcReferencePriceStore`, `BroadcastAdminAuditSink`, `TradingScheduler` (market-state broadcast), `CommandLogInstrumentService`, `CommandLogInstrumentGroupService`, `CommandLogMembershipService`, `CommandLogSystemConfigService`, `InMemoryInstrumentService`, `InMemoryInstrumentGroupService`, `InMemoryMembershipService`, `TestResetService`.
 
 **Real time — `RealTime.millis()`**
 

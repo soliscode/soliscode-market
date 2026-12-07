@@ -79,6 +79,34 @@ public class FlyweightMatchingEvent implements MatchingEvent {
         return v == MatchingEventDecoder.refusalReasonNullValue() ? 0 : v;
     }
 
+    /// T-0606 (ADR 064): a fill's order's firm.
+    @Override
+    public int firmId() {
+        int v = decoder.firmId();
+        return v == MatchingEventDecoder.firmIdNullValue() ? 0 : v;
+    }
+
+    /// T-0606 (ADR 064): a fill's order's `ExecInst` flags.
+    @Override
+    public int execInstFlags() {
+        short v = decoder.execInstFlags();
+        return v == MatchingEventDecoder.execInstFlagsNullValue() ? 0 : v;
+    }
+
+    /// T-0606: the `ClOrdID`'s bytes, without a `String`.
+    @Override
+    public int clOrdIdBytes(final byte[] dst) {
+        int n = Math.min(MatchingEventDecoder.clOrdIdLength(), dst.length);
+        for (int i = 0; i < n; i++) {
+            byte b = decoder.clOrdId(i);
+            if (b == 0) {
+                return i;
+            }
+            dst[i] = b;
+        }
+        return n;
+    }
+
     @Override
     public String clOrdId() {
         StringBuilder sb = new StringBuilder(64);

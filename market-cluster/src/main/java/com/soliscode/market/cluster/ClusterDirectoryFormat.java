@@ -43,8 +43,10 @@ final class ClusterDirectoryFormat {
     /// kinds of entry and record, with version 6 of the service's snapshot; 6 is T-0522's, with
     /// 32-bit sessions in commands, output events and snapshots (version 7; ADR 057); 7 is T-0524's,
     /// whose members write each reference price to the output (ADR 063), so a log of format 6 replays to
+    /// other output than it recorded; 8 is T-0606's, whose fills carry their order's ClOrdID, ExecInst flags,
+    /// firm and time, with version 10 of the service's snapshot (ADR 064), so a log of format 7 replays to
     /// other output than it recorded.
-    static final int DIRECTORY_FORMAT = 7;
+    static final int DIRECTORY_FORMAT = 8;
 
     private static final String CONTENT = "market-cluster-format=" + DIRECTORY_FORMAT + "\n";
 

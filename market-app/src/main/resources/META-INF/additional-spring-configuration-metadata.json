@@ -828,16 +828,12 @@
     },
     {
       "name": "market.drop-copy.enabled",
-      "description": "whether drop copy is enabled. Also switched on when market.features.auxiliary-channels contains DROP_COPY, unless this is set to false."
+      "description": "whether drop copy runs in this session process, off a matching cluster (T-0606, ADR 064: on a matching cluster drop copy is the drop-copy role's, and a gateway with it on is refused at start). Also switched on when market.features.auxiliary-channels contains DROP_COPY, unless this is set to false."
     },
     {
       "name": "market.drop-copy.port",
       "defaultValue": 0,
       "description": "drop copy FIX port; 0 means use market.artio.session.drop-copy-port."
-    },
-    {
-      "name": "market.drop-copy.queue-size",
-      "defaultValue": 4096
     },
     {
       "name": "market.eod.admin-cut-time",
@@ -1745,6 +1741,67 @@
       "name": "market.eod.egress-endpoint",
       "type": "java.lang.String",
       "description": "T-0599 (ADR 062): where the shards' clusters answer settlement's leader watch (it reads a follower). Default: market.eod.replay-endpoint's host, any port."
+    },
+    {
+      "name": "market.drop-copy.replay-days",
+      "type": "java.lang.Integer",
+      "description": "T-0606 (ADR 064, section 3): how many trading dates drop copy keeps reports for, in memory: the current one and those before it (at least 2). A TradeCaptureReportRequest can recover reports from the earliest kept date on; a session whose place falls out of the window is logged out and told how far behind it was.",
+      "defaultValue": 2
+    },
+    {
+      "name": "market.drop-copy.resend-margin",
+      "type": "java.time.Duration",
+      "description": "T-0606 (ADR 064, section 4): a report made before a session's Logon (or the request that asked for it) plus this margin, in real time, is marked PossResend=Y: it may have been sent before, by this instance or by the partition's other one.",
+      "defaultValue": "1s"
+    },
+    {
+      "name": "market.drop-copy.recovery-margin",
+      "type": "java.time.Duration",
+      "description": "T-0606 (ADR 064, section 4): how far, in venue time, the start of a TradeCaptureReportRequest is moved back, so that a report of a shard read a little later than another's is not missed; the client drops what it has by TradeReportID.",
+      "defaultValue": "1m"
+    },
+    {
+      "name": "market.drop-copy.default-subscription",
+      "type": "java.lang.String",
+      "description": "T-0606 (ADR 064, section 4): what a drop-copy session gets at Logon without asking: current-date (every report of each instrument's current trading date, then every new one) or none (only new ones).",
+      "defaultValue": "current-date"
+    },
+    {
+      "name": "market.drop-copy.recovery",
+      "type": "java.lang.String",
+      "description": "T-0606 (ADR 064, section 4): how a drop-copy session recovers what it missed: subscription (a TradeCaptureReportRequest from a start time). T-0611 adds sequence.",
+      "defaultValue": "subscription"
+    },
+    {
+      "name": "market.drop-copy.partition",
+      "type": "java.lang.Integer",
+      "description": "T-0606 (ADR 064, section 2): the drop-copy role's partition; the orchestrator sets it from the host's dropCopy.partition.",
+      "defaultValue": 0
+    },
+    {
+      "name": "market.drop-copy.firms",
+      "type": "java.util.List<java.lang.Integer>",
+      "description": "T-0606 (ADR 064, section 2): the firms the drop-copy role's partition serves (never 0); the orchestrator sets them from the host's dropCopy.firms. A drop-copy session of another firm is logged out."
+    },
+    {
+      "name": "market.drop-copy.replay-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0606 (ADR 064, section 2): where the matching members' archives send the drop-copy role's replays of each shard's output (host:port); required with the drop-copy profile. The orchestrator sets it."
+    },
+    {
+      "name": "market.drop-copy.archive-response-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0606: where the members' archives answer the drop-copy role (host:port). Default: the host of market.drop-copy.replay-endpoint and any free port."
+    },
+    {
+      "name": "market.drop-copy.egress-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0606: where the shards' clusters answer the drop-copy role's leader watch (host:port). Default: the host of market.drop-copy.replay-endpoint and any free port."
+    },
+    {
+      "name": "market.drop-copy.aeron-dir",
+      "type": "java.lang.String",
+      "description": "T-0606: the drop-copy role's media driver, for its reader of the output. Default: the one its Artio engine uses (the embedded driver, market.artio.aeron-directory, or Aeron's default directory)."
     }
   ]
 }

@@ -17,9 +17,9 @@ import org.springframework.core.env.Environment;
 ///
 /// - It is 1 to 4093 (T-0588: 4094 is the deciding replica's producer id), and above 1 only on a
 ///   matching cluster.
-/// - Above 1, what runs inside a gateway on the assumption that it sees every execution of the
-///   venue is refused, until its own step builds it from the output: drop copy (T-0524). Settlement files
-///   are built from every shard's output since T-0599 (ADR 062), and gateway 1 writes them.
+/// - Drop copy runs in a gateway only off a matching cluster; on one it is the drop-copy role's (T-0606,
+///   ADR 064), whatever the number of gateways. Settlement files are built from every shard's output since
+///   T-0599 (ADR 062), and gateway 1 writes them.
 /// - Every configured session names one of the gateways.
 public final class GatewayCountCheck {
 
@@ -51,18 +51,18 @@ public final class GatewayCountCheck {
             errors.add(GATEWAYS + " is " + gateways + "; it must be from 1 to " + MAX_GATEWAYS);
             return;
         }
+        boolean onCluster = "CLUSTER".equalsIgnoreCase(environment.getProperty(
+                "market.transport.matching-channel.type", ""));
+        if (dropCopyEnabled && onCluster && environment.matchesProfiles("session-active")) {
+            errors.add("drop copy (market.drop-copy.enabled) does not run in a gateway on a matching cluster: it is "
+                    + "the drop-copy role's, which reads every shard's output (ADR 064)");
+        }
         if (gateways > 1) {
             // Checked in a session process: a member, a replica or a market-data process has no matching
             // channel to the cluster, and the manifest validator refuses several gateways off a cluster.
-            if (environment.matchesProfiles("session-active")
-                    && !"CLUSTER".equalsIgnoreCase(environment.getProperty("market.transport.matching-channel.type",
-                    ""))) {
+            if (environment.matchesProfiles("session-active") && !onCluster) {
                 errors.add(GATEWAYS + " is " + gateways + ": several gateways need a matching cluster "
                         + "(market.transport.matching-channel.type=CLUSTER)");
-            }
-            if (dropCopyEnabled) {
-                errors.add("drop copy (market.drop-copy.enabled) cannot run with " + GATEWAYS + "=" + gateways
-                        + " yet: it pairs a trade's legs as one gateway sees them; T-0524 builds it from the output");
             }
             FirmTotalsSettings.validate(environment, errors); // T-0584
         }
@@ -85,6 +85,9 @@ public final class GatewayCountCheck {
             return;
         }
         for (final SessionsProperties.SessionConfig config : configs) {
+            if ("DROP_COPY".equalsIgnoreCase(config.sessionType())) {
+                continue; // T-0606: a drop-copy session is served by drop copy, not by a gateway
+            }
             Integer gateway = config.gateway();
             if (gateway != null && (gateway < 1 || gateway > gateways)) {
                 errors.add(where + ": session " + config.targetCompId() + " names gateway " + gateway + "; the venue "

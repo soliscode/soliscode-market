@@ -280,6 +280,8 @@ public final class OrderManager {
 
         // Register in state map and indexes (only on first submission)
         if (!isResubmit) {
+            // T-0606: a triggered stop's synthetic command has no ClOrdID; the entered order's is kept.
+            state.identityFrom(command);
             register(state, command);
         }
 
@@ -469,6 +471,9 @@ public final class OrderManager {
             state.aonResting(false);
         }
 
+        // T-0606: the replace's own ClOrdID and ExecInst flags are the order's from now on, on every path.
+        state.identityFrom(command);
+
         long newLeavesQty = command.quantity() - state.cumQty();
 
         // Priority-preserving path: same price, same order type, quantity unchanged
@@ -600,11 +605,17 @@ public final class OrderManager {
         // (T-0142 zero-allocation contract for the steady-state hot path).
         for (int i = 0; i < engineEventCount; i++) {
             MatchingEvent event = engine.resultAt(i);
-            if (event.orderId()
-                    == state.orderId()) {
+            ClobMatchingEngine.MutableMatchingEventImpl copy = copyToPool(event);
+            boolean own = event.orderId() == state.orderId();
+            if (isFill(event.execType())) {
+                // T-0606: stamped before either order's state can be released below.
+                stampFill(copy, own ? (aggressorReleased ? null : state) : orderStates.get(event.orderId()),
+                        engine.clock());
+            }
+            if (own) {
                 if (aggressorReleased) {
                     // State already released by an earlier terminal event in this batch.
-                    results.add(copyToPool(event));
+                    results.add(copy);
                     continue;
                 }
                 // Update the aggressor's state from engine events
@@ -627,7 +638,25 @@ public final class OrderManager {
             } else {
                 updatePassiveState(event);
             }
-            results.add(copyToPool(event));
+            results.add(copy);
+        }
+    }
+
+    private static boolean isFill(final int execType) {
+        return execType == ExecType.FILL.wireValue() || execType == ExecType.PARTIAL_FILL.wireValue();
+    }
+
+    /// T-0606 (ADR 064, section 1): a fill carries its order's `ClOrdID`, `ExecInst` flags and firm, and the
+    /// time it was made (epoch nanoseconds: on a cluster the log entry's time, the same on every member).
+    ///
+    /// @param fill the pooled copy of the fill
+    /// @param order the order's state, or `null` when it is not known here
+    /// @param clock the engine's clock
+    static void stampFill(final ClobMatchingEngine.MutableMatchingEventImpl fill, final @Nullable OrderState order,
+            final MatchingClock clock) {
+        fill.executionTimestampNs(clock.epochNanos());
+        if (order != null) {
+            fill.order(order.clOrdIdBytes(), order.clOrdIdLength(), order.execInstFlags(), order.firmId());
         }
     }
 
@@ -661,7 +690,7 @@ public final class OrderManager {
 
     /// Detaches an engine result event by copying it into an
     /// `OrderManager`-pooled entry (T-0147; see `mergeAndUpdateState` doc).
-    private MatchingEvent copyToPool(final MatchingEvent engineEvent) {
+    private ClobMatchingEngine.MutableMatchingEventImpl copyToPool(final MatchingEvent engineEvent) {
         ClobMatchingEngine.MutableMatchingEventImpl copy = claimEvent();
         copy.copyFrom(engineEvent);
         return copy;

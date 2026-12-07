@@ -35,14 +35,13 @@ import com.soliscode.market.marketdata.fixmd.MarketDataArtioAcceptor;
 import com.soliscode.market.matching.CollarKeys;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
-import com.soliscode.market.session.DropCopyDispatcher;
+import com.soliscode.market.session.DropCopyService;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PendingCancelAllRegistry;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.RateLimitSettings;
-import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
@@ -77,8 +76,7 @@ class TestResetServiceTest {
     private final MarketDataArtioAcceptor mdAcceptor = mock(MarketDataArtioAcceptor.class);
     private final PositionStore positions = mock(PositionStore.class);
     private final DailyVolumeStore volumes = mock(DailyVolumeStore.class);
-    private final TradePairingCoordinator pairing = mock(TradePairingCoordinator.class);
-    private final DropCopyDispatcher dropCopy = mock(DropCopyDispatcher.class);
+    private final DropCopyService dropCopy = mock(DropCopyService.class);
     private final ArtioOutboundEventPoller poller = mock(ArtioOutboundEventPoller.class);
     private final KillSwitchRegistry killSwitches = mock(KillSwitchRegistry.class);
     private final TradingScheduler scheduler = mock(TradingScheduler.class);
@@ -113,7 +111,7 @@ class TestResetServiceTest {
 
     private TestResetService full() {
         TestResetService service = new TestResetService(contexts, cancelAll, matching, depthCache, mdAcceptor,
-                positions, volumes, pairing, dropCopy, poller, killSwitches, scheduler, membership, config,
+                positions, volumes, dropCopy, poller, killSwitches, scheduler, membership, config,
                 rateLimitKeys, collarKeys, broadcast, featureKeys);
         service.setRateLimitSettings(rateLimitSettings);
         service.setEndOfDayRun(endOfDay);
@@ -122,7 +120,7 @@ class TestResetServiceTest {
 
     private TestResetService bare() {
         return new TestResetService(contexts, cancelAll, matching, depthCache, null, positions, volumes, null,
-                null, null, killSwitches, null, membership, null, null, null, null, null);
+                null, killSwitches, null, membership, null, null, null, null, null);
     }
 
     @Test
@@ -156,7 +154,6 @@ class TestResetServiceTest {
         assertThat(sent.getAllValues()).extracting(MatchingCommand::commandType)
                 .containsOnly(CommandType.RESET.wireValue());
         verify(cancelAll).reset();
-        verify(pairing).reset();
         verify(dropCopy).reset();
         verify(mdAcceptor).drainPendingEvents();
         verify(depthCache).reset();

@@ -4,14 +4,18 @@
  */
 package com.soliscode.market.app.config;
 
+import java.time.Duration;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import com.soliscode.market.api.InstrumentService;
-import com.soliscode.market.session.TradeReportIdGenerator;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -22,8 +26,8 @@ import static org.mockito.Mockito.mock;
 class DropCopySettingsTest {
 
     private static void build(final int orderBook, final int rfq) {
-        new DropCopyConfiguration().artioTradeCaptureReportBuilder(new TradeReportIdGenerator(1L),
-                mock(InstrumentService.class), new DefaultListableBeanFactory().getBeanProvider(TradingSessions.class),
+        new DropCopyConfiguration().artioTradeCaptureReportBuilder(mock(InstrumentService.class),
+                new DefaultListableBeanFactory().getBeanProvider(TradingSessions.class),
                 orderBook, rfq);
     }
 
@@ -40,5 +44,39 @@ class DropCopySettingsTest {
     void minus1AndZeroAndMoreAreTaken() {
         assertThatCode(() -> build(-1, 0)).doesNotThrowAnyException();
         assertThatCode(() -> build(1, 2)).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("T-0606: the window and recovery settings are checked")
+    void theWindowAndRecoverySettingsAreChecked() {
+        assertThat(properties(2, "current-date", "subscription").serviceSettings().defaultSubscription()).isTrue();
+        assertThat(properties(3, "none", "subscription").serviceSettings().defaultSubscription()).isFalse();
+        assertThatThrownBy(() -> properties(1, "current-date", "subscription").serviceSettings())
+                .hasMessageContaining("replay-days");
+        assertThatThrownBy(() -> properties(2, "always", "subscription").serviceSettings())
+                .hasMessageContaining("default-subscription");
+        assertThatThrownBy(() -> properties(2, "current-date", "sequence").serviceSettings())
+                .hasMessageContaining("T-0611");
+    }
+
+    @Test
+    @DisplayName("T-0606: the drop-copy role's partition serves at least one firm, never firm 0")
+    void thePartitionsFirms() {
+        assertThat(DropCopyRoleConfiguration.firms(withFirms(List.of(5, 6)))).containsExactlyInAnyOrder(5, 6);
+        assertThatThrownBy(() -> DropCopyRoleConfiguration.firms(withFirms(null))).hasMessageContaining("firms");
+        assertThatThrownBy(() -> DropCopyRoleConfiguration.firms(withFirms(List.of())))
+                .hasMessageContaining("firms");
+        assertThatThrownBy(() -> DropCopyRoleConfiguration.firms(withFirms(List.of(5, 0))))
+                .hasMessageContaining("firm 0");
+    }
+
+    private static DropCopyProperties properties(final int days, final String subscription, final String recovery) {
+        return new DropCopyProperties(true, 0, days, Duration.ofSeconds(1), Duration.ofMinutes(1),
+                subscription, recovery, 0, null);
+    }
+
+    private static DropCopyProperties withFirms(final @Nullable List<Integer> firms) {
+        return new DropCopyProperties(true, 0, 2, Duration.ofSeconds(1), Duration.ofMinutes(1),
+                "current-date", "subscription", 1, firms);
     }
 }

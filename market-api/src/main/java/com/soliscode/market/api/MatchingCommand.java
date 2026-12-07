@@ -153,4 +153,15 @@ public interface MatchingCommand {
     ///
     /// @return the client order ID
     String clOrdId();
+
+    /// T-0606 (ADR 064): the `ClOrdID` as bytes, without a `String`: writes at most `dst.length` of its
+    /// bytes (ASCII, one for each character) into `dst` and returns how many. A flyweight over the
+    /// command's bytes overrides it to copy them; this default reads [#clOrdId()] character by character,
+    /// so it allocates nothing more than that call does.
+    ///
+    /// @param dst where the bytes go (the engine's 64-byte slot)
+    /// @return the number of bytes written
+    default int clOrdIdBytes(final byte[] dst) {
+        return MatchingEvent.asciiInto(clOrdId(), dst);
+    }
 }

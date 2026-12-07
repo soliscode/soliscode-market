@@ -35,6 +35,11 @@ final class TestVenue {
     static final int INSTRUMENT = 1;
 
     final List<long[]> events = new ArrayList<>();
+    /// T-0606: each recorded event's `ClOrdID`, at the same index as in [#events].
+    final List<String> clOrdIds = new ArrayList<>();
+    /// T-0606: each recorded event's execution time (wall-clock off a cluster, so kept out of [#events], which
+    /// replay tests compare).
+    final List<Long> times = new ArrayList<>();
     final MatchingInstruments instruments = new MatchingInstruments(this::newProcessor);
     final AdminCommandProcessor admin;
 
@@ -122,7 +127,7 @@ final class TestVenue {
         StopList stopList = new StopList(8, 16, new StopEntryPool(16), new ArrayDequePool<>(16, 4), 4);
         OrderManager orderManager = new OrderManager(capacity, new OrderStatePool(capacity), stopList);
         ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);
-        Recorder recorder = new Recorder(events);
+        Recorder recorder = new Recorder(events, clOrdIds, times);
         Transport<MatchingCommand, MatchingEvent>[] sessions = new Transport[2];
         Arrays.fill((Object[]) sessions, recorder);
         InstrumentProcessor processor = new InstrumentProcessor(
@@ -148,9 +153,13 @@ final class TestVenue {
     /// Records every event a venue emits.
     private static final class Recorder implements Transport<Object, Object> {
         private final List<long[]> events;
+        private final List<String> clOrdIds;
+        private final List<Long> times;
 
-        Recorder(final List<long[]> eventsArg) {
+        Recorder(final List<long[]> eventsArg, final List<String> clOrdIdsArg, final List<Long> timesArg) {
             this.events = eventsArg;
+            this.clOrdIds = clOrdIdsArg;
+            this.times = timesArg;
         }
 
         @Override
@@ -159,7 +168,9 @@ final class TestVenue {
                 events.add(new long[] {event.eventType(), event.orderId(), event.execType(), event.fillPrice(),
                         event.fillQuantity(), event.refusalReason(), event.leavesQuantity(),
                         event.cumulativeQuantity(), event.fillId(), event.instrumentId(), event.side(),
-                        event.accountId()});
+                        event.accountId(), event.firmId(), event.execInstFlags()});
+                clOrdIds.add(event.clOrdId());
+                times.add(event.executionTimestampNs());
             }
             return true;
         }

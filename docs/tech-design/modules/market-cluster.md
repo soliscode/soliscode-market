@@ -28,7 +28,7 @@
 | `ExecID` | `ArtioExecutionReportBuilder.derivedExecId` (`market-session`) | `VenueIds.execId(event.logIncarnation(), shard, record number)`; the shard and the record number are in `streamEventId`, which holds 48 bits of record number (the text has room for 56) |
 | A trade id on a FIX `ExecutionReport` | `ArtioExecutionReportBuilder.tradeIdText` (Artio FIX 4.4), `OeFixFields.tagTradeId` (the plugin dialects) | `VenueIds.tradeId(event.logIncarnation(), event.fillId())` |
 | A trade id on FIXP | `SbeReportEncoder` | `tradeReportId` and `tradeIncarnation` |
-| A trade id on the drop copy | `ArtioTradeCaptureReportBuilder`, from `DropCopyTradeRecord.matchIncarnation` | `TradePairingCoordinator` takes it from the fill's event |
+| A trade id on the drop copy | `ArtioTradeCaptureReportBuilder`, from `DropCopyTradeRecord.matchIncarnation` | `DropCopyPairer` takes it from the fill's record (T-0606; `TradePairingCoordinator` before it) |
 | A trade id on market data | `AbstractStandardMdFormatPlugin` (tag 278), `SbeDefaultPlugin` (`tradeIncarnation`) | `MatchingEventListener.onLogIncarnation(shard, incarnation)`, which `MarketDataClusterFeed` (`market-app`) calls before a shard's first record and when its incarnation changes; `MdFixAcceptorBridge` and `MdSbeEventDispatcher` keep it by shard (`VenueIds.shardOfTrade`) |
 
 `VenueIds` is in `market-api`. Where `logIncarnation` is 0 (no cluster), every id is as it was.

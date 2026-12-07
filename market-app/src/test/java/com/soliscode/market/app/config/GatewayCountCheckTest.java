@@ -37,7 +37,7 @@ class GatewayCountCheckTest {
     }
 
     @Test
-    @DisplayName("several gateways need a cluster, refuse drop copy, allow settlement files, and bound the sessions")
+    @DisplayName("several gateways need a cluster, allow drop copy (T-0606) and settlement files, bound the sessions")
     void severalGatewaysAreChecked() {
         settings.put(GatewayCountCheck.GATEWAYS, "2");
         settings.put("market.eod.output-dir", "/tmp/eod");
@@ -46,13 +46,17 @@ class GatewayCountCheckTest {
         environment.setActiveProfiles("session-active");
         List<String> errors = errors(sessions(3), true);
         assertThat(errors).anyMatch(e -> e.contains("need a matching cluster"))
-                .anyMatch(e -> e.contains("drop copy") && e.contains("T-0524"))
+                .noneMatch(e -> e.contains("drop copy"))
                 .noneMatch(e -> e.contains("settlement files") || e.contains("market.eod.output-dir"))
                 .anyMatch(e -> e.contains("session C names gateway 3"));
 
         // T-0599 (ADR 062, section 5): settlement files are built from every shard's output, with two gateways.
         settings.put("market.transport.matching-channel.type", "CLUSTER");
         assertThat(errors(sessions(2), false)).isEmpty();
+        // T-0606 (ADR 064): on a matching cluster drop copy is the drop-copy role's, whatever the gateways.
+        assertThat(errors(sessions(2), true)).singleElement().asString().contains("drop-copy role");
+        settings.put(GatewayCountCheck.GATEWAYS, "1");
+        assertThat(errors(sessions(1), true)).singleElement().asString().contains("drop-copy role");
     }
 
     @Test
@@ -86,6 +90,18 @@ class GatewayCountCheckTest {
         List<String> errors = new ArrayList<>();
         GatewayCountCheck.validate(environment, sessions, dropCopy, errors);
         return errors;
+    }
+
+    @Test
+    @DisplayName("T-0606: a drop-copy session is served by drop copy, not a gateway: its gateway is not checked")
+    void aDropCopySessionIsNotAGateways() {
+        SessionsProperties.SessionConfig copy = new SessionsProperties.SessionConfig("MARKET", "DC", 30, false, "*",
+                "DROP_COPY", null, null, null, null, null, null, 9);
+        SessionsProperties sessions = new SessionsProperties(null, null, null, 0, 0, 0, 0, "MARKET", List.of(copy),
+                null);
+        List<String> errors = new java.util.ArrayList<>();
+        GatewayCountCheck.validate(environment, sessions, false, errors);
+        assertThat(errors).isEmpty();
     }
 
     private static SessionsProperties sessions(final int gateway) {

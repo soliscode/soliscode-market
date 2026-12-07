@@ -100,7 +100,7 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         eventEncoder.eventSeqNo(event.eventSeqNo());
         eventEncoder.receiptTimestampNs(event.receiptTimestampNs());
         eventEncoder.executionTimestampNs(event.executionTimestampNs());
-        encodeClOrdIdEvent(event.clOrdId(), eventEncoder);
+        encodeClOrdIdEvent(event, eventEncoder);
         eventEncoder.fillId(event.fillId()); // T-0209
         eventEncoder.refusedCommandType((short) event.refusedCommandType()); // T-0219
         eventEncoder.refusalReason((short) event.refusalReason());
@@ -109,6 +109,8 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         eventEncoder.side((short) event.side());
         eventEncoder.replaceFill((short) (event.isReplaceFill() ? 1 : 0)); // T-0387
         eventEncoder.sessionId(event.sessionId()); // T-0522
+        eventEncoder.firmId(event.firmId()); // T-0606
+        eventEncoder.execInstFlags((short) event.execInstFlags());
         return eventEncoder.encodedLength();
     }
 
@@ -135,13 +137,10 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         }
     }
 
-    private void encodeClOrdIdEvent(final String clOrdId, final MatchingEventEncoder encoder) {
+    /// T-0606: from the event's bytes, so that encoding a fill allocates nothing.
+    private void encodeClOrdIdEvent(final MatchingEvent event, final MatchingEventEncoder encoder) {
         Arrays.fill(clOrdIdBytes, (byte) 0);
-        if (clOrdId != null && !clOrdId.isEmpty()) {
-            byte[] src = clOrdId.getBytes(StandardCharsets.US_ASCII);
-            int len = Math.min(src.length, 64);
-            System.arraycopy(src, 0, clOrdIdBytes, 0, len);
-        }
+        event.clOrdIdBytes(clOrdIdBytes);
         for (int i = 0; i < 64; i++) {
             encoder.clOrdId(i, (byte) clOrdIdBytes[i]);
         }

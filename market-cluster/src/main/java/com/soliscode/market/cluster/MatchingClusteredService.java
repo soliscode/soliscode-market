@@ -112,7 +112,7 @@ public final class MatchingClusteredService implements ClusteredService {
     /// T-0588 (ADR 060): 8, with each producer's highest lease token.
     /// T-0523 (ADR 061): 9 adds the venue marks after the producer marks (and the venue snapshot's day
     /// state, version 5).
-    private static final int SNAPSHOT_VERSION = 9;
+    private static final int SNAPSHOT_VERSION = 10; // T-0606: an order state's ClOrdID and flags
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     /// T-0511: the command number at which the member warns that the fill id's range runs out.
     private static final long COMMAND_RANGE_WARNING = ClusterProtocol.FILL_ID_COMMAND_LIMIT / 10 * 9;

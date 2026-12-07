@@ -78,7 +78,7 @@ class ArtioMarketAcceptorRfqTest {
                 mock(OrderContextStore.class),
                 mock(SessionDispatcher.class),
                 rfqTransport,
-                mock(DropCopyDispatcher.class),
+                mock(DropCopyService.class),
                 cancelOnDisconnect,
                 translatorMock(),
                 mock(ArtioExecutionReportBuilder.class),

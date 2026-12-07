@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.api;
 
+import org.jspecify.annotations.Nullable;
+
 /// An event from the matching layer to the session layer.
 ///
 /// Contains order lifecycle results: fills, acknowledgements, rejections.
@@ -16,6 +18,9 @@ public interface MatchingEvent {
     /// out as if it had closed (Day orders, good-till-date orders due before the next open, the
     /// venue's end of day), but it stays halted. Every other `PHASE_CHANGE` carries 0.
     long PHASE_CHANGE_TRADING_DAY_ENDED = 1L;
+
+    /// T-0606 (ADR 064): the longest `ClOrdID` an event carries, in bytes (the record's slot).
+    int CL_ORD_ID_BYTES = 64;
 
     /// Event type discriminator (1=ExecReport, 2=BookChanged, 3=PriceReference, etc.).
     ///
@@ -176,5 +181,52 @@ public interface MatchingEvent {
     /// @return `true` if [#refusedCommandType()] is set
     default boolean isRequestRefusal() {
         return refusedCommandType() != 0;
+    }
+
+    /// T-0606 (ADR 064, section 1): the firm of the order a fill belongs to, as its command gave it;
+    /// 0 where not set (an event that is not a fill, an order of no firm, a store that does not carry it).
+    ///
+    /// @return the firm id, or 0
+    default int firmId() {
+        return 0;
+    }
+
+    /// T-0606 (ADR 064, section 1): the `ExecInst` flags of the order a fill belongs to
+    /// ([com.soliscode.market.api.features.ExecInstFlags]), as its command gave them; 0 where not set.
+    ///
+    /// @return the flags, or 0
+    default int execInstFlags() {
+        return 0;
+    }
+
+    /// T-0606 (ADR 064): the `ClOrdID` as bytes, without a `String`: writes at most `dst.length` of its
+    /// bytes into `dst` and returns how many. Events that hold the bytes override it; this default reads
+    /// [#clOrdId()].
+    ///
+    /// @param dst where the bytes go
+    /// @return the number of bytes written
+    default int clOrdIdBytes(final byte[] dst) {
+        return asciiInto(clOrdId(), dst);
+    }
+
+    /// Writes a text's characters as single bytes (ASCII; a wider character keeps its low byte) into `dst`,
+    /// at most `dst.length` of them, and stops at a NUL.
+    ///
+    /// @param text the text, or `null`
+    /// @param dst where the bytes go
+    /// @return the number of bytes written
+    static int asciiInto(final @Nullable CharSequence text, final byte[] dst) {
+        if (text == null) {
+            return 0;
+        }
+        int n = Math.min(text.length(), dst.length);
+        for (int i = 0; i < n; i++) {
+            char c = text.charAt(i);
+            if (c == 0) {
+                return i;
+            }
+            dst[i] = (byte) c;
+        }
+        return n;
     }
 }

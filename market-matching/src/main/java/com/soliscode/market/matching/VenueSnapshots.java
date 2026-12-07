@@ -34,7 +34,7 @@ public final class VenueSnapshots {
     /// 3 is the layout of 2 with every price at the scale of 10⁹; 1 and 2 (prices at 10⁴) are refused.
     /// T-0522 (ADR 057): 4 adds each book entry's session and each indexed fill's two sessions.
     /// T-0523 (ADR 061): 5 adds the shard's day state after the sequence number.
-    static final int VERSION = 5;
+    static final int VERSION = 6; // T-0606: an order state's ClOrdID and ExecInst flags
     /// The oldest version read: 5. Version 4 has no day state, so a restored shard would close its
     /// dates again; it is refused, never misread.
     private static final int OLDEST_READ = 5;

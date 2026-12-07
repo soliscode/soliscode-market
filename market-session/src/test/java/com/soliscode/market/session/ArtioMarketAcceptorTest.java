@@ -78,7 +78,7 @@ class ArtioMarketAcceptorTest {
                 mock(OrderContextStore.class),
                 mock(SessionDispatcher.class),
                 mock(Transport.class),
-                mock(DropCopyDispatcher.class),
+                mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class),
                 translatorMock(),
                 mock(ArtioExecutionReportBuilder.class),
@@ -154,7 +154,7 @@ class ArtioMarketAcceptorTest {
         ArtioMarketAcceptor acceptorWithoutTopologyA = new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
                 mock(OrderContextStore.class), mock(SessionDispatcher.class),
-                mock(Transport.class), mock(DropCopyDispatcher.class),
+                mock(Transport.class), mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class),
                 translatorMock(), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
@@ -250,7 +250,7 @@ class ArtioMarketAcceptorTest {
         ArtioMarketAcceptor blocked = new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
                 mock(OrderContextStore.class), mock(SessionDispatcher.class),
-                mock(Transport.class), mock(DropCopyDispatcher.class),
+                mock(Transport.class), mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class),
                 translatorMock(), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
@@ -691,7 +691,7 @@ class ArtioMarketAcceptorTest {
         return new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
                 store, mock(SessionDispatcher.class),
-                mock(Transport.class), mock(DropCopyDispatcher.class),
+                mock(Transport.class), mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class),
                 translator, mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null,
@@ -710,7 +710,7 @@ class ArtioMarketAcceptorTest {
         return new ArtioMarketAcceptor(
                 sessionRegistry, new InMemoryInstrumentService(),
                 mock(OrderContextStore.class), mock(SessionDispatcher.class),
-                mock(Transport.class), mock(DropCopyDispatcher.class),
+                mock(Transport.class), mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class),
                 translatorMock(), mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry, /* orderIdAllocator */ null,

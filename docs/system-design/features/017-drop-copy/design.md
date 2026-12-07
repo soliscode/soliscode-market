@@ -6,6 +6,42 @@ Drop copy provides read-only FIX sessions that receive `TradeCaptureReport` (Msg
 
 Only fills trigger drop copy. Order lifecycle events (New, Cancel, Replace, Rejected) and OrderCancelReject messages are not sent to drop copy sessions.
 
+## As built (T-0606, ADR 064)
+
+[ADR 064](../../system/decisions/064-drop-copy-from-the-output.md) replaces the queue-based design below. Where
+this file still names `DropCopyDispatcher`, the SPSC queues, the consumer thread, `TradeIdGenerator` or the
+FileStore, read this section instead; the rest (the report's format, the BusinessMessageReject rules, the session
+configuration, RFQ's reports) stands.
+
+- **From the output.** A trade is the two fill records of one command with the same fill id, paired whatever their
+  firms (`DropCopyPairer`); the first is the aggressor's, and in an auction the buy leg. The engine writes each
+  side's `ClOrdID`, `ExecInst` flags, firm and execution time into its fill record, so the pairing reads nothing
+  from `OrderContextStore`. Account is sent by name for a registered account only.
+- **Where it runs.** On a matching cluster, in the `drop-copy` role (`DropCopyRoleConfiguration`,
+  `DropCopyRoleReader` in `market-app`): a process with no order-entry sessions that reads every shard's output
+  from followers (ADR 063 rule 1), serves one partition of firms on its own port, and runs as two instances that
+  both serve. It accepts Logons, and reports ready, only once its reader has caught up with every shard. A gateway
+  with drop copy on a cluster is refused at start. Off a cluster, in the session process, fed from the outbound
+  poller (`DropCopyConfiguration`); RFQ's trades go in as before.
+- **The window, not queues.** `DropCopyWindow` keeps `market.drop-copy.replay-days` trading dates of reports
+  (default 2), bounded by one date for every instrument: the earliest current trading date among the
+  instruments and the newest earlier dates that have reports, so a weekend is no gap. Each logged-on session has a
+  place in it, and one sender thread (`DropCopyService`) sends each session's next reports in turn; a send refused
+  for back-pressure is tried again. A session whose place leaves the window is logged out and told how far behind
+  it was.
+- **Recovery by subscription.** No message store: a session starts at 1 at each Logon, gets a News message
+  (35=B) saying what is kept, then its default subscription (the current trading date, or `none`), then the live
+  reports. A TradeCaptureReportRequest (35=AD) asks for reports from a start, moved back by the recovery margin,
+  and is answered by an AQ; type 1 tags the later reports with its `TradeRequestID`. Reports that may be repeats
+  are marked `PossResend=Y`. Sequence-number recovery is T-0611.
+- **Ids.** On a cluster 571 and 17 are the first leg's `ExecID` (`VenueIds.execId(incarnation, shard,
+  recordNumber)`), the same for every recipient and every send; off a cluster both are the fill id, and an RFQ
+  trade's `R` and the trade id. 571 no longer rises one by one.
+- **The handler.** `DropCopySessionHandler` (`market-session`) takes a drop-copy session's messages: a
+  TradeCaptureReportRequest goes to `DropCopyService`, anything else gets a BusinessMessageReject.
+- **Gone:** `DropCopyDispatcher`, `DropCopySessionState`, `DropCopyConsumerThread`, `TradePairingCoordinator`,
+  `TradeReportIdGenerator`, `market.drop-copy.queue-size`, `market.drop-copy.store-path`, and the queue metrics.
+
 ## Scope
 
 **In scope:**
@@ -307,10 +343,13 @@ As built (ADR 049 §6, decided with the user on 2026-11-03 and 04):
   executed.
 - **TradeReportID (571)** stays one counter for every report of both mechanisms (Rule DC-13). The
   earlier plan to put the RFQ trade id there was revised, since it would have made 571 fall.
+  *T-0606 replaced the counter:* an RFQ trade's 571 is `R` and its trade id ("As built (T-0606, ADR 064)").
 - **Held sessions** (Rule DC-7): every configured `DROP_COPY` session has a held subscription from
   start-up, so reports queue for it before its first logon; its logon binds the subscription and
   flushes the queue; a clean logout keeps the queue for the next logon. The test reset holds them
   again. A session added at runtime is held from its first logon.
+  *T-0606 removed the held queues:* a session gets the window's reports by its default subscription
+  at each Logon (Rule DC-7).
 
 ## Metrics
 
@@ -320,6 +359,8 @@ As built (ADR 049 §6, decided with the user on 2026-11-03 and 04):
 | `drop_copy_reports_queued` | Gauge | `session_id` | Current SPSC queue depth per drop copy session |
 | `drop_copy_queue_full_total` | Counter | `session_id` | Times a report could not be enqueued (queue full) |
 | `drop_copy_active_sessions` | Gauge | `firm_id` | Number of currently connected drop copy sessions per firm |
+
+*T-0606:* the queue metrics went with the queues (Rule DC-18).
 
 ## Threading Model
 

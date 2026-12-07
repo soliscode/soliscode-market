@@ -74,7 +74,7 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.DealerListLoader;
-import com.soliscode.market.session.DropCopyDispatcher;
+import com.soliscode.market.session.DropCopyService;
 import com.soliscode.market.session.FirmConfigLoader;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
@@ -784,7 +784,7 @@ public class RfqConfiguration {
     /// @param dealerIdMap dealer CompIDs to the ids the engine knows them by (T-0303)
     /// @param positionFillHandler daily volume and positions (T-0307)
     /// @param lastTradePriceCache the last trade prices: the RFQ slot (T-0307, Rule MD-3)
-    /// @param dropCopyDispatcher drop copy, where it is on (T-0307)
+    /// @param dropCopyService drop copy, where it is on (T-0307; T-0606)
     /// @param membershipService the accounts' names, for Account (1) (T-0307)
     /// @param riskCheck T-0308: told when a trade has been counted, so it is no longer in flight
     /// @param rejectCodeMapper T-0308: the venue's reject codes, for a refused acceptance (ADR 021)
@@ -812,7 +812,7 @@ public class RfqConfiguration {
             final ConcurrentHashMap<String, Integer> dealerIdMap,
             final PositionFillHandler positionFillHandler,
             final LastTradePriceCache lastTradePriceCache,
-            final ObjectProvider<DropCopyDispatcher> dropCopyDispatcher,
+            final ObjectProvider<DropCopyService> dropCopyService,
             final MembershipService membershipService,
             final RfqPreTradeRisk riskCheck,
             final RejectCodeMapper rejectCodeMapper,
@@ -852,7 +852,7 @@ public class RfqConfiguration {
         ToIntFunction<@Nullable String> firmOfCompId = compId -> firmOfCompId(sessionRegistry, compId);
         poller.setFirms(firmOfCompId);
         RfqTradeDownstream downstream = new RfqTradeDownstream(positionFillHandler, lastTradePriceCache,
-                dropCopyDispatcher.getIfAvailable(), firmOfCompId,
+                dropCopyService.getIfAvailable(), firmOfCompId,
                 accountNames,
                 instrumentId -> instrumentService.findInstrument(instrumentId).map(Instrument::symbol)
                         .orElse(Integer.toString(instrumentId)),

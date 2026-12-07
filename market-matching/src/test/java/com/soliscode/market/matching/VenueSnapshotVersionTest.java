@@ -53,7 +53,7 @@ class VenueSnapshotVersionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {0, 6})
+    @ValueSource(ints = {0, 7})
     @DisplayName("an unknown version is refused")
     void anUnknownVersionIsRefused(final int version) {
         byte[] bytes = SnapshotBuffer.forWriting().putInt(VenueSnapshots.MAGIC).putInt(version).putLong(42L)

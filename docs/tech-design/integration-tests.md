@@ -535,6 +535,8 @@ Configuration is provided via a `@TestPropertySource` YAML snippet or a `MarketP
 
 ### `DropCopyIntegrationTest`
 
+*T-0606 (ADR 064): `DropCopyDispatcher`, `DropCopyConsumerThread` and `TradeReportIdGenerator` are gone; drop copy is `DropCopyPairer` → `DropCopyService` (window, `drop-copy-sender`), tested by `DropCopyServiceTest` and the system tests `DropCopySystemTest`, `TopologyCDropCopySystemTest` and `DropCopyRoleSystemTest`. The plan below is the design before T-0606.*
+
 **Scope:** `DropCopyDispatcher` → `DropCopyConsumerThread` (T-DC) → drop copy FIX sessions
 **Topology:** A
 **Setup:** One order-entry session; one drop copy session registered for same firm; `DropCopyConsumerThread` active

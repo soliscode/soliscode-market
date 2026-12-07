@@ -29,7 +29,7 @@ Every named thread in the system, grouped by module. Threads marked "(conditiona
 | T15 | `rfq-lease-heartbeat` | market-rfq | 1 | B, C | None (conditional) | `RfqLeaseHolder` background thread. Same pattern as T14, namespaced `market/rfq/lease/shard-N`. |
 | T16 | `md-lease-heartbeat` | market-marketdata | 1 | B, C | None (conditional) | `MarketDataLeaseHolder` background thread. Lease key `market/market-data/lease`. |
 | T17 | `sink-thread` | market-marketdata | 1 | A, B, C | None (conditional) | Drains SPSC queue between market-data thread and `TimeSeriesSink`. Only created when a time-series sink is configured. |
-| T18 | `drop-copy-consumer` | market-session | 1 | A, B, C (conditional) | None | Drains all drop copy session `MpscArrayQueue` instances in round-robin; calls `Session.sendToTarget()` for each `TradeCaptureReport`. Not created if no `DROP_COPY` sessions are configured. Never calls blocking operations. Uses `LockSupport.parkNanos(100_000L)` when all queues are empty. Owns `DropCopySessionState` per subscriber during its drain loop. |
+| T18 | `drop-copy-sender` | market-session | 1 | A, B, C (conditional); the `drop-copy` role on a matching cluster | None | T-0606 (ADR 064): `DropCopyService` sends each logged-on drop-copy session its next reports from the window in turn; a send refused for back-pressure is tried again, nothing is dropped. In the `drop-copy` role a second thread, `drop-copy-output` (`DropCopyRoleReader`), reads every shard's output from followers and feeds `DropCopyPairer`; off a cluster the gateway's outbound poller feeds it. Replaces `drop-copy-consumer` (`DropCopyConsumerThread`) and its queues. |
 | T19 | `md-fix-admin-writer` | market-marketdata | 1 | A, B, C (conditional) | None | Drains the MPSC `AdminEventQueue` populated by `SafePluginProxy` instances (F-038); calls `AdminBroadcastChannel.publish()` synchronously off the matching dispatch thread. Pre-allocated `AdminEvent` records are drained back to their owning proxy's free pool after publish. Low-priority daemon thread. Not created if `market.md-fix.enabled=false`. Started in Phase 3 alongside `MetricsReporter` (T9); stopped after the matching pipeline drains in shutdown (between T7 audit-consumer drain and final shutdown). See F-038 §5.1.1. |
 | T20 | `md-io-thread-{N}` | market-marketdata | `market.market-data.io-thread-count` (configurable; F-026 writer pool) | A, B, C | None | Per-writer event loop (F-026). Existing responsibility: drains its per-subscriber pending-slot fan-out and writes framed `35=W` / `35=X` to session sockets. F-038 addition: also drains a per-writer JCTools `SpscArrayQueue<FrameSlot>` populated by `MdFixEventDispatcher` (F-038), calls `plugin.frameForSession` via `SafePluginProxy`, writes framed bytes to socket, returns the slot to its `FrameSlotPool`. On drop-on-overflow (frame queue full) the dispatcher increments `md.fix.plugin.missed-frames.total` and logs a rate-limited WARN. Transitions `SubscriberSnapshot.stateHolder.state` from `PENDING_SNAPSHOT` to `ACTIVE` after the initial `35=W` framing write completes (F-038 §4.4.2, §5.2.1). |
 
@@ -73,7 +73,7 @@ Phase 3 — Core Threads
 Phase 4 — Session Layer
   20. GtdExpiryMonitor started (T11, conditional)
   21. RFQ engine started: RfqCommandConsumer (T12) + RfqTimer (T13), conditional
-  22. DropCopyConsumerThread started (T18, conditional — only if DROP_COPY sessions configured)
+  22. DropCopyService's drop-copy-sender started (T18, conditional; T-0606, before it DropCopyConsumerThread)
   23. ArtioMarketAcceptor opens FIX acceptor port (T1 threads created on Logon)
   24. MarketDataAcceptor opens MD port (T2 threads created on subscribe)
   25. Drop copy acceptor opens port C (T18 drain loop begins; DC session T1 threads created on Logon)
@@ -105,7 +105,7 @@ Phase 5 — Drain Off-Path Consumers
   10. Audit Consumer (T7) drains audit event queue, writes fill records, persists watermark
   10a. AdminEventWriterThread (T19) drains the MPSC `AdminEventQueue`; must continue running until all matching-pipeline-emitted `MD-PLUGIN-DEGRADED` events have been flushed via `AdminBroadcastChannel.publish()`. Bounded by `market.md-fix.admin-writer.drain-timeout-millis` (default 2000 ms); pending `AdminEvent`s left in the queue at timeout are abandoned. T19 stops after drain.
   11. SinkThread (T17) flushes time-series batches
-  12. DropCopyConsumerThread (T18) drains all DC session MPSC queues, delivers remaining TradeCaptureReports
+  12. DropCopyService (T18) stops its drop-copy-sender (T-0606: no queues to drain; the window is in memory)
 
 Phase 6 — Final Checkpoint
   13. Snapshot Scheduler (T8) takes final snapshot (clean checkpoint)
@@ -116,7 +116,7 @@ Phase 6 — Final Checkpoint
 **Key invariants:**
 - GTD Expiry Monitor stops before session threads finish (prevents late Cancel injection)
 - Matching threads drain before off-path consumers stop (off-path queues may still hold events)
-- DropCopyConsumerThread (T18) drains after session threads finish (session threads are the DC queue producers; T18 can only drain what has been enqueued)
+- The drop-copy-sender (T18) stops after the outbound poller that feeds its pairer (T-0606; before it, DropCopyConsumerThread drained the session threads' queues)
 - Snapshot Scheduler runs after matching drains (snapshot reflects fully settled book)
 - Async Log Appender drains last (captures log entries from all prior steps)
 
@@ -148,7 +148,7 @@ Every piece of mutable state is owned by exactly one thread. No shared mutable s
 | `PendingCancelAll` registry | `session-oe-{N}` (T1) writes, `ArtioMarketAcceptor` reads | `ConcurrentHashMap` | CAS-based |
 | `MarketStateManager` | `TradingScheduler` writes, `session-oe-{N}` reads | `AtomicBoolean` | Volatile |
 | `sessionId` counter | `ArtioMarketAcceptor` | `AtomicInteger.getAndIncrement()` | CAS |
-| `DropCopySessionState` (per DC subscriber) | `drop-copy-consumer` (T18) — drain loop reads; session thread (T1) — `offer()` writes to the embedded `MpscArrayQueue` | Producer: session thread; consumer: T18 | None (MPSC protocol) |
+| `DropCopyWindow` and each session's place (T-0606) | the pairer's thread writes (the role's `drop-copy-output` reader or the outbound poller); `drop-copy-sender` (T18) reads; the Artio library's thread logs sessions on and off | `synchronized` on every method | Monitor |
 
 **Tombstone:** `SubscriptionRegistry` (formerly owned by T6) — promoted to §3.1 shared state in F-038; see §3.1 rows `SubscriptionRegistry.snapshot` and `SubscriberSnapshot.stateHolder.state`. The registry is no longer single-owner: session threads (T1/T2) are concurrent writers under a single-writer guard, and T6 reads via volatile reference.
 
@@ -163,9 +163,6 @@ The system is designed with zero shared mutable state between hot-path threads. 
 | `sessionId` counter (`AtomicInteger`) | `ArtioMarketAcceptor` | N/A (write-only) | CAS | Only at Logon |
 | `PendingCancelAll` registry | Session threads (T1) | `ArtioMarketAcceptor` on Logon | `ConcurrentHashMap` | Only at Logon/disconnect |
 | `LeaseManager.isHeld()` | Lease heartbeat (T14) | Matching threads (T5) | Cached volatile boolean | Read-only on hot path |
-| `DropCopyDispatcher.firmIndex` (`ConcurrentHashMap<Integer, CopyOnWriteArrayList<DropCopySessionState>>`) | QFJ acceptor thread (mutates list on Logon/Logout) | Session threads (T1) iterate via `CopyOnWriteArrayList` snapshot for fan-out | `ConcurrentHashMap` + `CopyOnWriteArrayList` | Only at Logon/disconnect |
-| `DropCopyDispatcher.allSessions` (`CopyOnWriteArrayList<DropCopySessionState>`) | QFJ acceptor thread (add/remove on Logon/Logout) | `drop-copy-consumer` (T18) iterates for drain loop | `CopyOnWriteArrayList` | Only at Logon/disconnect |
-| `TradeReportIdGenerator.counter` | Session threads (T1) | N/A | `AtomicLong.getAndIncrement()` | Only on fill events |
 | `EmbeddedSequencer.sequenceCounter` | All session threads (T1) in Topology A | N/A (write-only; consumer reads from MPSC queue) | `AtomicLong.getAndIncrement()` CAS | Yes (Topology A only; accepted contention — see §10.3) |
 | `SubscriptionRegistry.snapshot` (`volatile Int2ObjectHashMap<SubscriberSnapshot[]>`) | Session threads (T1/T2) via single-writer guard (synchronized sentinel) on subscribe / unsubscribe / disconnect | `md-consumer` (T6) per-event volatile read | Copy-on-write — writer rebuilds the immutable per-instrument `SubscriberSnapshot[]` from the prior snapshot and volatile-writes a new reference | Yes (read side: one volatile-read + one `Int2ObjectHashMap.get` per matching dispatch event). Reference: F-038 §5.2.1; F-038 feature tech-design Decision D3 (CoW snapshot). |
 | `SubscriberSnapshot.stateHolder.state` (`volatile SessionState`) | IoThread (T20, F-026 writer pool) — single volatile write after initial `35=W` framing | `md-consumer` (T6) per-event volatile read | Volatile primitive field; transitions `PENDING_SNAPSHOT → ACTIVE` once per subscriber lifetime | Yes (read side: T6 skips subscribers whose state is not `ACTIVE` per the SUB-7 ordering rule). Reference: F-038 §4.4.2; F-038 feature tech-design §5.2.1. |
@@ -327,6 +324,8 @@ while ((buffer = bookChangedQueue.poll()) != null) {
 
 ### 4.8 Drop Copy Delivery Queue (per DC session)
 
+*Gone since T-0606 (ADR 064):* there is no queue. `DropCopyService` keeps the reports in `DropCopyWindow` (one writer, the pairer's thread, and the `drop-copy-sender` thread; every method synchronized), and each session has a place in it. A slow session falls behind and loses nothing until its place leaves the window, then is logged out and told. `market.drop-copy.queue-size` and `.store-path` are retired. The rest of this section is the design before T-0606.
+
 Each active drop copy `DropCopySessionState` holds one bounded queue that shuttles `TradeCaptureReport` QFJ `Message` objects from session threads to the single `DropCopyConsumerThread`.
 
 | Property | Value |
@@ -384,7 +383,7 @@ Each active drop copy `DropCopySessionState` holds one bounded queue that shuttl
 | Audit (Topo A) | `SpscArrayQueue` | Configurable | Drop + counter | No |
 | RFQ inbound | `MpscArrayQueue` | Configurable | Reject to client | No |
 | RFQ timer signals | `SpscArrayQueue` | max-concurrent-rfqs | Fail-fast | No |
-| Drop copy delivery (per DC session) | `MpscArrayQueue<quickfix.Message>` | `market.drop-copy.queue-size` (default 4096) | Drop + counter (gap-fill via QFJ FileStore on reconnect) | No |
+| Drop copy delivery | none since T-0606: `DropCopyWindow`, a place per session | `market.drop-copy.replay-days` trading dates (default 2) | A session that falls out of the window is logged out and told; nothing is dropped | No |
 | F-038 FIX MD frame queue (per IoThread) | `SpscArrayQueue<FrameSlot>` | `market.md-fix.frame-queue.capacity` (default 1024) | Drop + `missed-frames.total` counter (subscriber recovers via F-026 RptSeq gap protocol) | Yes (write side: matching dispatch thread) |
 | F-038 Admin-event queue | Agrona `ManyToOneConcurrentArrayQueue<AdminEvent>` | `market.md-fix.admin-event-queue.capacity` (default 256) | Drop + `admin-events.dropped.total` counter | Yes (write side: `SafePluginProxy.onFailure` from any thread, including matching) |
 
@@ -711,8 +710,7 @@ All concurrency-related configuration lives under `market.*` in YAML or JDBC con
 | `market.rfq.max-concurrent-rfqs` | int | 1024 | RfqProcessor pool size |
 | `market.rfq.max-dealers` | int | Configurable | Pre-allocated array size in `QuoteCollector` |
 | `market.drop-copy.port` | int | Required if DROP_COPY sessions configured | Port C: QFJ acceptor port for drop copy sessions |
-| `market.drop-copy.queue-size` | int | 4096 | Per-DC-session `MpscArrayQueue` capacity (must be power-of-two) |
-| `market.drop-copy.store-path` | path | `./data/drop-copy-sessions` | QFJ `FileStore` root directory for port C sessions |
+| `market.drop-copy.replay-days` | int | 2 | T-0606: trading dates of reports kept in `DropCopyWindow` (at least 2); `queue-size` and `store-path` are retired |
 | `market.md-fix.frame-queue.capacity` | int | 1024 | Per-IoThread SPSC frame-queue capacity (F-038 §4.5.1). Must be ≥64. |
 | `market.md-fix.admin-event-queue.capacity` | int | 256 | MPSC `AdminEventQueue` capacity (F-038 feature tech-design §5.1.1). |
 | `market.md-fix.admin-writer.drain-timeout-millis` | int | 2000 | Shutdown drain timeout for `md-fix-admin-writer` (T19). |

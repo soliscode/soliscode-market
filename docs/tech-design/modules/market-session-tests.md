@@ -69,7 +69,7 @@
 | `RateLimitKeysTest`, `RateLimitConfigReloaderTest` | `com.soliscode.market.session` | unit | 4, 4 | Venue and per-session runtime keys, ranges, inherit and RESET (T-0375) |
 | `AccountRegistryTest` | `com.soliscode.market.session` | unit | 6 | register, lookup, null/empty returns 0 |
 | `InstrumentRegistryTest` | `com.soliscode.market.session` | unit | 6 | lookup by symbol, configFor, -1 for unknown symbol |
-| `DropCopyDispatcherTest` | `com.soliscode.market.session` | unit | 14 | register/unregister sessions, fanOut single firm, fanOut cross-firm, fanOut self-trade dedup, queue-full drop, offer non-blocking |
+| `DropCopyServiceTest` | `com.soliscode.market.session` | unit | 9 | T-0606 (ADR 064; replaces `DropCopyDispatcherTest`): pairing whatever the firms, own firm's trades only, ids from the record's identity, `PossResend`, News first, AQ and snapshot, a request before the window refused, type 1's tagging, default subscription off, a slow session logged out |
 | `ExecIdGeneratorTest` | `com.soliscode.market.session` | unit | 4 | monotonic, never repeats, decimal string format |
 | `MarketStateManagerTest` | `com.soliscode.market.session` | unit | 4 | setOpen/isOpen volatile visibility |
 | `SessionTradingStateCacheTest` | `com.soliscode.market.session` | unit | 6 | get/set, default CONTINUOUS when absent, concurrent read/write |
@@ -427,7 +427,7 @@
 ### `TradeCaptureReportBuilderTest`
 
 **Tests:** `TradeCaptureReportBuilder.build()`
-**Mocks:** `TradeReportIdGenerator`
+**Mocks:** `TradeReportIdGenerator` (gone since T-0606, ADR 064)
 
 | Method | Scenario | Validates |
 |--------|----------|-----------|
@@ -540,6 +540,8 @@
 
 ### `DropCopyDispatcherTest`
 
+*Removed by T-0606 with `DropCopyDispatcher` (ADR 064); `DropCopyServiceTest` covers drop copy's sessions and window.*
+
 **Tests:** `DropCopyDispatcher`
 **Mocks:** per-session `MpscArrayQueue` stubs
 
@@ -643,6 +645,8 @@
 | `should_preserveGtcOrders_when_codFalseAndMarketClose` | CoD=false; market close CancelAll | GTC orders cancelled at market close (AC-COD-10) |
 
 ### `DropCopyIntegrationTest`
+
+*T-0606: `DropCopyDispatcher` and `DropCopyConsumerThread` are gone (ADR 064); the system tests `DropCopySystemTest`, `TopologyCDropCopySystemTest` and `DropCopyRoleSystemTest` cover drop copy end to end.*
 
 **Scope:** `SessionHandler` + `TradeCaptureReportBuilder` + `DropCopyDispatcher` + `DropCopyConsumerThread`
 **Setup:** Embedded QFJ acceptor on 3 ports (order-entry, market-data, drop-copy); `FakeTransport` enqueues fill events
@@ -783,7 +787,7 @@ public String benchmarkValidateNewOrder(ValidatorState state) {
 | DC-01 | `DropCopyIntegrationTest` | `should_rejectOrderEntryFromDcSession` | AC ID = DC-01 per spec |
 | DC-05 | `DropCopyIntegrationTest` | `should_deliverTradeCaptureReport_when_fillOccurs_and_dcSessionConnected` | |
 | DC-06 | `TradeCaptureReportBuilderTest` | `should_buildNoSidesGroup_with_twoEntries` | Both sides in each report |
-| DC-07 | `DropCopyDispatcherTest` | `should_dropReport_when_queueFull` / off-critical-path delivery | |
+| DC-07 | `DropCopyServiceTest` (T-0606; `DropCopyDispatcherTest` before it) | the default subscription, a request's snapshot, `PossResend` | |
 | DC-08 | `DropCopyIntegrationTest` | `should_gapFill_on_dcReconnect_when_sessionReconnects` | |
 | DC-09 | `DropCopyIntegrationTest` | `should_notDeliverLifecycleEvents_to_dcSession` | |
 | DC-15 | `DropCopyIntegrationTest` | `should_includeUniqueTradeReportId_on_each_report` | |
@@ -825,7 +829,6 @@ market:
     port: 0
   drop-copy:
     port: 0
-    queue-size: 256
   sessions:
     heartbeat-policy: SERVER_WINS
     seq-num-reset-policy: CONTINUE

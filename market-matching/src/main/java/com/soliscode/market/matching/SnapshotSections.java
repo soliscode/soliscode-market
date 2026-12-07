@@ -135,7 +135,11 @@ final class SnapshotSections {
                 .putLong(state.pegLimitPrice())
                 .putBoolean(state.isDormant())
                 .putInt(state.pegIndexSlot())
-                .putBoolean(state.aonResting());
+                .putBoolean(state.aonResting())
+                // T-0606 (ADR 064): the ClOrdID and ExecInst flags its fills carry (venue snapshot 6, cluster 10).
+                .putInt(state.clOrdIdLength())
+                .putInt(state.execInstFlags())
+                .putBytes(state.clOrdIdBytes());
         OrderEntry refill = state.pendingRefillEntry();
         out.putBoolean(refill != null);
         if (refill != null) {
@@ -171,6 +175,10 @@ final class SnapshotSections {
                 .isDormant(in.getBoolean())
                 .pegIndexSlot(in.getInt())
                 .aonResting(in.getBoolean());
+        int clOrdIdLength = in.getInt();
+        int execInstFlags = in.getInt();
+        in.getBytes(state.clOrdIdBytes());
+        state.identity(clOrdIdLength, execInstFlags);
         if (in.getBoolean()) {
             state.pendingRefillEntry(readEntry(in, pool));
         }

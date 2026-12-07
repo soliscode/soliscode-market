@@ -52,6 +52,10 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
     /// After the ClOrdID: fill id, refusal, attribution, replace-fill byte and T-0404's stamp.
     private static final int TRAILER_BYTES = Long.BYTES + 2 + 9 + 1 + Long.BYTES + Integer.BYTES;
 
+    /// T-0606: each thread's buffer for a ClOrdID's bytes, so that a fill's is written without a `String`.
+    private static final ThreadLocal<byte[]> CL_ORD_ID = ThreadLocal.withInitial(
+            () -> new byte[MatchingEvent.CL_ORD_ID_BYTES]);
+
     private final ChronicleQueue queue;
     /// Per-thread appender: Chronicle Queue's StoreAppender has thread affinity —
     /// each thread must use its own instance. ThreadLocal ensures each calling
@@ -127,11 +131,11 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
             bytes.writeLong(event.eventSeqNo());
             bytes.writeLong(event.receiptTimestampNs());
             bytes.writeLong(event.executionTimestampNs());
-            String clOrdId = event.clOrdId();
-            if (clOrdId == null) {
-                clOrdId = "";
-            }
-            bytes.writeUtf8(clOrdId);
+            // T-0606: the ClOrdID's bytes (ASCII, so the same as its UTF-8), with no String made for a fill's.
+            byte[] clOrdId = CL_ORD_ID.get();
+            int clOrdIdLength = event.clOrdIdBytes(clOrdId);
+            bytes.writeStopBit(clOrdIdLength);
+            bytes.write(clOrdId, 0, clOrdIdLength);
             bytes.writeLong(event.fillId()); // T-0209
             bytes.writeByte((byte) event.refusedCommandType()); // T-0219
             bytes.writeByte((byte) event.refusalReason());
@@ -141,6 +145,8 @@ public final class EventLogWriter implements AutoCloseable, EventJournal, Comman
             bytes.writeByte((byte) (event.isReplaceFill() ? 1 : 0)); // T-0387
             bytes.writeLong(seqNo); // T-0404
             bytes.writeInt(index);
+            bytes.writeInt(event.firmId()); // T-0606: a fill's order's firm and ExecInst flags
+            bytes.writeByte((byte) event.execInstFlags());
             return appender.lastIndexAppended();
         } catch (final Exception e) {
             LOG.error("FATAL: Event log append failed", e);

@@ -6,6 +6,7 @@ package com.soliscode.market.transport.chronicle;
 
 import net.openhft.chronicle.bytes.Bytes;
 
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 /// Decoder for the event-log entries written by `EventLogWriter`
@@ -33,6 +34,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | instrumentId, accountId, side | int, int, byte — T-0271: the order's, on executions; absent before (0) |
 /// | replaceFill | byte — T-0387: 1 for a fill made by the cancel/replace being applied; absent before (0) |
 /// | commandSeqNo, commandIndex | long, int — T-0404: the writing command, the entry's index in it (0, -1: none) |
+/// | firmId, execInstFlags | int, byte — T-0606: a fill's order's firm and `ExecInst` flags; absent before (0) |
 ///
 /// The venue-state events (T-0190) reuse the envelope:
 ///
@@ -60,7 +62,7 @@ public final class EventLogRecordCodec {
     private EventLogRecordCodec() {
     }
 
-    /// Decodes one entry into `into`, skipping (not decoding) `clOrdId`. Does not allocate.
+    /// Decodes one entry into `into`, its `clOrdId` as bytes (T-0606: a fill's, for drop copy). Does not allocate.
     ///
     /// @param bytes the entry bytes, positioned at the start of the entry
     /// @param into the reusable event to populate (reset first)
@@ -71,8 +73,13 @@ public final class EventLogRecordCodec {
         }
         if (bytes.readRemaining() > 0) {
             long clOrdIdLength = bytes.readStopBit();
-            if (clOrdIdLength > 0) {
-                bytes.readSkip(clOrdIdLength);
+            int kept = (int) Math.min(clOrdIdLength, MatchingEvent.CL_ORD_ID_BYTES);
+            for (int i = 0; i < kept; i++) {
+                into.clOrdIdByte(i, bytes.readByte());
+            }
+            into.clOrdIdLength(kept);
+            if (clOrdIdLength > kept) {
+                bytes.readSkip(clOrdIdLength - kept);
             }
         }
         readFillId(bytes, into);
@@ -118,6 +125,12 @@ public final class EventLogRecordCodec {
         // T-0387: whether a fill was made by the cancel/replace being applied, when the entry says.
         if (bytes.readRemaining() >= 1) {
             into.replaceFill(bytes.readUnsignedByte() == 1);
+        }
+        // T-0606: past T-0404's command fields (matching's recovery reads them), a fill's firm and flags.
+        if (bytes.readRemaining() >= Long.BYTES + Integer.BYTES + Integer.BYTES + 1) {
+            bytes.readSkip(Long.BYTES + Integer.BYTES);
+            int firmId = bytes.readInt();
+            into.order(firmId, bytes.readUnsignedByte());
         }
     }
 

@@ -116,7 +116,7 @@ class ArtioMarketAcceptorBranchesTest {
     private final SessionDispatcher dispatcher = mock(SessionDispatcher.class);
     @SuppressWarnings("unchecked")
     private final Transport<RfqCommand, RfqEvent> rfq = mock(Transport.class);
-    private final DropCopyDispatcher dropCopy = new DropCopyDispatcher(16);
+    private final DropCopyService dropCopy = mock(DropCopyService.class);
     private final CancelOnDisconnectHandler cod = mock(CancelOnDisconnectHandler.class);
     private final ArtioFixTranslator translator = MockTranslators.translator();
     private final ArtioExecutionReportBuilder reports = mock(ArtioExecutionReportBuilder.class);
@@ -537,22 +537,18 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
-    @DisplayName("a drop-copy subscription is kept on a transient drop and a stale disconnect, and ended at logout")
-    void aDropCopySubscriptionIsKeptOnATransientDrop() {
+    @DisplayName("T-0606: drop-copy logon; a stale disconnect changes nothing, its own ends it")
+    void aDropCopySessionLogsOnAndOff() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         Session dc = session("DC1", 50L, SessionState.ACTIVE);
         acceptor.onSessionStart(dc);
-        DropCopySessionState state = dropCopy.allSessions().get(0);
+        verify(dropCopy).logon(any(), eq(dc), anyInt());
 
         acceptor.onDisconnect(1, session("DC1", 51L, SessionState.ACTIVE), DisconnectReason.LOGOUT);
-        assertThat(state.connected()).as("a stale disconnect").isTrue();
+        verify(dropCopy, never()).logoff(any(), any());
         acceptor.onDisconnect(1, dc, DisconnectReason.REMOTE_DISCONNECT);
-        assertThat(state.connected()).as("retained, disconnected").isFalse();
-        assertThat(dropCopy.allSessions()).hasSize(1);
+        verify(dropCopy).logoff(any(), eq(dc));
 
-        acceptor.onSessionStart(dc);
-        acceptor.onDisconnect(1, dc, DisconnectReason.LOGOUT);
-        assertThat(state.connected()).isFalse();
         deliver(acceptor, dc, "35=D|11=X|", 'D');
         verify(oe, never()).sendBusinessReject(any(), any());
     }

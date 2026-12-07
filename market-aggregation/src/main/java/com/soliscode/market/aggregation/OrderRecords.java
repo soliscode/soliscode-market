@@ -252,10 +252,14 @@ public final class OrderRecords {
         OrderRecord order = found.get(0);
         String requestClOrdId = event.clOrdId();
         ClientBlock.Order block = entry.block();
-        // A report's ClOrdID is its command's, which holds 64 bytes of it. An entry with a block for
+        // A report's ClOrdID is its command's echo, which holds 64 bytes of it. An entry with a block for
         // this order has its whole ClOrdID there, and that one was kept at the entry: the echo is
-        // kept only for a request with no block (a cancel).
-        if (!requestClOrdId.isEmpty() && (block == null || block.order().orderId() != orderId)) {
+        // kept only for a request with no block (a cancel). T-0606 (ADR 064): a fill carries its own
+        // order's ClOrdID, a resting order's too, which is no request's echo: fills are passed over, as
+        // before, when only the command's own order's events carried one.
+        int reportType = event.execType();
+        boolean fill = reportType == ExecType.FILL.wireValue() || reportType == ExecType.PARTIAL_FILL.wireValue();
+        if (!fill && !requestClOrdId.isEmpty() && (block == null || block.order().orderId() != orderId)) {
             readBack.used(shard, order.senderCompId(), requestClOrdId, orderId, entry.producerId());
         }
         if (event.refusedCommandType() != 0) {
@@ -264,7 +268,7 @@ public final class OrderRecords {
             }
             return;
         }
-        int execType = event.execType();
+        int execType = reportType;
         switchBlock(order, place, event, replaceBlock, replaceClOrdId);
         change(order, place, event);
         // A bust's correction, and any type that this release does not write, changes nothing.

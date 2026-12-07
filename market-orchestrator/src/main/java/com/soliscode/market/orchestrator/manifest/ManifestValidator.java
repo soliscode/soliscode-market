@@ -5,8 +5,10 @@
 package com.soliscode.market.orchestrator.manifest;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /// Validates [DeploymentManifest]s against ADR-027's per-topology rules
@@ -60,6 +62,7 @@ public final class ManifestValidator {
         validateNoForbiddenCoLocations(m, errors);
         validateEventFeed(m, errors);
         validateMarketDataLayer(m, errors);
+        validateDropCopy(m, errors);
 
         return errors.isEmpty() ? ValidationResult.ok()
             : ValidationResult.errors(errors);
@@ -310,6 +313,61 @@ public final class ManifestValidator {
         if (m.matchingShards() > 1) {
             errors.add(m.matchingShards() + " matching shards need a matching cluster (ADR 041): "
                 + "matching-member roles");
+        }
+    }
+
+    /// T-0606 (ADR 064, section 6): the drop-copy role reads every shard's output, so it needs a matching cluster,
+    /// and no RFQ role beside it there until RFQ has an output of its own (T-0310). Each instance names its
+    /// partition and the firms it serves; a firm is in one partition, every instance of a partition serves the
+    /// same firms, and firm 0 (sessions with no firm) is in none.
+    private static void validateDropCopy(final DeploymentManifest m, final List<String> errors) {
+        int instances = countRole(m, RoleSpec.DROP_COPY);
+        if (instances == 0) {
+            return;
+        }
+        if (countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
+            errors.add("drop-copy reads every matching shard's output (ADR 064): it requires matching-member roles");
+            return;
+        }
+        if (countRole(m, RoleSpec.RFQ_ACTIVE) + countRole(m, RoleSpec.RFQ_STANDBY) > 0) {
+            errors.add("drop-copy cannot run with RFQ on a matching cluster yet: RFQ's trades are in no shard's "
+                + "output until RFQ has an output of its own (T-0310)");
+        }
+        Map<Integer, List<Integer>> firmsByPartition = new HashMap<>();
+        Map<Integer, Integer> partitionByFirm = new HashMap<>();
+        for (final HostSpec host : m.hosts()) {
+            if (host.hasRole(RoleSpec.DROP_COPY)) {
+                validateDropCopyHost(host, firmsByPartition, partitionByFirm, errors);
+            }
+        }
+    }
+
+    /// T-0606: one drop-copy instance's partition: named, without firm 0, the same firms as the partition's other
+    /// instances, and no firm in another partition.
+    private static void validateDropCopyHost(final HostSpec host, final Map<Integer, List<Integer>> firmsByPartition,
+            final Map<Integer, Integer> partitionByFirm, final List<String> errors) {
+        HostSpec.DropCopy spec = host.dropCopy();
+        if (spec == null || spec.firms().isEmpty()) {
+            errors.add("host " + host.id() + ": a drop-copy role names its partition and the firms it serves "
+                + "(dropCopy.partition, dropCopy.firms)");
+            return;
+        }
+        if (spec.firms().contains(0)) {
+            errors.add("host " + host.id() + ": firm 0 (sessions with no firm) is in no drop-copy partition: its "
+                + "reports would mix unrelated clients");
+        }
+        List<Integer> sorted = spec.firms().stream().sorted().distinct().toList();
+        List<Integer> other = firmsByPartition.putIfAbsent(spec.partition(), sorted);
+        if (other != null && !other.equals(sorted)) {
+            errors.add("drop-copy partition " + spec.partition() + ": its instances serve different firms ("
+                + other + " and " + sorted + ")");
+        }
+        for (final int firm : sorted) {
+            Integer partition = partitionByFirm.putIfAbsent(firm, spec.partition());
+            if (partition != null && partition != spec.partition()) {
+                errors.add("firm " + firm + " is in drop-copy partitions " + partition + " and "
+                    + spec.partition() + "; a firm is in one partition");
+            }
         }
     }
 

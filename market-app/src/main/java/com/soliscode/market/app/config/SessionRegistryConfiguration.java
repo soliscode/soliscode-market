@@ -27,7 +27,7 @@ import com.soliscode.market.session.SessionRegistry;
 ///
 /// Populates registries from YAML or JDBC source at startup.
 @Configuration
-@Profile("session-active")
+@Profile({"session-active", "drop-copy"})
 public class SessionRegistryConfiguration {
 
     /// Creates session registry configuration.

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.transport.chronicle.EventLogRecordCodec;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
@@ -104,6 +105,28 @@ class EventLogWriterStampTest {
             assertThat(event.fillId()).isEqualTo(77L);
             assertThat(event.fillQuantity()).isEqualTo(5L);
         }
+    }
+
+    @Test
+    @DisplayName("T-0606: a fill's ClOrdID, firm and ExecInst flags are written and read back without a String")
+    void aFillsOrderIsWrittenAndReadBack() {
+        MutableMatchingEvent fill = new MutableMatchingEvent().eventType(1).orderId(42L)
+                .execType(ExecType.FILL.wireValue()).fillQuantity(5L).fillId(77L).clOrdId("CL-42")
+                .order(9, ExecInstFlags.DNR);
+        writer.begin(3L);
+        writer.append(fill);
+        writer.end();
+
+        ExcerptTailer tailer = writer.queue().createTailer();
+        try (DocumentContext dc = tailer.readingDocument()) {
+            MutableMatchingEvent event = new MutableMatchingEvent();
+            assertThat(EventLogRecordCodec.decode(dc.wire().bytes(), event)).isTrue();
+            assertThat(event.clOrdId()).isEqualTo("CL-42");
+            assertThat(event.firmId()).isEqualTo(9);
+            assertThat(event.execInstFlags()).isEqualTo(ExecInstFlags.DNR);
+            assertThat(event.fillId()).isEqualTo(77L);
+        }
+        assertThat(stamps()).as("the stamp is still read where it was").containsExactly(new long[] {3, 0});
     }
 
     @Test

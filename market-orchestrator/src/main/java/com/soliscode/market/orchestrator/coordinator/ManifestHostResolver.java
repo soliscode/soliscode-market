@@ -147,7 +147,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         RoleSpec.ADMIN_STANDBY, RoleSpec.SESSION_ACTIVE, RoleSpec.SESSION_COLD_SPARE, RoleSpec.MATCHING_PRIMARY,
         RoleSpec.MATCHING_STANDBY,
         RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.MARKET_DATA_STANDBY, RoleSpec.AUDIT, RoleSpec.RFQ_ACTIVE,
-        RoleSpec.RFQ_STANDBY);
+        RoleSpec.RFQ_STANDBY, RoleSpec.DROP_COPY);
 
     private static final String MATCHING_AERON = "--market.transport.matching-channel.aeron.";
     private static final String MATCHING_CLUSTER = "--market.transport.matching-channel.cluster.";
@@ -158,6 +158,9 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// (T-0543 added the third, where it answers gateways).
     private static final int AGGREGATION_OFFSET = 3_500;
     private static final int AGGREGATION_PORTS = 3;
+    private static final String DROP_COPY = "--market.drop-copy.";
+    /// T-0606: the drop-copy instances' replay ports, from `aeronBasePort + 3800`: one for each instance.
+    private static final int DROP_COPY_OFFSET = 3_800;
     private static final String BROADCAST_AERON = "--market.admin.broadcast-channel.aeron.";
     private static final String MANUAL_MDC = "aeron:udp?control-mode=manual";
 
@@ -392,6 +395,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             addClusterArgs(cmd, m, host, role);
             addReadBackArgs(cmd, m, role);
             addAggregationArgs(cmd, m, host, role);
+            addDropCopyArgs(cmd, m, host, role);
         }
         addAuditArgs(cmd, m, role);
         if (MATCHING_ROLES.contains(role) && !etcdEndpoints.isBlank()) {
@@ -631,6 +635,38 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         addDeciderArgs(cmd, m, host, replicas);
     }
 
+    /// T-0606 (ADR 064, section 2): a drop-copy instance reads every shard's output from followers, as the replicas
+    /// do: it is given each shard's members (as a gateway has them), a replay port of its own (from
+    /// `aeronBasePort + 3800`, by its place among the deployment's drop-copy instances), its partition, the firms the
+    /// partition serves and its FIX port.
+    private void addDropCopyArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
+            final RoleSpec role) {
+        if (role != RoleSpec.DROP_COPY) {
+            return;
+        }
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
+        List<HostRole> instances = processes(m, EnumSet.of(RoleSpec.DROP_COPY));
+        int shards = m.matchingShards();
+        cmd.add(MATCHING_CLUSTER + "shards=" + shards);
+        for (int shard = 0; shard < shards; shard++) {
+            cmd.add(MATCHING_CLUSTER + (shard == 0 ? "" : "shard-" + shard + ".") + "ingress-endpoints="
+                + ingressEndpoints(members, shard));
+        }
+        int index = 0;
+        while (!instances.get(index).host().id().equals(host.id())) {
+            index++;
+        }
+        cmd.add(DROP_COPY + "replay-endpoint=" + host.address() + ":" + (aeronBasePort + DROP_COPY_OFFSET + index));
+        HostSpec.DropCopy spec = host.dropCopy();
+        if (spec != null) {
+            cmd.add(DROP_COPY + "partition=" + spec.partition());
+            cmd.add(DROP_COPY + "firms=" + String.join(",", spec.firms().stream().map(String::valueOf).toList()));
+            if (spec.port() != null) {
+                cmd.add(DROP_COPY + "port=" + spec.port());
+            }
+        }
+    }
+
     /// T-0588 (ADR 060, section 1): the deciding replica. With etcd every replica campaigns for the
     /// lease; without it the first replica, in the manifest's order, decides with no lease (`always`)
     /// and the others never do.
@@ -679,6 +715,20 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// further (member `i` uses `+ 10 i + 1..5`).
     private int clusterBasePort(final int shard) {
         return aeronBasePort + CLUSTER_PORT_OFFSET + SHARD_PORT_STRIDE * shard;
+    }
+
+    /// T-0606: as [#endpoint(HostSpec, RoleSpec, int)], but a drop-copy instance's ports are by its place among the
+    /// deployment's instances (from `aeronBasePort + 3850`, four each), since two may share an address.
+    private String endpoint(final DeploymentManifest m, final HostSpec host, final RoleSpec role, final int offset) {
+        if (role != RoleSpec.DROP_COPY) {
+            return endpoint(host, role, offset);
+        }
+        List<HostRole> instances = processes(m, EnumSet.of(RoleSpec.DROP_COPY));
+        int index = 0;
+        while (index < instances.size() && !instances.get(index).host().id().equals(host.id())) {
+            index++;
+        }
+        return UDP_ENDPOINT + host.address() + ":" + (aeronBasePort + DROP_COPY_OFFSET + 50 + 4 * index + offset);
     }
 
     // A role's ordinal is its port block in the deployment's documented port layout.
@@ -739,7 +789,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             cmd.add(BROADCAST_AERON + "request-channel=" + requests.get());
         } else if (BROADCAST_READER_ROLES.contains(role)) {
             cmd.add("--market.admin.broadcast-channel.type=AERON");
-            cmd.add(BROADCAST_AERON + "broadcast-channel=" + endpoint(host, role, 2));
+            cmd.add(BROADCAST_AERON + "broadcast-channel=" + endpoint(m, host, role, 2));
             cmd.add(BROADCAST_AERON + "request-channel=" + requests.get());
         }
     }
@@ -769,7 +819,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             // a matching role's, +3 the admin process's.
             List<String> endpoints = new ArrayList<>();
             endpoints.add(endpoint(process.host(), process.role(), 1));
-            endpoints.add(endpoint(process.host(), process.role(), 2));
+            endpoints.add(endpoint(m, process.host(), process.role(), 2));
             for (int shard = 1; shard < m.matchingShards(); shard++) {
                 endpoints.add(shardOutput(process.host(), process.role(), shard));
             }
@@ -807,7 +857,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private String endpointsOf(final DeploymentManifest m, final Set<RoleSpec> roles, final int offset) {
         List<String> endpoints = new ArrayList<>();
         for (final HostRole process : processes(m, roles)) {
-            endpoints.add(endpoint(process.host(), process.role(), offset));
+            endpoints.add(endpoint(m, process.host(), process.role(), offset));
         }
         return String.join(",", endpoints);
     }

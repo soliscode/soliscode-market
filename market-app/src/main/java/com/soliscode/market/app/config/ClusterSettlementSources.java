@@ -165,10 +165,23 @@ final class ClusterSettlementSources implements AutoCloseable {
     ///         cluster's port layout
     static OutputFollower.Settings settings(final Environment environment, final String aeronDirectory,
             final String who) {
-        String replay = environment.getProperty(PREFIX + "replay-endpoint", "").strip();
+        return settings(environment, aeronDirectory, PREFIX, who);
+    }
+
+    /// T-0606: a reader's settings under its own prefix (`market.drop-copy.` for the drop-copy role), with the
+    /// shards' ingress endpoints as a gateway has them.
+    ///
+    /// @param environment the venue's configuration
+    /// @param aeronDirectory the process's media driver
+    /// @param prefix the reader's keys: `replay-endpoint`, `archive-response-endpoint`, `egress-endpoint`
+    /// @param who the reader, for the error
+    /// @return the settings
+    static OutputFollower.Settings settings(final Environment environment, final String aeronDirectory,
+            final String prefix, final String who) {
+        String replay = environment.getProperty(prefix + "replay-endpoint", "").strip();
         if (replay.isEmpty()) {
-            throw new IllegalStateException(who + " requires " + PREFIX + "replay-endpoint: where the members' "
-                    + "archives send gateway 1's replays, this host and a port (ADR 062, ADR 063)");
+            throw new IllegalStateException(who + " requires " + prefix + "replay-endpoint: where the members' "
+                    + "archives send its replays, this host and a port (ADR 062, ADR 063, ADR 064)");
         }
         int colon = replay.lastIndexOf(':');
         String anyPort = (colon < 0 ? replay : replay.substring(0, colon)) + ":0";
@@ -183,8 +196,8 @@ final class ClusterSettlementSources implements AutoCloseable {
             }
         }
         return new OutputFollower.Settings(sources, aeronDirectory, replay,
-                environment.getProperty(PREFIX + "archive-response-endpoint", anyPort),
-                environment.getProperty(PREFIX + "egress-endpoint", anyPort));
+                environment.getProperty(prefix + "archive-response-endpoint", anyPort),
+                environment.getProperty(prefix + "egress-endpoint", anyPort));
     }
 
     /// Each shard's records, by shard.

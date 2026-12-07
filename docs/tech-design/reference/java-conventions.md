@@ -100,9 +100,10 @@
 | market-session | `PreTradeValidator` | Applies pre-trade checks in defined order (step 0 kill switch + 29 rules); first failure produces rejection; single-threaded per session |
 | market-session | `ExecutionReportBuilder` | Translates `MatchingEvent` → FIX `ExecutionReport`; assigns OrderID/ExecID; computes AvgPx; updates `OrderContext`; feeds `LastTradePriceCache` and `BestPriceCache`; calls `OrderToTradeMonitor.recordTrade()` on fills |
 | market-session | `TradeCaptureReportBuilder` | Builds FIX `TradeCaptureReport` (MsgType=AE) from fill events for drop copy; constructs NoSides group with both counterparty sides |
-| market-session | `DropCopyDispatcher` | Routes `TradeCaptureReport` messages to all active drop copy sessions for the relevant firm(s) via per-session MPSC queues |
-| market-session | `DropCopySessionState` | Per-registered drop copy session holder: `sessionId`, `firmId`, per-session `MpscArrayQueue<quickfix.Message>` |
-| market-session | `DropCopyConsumerThread` | Single daemon thread (T-DC) drains all DC session MPSC queues in round-robin; calls `Session.sendToTarget()`; created only when at least one `DROP_COPY` session is configured |
+| market-session | `DropCopyService` | T-0606 (ADR 064): drop copy's window, sessions and sender thread, in the drop-copy role and in a gateway off a matching cluster |
+| market-session | `DropCopyWindow` | T-0606: the reports kept for `replay-days` trading dates, each at a fixed place |
+| market-session | `DropCopyReport` | T-0606: one kept trade with its `TradeReportID`, real time, instrument and `TradeDate` |
+| market-session | `DropCopySessionHandler` | T-0606: the drop-copy role's Artio session handler (its partition's firms only; AD to `DropCopyService`, other messages rejected) |
 | market-session | `CancelOnDisconnectHandler` | Encapsulates cancel-on-disconnect logic triggered from `onLogout()`; constructs `CancelAll` commands and dispatches to all shards |
 | market-session | `DuplicateEventFilter` | Per-shard `eventSeqNo` high-water mark array; discards duplicate `MatchingEvent`s after matching-layer failover |
 | market-session | `OrderContextStore` | Thread-safe map of `orderId → OrderContext`; secondary index `clOrdId → orderId`; in Topology B/C backed by Chronicle Queue log |
@@ -124,7 +125,7 @@
 | market-session | `FirmConfigLoader` | Loads firm and participant config from JDBC or YAML at startup; populates `FirmRegistry` and `ParticipantRegistry` |
 | market-session | `DealerListLoader` | Loads per-instrument RFQ dealer allowlists from YAML (`market.instruments[].rfq.dealers`) or JDBC (`rfq_dealer_allowlist` table); builds `DealerRouter` data |
 | market-session | `MutableRfqCommand` | Mutable POJO implementing `RfqCommand`; used by `FIXTranslator` for FIX→domain translation of QuoteRequest/Quote/QuoteCancel/QuoteResponse |
-| market-session | `TradePairingCoordinator` | Pairs aggressor + passive fill events for drop-copy `TradeCaptureReport` construction; runs on the `SessionResponsePoller` thread |
+| market-session | `DropCopyPairer` | T-0606: pairs a trade's two fill records into one `DropCopyReport` from the records alone; fed by the role's reader or a gateway's outbound poller |
 | market-session | `ExposureReleaseHandler` | Releases open-order exposure on terminal events (fill/cancel/reject); runs on the `SessionResponsePoller` thread |
 | market-session | `RfqResponsePoller` | Drains the RFQ outbound `MpscArrayQueue`; builds FIX messages (QuoteStatusReport 35=AI, ExecutionReport 35=8) and delivers via `Session.sendToTarget` |
 | market-session | `DropCopyFIXAcceptor` | Manages the QFJ `ThreadedSocketAcceptor` for the dedicated drop-copy FIX port (port C) |
@@ -132,7 +133,6 @@
 | market-session | `InstrumentRegistry` | Maps FIX `Symbol` (tag 55) to integer `instrumentId`; holds per-instrument config; immutable after startup |
 | market-session | `PendingCancelAllRegistry` | Tracks sessionIds with in-flight `CancelAll` commands; prevents Logon until all pending cancels are resolved |
 | market-session | `ExecIdGenerator` | Generates monotonically increasing `ExecID` (tag 17); counter persisted across restarts |
-| market-session | `TradeReportIdGenerator` | Generates monotonically increasing `TradeReportID` (tag 571) for `TradeCaptureReport` messages |
 | market-session | `KillSwitchRegistry` | Thread-safe sets of blocked sessions, firms, and accounts; checked at `PreTradeValidator` step 0; initialized empty on every process start |
 | market-session | `KillSwitchNotifier` | Constructs and sends FIX `TradingSessionStatus` (35=h) for kill switch activation and release notifications |
 | market-session | `AdminCommandHandler` | Handles session-layer admin commands from `AdminTransport`; processes `BLOCK_TARGET`, `UNBLOCK_TARGET`, halt/resume, and other session-layer admin types |

@@ -86,6 +86,11 @@ import uk.co.real_logic.artio.validation.SessionPersistenceStrategy;
 @Profile("session-active")
 public class SessionArtioLibraryConfiguration {
 
+    /// The drop-copy engine's and library's Aeron streams (T-0606: the drop-copy role's too).
+    static final int DC_INBOUND_STREAM_ID  = 15;
+    /// The drop-copy engine's and library's outbound stream.
+    static final int DC_OUTBOUND_STREAM_ID = 16;
+
     private static final Logger LOG = LoggerFactory.getLogger(SessionArtioLibraryConfiguration.class);
 
     // T-0129 slice 4c2b — distinct Aeron stream IDs for the OE engine + library.
@@ -95,8 +100,6 @@ public class SessionArtioLibraryConfiguration {
     // (see MdSbeConfiguration). OE gets 13/14.
     private static final int OE_INBOUND_STREAM_ID  = 13;
     private static final int OE_OUTBOUND_STREAM_ID = 14;
-    private static final int DC_INBOUND_STREAM_ID  = 15;
-    private static final int DC_OUTBOUND_STREAM_ID = 16;
 
     /// Creates the configuration class. Bean methods do the actual wiring.
     public SessionArtioLibraryConfiguration() { }
@@ -308,7 +311,7 @@ public class SessionArtioLibraryConfiguration {
         };
     }
 
-    private static String aeronDirectory(final ArtioProperties properties, final @Nullable MediaDriver mediaDriver) {
+    static String aeronDirectory(final ArtioProperties properties, final @Nullable MediaDriver mediaDriver) {
         String dir = mediaDriver != null ? mediaDriver.aeronDirectoryName() : properties.aeronDirectory();
         return dir == null || dir.isBlank() ? CommonContext.getAeronDirectoryName() : dir;
     }
@@ -672,7 +675,7 @@ public class SessionArtioLibraryConfiguration {
     // shared helpers
     // -------------------------------------------------------------------
 
-    private static FixEngine launchEngine(final String roleTag, final String bindHost, final int port,
+    static FixEngine launchEngine(final String roleTag, final String bindHost, final int port,
                                           final String aeronDirectory,
                                           final OrderEntryAuthenticationStrategy authStrategy,
                                           final AuthenticationStrategy engineAuthentication,
@@ -800,7 +803,7 @@ public class SessionArtioLibraryConfiguration {
         }
     }
 
-    private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
+    static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
                                               final SessionAcquireHandler acquireHandler,
                                               final ArtioTempArtifacts tempArtifacts,
                                               final int inboundStreamId, final int outboundStreamId,

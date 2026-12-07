@@ -80,7 +80,6 @@ market:
   drop-copy:
     enabled: false
     port: 0
-    store-path: ${java.io.tmpdir}/market-test-b-ha-dc-store
   rfq:
     enabled: false
   quiescence:

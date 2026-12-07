@@ -1226,6 +1226,8 @@ public SessionResponsePoller(
         @Nullable SessionRegistry sessionRegistry) { ... }       // new
 ```
 
+*T-0606 (ADR 064): `TradePairingCoordinator` is gone; the poller feeds drop copy's `DropCopyPairer` with the fill records.*
+
 The pre-existing 7-arg constructor delegates with both new params `null`. When either is null at runtime, the fallback is skipped (existing behaviour preserved for older callers and unit tests). `SessionConfiguration.sessionResponsePoller(...)` factory is updated to inject the two new beans (both already exist).
 
 **Fallback method.** Inserted into `routeToSession(MatchingEvent)` between the existing PHASE_CHANGE short-circuit (line 157–160) and the existing `if (handler != null)` branch:

@@ -39,7 +39,7 @@ The system supports multiple configurable instruments from the start, each with 
 - Asynchronous logging (allocation-free on the calling thread) via a dedicated logging thread
 - Non-execution work (market data broadcast, audit/trade reporting) handled off the matching thread
 - **Pluggable inter-layer transport**: every layer boundary is crossed via a `Transport` interface; concrete implementations include in-process ring buffer, TCP socket, and high-performance shared memory
-- **Minimal matching payload**: the command that the matching engine decodes contains only matching-critical fields (164 bytes SBE, with its audit enrichment). On a matching cluster, a new order's log entry also carries the order as the client sent it (the client block), which the engine never decodes. The session layer also retains its session context until gateways read their state back (ADR 054; T-0520, the user's decision of 2026-12-02)
+- **Minimal matching payload**: the command that the matching engine decodes contains only matching-critical fields (164 bytes SBE, with its audit enrichment). On a matching cluster, a new order's log entry also carries the order as the client sent it (the client block), which the engine never decodes. The session layer also retains its session context until gateways read their state back (ADR 054; T-0520, the user's decision of 2026-12-02). The engine also keeps each order's `ClOrdID` and `ExecInst` flags, for the order's life, and writes them, with the firm and the execution time, into each fill record, so that drop copy is made from the output alone (T-0606, the user's decision "b, the narrower version"; ADR 064): an exception to ADR 054's rule that client data stays out of the engine, for these two fields
 - **Pluggable codec**: the encoding of commands and events is a separate concern from the transport; two implementations — binary (production) and human-readable (debugging)
 - The codec is irrelevant in single-process deployments (objects are passed by reference with no encoding)
 - **Three deployment topologies** selectable by configuration: single process, multi-process single machine, multi-machine
@@ -114,7 +114,7 @@ The system is composed of five independent layers. **No layer has a compile-time
 - **Couple layers with direct dependencies.** All cross-layer communication goes through the `Transport` interface or the sequencer log. The RFQ engine and CLOB matching engine are independent; they must not share mutable state.
 - **Write to the command log from the matching layer.** The sequencer is the sole writer of the durable command log; the matching layer is a pure consumer and must not append to it.
 - **Share liquidity between the order book and RFQ quotes.** The two execution paths are fully isolated; a quote does not consume or interact with resting orders.
-- **Put session-context data in matching commands.** The matching payload contains only matching-critical fields; all session data stays in the session layer.
+- **Put session-context data in matching commands.** The matching payload contains only matching-critical fields; all session data stays in the session layer. The one exception is each order's `ClOrdID` and `ExecInst` flags, which the engine keeps and writes into its fill records for drop copy (ADR 064; "Minimal matching payload", above).
 - **Add a transport or codec dependency to business-logic modules.** The wiring of transports and codecs is a deployment concern, not a business-logic concern.
 
 ---

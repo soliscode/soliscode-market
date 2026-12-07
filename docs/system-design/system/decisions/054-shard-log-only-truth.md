@@ -4,7 +4,9 @@
 2026-12-01). **Built in part:** steps 0 to 2, step 3 except the takeover request (T-0547), and
 step 4, with the deciding replica's lease (T-0588, ADR 060), and step 5: venue commands and `CLOSE_DAY`
 (T-0523, [ADR 061](061-venue-commands-and-close-day.md)) and settlement from the output (T-0599,
-[ADR 062](062-settlement-from-the-output.md)). It
+[ADR 062](062-settlement-from-the-output.md)), and step 6: audit and the event feed from the output (T-0524,
+[ADR 063](063-consumers-read-the-output.md)) and drop copy from the output (T-0606,
+[ADR 064](064-drop-copy-from-the-output.md)). It
 is built in steps, each a task of its own (below), and until a step
 merges the ADRs it changes describe the venue as it is. No release is made from `master` until it is
 built (the user, 2026-12-02). The number 053 is left unused: an unmerged branch of T-0493 used it.
@@ -84,7 +86,7 @@ thread and its process.
 | 3 | T-0543 (done), T-0513 (done), T-0547 | Gateways read their state back. Split in two by the user, 2026-12-03, and the takeover request split off the same day. Built: [ADR 056](056-gateways-read-state-back.md), sections 1 to 3 (T-0543) and 4, 5 and 7 (T-0513). Open: the takeover as one request, section 6 (T-0547) |
 | 4 | T-0522 (done), T-0584 (done), T-0587 (done), T-0588 (done) | Several gateways, the totals, and the breach levels. Step 4b split in three by the user, 2026-12-05. Built: [ADR 057](057-several-gateways.md) (T-0522), [ADR 058](058-published-totals.md), the published totals (T-0584), [ADR 059](059-breach-levels.md), the breach levels and blocks from the log (T-0587), and [ADR 060](060-deciding-replica-lease.md), the deciding replica's lease and its fence in each shard (T-0588) |
 | 5 | T-0523 (done), T-0599 (done) | `CLOSE_DAY` as one command, and settlement from the output. Split in two by the user, 2026-12-06. Built: [ADR 061](061-venue-commands-and-close-day.md), venue commands with an id and `CLOSE_DAY` with the date in each shard (T-0523); [ADR 062](062-settlement-from-the-output.md), settlement from each shard's output between its own closes, read from the shard's recording on a cluster, with no settlement cuts (T-0599) |
-| 6 | T-0524 (done), T-0606 | Audit, the feed and Kafka on the new identity; drop copy. Split in two by the user, 2026-12-06. Built: [ADR 063](063-consumers-read-the-output.md), audit and the event feed read each shard's recorded output, the reader rules, the output's retention (T-0524). Open: drop copy (T-0606) |
+| 6 | T-0524 (done), T-0606 (done) | Audit, the feed and Kafka on the new identity; drop copy. Split in two by the user, 2026-12-06. Built: [ADR 063](063-consumers-read-the-output.md), audit and the event feed read each shard's recorded output, the reader rules, the output's retention (T-0524); [ADR 064](064-drop-copy-from-the-output.md), drop copy as a role of its own, partitioned by firm, reading every shard's output, with a window of reports and recovery by a trade-capture subscription (T-0606) |
 | 7 | T-0310 | RFQ on a cluster of its own |
 | 8 | T-0525 | Moves at rest, and after a shard is lost |
 | 9 | T-0526 | The other persistent paths are retired |
