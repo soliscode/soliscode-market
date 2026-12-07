@@ -358,6 +358,8 @@ public final class MatchingInstrumentsRecipe {
                     pendingQueueCapacity);
             // ADR 045: the session layer reads the journal; nothing is pushed to it.
             processor.setEventJournal(eventJournal);
+            // T-0524 (ADR 063, section 4): a member has no event log; its reference prices go to the output.
+            processor.setVenueEventsRouted(clusterMember);
             // Feature 035 T1-6b — defence-in-depth phase-rejection observability.
             if (meterRegistry != null) {
                 processor.setMeterRegistry(meterRegistry);

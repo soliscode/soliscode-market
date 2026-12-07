@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.function.LongFunction;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.MatchingEvent;
@@ -16,6 +18,8 @@ import com.soliscode.market.api.MatchingEvent;
 /// matching transport's Chronicle events queue (orchestrated Topology B). The reader is opened on
 /// the recorder's thread, at its first read (a Chronicle tailer belongs to one thread).
 public final class MatchingJournalSource implements AuditSource {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MatchingJournalSource.class);
 
     private final LongFunction<EventLogTailer> opener;
     private @Nullable EventLogTailer tailer;
@@ -65,26 +69,13 @@ public final class MatchingJournalSource implements AuditSource {
         EventLogTailer reader = tailer;
         if (reader == null) {
             boolean first = position < 0;
-            reader = opener.apply(first ? 0L : position);
             if (first) {
-                // The first start: nothing journaled before this release is recorded; the end reached
-                // is the position the recorder keeps, with no records. A read that fails part-way leaves
-                // the start undone, to be done again whole.
-                long end = 0L;
-                int skipped = 0;
-                try {
-                    while (reader.poll() != null) {
-                        end = reader.currentPosition();
-                        skipped++;
-                    }
-                } catch (final RuntimeException e) {
-                    reader.close();
-                    throw e;
-                }
-                tailer = reader;
-                position = end;
-                return Math.max(1, skipped);
+                // T-0524 (ADR 063, section 7; #493's finding 2): with no position kept, from the first event
+                // kept, never from the end.
+                LOG.info("Audit: no position kept for matching's events; recording from the first event kept");
+                position = 0L;
             }
+            reader = opener.apply(position);
             tailer = reader;
         }
         int read = 0;

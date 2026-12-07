@@ -21,6 +21,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Side;
+import com.soliscode.market.eventfeed.EventId;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.StateCodec;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
@@ -235,14 +236,15 @@ class TradeStatsProjectionTest {
         for (int i = 0; i < 2; i++) {
             InMemoryFeedSink.Event record = records.get(i);
             assertThat(record.key()).isEqualTo(Integer.toString(INSTRUMENT));
-            assertThat(record.record().version()).isEqualTo(3);
+            assertThat(record.record().version()).isEqualTo(4);
             assertThat(record.record().srcSeq()).as("srcSeq is the RFQ journal index").isEqualTo(i + 1L);
             assertThat(record.record().fields()).containsEntry("mechanism", "RFQ")
-                    .containsEntry("rfqEventSeqNo", i + 1L).containsEntry("instrumentId", (long) INSTRUMENT)
+                    .containsEntry("eventId", "q:15:" + (i + 1L)).containsEntry("shard", 15L)
+                    .containsEntry("commandNo", i + 1L).containsEntry("instrumentId", (long) INSTRUMENT)
                     .containsEntry("side", i == 0 ? "BUY" : "SELL").containsEntry("execType", "FILL")
                     .containsEntry("tradeId", 51L).containsEntry("rfqId", 151L).containsEntry("quoteId", 251L)
                     .containsEntry("px", px(101L)).containsEntry("qty", 25L).containsEntry("leavesQty", 0L)
-                    .doesNotContainKeys("eventSeqNo", "orderId", "fillId");
+                    .doesNotContainKeys("eventSeqNo", "rfqEventSeqNo", "orderId", "fillId");
         }
     }
 
@@ -535,6 +537,85 @@ class TradeStatsProjectionTest {
         event(projection, ExecType.FILL, orderId, px, qty, fillId, leaves);
     }
 
+    // ---- T-0524 (ADR 063, section 4): a matching cluster's output
+
+    @Test
+    @DisplayName("T-0524: on a cluster a fill carries its instrument and side, so no command log is read, and each "
+            + "trade record is known by its output record's identity")
+    void onAClusterAFillCarriesItsInstrumentAndSide() {
+        EventId[] current = new EventId[1];
+        TradeStatsProjection output = new TradeStatsProjection(codec, 0L, 64, now::get)
+                .eventIds(srcSeq -> current[0]);
+        current[0] = EventId.ofOutput(0xabcL, 1, 33L, 1);
+        output.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
+                .orderId(1L).execType(ExecType.FILL.wireValue()).fillPrice(100L).fillQuantity(10L).fillId(F1)
+                .attribution(INSTRUMENT, Side.SELL.wireValue(), 0), 5L, sink);
+        output.outputLog().onTick(now.get(), sink);
+
+        InMemoryFeedSink.Event record = sink.events(TradeStatsProjection.TRADES).get(0);
+        assertThat(record.key()).as("still keyed by instrument").isEqualTo(Integer.toString(INSTRUMENT));
+        assertThat(record.record().version()).isEqualTo(4);
+        assertThat(record.record().fields()).containsEntry("eventId", "abc:1:33:1")
+                .containsEntry("incarnation", "abc")
+                .containsEntry("shard", 1L).containsEntry("commandNo", 33L).containsEntry("n", 1L)
+                .containsEntry("side", "SELL").containsEntry("instrumentId", (long) INSTRUMENT);
+        assertThat(sink.row(TradeStatsProjection.ENTITY, Integer.toString(INSTRUMENT)).orElseThrow().fields())
+                .containsEntry("tradeCount", 1L).containsEntry("volume", 10L);
+    }
+
+    @Test
+    @DisplayName("T-0524 (Codex's review): on a cluster only fills join their order; a bust is recorded from the fill "
+            + "history, and other events change nothing")
+    void onAClusterOnlyFillsJoin() {
+        TradeStatsProjection output = new TradeStatsProjection(codec, 0L, 64, now::get)
+                .eventIds(srcSeq -> EventId.ofOutput(1L, 0, srcSeq, 1));
+        output.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.PHASE_CHANGE.wireValue())
+                .orderId(INSTRUMENT), 1L, sink);
+        output.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
+                .orderId(1L).execType(ExecType.PARTIAL_FILL.wireValue()).fillPrice(100L).fillQuantity(4L)
+                .leavesQuantity(6L).fillId(F1).attribution(INSTRUMENT, Side.BUY.wireValue(), 0), 2L, sink);
+        output.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
+                .orderId(1L).execType(ExecType.BUST_CANCEL.wireValue()).fillPrice(100L).fillQuantity(4L)
+                .fillId(F1).attribution(INSTRUMENT, Side.BUY.wireValue(), 0), 3L, sink);
+        output.outputLog().onTick(now.get(), sink);
+
+        assertThat(sink.events(TradeStatsProjection.TRADES)).extracting(e -> e.record().fields().get("execType"))
+                .containsExactly("PARTIAL_FILL", "BUST_CANCEL");
+        assertThat(sink.row(TradeStatsProjection.ENTITY, Integer.toString(INSTRUMENT)).orElseThrow().fields())
+                .containsEntry("tradeCount", 0L);
+    }
+
+    @Test
+    @DisplayName("T-0524: a fill sent again after a restart carries the same eventId, which a reader drops")
+    void aRepeatCarriesTheSameEventId() {
+        EventId id = EventId.ofOutput(0xabcL, 0, 7L, 2);
+        TradeStatsProjection first = new TradeStatsProjection(codec, 0L, 64, now::get).eventIds(srcSeq -> id);
+        TradeStatsProjection again = new TradeStatsProjection(codec, 0L, 64, now::get).eventIds(srcSeq -> id);
+        for (final TradeStatsProjection target : List.of(first, again)) {
+            target.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
+                    .orderId(1L).execType(ExecType.FILL.wireValue()).fillPrice(100L).fillQuantity(10L).fillId(F1)
+                    .attribution(INSTRUMENT, Side.BUY.wireValue(), 0), 5L, sink);
+        }
+        List<InMemoryFeedSink.Event> records = sink.events(TradeStatsProjection.TRADES);
+        assertThat(records).hasSize(2);
+        assertThat(records.get(0).key()).isEqualTo(records.get(1).key());
+        assertThat(records.get(0).record().fields().get("eventId"))
+                .isEqualTo(records.get(1).record().fields().get("eventId"));
+    }
+
+    @Test
+    @DisplayName("T-0524: a parked report keeps its identity across a checkpoint, and a state saved before is read")
+    void aParkedReportKeepsItsIdentityAcrossACheckpoint() {
+        fill(3, 101, 4, F2, 0); // parked: order 3's command not read yet
+        byte[] state = projection.saveState();
+        TradeStatsProjection restored = new TradeStatsProjection(codec, 0L, 64, now::get);
+        restored.restoreState(state);
+        command(restored, 3, Side.SELL);
+
+        assertThat(sink.events(TradeStatsProjection.TRADES).get(0).record().fields())
+                .containsEntry("eventId", "q:0:1");
+    }
+
     private void event(final TradeStatsProjection target, final ExecType type, final long orderId, final long px,
             final long qty, final long fillId, final long leaves) {
         long index = ++seq;
@@ -550,11 +631,16 @@ class TradeStatsProjectionTest {
         return sink.events(TradeStatsProjection.TRADES).stream().map(e -> {
             Map<String, Object> r = e.record().fields();
             assertThat(e.key()).isEqualTo(r.get("instrumentId").toString());
-            assertThat(e.record().version()).isEqualTo(3);
-            assertThat(r).containsEntry("mechanism", "ORDER_BOOK");
+            assertThat(e.record().version()).as("T-0524: eventId in place of eventSeqNo").isEqualTo(4);
+            assertThat(r).containsEntry("mechanism", "ORDER_BOOK").doesNotContainKey("eventSeqNo");
             assertThat(r.get("px")).isInstanceOf(String.class);
             long px = PriceScale.parse((String) r.get("px"));
-            return r.get("eventSeqNo") + " " + r.get("side") + " " + r.get("execType") + " "
+            // Off a cluster a record is its queue index: q:0:<index>, with incarnation 0 and count 0.
+            String eventId = (String) r.get("eventId");
+            assertThat(eventId).startsWith("q:0:");
+            assertThat(r).containsEntry("incarnation", "0").containsEntry("shard", 0L).containsEntry("n", 0L)
+                    .containsEntry("commandNo", Long.parseLong(eventId.substring(4)));
+            return eventId.substring(4) + " " + r.get("side") + " " + r.get("execType") + " "
                     + r.get("fillId") + " " + px + " " + r.get("qty") + " " + r.get("instrumentId");
         }).toList();
     }

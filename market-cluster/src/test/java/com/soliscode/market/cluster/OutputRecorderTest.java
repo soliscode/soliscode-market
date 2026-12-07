@@ -325,7 +325,7 @@ class OutputRecorderTest {
         service.incarnationForTest(THIS_LOG);
         return new OutputRecorder(new OutputRecorder.Settings(0, driver.mediaDriver().aeronDirectoryName(),
                 archiveClient, new File(dir.toFile(), "cluster"), dir.resolve("archive").toFile(), null, 0L,
-                64 * 1024, stopped::add), service);
+                0L, 64 * 1024, stopped::add), service);
     }
 
     /// Makes an output recording of one record, as a member of the log with that first incarnation.

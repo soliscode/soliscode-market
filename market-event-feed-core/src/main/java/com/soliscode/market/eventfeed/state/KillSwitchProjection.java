@@ -58,6 +58,13 @@ public final class KillSwitchProjection implements StatefulProjection {
     private static final int ROW_VERSION = 1;
     /// `MatchingRecoveryCoordinator`'s recovery-fence event type.
     private static final int RECOVERY_FENCE_EVENT_TYPE = -1;
+    /// T-0524: the first int of a saved state with each target's producer; a state saved before starts with its
+    /// count (>= 0).
+    private static final int STATE_FORMAT_WITH_PRODUCER = -2;
+    /// T-0524 (ADR 061, section 1): a venue command id is `[0:1][producer:12][count:51]`.
+    private static final int PRODUCER_SHIFT = 51;
+    private static final long PRODUCER_MASK = 0xFFFL;
+    private static final long COUNT_MASK = (1L << PRODUCER_SHIFT) - 1L;
 
     private final Codec<MatchingCommand, MatchingEvent> codec;
     private final LongSupplier clock;
@@ -107,6 +114,65 @@ public final class KillSwitchProjection implements StatefulProjection {
         };
     }
 
+    /// T-0524 (ADR 063, section 4): the half over a matching cluster's output, which has no command log: each
+    /// shard's `KILL_SWITCH_ACK` sets the row, confirmed. One ack comes from each shard, read at different speeds,
+    /// so an ack is ordered by its venue command id (`fillId`): for a producer's command with an id, a target's row
+    /// is set by the highest count of that producer, and an older one is passed over; an ack without an id (the
+    /// admin process's, until T-0594) and acks of different producers are taken as read.
+    ///
+    /// @return a projection over the output's events
+    public Projection<MatchingEvent> outputLog() {
+        return new Projection<>() {
+            @Override
+            public void onRecord(final MatchingEvent event, final long srcSeq, final FeedSink sink) {
+                onOutputAck(event, srcSeq, sink);
+            }
+
+            @Override
+            public void onSourceReset(final OpenResult reason, final FeedSink sink) {
+                clear(sink);
+            }
+        };
+    }
+
+    private void onOutputAck(final MatchingEvent event, final long srcSeq, final FeedSink sink) {
+        if (event.eventType() != EventType.KILL_SWITCH_ACK.wireValue()) {
+            return;
+        }
+        KillSwitchScope scope = KillSwitchScope.fromWireValue(event.execType());
+        if (scope == null) {
+            return;
+        }
+        int id = (int) (event.orderId() & 0xFFFF_FFFFL);
+        long venueCommand = event.fillId();
+        int producer = venueCommand == 0L ? 0 : (int) ((venueCommand >>> PRODUCER_SHIFT) & PRODUCER_MASK);
+        long count = venueCommand & COUNT_MASK;
+        String key = scope.name() + ":" + id;
+        Target target = targets.computeIfAbsent(key, k -> new Target());
+        if (producer != 0 && count < target.counts.getOrDefault(producer, -1L)) {
+            return; // an older command of that producer, from a shard that is behind
+        }
+        if (producer != 0) {
+            target.counts.put(producer, count);
+        }
+        target.producer = producer;
+        target.commandSeq = count;
+        boolean blocked = event.fillPrice() == 1L;
+        target.blocked = blocked;
+        target.confirmed = true;
+        if (!blocked) {
+            sink.delete(ENTITY, key);
+            return;
+        }
+        sink.upsert(ENTITY, key, FeedRow.builder(ROW_VERSION, srcSeq, clock.getAsLong())
+                .string(KEY_COLUMN, key)
+                .string("scope", scope.name())
+                .int64("targetId", id)
+                .bool("confirmed", true)
+                .int64("commandSeq", count)
+                .build());
+    }
+
     @Override
     public String stateKey() {
         return ENTITY;
@@ -115,9 +181,12 @@ public final class KillSwitchProjection implements StatefulProjection {
     /// T-0197: each target's last applied command and its blocked / confirmed flags.
     @Override
     public byte[] saveState() {
-        StateCodec out = StateCodec.writer().putInt(targets.size());
-        targets.forEach((key, target) -> out.putString(key).putLong(target.commandSeq)
-                .putBoolean(target.blocked).putBoolean(target.confirmed));
+        StateCodec out = StateCodec.writer().putInt(STATE_FORMAT_WITH_PRODUCER).putInt(targets.size());
+        targets.forEach((key, target) -> {
+            out.putString(key).putLong(target.commandSeq).putBoolean(target.blocked).putBoolean(target.confirmed)
+                    .putInt(target.producer).putInt(target.counts.size());
+            target.counts.forEach((producer, count) -> out.putInt(producer).putLong(count));
+        });
         return out.toByteArray();
     }
 
@@ -125,13 +194,20 @@ public final class KillSwitchProjection implements StatefulProjection {
     public void restoreState(final byte[] state) {
         StateCodec in = StateCodec.reader(state);
         targets.clear();
-        int count = in.getInt();
+        int first = in.getInt();
+        boolean withProducer = first == STATE_FORMAT_WITH_PRODUCER;
+        int count = withProducer ? in.getInt() : first;
         for (int i = 0; i < count; i++) {
             String key = in.getString();
             Target target = new Target();
             target.commandSeq = in.getLong();
             target.blocked = in.getBoolean();
             target.confirmed = in.getBoolean();
+            target.producer = withProducer ? in.getInt() : 0;
+            int producers = withProducer ? in.getInt() : 0;
+            for (int j = 0; j < producers; j++) {
+                target.counts.put(in.getInt(), in.getLong());
+            }
             targets.put(key, target);
         }
     }
@@ -220,6 +296,10 @@ public final class KillSwitchProjection implements StatefulProjection {
     /// The last applied command for one target.
     private static final class Target {
         private long commandSeq = -1L;
+        /// T-0524: the producer of the venue command last applied from a matching cluster's output; 0 for none.
+        private int producer;
+        /// T-0524: the highest venue command count applied for the target, by producer (Codex's review).
+        private final java.util.Map<Integer, Long> counts = new HashMap<>();
         private boolean blocked;
         private boolean confirmed;
     }

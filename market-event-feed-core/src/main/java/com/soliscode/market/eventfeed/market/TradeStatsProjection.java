@@ -24,6 +24,7 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PriceScale;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Side;
+import com.soliscode.market.eventfeed.EventId;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
@@ -101,10 +102,13 @@ public final class TradeStatsProjection implements StatefulProjection {
     /// T-0290 (ADR 046): 2, the prices as decimal strings.
     private static final int ROW_VERSION = 2;
     /// T-0290 (ADR 046): 2, `px` as a decimal string. T-0307 (ADR 049 §7): 3, `mechanism` and the RFQ
-    /// records.
-    private static final int TRADE_VERSION = 3;
+    /// records. T-0524 (ADR 063, section 4): 4, `eventId` and its parts in place of `eventSeqNo` and
+    /// `rfqEventSeqNo`.
+    private static final int TRADE_VERSION = 4;
     /// T-0307: the first int of a saved state; a state saved before starts with its order count (>= 0).
     private static final int STATE_FORMAT_PER_MECHANISM = -2;
+    /// T-0524: as [#STATE_FORMAT_PER_MECHANISM], with each waiting report's identity.
+    private static final int STATE_FORMAT_WITH_IDS = -3;
     private static final String ORDER_BOOK = "ORDER_BOOK";
     private static final String RFQ = "RFQ";
     private static final long NANOS_PER_MILLI = 1_000_000L;
@@ -143,6 +147,8 @@ public final class TradeStatsProjection implements StatefulProjection {
     private long lastRfqTradeId = MISSING;
     private long lastRfqId = MISSING;
     private long lastRfqQuoteId = MISSING;
+    /// T-0524: the identity of the record being projected, from its source.
+    private EventId.Current eventIds = EventId.Current.QUEUE;
 
     /// Creates the projection.
     ///
@@ -166,6 +172,47 @@ public final class TradeStatsProjection implements StatefulProjection {
         this.ringBusted = new boolean[fillHistoryCapacity];
         this.ringBuyOrder = new long[fillHistoryCapacity];
         this.ringSellOrder = new long[fillHistoryCapacity];
+    }
+
+    /// T-0524 (ADR 063, section 4): where the identity of each event-log record comes from: a matching cluster's
+    /// output source says which record it is delivering; off a cluster, a record is its queue index.
+    ///
+    /// @param ids the source's identities
+    /// @return this projection
+    public TradeStatsProjection eventIds(final EventId.Current ids) {
+        this.eventIds = ids;
+        return this;
+    }
+
+    /// T-0524 (ADR 063, section 4): the half over a matching cluster's output: each fill carries its instrument and
+    /// side (T-0271), so the order join is made from the fill itself, and no command log is read.
+    ///
+    /// @return a projection over the output's events
+    public Projection<MatchingEvent> outputLog() {
+        Projection<MatchingEvent> events = eventLog();
+        return new Projection<>() {
+            @Override
+            public void onRecord(final MatchingEvent event, final long srcSeq, final FeedSink sink) {
+                int execType = event.execType();
+                boolean fill = execType == ExecType.FILL.wireValue() || execType == ExecType.PARTIAL_FILL.wireValue();
+                if (event.eventType() == EventType.EXEC_REPORT.wireValue() && !event.isRequestRefusal() && fill) {
+                    // Fills only: busts and corrections take theirs from the fill history (Codex's review of T-0524)
+                    orders.put(event.orderId(), ((long) event.instrumentId() << 8) | (event.side() & 0xFF));
+                }
+                events.onRecord(event, srcSeq, sink);
+            }
+
+            @Override
+            public void onTick(final long nowMillis, final FeedSink sink) {
+                events.onTick(nowMillis, sink);
+            }
+
+            @Override
+            public void onSourceReset(final OpenResult reason, final FeedSink sink) {
+                orders.clear();
+                events.onSourceReset(reason, sink);
+            }
+        };
     }
 
     /// Returns the command-log half: the orderId → instrument / side join.
@@ -197,7 +244,7 @@ public final class TradeStatsProjection implements StatefulProjection {
                     long executionNs = event.executionTimestampNs();
                     long timeMs = executionNs > 0 ? executionNs / NANOS_PER_MILLI : clock.getAsLong();
                     onReport(new Report(event.orderId(), event.execType(), event.fillPrice(), event.fillQuantity(),
-                            event.leavesQuantity(), event.fillId(), srcSeq, timeMs), sink);
+                            event.leavesQuantity(), event.fillId(), srcSeq, timeMs, eventIds.of(srcSeq)), sink);
                 }
             }
 
@@ -254,7 +301,7 @@ public final class TradeStatsProjection implements StatefulProjection {
     @Override
     public byte[] saveState() {
         StateCodec out = StateCodec.writer();
-        out.putInt(STATE_FORMAT_PER_MECHANISM);
+        out.putInt(STATE_FORMAT_WITH_IDS);
         out.putInt(orders.size());
         orders.forEach((orderId, packed) -> out.putLong(orderId).putLong(packed));
         out.putInt(pending.size());
@@ -262,6 +309,9 @@ public final class TradeStatsProjection implements StatefulProjection {
             out.putLong(event.orderId()).putInt(event.execType()).putLong(event.price()).putLong(event.qty())
                     .putLong(event.leaves()).putLong(event.fillId()).putLong(event.srcSeq())
                     .putLong(event.timeMs());
+            EventId id = event.id();
+            out.putString(id.text()).putLong(id.incarnation()).putInt(id.shard()).putLong(id.commandNumber())
+                    .putInt(id.count());
         }
         out.putInt(ringFillId.length).putInt(ringNext);
         for (int i = 0; i < ringFillId.length; i++) {
@@ -300,8 +350,9 @@ public final class TradeStatsProjection implements StatefulProjection {
         lastRfqId = MISSING;
         lastRfqQuoteId = MISSING;
         int first = in.getInt();
-        boolean perMechanism = first == STATE_FORMAT_PER_MECHANISM;
-        restoreOrders(in, perMechanism ? in.getInt() : first, perMechanism);
+        boolean withIds = first == STATE_FORMAT_WITH_IDS;
+        boolean perMechanism = withIds || first == STATE_FORMAT_PER_MECHANISM;
+        restoreOrders(in, perMechanism ? in.getInt() : first, perMechanism, withIds);
         restoreRing(in, perMechanism);
         restoreStats(in, perMechanism);
         if (perMechanism) {
@@ -312,14 +363,25 @@ public final class TradeStatsProjection implements StatefulProjection {
     }
 
     /// The order join and the reports waiting for it, as [#saveState] wrote them.
-    private void restoreOrders(final StateCodec in, final int orderCount, final boolean perMechanism) {
+    private void restoreOrders(final StateCodec in, final int orderCount, final boolean perMechanism,
+            final boolean withIds) {
         for (int i = 0; i < orderCount; i++) {
             orders.put(in.getLong(), in.getLong());
         }
         int pendingCount = in.getInt();
         for (int i = 0; i < pendingCount; i++) {
-            pending.addLast(new Report(in.getLong(), in.getInt(), in.getLong(), in.getLong(), in.getLong(),
-                    in.getLong(), in.getLong(), perMechanism ? in.getLong() : 0L));
+            long orderId = in.getLong();
+            int execType = in.getInt();
+            long price = in.getLong();
+            long qty = in.getLong();
+            long leaves = in.getLong();
+            long fillId = in.getLong();
+            long srcSeq = in.getLong();
+            long timeMs = perMechanism ? in.getLong() : 0L;
+            // T-0524: a state saved before kept no identity; its reports were the event log's, known by their index.
+            EventId id = withIds ? new EventId(in.getString(), in.getLong(), in.getInt(), in.getLong(), in.getInt())
+                    : EventId.ofQueue(EventId.QUEUE_MATCHING, srcSeq);
+            pending.addLast(new Report(orderId, execType, price, qty, leaves, fillId, srcSeq, timeMs, id));
         }
     }
 
@@ -444,7 +506,11 @@ public final class TradeStatsProjection implements StatefulProjection {
         sink.append(TRADES, Integer.toString(instrumentId),
                 FeedRow.builder(TRADE_VERSION, report.srcSeq(), clock.getAsLong())
                         .string("mechanism", ORDER_BOOK)
-                        .int64("eventSeqNo", report.srcSeq())
+                        .string("eventId", report.id().text())
+                        .string("incarnation", Long.toHexString(report.id().incarnation()))
+                        .int64("shard", report.id().shard())
+                        .int64("commandNo", report.id().commandNumber())
+                        .int64("n", report.id().count())
                         .int64("instrumentId", instrumentId)
                         .int64("orderId", report.orderId())
                         .string("side", side == Side.SELL.wireValue() ? "SELL" : "BUY")
@@ -462,7 +528,11 @@ public final class TradeStatsProjection implements StatefulProjection {
         sink.append(TRADES, Integer.toString(instrumentId),
                 FeedRow.builder(TRADE_VERSION, srcSeq, clock.getAsLong())
                         .string("mechanism", RFQ)
-                        .int64("rfqEventSeqNo", srcSeq)
+                        .string("eventId", EventId.ofQueue(EventId.QUEUE_RFQ, srcSeq).text())
+                        .string("incarnation", "0")
+                        .int64("shard", EventId.QUEUE_RFQ)
+                        .int64("commandNo", srcSeq)
+                        .int64("n", 0)
                         .int64("instrumentId", instrumentId)
                         .string("side", event.side() == Side.SELL.wireValue() ? "SELL" : "BUY")
                         .string("execType", ExecType.FILL.name())
@@ -828,6 +898,6 @@ public final class TradeStatsProjection implements StatefulProjection {
 
     /// One execution report; parked while its order's command has not been read.
     private record Report(long orderId, int execType, long price, long qty, long leaves, long fillId,
-            long srcSeq, long timeMs) {
+            long srcSeq, long timeMs, EventId id) {
     }
 }

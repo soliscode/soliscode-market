@@ -6,6 +6,8 @@ package com.soliscode.market.audit;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 /// T-0307 (ADR 049): where the audit recorder reads executions from: a queue on disk it tails, with
 /// a durable position nothing waits for, or the pollers' feed ([AuditFeed]).
 ///
@@ -43,6 +45,16 @@ public interface AuditSource {
     ///
     /// @param store the store
     default void begin(final AuditStore store) {
+    }
+
+    /// T-0524 (ADR 063, section 2): for a source of a matching cluster's output, the place reached in each shard
+    /// read since the last write, which the recorder writes with the batch's records
+    /// ([AuditStore#writeOutput]); `null` for any other source, whose [#position] is written. Called only after
+    /// a [#poll], for the batch it read.
+    ///
+    /// @return the places, or `null`
+    default @Nullable List<OutputPlace> outputPlaces() {
+        return null;
     }
 
     /// Releases what the source holds, on the recorder's thread when its run ends. A source the

@@ -94,8 +94,8 @@ import com.soliscode.market.api.Transport;
 /// **Market data** (T-0266): an [#OUT_MD] record's body is its market-data number (long: the shard's
 /// own count of market-data records, from 1, with no gaps, the same on every member), then one
 /// matching event as market data sees it (a book snapshot or delta, a trade, a trading state, a
-/// system event), in the encoding of `market-marketdata`'s `MatchingEventCodec`. A consumer that
-/// does not read market data skips these records.
+/// system event), in the encoding of `market-api`'s `MatchingEventCodec` (`market-marketdata`'s
+/// until T-0524). A consumer that does not read market data skips these records.
 ///
 /// **Migration** (ADR 041, "Migration"; T-0092): the session's migration agent moves an instrument
 /// between shards with these requests, numbered and deduplicated as commands are:

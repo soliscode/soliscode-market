@@ -170,6 +170,39 @@ class OutputRecordingScanTest {
     }
 
     @Test
+    @DisplayName("T-0524 (ADR 063, section 1, rule 4): a reader past a listed fork's boundary takes up at the fork's "
+            + "record, found in the recording or not; an unlisted fork still stops it")
+    void aReaderPastAListedForkTakesUpAtIt() {
+        List<byte[]> recording = forkedRecording();
+        List<String> tookUp = new ArrayList<>();
+
+        // Its place is of the lost end, which the recording does not hold: it takes up at the fork's record.
+        Place lost = new Place(FIRST, FIRST, 0, 9L, 1, 9L, 900L);
+        List<Long> fromFork = new ArrayList<>();
+        OutputRecordingScan missing = new OutputRecordingScan(FIRST, lost, (place, b, o, l) ->
+                fromFork.add(place.recordNumber()));
+        missing.takeUpAtForks(incarnation -> incarnation == FORKED, (reached, fork, boundary) ->
+                tookUp.add(reached.recordNumber() + "@" + fork.recordNumber() + "/" + boundary));
+        feed(missing, recording);
+        assertThat(fromFork).containsExactly(7L, 8L, 9L);
+        assertThat(tookUp).containsExactly("9@7/400");
+
+        // Its place is a record of the window, found: it reads the window's last record, then takes up at the fork.
+        Place window = Place.of(FIRST, new UnsafeBuffer(recording.get(4)), 0);
+        List<Long> after = new ArrayList<>();
+        OutputRecordingScan found = new OutputRecordingScan(FIRST, window, (place, b, o, l) ->
+                after.add(place.recordNumber()));
+        found.takeUpAtForks(incarnation -> incarnation == FORKED, (reached, fork, boundary) -> { });
+        feed(found, recording);
+        assertThat(after).containsExactly(6L, 7L, 8L, 9L);
+
+        // Another fork listed: this one still stops it.
+        OutputRecordingScan other = new OutputRecordingScan(FIRST, lost, (place, b, o, l) -> { });
+        other.takeUpAtForks(incarnation -> incarnation == 0xC3L, (reached, fork, boundary) -> { });
+        assertStops(() -> feed(other, recording), Reason.AHEAD_OF_FORK, "record 9 of incarnation a1");
+    }
+
+    @Test
     @DisplayName("a place of another log, or of a part that the recording does not hold, stops the reader")
     void aPlaceOfAnotherLogStopsTheReader() {
         List<byte[]> recording = forkedRecording();
@@ -199,7 +232,9 @@ class OutputRecordingScanTest {
 
         Place early = new Place(FIRST, FIRST, 0, 2L, 1, 2L, 200L);
         OutputRecordingScan behind = new OutputRecordingScan(FIRST, early, (place, b, o, l) -> { });
-        assertStops(() -> feed(behind, recording), Reason.BEHIND, "record 2", "starts at record 5");
+        // T-0524 (ADR 063, section 1, rule 5): the error says how far.
+        assertStops(() -> feed(behind, recording), Reason.BEHIND, "needs record 3", "starts at record 5",
+                "2 records between are no longer kept");
 
         // The place is the record just before the recording's first: the reader gets the recording whole.
         Place justBefore = new Place(FIRST, FIRST, 0, 4L, 1, 4L, 400L);

@@ -283,7 +283,29 @@ class ManifestHostResolverTest {
             .contains("--market.event-feed.checkpoint-file=" + TRANSPORT_ROOT + "/event-feed/feed.checkpoint")
             .doesNotContain(JAR)
             .noneMatch(arg -> arg.startsWith("--spring.profiles.active"))
-            .noneMatch(arg -> arg.startsWith("--market.topology"));
+            .noneMatch(arg -> arg.startsWith("--market.topology"))
+            .as("T-0524: off a cluster the feed reads the queues").noneMatch(arg -> arg.startsWith(
+                "--market.event-feed.cluster."));
+    }
+
+    @Test
+    @DisplayName("T-0524: on a matching cluster the event feed gets every shard's members and a replay endpoint")
+    void onAClusterTheEventFeedGetsTheShardsAndAReplayEndpoint() {
+        DeploymentManifest shards = twoShards();
+        List<HostSpec> hosts = new java.util.ArrayList<>(shards.hosts());
+        hosts.add(new HostSpec("host-4", "10.0.0.4", List.of(RoleSpec.EVENT_FEED)));
+        DeploymentManifest manifest = new DeploymentManifest(shards.version(), shards.topology(), shards.region(),
+            shards.artifact(), hosts, shards.secrets(), shards.observability(),
+            new EventFeedSpec("/path/to/market-event-feed-boot.jar", "kafka-1:9092", "XNAS", 8097, null, List.of()),
+            2);
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(manifest), TRANSPORT_ROOT, 41000);
+
+        var feed = args(resolver, "host-4:event-feed");
+        String f = "market.event-feed.cluster.";
+        assertThat(feed).containsEntry(f + "shards", "2")
+            .containsEntry(f + "ingress-endpoints", "0=10.0.0.1:41501,1=10.0.0.2:41511,2=10.0.0.3:41521")
+            .containsEntry(f + "shard-1.ingress-endpoints", "0=10.0.0.1:41601,1=10.0.0.2:41611,2=10.0.0.3:41621");
+        assertThat(feed.get(f + "replay-endpoint")).startsWith("10.0.0.4:");
     }
 
     @Test

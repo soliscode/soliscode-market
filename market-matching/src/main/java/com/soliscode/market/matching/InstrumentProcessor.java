@@ -155,6 +155,9 @@ public final class InstrumentProcessor implements Runnable {
 
     // Persistence hooks (Topology B/C; null in Topology A)
     private final @Nullable EventLogWriter eventLogWriter;
+    /// T-0524 (ADR 063, section 4): whether a reference price is routed as the phase changes are (a matching
+    /// cluster member, whose router writes the shard's output), in place of the event log alone.
+    private boolean venueEventsRouted;
     private final @Nullable BookChangedLogWriter bookChangedLogWriter;
     private @Nullable MatchingCommandLogger commandLogger;
 
@@ -1507,7 +1510,7 @@ public final class InstrumentProcessor implements Runnable {
     }
 
     /// T-0190: emits a [EventType#PRICE_REFERENCE] event to the event log only (no session
-    /// delivery). Encoded in the `MatchingEvent` envelope:
+    /// delivery); T-0524: in a matching cluster member, to the shard's output. Encoded in the `MatchingEvent` envelope:
     ///
     ///   - `orderId` = `instrumentId`
     ///   - `execType` = the source: [#PRICE_REFERENCE_PHASE_CHANGE] (the instrument's last trade
@@ -1528,7 +1531,19 @@ public final class InstrumentProcessor implements Runnable {
                 .fillPrice(price)
                 .executionTimestampNs(matchingEngine.clock().nanos())
                 .clOrdId("");
-        appendToEventLogOnly(venueEvent);
+        if (venueEventsRouted) {
+            routeEvent(venueEvent); // the broadcast slot, as a phase change: the shard's output, with session 0
+        } else {
+            appendToEventLogOnly(venueEvent);
+        }
+    }
+
+    /// T-0524 (ADR 063, section 4): routes reference prices to the shard's output, as phase changes are, in a
+    /// matching cluster member, which has no event log.
+    ///
+    /// @param routed whether they are routed
+    public void setVenueEventsRouted(final boolean routed) {
+        this.venueEventsRouted = routed;
     }
 
     /// T-0190 / T-0587: writes the acknowledgement of a sequenced kill switch, release or breach

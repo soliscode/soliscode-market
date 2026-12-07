@@ -20,9 +20,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /// @param venueId the venue id, the second segment of every topic name
 /// @param topicPrefix the first segment of every topic name
 /// @param bootstrapServers the Kafka cluster
-/// @param commandLogPath the venue's command log directory
-/// @param eventLogPath the venue's event log directory (the book-changed log is inside it)
-/// @param adminBroadcastPath the venue's admin broadcast directory
+/// @param commandLogPath the venue's command log directory (T-0524: not read on a matching cluster)
+/// @param eventLogPath the venue's event log directory (the book-changed log is inside it; not read on a
+///        matching cluster)
+/// @param adminBroadcastPath the venue's admin broadcast directory (T-0524: optional on a matching cluster)
 /// @param rfqEventLogPath T-0307 (ADR 049 §7): the venue's RFQ event journal; blank or unset means
 ///        where the venue keeps it, `<event-log-path>-rfq/events`. Optional: a venue that never writes
 ///        it runs the feed as before, its `rfq-events` source not present
@@ -46,9 +47,9 @@ public record EventFeedProperties(
         String venueId,
         @DefaultValue("market") String topicPrefix,
         String bootstrapServers,
-        String commandLogPath,
-        String eventLogPath,
-        String adminBroadcastPath,
+        @Nullable String commandLogPath,
+        @Nullable String eventLogPath,
+        @Nullable String adminBroadcastPath,
         @Nullable String rfqEventLogPath,
         String checkpointFile,
         @Nullable String adminRestUrl,

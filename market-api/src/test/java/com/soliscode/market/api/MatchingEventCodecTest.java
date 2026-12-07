@@ -2,15 +2,11 @@
  * Copyright 2025 Evan Bergstrom
  * SPDX-License-Identifier: Apache-2.0
  */
-package com.soliscode.market.marketdata;
+package com.soliscode.market.api;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-
-import com.soliscode.market.api.BookChanged;
-import com.soliscode.market.api.BookDelta;
-import com.soliscode.market.api.MatchingEventListener;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -177,6 +173,22 @@ final class MatchingEventCodecTest {
         assertEquals(com.soliscode.market.api.TradingState.HALTED, listener.lastSecurityStateValue);
         assertEquals(7, listener.lastSecurityStateReasonCode);
         assertEquals(0x0102030405060708L, listener.lastSecurityStateEventTimeNanos);
+    }
+
+    /// T-0524 (the codec in market-api): every body that cannot be read is refused.
+    @Test
+    void decodeRejectsEmptyAndShortBooksAndAnUnknownState() {
+        MatchingEventCodec codec = new MatchingEventCodec();
+        CapturingListener listener = new CapturingListener();
+        assertThrows(IllegalArgumentException.class, () -> codec.decode(new byte[1], 0, 0, listener));
+        byte[] delta = new byte[]{MatchingEventCodec.SUBTYPE_BOOK_DELTA, 0, 0};
+        assertThrows(IllegalArgumentException.class, () -> codec.decode(delta, 0, delta.length, listener));
+        byte[] book = new byte[]{MatchingEventCodec.SUBTYPE_BOOK_CHANGED, 0, 0};
+        assertThrows(IllegalArgumentException.class, () -> codec.decode(book, 0, book.length, listener));
+        byte[] state = new byte[MatchingEventCodec.SECURITY_STATE_BODY_BYTES];
+        state[0] = MatchingEventCodec.SUBTYPE_SECURITY_STATE;
+        state[5] = (byte) 0xFF; // no such trading state
+        assertThrows(IllegalArgumentException.class, () -> codec.decode(state, 0, state.length, listener));
     }
 
     @Test

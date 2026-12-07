@@ -20,11 +20,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.marketdata.ChronicleRelayChannel;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
 import com.soliscode.market.marketdata.MatchingEventBroker;
-import com.soliscode.market.marketdata.MatchingEventCodec;
 import com.soliscode.market.marketdata.RelayChannel;
 import com.soliscode.market.marketdata.RelayMatchingEventConsumer;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;

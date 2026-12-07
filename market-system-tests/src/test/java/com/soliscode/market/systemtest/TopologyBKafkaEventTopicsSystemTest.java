@@ -58,7 +58,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Trades, a bust and a correction run on AAPL, and admin mutations are issued through the admin
 /// router (halt, resume, kill switch and release, bust, correct — each with a principal and a
-/// reason) and the typed config service. Deduplicated on `eventSeqNo` / `auditSeq`, each topic must
+/// reason) and the typed config service. Deduplicated on `eventId` (T-0524) / `auditSeq`, each topic must
 /// hold exactly the records of an uninterrupted in-memory run over the same logs: none lost across
 /// the restart, none extra.
 @Tag("system")
@@ -128,7 +128,7 @@ class TopologyBKafkaEventTopicsSystemTest {
         admin(router, AdminCommandType.HALT_INSTRUMENT, "news pending", c -> c.withInstrumentId(AAPL));
         admin(router, AdminCommandType.RESUME_INSTRUMENT, "news out", c -> c.withInstrumentId(AAPL));
         await("the first feed to publish the trades", () -> dedupedEvents(broker.bootstrapServers(),
-                topics.events(TradeStatsProjection.TRADES), "eventSeqNo").size() >= 4);
+                topics.events(TradeStatsProjection.TRADES), "eventId").size() >= 4);
 
         first.close();
         feeds.remove(first);
@@ -146,13 +146,13 @@ class TopologyBKafkaEventTopicsSystemTest {
         startFeed(paths, checkpoint);
         trade(102); // after the restart
 
-        Map<Long, JsonNode> trades = referenceEvents(paths, TradeStatsProjection.TRADES, "eventSeqNo");
-        Map<Long, JsonNode> audit = referenceEvents(paths, AdminAuditProjection.STREAM, "auditSeq");
+        Map<String, JsonNode> trades = referenceEvents(paths, TradeStatsProjection.TRADES, "eventId");
+        Map<String, JsonNode> audit = referenceEvents(paths, AdminAuditProjection.STREAM, "auditSeq");
         assertThat(trades.values()).extracting(r -> r.get("execType").asString())
                 .contains("FILL", "BUST_CANCEL", "BUST_CORRECT");
         assertThat(trades).hasSize(10); // 3 trades × 2 sides, then a bust and a correction × 2 sides
-        await("the trades topic to hold every trade report exactly once per eventSeqNo", () -> trades.equals(
-                dedupedEvents(broker.bootstrapServers(), topics.events(TradeStatsProjection.TRADES), "eventSeqNo")));
+        await("the trades topic to hold every trade report exactly once per eventId", () -> trades.equals(
+                dedupedEvents(broker.bootstrapServers(), topics.events(TradeStatsProjection.TRADES), "eventId")));
         await("the admin-audit topic to hold every admin mutation exactly once per auditSeq", () -> audit.equals(
                 dedupedEvents(broker.bootstrapServers(), topics.events(AdminAuditProjection.STREAM), "auditSeq")));
 
@@ -174,7 +174,7 @@ class TopologyBKafkaEventTopicsSystemTest {
 
     // ------------------------------------------------------------------
 
-    private static void assertAudited(final Map<Long, JsonNode> audit, final String command, final String target,
+    private static void assertAudited(final Map<String, JsonNode> audit, final String command, final String target,
             final String reason) {
         assertThat(audit.values()).as("audit record of %s", command).anySatisfy(r -> {
             assertThat(r.get("action").asString()).isEqualTo("ADMIN_AUDIT");

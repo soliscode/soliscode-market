@@ -146,7 +146,12 @@ public final class AuditTradeRecorder implements Runnable {
         }
         AuditSource source = reading.source;
         try {
-            store.write(reading.pending, source.durable() ? source.id() : -1, source.position());
+            List<OutputPlace> places = source.outputPlaces();
+            if (places != null) {
+                store.writeOutput(reading.pending, places); // T-0524: the records and the shards' places together
+            } else {
+                store.write(reading.pending, source.durable() ? source.id() : -1, source.position());
+            }
             metrics.recordsWritten(reading.pending.size());
             reading.pending.clear();
             reading.pendingPosition = false;

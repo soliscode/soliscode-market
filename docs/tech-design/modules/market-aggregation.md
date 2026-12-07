@@ -71,3 +71,9 @@ In `market-cluster`, 4200 is the output recording, 4201 the member's own replays
 | `AggregationReplicaSystemTest` (`market-system-tests`) | Box 1 over the FIX wire, with two replicas as orchestrated processes |
 
 **Not tested** (ADR 055, "As built"): a restore of a shard's log end to end with a replica; a member passed by because its recording starts after the place while another follower holds it; a shard without a leader beside one with a leader; that a replica keeps up while a shard trades (the benchmark's reader does).
+
+## 5. The venue's consumers (T-0524, ADR 063)
+
+- **`OutputFollower`** takes a consumer's `Rules`: `StartPlaces` (the place saved for a shard in a log, by the log's first incarnation, used while nothing has been given), `stopWhenBehind` (R8: stop, rather than wait, when every follower answers and starts after the place) and a `ForkList` (`market.output.resume-after-fork`, parsed by `ForkList.parse`). `startPolled` and `poll` run it on its owner's thread, with no thread of its own: audit and the event feed drive it so, and nothing is queued between the reader and the consumer. Settlement keeps `Rules.FROM_THE_FIRST` and its own thread.
+- **`ShardReader.Rules`** carries the same to each shard's reader; the replicas keep `Rules.REPLICA` (their own place, waiting when behind, no fork taken up at).
+- Tests: `OutputFollowerClusterTest` (a polled follower after a saved place; another log's place not taken; the listed forks).

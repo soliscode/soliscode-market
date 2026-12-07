@@ -11,9 +11,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.TradingState;
-import com.soliscode.market.marketdata.MatchingEventCodec;
 import com.soliscode.market.matching.BookChangedBuffer;
 import com.soliscode.market.matching.BookChangedBufferPool;
 

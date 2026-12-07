@@ -86,7 +86,7 @@ class JdbcConfigSourceSystemTest {
     @DisplayName("the empty database is migrated to the latest version")
     void theEmptyDatabaseIsMigratedToTheLatestVersion() {
         Flyway flyway = venue.getBean(Flyway.class);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("23"); // T-0522: V23
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("24"); // T-0524: V24
     }
 
     @Test

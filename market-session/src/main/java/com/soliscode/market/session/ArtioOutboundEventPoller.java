@@ -840,8 +840,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
             routeDayClosed(event);
             return true;
         }
-        if (event.eventType() == EventType.STATE_ACK.wireValue()) {
-            // T-0523: a venue-wide state change's echo; the instruments' PHASE_CHANGEs carry its effect
+        if (event.eventType() == EventType.STATE_ACK.wireValue()
+                || event.eventType() == EventType.PRICE_REFERENCE.wireValue()) {
+            // T-0523: a venue-wide state change's echo; the instruments' PHASE_CHANGEs carry its effect.
+            // T-0524 (ADR 063, section 4): a reference price, in a cluster's output for the event feed.
             return true;
         }
         if (event.eventType() == EventType.KILL_SWITCH_ACK.wireValue()

@@ -14,6 +14,7 @@ import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.eventfeed.EventId;
 import com.soliscode.market.eventfeed.Projection;
 import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.audit.AdminAuditProjection;
@@ -116,6 +117,38 @@ public record VenueProjections(
                 .bookChanged(book)
                 .commandLog(tradeStats.commandLog())
                 .eventLog(tradeStats.eventLog())
+                .rfqEvents(tradeStats.rfqEvents())
+                .stateful(referenceData)
+                .stateful(instrumentStatus)
+                .stateful(killSwitch)
+                .stateful(book)
+                .stateful(tradeStats)
+                .build();
+    }
+
+    /// T-0524 (ADR 063, section 4): the production set over a matching cluster's output. The event-log list runs over
+    /// the shards' output events (no command log: fills carry their instrument and side, and the kill-switch rows
+    /// come from the acknowledgements alone); the book-changed list over the books the output's market data makes.
+    ///
+    /// @param adminSnapshots the venue's admin REST API for the reference-data resync, or `null`
+    /// @param clock epoch-millis clock
+    /// @param eventIds the identity of each output record as it is projected
+    /// @return the set
+    public static VenueProjections standardForOutput(final @Nullable AdminSnapshotSource adminSnapshots,
+            final LongSupplier clock, final EventId.Current eventIds) {
+        ReferenceDataProjection referenceData = new ReferenceDataProjection(adminSnapshots, clock);
+        InstrumentStatusProjection instrumentStatus = new InstrumentStatusProjection(clock);
+        KillSwitchProjection killSwitch = new KillSwitchProjection(new SbeCodec(), clock);
+        BookProjection book = new BookProjection(BOOK_DEPTH, CONFLATION_INTERVAL_MILLIS, clock);
+        TradeStatsProjection tradeStats = new TradeStatsProjection(new SbeCodec(), CONFLATION_INTERVAL_MILLIS,
+                TRADE_FILL_HISTORY, clock).eventIds(eventIds);
+        return builder()
+                .adminBroadcast(referenceData)
+                .adminBroadcast(new AdminAuditProjection())
+                .eventLog(instrumentStatus)
+                .eventLog(killSwitch.outputLog())
+                .eventLog(tradeStats.outputLog())
+                .bookChanged(book)
                 .rfqEvents(tradeStats.rfqEvents())
                 .stateful(referenceData)
                 .stateful(instrumentStatus)

@@ -203,3 +203,9 @@ ADR 060, sections 2 and 4.
 
 **Tests:** `ProducerMarksTest`, `ClusterLeaseTokenTest` (a real cluster: the old holder refused, its late open fenced without a grant, a repeated cancelling state cancelling once, a release echoed), `ClusterFormatAuthenticatorTest`.
 
+## The output's retention, the readers' rules and reference prices (T-0524, ADR 063)
+
+- **`OutputRecorder`** applies `market.cluster.output-retention` (`MatchingClusterMember.Recording.outputRetentionNanos`) once a minute on its own thread: `trimmedStart` finds the first segment file, from the front, last written within the retention (never the one holding the recorded position), and `purgeSegments` removes those before it. `trimNow` is a test hook. Tests: `OutputRetentionTest`.
+- **`OutputRecordingScan.takeUpAtForks`**: the forks a reader takes up at when its place is past their restore boundary, found in the recording or not, with a listener (`ForkTakeUp`); `behindBy` words R8's error. Tests: `OutputRecordingScanTest`.
+- **Reference prices**: a member's processors route `PRICE_REFERENCE` as phase changes are (`InstrumentProcessor.setVenueEventsRouted`, set by `MatchingInstrumentsRecipe` for a member), so it is in the output with session 0. Directory format 7.
+- **Tests' fork**: `ShardLogForks` (test jar) runs `ForkShardLogMain` for other modules' tests; `SpikeCluster` sets each member's shard from its `SpikeVenue`.

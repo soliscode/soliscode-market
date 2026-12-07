@@ -151,6 +151,90 @@ class KillSwitchProjectionTest {
         projection.commandLog().onRecord(record, seq, sink);
     }
 
+    // ---- T-0524 (ADR 063, section 4): a matching cluster's output, which has acks and no command log
+
+    /// A venue command id of a producer: `[0:1][producer:12][count:51]`.
+    private static long venueCommand(final int producer, final long count) {
+        return ((long) producer << 51) | count;
+    }
+
+    private void outputAck(final int id, final boolean blocked, final long venueCommand, final long srcSeq) {
+        projection.outputLog().onRecord(new MutableMatchingEvent()
+                .eventType(EventType.KILL_SWITCH_ACK.wireValue()).orderId(id).execType(KillSwitchScope.FIRM.wireValue())
+                .fillPrice(blocked ? 1L : 0L).fillId(venueCommand).leavesQuantity(srcSeq), srcSeq, sink);
+    }
+
+    @Test
+    @DisplayName("T-0524: on a cluster an ack alone adds the row, confirmed")
+    void onAClusterAnAckAloneAddsTheRowConfirmed() {
+        outputAck(7, true, venueCommand(1, 5L), 100L);
+
+        assertThat(row("FIRM:7")).containsEntry("confirmed", true).containsEntry("commandSeq", 5L);
+    }
+
+    @Test
+    @DisplayName("T-0524: a slow shard's ack of an older command of the same producer does not block again")
+    void aSlowShardsOlderAckDoesNotBlockAgain() {
+        outputAck(7, true, venueCommand(1, 5L), 100L);  // shard 0: the block
+        outputAck(7, false, venueCommand(1, 6L), 101L); // shard 0: the release
+        outputAck(7, true, venueCommand(1, 5L), 40L);   // shard 1, behind: the block
+        assertThat(sink.rows(KillSwitchProjection.ENTITY)).as("the release stands").isEmpty();
+
+        outputAck(7, false, venueCommand(1, 6L), 41L);  // shard 1: the release
+        assertThat(sink.rows(KillSwitchProjection.ENTITY)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0524 (Codex's review): another producer's ack between does not let an older command of the first "
+            + "producer block again")
+    void eachProducersHighestCountIsKept() {
+        outputAck(7, true, venueCommand(1, 11L), 100L);  // gateway 1's block, from shard 0
+        outputAck(7, false, venueCommand(1, 12L), 101L); // gateway 1's release, from shard 0
+        outputAck(7, false, venueCommand(2, 3L), 102L);  // gateway 2's release, from shard 0
+        outputAck(7, true, venueCommand(1, 11L), 40L);   // gateway 1's block again, from a slow shard 1
+        assertThat(sink.rows(KillSwitchProjection.ENTITY)).as("gateway 1's release stands").isEmpty();
+
+        byte[] state = projection.saveState();
+        KillSwitchProjection restored = new KillSwitchProjection(codec, () -> 42L);
+        restored.restoreState(state);
+        restored.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.KILL_SWITCH_ACK.wireValue())
+                .orderId(7).execType(KillSwitchScope.FIRM.wireValue()).fillPrice(1L)
+                .fillId(venueCommand(1, 11L)), 41L, sink);
+        assertThat(sink.rows(KillSwitchProjection.ENTITY)).as("kept across the checkpoint").isEmpty();
+    }
+
+    @Test
+    @DisplayName("T-0524: acks without a venue command id (the admin process's) are taken as read")
+    void acksWithoutAnIdAreTakenAsRead() {
+        outputAck(7, true, 0L, 100L);
+        outputAck(7, false, 0L, 101L);
+        outputAck(7, true, 0L, 40L); // a slow shard's block, after the release: the cost until T-0594
+
+        assertThat(row("FIRM:7")).containsEntry("confirmed", true);
+    }
+
+    @Test
+    @DisplayName("T-0524: the producer and count are kept with the checkpoint, and an older state is read")
+    void theProducerIsKeptWithTheCheckpoint() {
+        outputAck(7, true, venueCommand(2, 9L), 100L);
+        byte[] state = projection.saveState();
+
+        KillSwitchProjection restored = new KillSwitchProjection(codec, () -> 42L);
+        restored.restoreState(state);
+        restored.outputLog().onRecord(new MutableMatchingEvent().eventType(EventType.KILL_SWITCH_ACK.wireValue())
+                .orderId(7).execType(KillSwitchScope.FIRM.wireValue()).fillPrice(0L)
+                .fillId(venueCommand(2, 8L)), 101L, sink);
+        assertThat(row("FIRM:7")).as("an older command after the restore changes nothing").containsEntry(
+                "confirmed", true);
+
+        // A state saved before T-0524: the count of targets first, no producer.
+        byte[] old = com.soliscode.market.eventfeed.StateCodec.writer().putInt(1).putString("FIRM:3")
+                .putLong(4L).putBoolean(true).putBoolean(true).toByteArray();
+        KillSwitchProjection fromOld = new KillSwitchProjection(codec, () -> 42L);
+        fromOld.restoreState(old);
+        assertThat(fromOld.saveState()).isNotEmpty();
+    }
+
     private void ack(final KillSwitchScope scope, final int id, final boolean blocked, final long commandSeq) {
         projection.eventLog().onRecord(new MutableMatchingEvent().eventType(EventType.KILL_SWITCH_ACK.wireValue())
                 .orderId(id).execType(scope.wireValue()).fillPrice(blocked ? 1L : 0L)

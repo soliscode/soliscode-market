@@ -126,7 +126,8 @@ class AuditConfigurationTest {
                 beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
                 beans.getBeanProvider(RfqStores.class), beans,
                 beans.getBeanProvider(TradingSessions.class), "SINGLE_PROCESS", "IN_PROCESS", "", "SBE", 1024,
-                beans.getBeanProvider(RfqIds.class), 1024);
+                beans.getBeanProvider(RfqIds.class), 1024, new org.springframework.core.env.StandardEnvironment(),
+                beans.getBeanProvider(MatchingChannelCluster.class));
 
         assertThat(recording.recorder()).isInstanceOf(AuditTradeRecorder.class);
         assertThat(recording.feed()).isNull();
@@ -147,7 +148,8 @@ class AuditConfigurationTest {
                 beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
                 beans.getBeanProvider(RfqStores.class), beans,
                 beans.getBeanProvider(TradingSessions.class), "ROLE_DRIVEN", "IN_PROCESS", "", "SBE", 1024,
-                beans.getBeanProvider(RfqIds.class), 1024);
+                beans.getBeanProvider(RfqIds.class), 1024, new org.springframework.core.env.StandardEnvironment(),
+                beans.getBeanProvider(MatchingChannelCluster.class));
 
         assertThat(recording.feed()).isNotNull();
         assertThat(recording.feedMatching()).isTrue();
@@ -164,7 +166,7 @@ class AuditConfigurationTest {
         BestExecutionFeed bestExecution = new BestExecutionFeed(1024, TradeDateFunction.UTC, RfqClientIds.NONE);
 
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), feed,
-                true, true, bestExecution), outbound, rfq);
+                true, true, bestExecution, null), outbound, rfq);
 
         verify(outbound).addExecutionListener(any(Consumer.class));
         verify(rfq).addTradeListener(any(RfqTradeListener.class));
@@ -179,14 +181,74 @@ class AuditConfigurationTest {
         AuditFeed feed = new AuditFeed(1024, TradeDateFunction.UTC);
 
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), null,
-                true, true, null), outbound, rfq);
+                true, true, null, null), outbound, rfq);
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), feed,
-                false, false, null), outbound, rfq);
+                false, false, null, null), outbound, rfq);
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), feed,
-                true, true, new BestExecutionFeed(1024, TradeDateFunction.UTC, RfqClientIds.NONE)), null, null);
+                true, true, new BestExecutionFeed(1024, TradeDateFunction.UTC, RfqClientIds.NONE), null), null, null);
 
         verify(outbound, never()).addExecutionListener(any(Consumer.class));
         verify(rfq, never()).addTradeListener(any(RfqTradeListener.class));
         verify(rfq, never()).addBestExecutionListener(any(Consumer.class));
+    }
+
+    /// T-0524 (ADR 063, section 2): on a matching cluster gateway 1 records every shard's output; another gateway
+    /// records no order-book trade, nor does gateway 1 without its replay endpoint.
+    @Test
+    void onAClusterOnlyGatewayOneRecordsTheShardsOutput() {
+        org.springframework.core.env.StandardEnvironment environment = new org.springframework.core.env
+                .StandardEnvironment();
+        java.util.Map<String, Object> settings = new java.util.HashMap<>();
+        settings.put("market.transport.matching-channel.cluster.ingress-endpoints",
+                "0=10.0.0.1:41501,1=10.0.0.2:41511,2=10.0.0.3:41521");
+        settings.put("market.output.resume-after-fork", "0:ab");
+        environment.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("t", settings));
+
+        assertThat(AuditConfiguration.clusterSource(environment, cluster(2), TradeDateFunction.UTC))
+                .as("gateway 2").isNull();
+        assertThat(AuditConfiguration.clusterSource(environment, cluster(1), TradeDateFunction.UTC))
+                .as("gateway 1 without its replay endpoint: no source, and a WARN").isNull();
+        settings.put("market.eod.replay-endpoint", "10.0.0.1:41003");
+        ClusterAuditSource source = AuditConfiguration.clusterSource(environment, cluster(1), TradeDateFunction.UTC);
+        assertThat(source).as("gateway 1").isNotNull();
+        java.util.List<com.soliscode.market.audit.AuditRecord> records = new java.util.ArrayList<>();
+        assertThat(source.poll(records, 10)).as("nothing is read before the gateway is the gateway").isZero();
+    }
+
+    /// T-0524 (#493's item 5): on a matching cluster the outbound poller feeds audit no matching trade, even where it
+    /// runs: the book's trades come from the output alone (gateway 1's), one method from one log.
+    @Test
+    void onAClusterThePollerFeedsNoMatchingTrade(@TempDir final Path dir) {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("artioOutboundEventPoller", mock(ArtioOutboundEventPoller.class));
+        beans.addBean("matchingChannelCluster", cluster(2));
+        EodProperties eod = new EodProperties(dir.toString(), null, null, null, null, null);
+        org.springframework.core.env.StandardEnvironment environment = new org.springframework.core.env
+                .StandardEnvironment();
+        environment.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("t",
+                java.util.Map.of("market.transport.matching-channel.type", "CLUSTER")));
+
+        AuditConfiguration.AuditRecording recording = new AuditConfiguration().auditTradeRecorder(
+                beans.getBeanProvider(PersistenceProperties.class), eod,
+                beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
+                beans.getBeanProvider(RfqStores.class), beans,
+                beans.getBeanProvider(TradingSessions.class), "ROLE_DRIVEN", "CLUSTER", "", "SBE", 1024,
+                beans.getBeanProvider(RfqIds.class), 1024, environment,
+                beans.getBeanProvider(MatchingChannelCluster.class));
+
+        assertThat(recording.feedMatching()).isFalse();
+        assertThat(recording.feed()).isNull();
+        assertThat(recording.clusterSource()).as("gateway 2 records no order-book trade").isNull();
+    }
+
+    private static MatchingChannelCluster cluster(final int gateway) {
+        MatchingChannelCluster cluster = mock(MatchingChannelCluster.class);
+        org.mockito.Mockito.when(cluster.settings()).thenReturn(new MatchingChannelCluster.Settings(
+                java.util.List.of(), 4100, "aeron:udp?endpoint=10.0.0.1:0", gateway, 1_000L));
+        io.aeron.Aeron aeron = mock(io.aeron.Aeron.class);
+        io.aeron.Aeron.Context context = new io.aeron.Aeron.Context().aeronDirectoryName("/tmp/unused");
+        org.mockito.Mockito.when(aeron.context()).thenReturn(context);
+        org.mockito.Mockito.when(cluster.aeron()).thenReturn(aeron);
+        return cluster;
     }
 }

@@ -625,6 +625,45 @@ and `-Dspike.followAlone=true` for the last row. The test's report says how many
 read and how many waited at the end.
 
 
+### Readers of the output — T-0524 measurements (ADR 037 rule I-7, on a cluster)
+
+T-0524 ([ADR 063](decisions/063-consumers-read-the-output.md)) adds two readers of each shard's output recording,
+audit in gateway 1 and the event feed, on the same follower as the two aggregation replicas and settlement. I-7
+asks that the feed cost the order path nothing measurable. Measured on the development laptop on 2026-12-07, as
+T-0539's (above): `MatchingClusterLatencyBenchmark` with `-Dspike.idle=busy`, `-Dspike.clientBlock=256` and
+`-Dspike.follow=true`, three members as three processes, from a new order's send to its `New` event. Today's
+readers (two following with their blocks, as the replicas, and one without, as settlement:
+`-Dspike.blockReaders=2 -Dspike.plainReaders=1`) against the same with audit's and the feed's
+(`-Dspike.plainReaders=3`), each reader with a replay of its own, all in turn, two runs of each. The readers are
+the benchmark's, in the measuring JVM with a media driver of their own (T-0539's caveat holds: they take cores of
+the laptop on which the members busy-spin).
+
+| | 1,000 orders/s: p50 | p90 | p99 | p99.9 | 5,000 orders/s: p50 | p90 | p99 | p99.9 |
+|---|---|---|---|---|---|---|---|---|
+| Today's readers: 2 with blocks, 1 without (2 runs) | 266–308 µs | 449–598 µs | 2.3–9.5 ms | 8.1–16 ms | 122–123 µs | 167–188 µs | 0.9–2.3 ms | 3.4–10 ms |
+| With audit and the feed: 2 with blocks, 3 without (2 runs) | 286–290 µs | 481–485 µs | 1.2–6.2 ms | 5.3–11 ms | 121–122 µs | 162–164 µs | 0.9–1.0 ms | 3.9–4.6 ms |
+
+- **At p50 and p90 the two more readers cost nothing measurable**, at either rate: the runs overlap.
+- **The tails** (p99, p99.9) vary more between runs of one kind than between the kinds, at 1,000 orders a second
+  as T-0539 found with one reader; these runs do not show a cost of the two more readers there, nor rule one out.
+- **The readers keep up:** about 694,000 records in 50 s with three readers, about 876,000 with five (each reads
+  the whole output), and none waited for its entry at the end.
+- What I-7 means for production stays as T-0194 left it: a run with the readers on other hosts and pinned cores,
+  which this laptop cannot give.
+
+**To run them again:** as T-0533's (above), with `-Dspike.idle=busy -Dspike.clientBlock=256 -Dspike.follow=true
+-Dspike.blockReaders=2 -Dspike.plainReaders=1` and then `=3`.
+
+**The Topology B gate, run again (T-0524, 2026-12-07).** `market-perf-tests/scripts/feed-sla-gate.sh 3` (T-0194's
+batch, three runs per mode, the rule agreed on #194; raw logs under
+`market-perf-tests/target/feed-sla/20261207-090249/`), on the branch, whose feed off a cluster reads as before and
+writes `trades` version 4. **One metric of 53 fails:** `md.snapshot-rtt` p99, 4.26 ms without the feed and 4.89 ms
+with it, against a limit of 4.69 ms. Every other metric passes, among them order entry (`cancelReplace→ack` p99
+0.42 → 0.48 ms, limit 0.67), admin events, mass cancel, market-data throughput (no loss at any rate), the
+allocation (0.39 → 0.38 bytes per operation) and the broker's 20 s outage. T-0194's run on this host failed 15
+metrics; as then, the feed shares the venue's cores (I-4 is relaxed here), and this run does not decide I-7 for
+production.
+
 ### Published totals and the gateways' copies — T-0584 measurements
 
 T-0584 (#584) is the first part of step 4b of architecture 1 (ADR 058). On the matching hop it adds

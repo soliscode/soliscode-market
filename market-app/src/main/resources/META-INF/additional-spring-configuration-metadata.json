@@ -280,6 +280,11 @@
       "description": "How often a cluster member prunes its log (a duration, such as 1h). Unset: never, and the member keeps its whole log. A prune removes log only before the newest snapshot taken before the last record of the member's output recording, in whole segment files (128 MiB), so a gap in the recording can always be filled; snapshots and the output recording are not removed. Once a member has pruned, a member with an empty directory, or a follower that was down past the pruned point, cannot catch up from the log alone: it must be seeded with a copy of a member's snapshots and log. Read only with the matching-member profile."
     },
     {
+      "name": "market.cluster.output-retention",
+      "type": "java.time.Duration",
+      "description": "T-0524 (ADR 063): how long a cluster member keeps its output recording (a duration, such as 7d). Unset: for ever. Once a minute the member removes from the front of the recording each whole segment file last written longer ago than this, never the one being written; its log can then be pruned up to the entry of the recording's new first record. Every consumer of the output (audit, the event feed, settlement, the aggregation replicas) must read within it: one further behind stops with an error and must be cleared, losing the records between; a feed that starts cold lacks kill switches and instrument phases older than it. Read only with the matching-member profile."
+    },
+    {
       "name": "market.cluster.idle",
       "type": "java.lang.String",
       "defaultValue": "backoff",
@@ -1724,7 +1729,12 @@
     {
       "name": "market.eod.replay-endpoint",
       "type": "java.lang.String",
-      "description": "T-0599 (ADR 062): on a matching cluster with market.eod.output-dir, where the members' archives send settlement's replays of each shard's output recording: this host and a port. Required there; the start-up fails without it. The orchestrator sets it for gateway 1 and its spare."
+      "description": "T-0599 (ADR 062): on a matching cluster with market.eod.output-dir, where the members' archives send settlement's replays of each shard's output recording: this host and a port. Required there; the start-up fails without it. T-0524 (ADR 063): also audit's, which records every shard's trades in gateway 1 on a matching cluster; without it gateway 1 records no order-book trade, with a WARN. The orchestrator sets it for gateway 1 and its spare."
+    },
+    {
+      "name": "market.output.resume-after-fork",
+      "type": "java.util.List<java.lang.String>",
+      "description": "T-0524 (ADR 063): the forks of restored logs past which audit takes up, each as <shard>:<incarnation in hex>, comma-separated. A reader of a shard's output whose place is past the restore boundary of a listed fork takes up at the fork's record, and logs the place it had; what it recorded from the lost end of the log stays. Unset: such a reader stops, and says which fork to list. A listed fork that a reader never meets changes nothing. Read on a matching cluster by gateway 1's audit, and by the event feed (for which a listed fork starts every shard source again from its first record kept)."
     },
     {
       "name": "market.eod.archive-response-endpoint",

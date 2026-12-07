@@ -30,6 +30,13 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-event-feed-core</artifactId>
         </dependency>
+        <!-- T-0524 (ADR 063, section 4; the user's decision "In the Kafka app"): the reader of a matching
+             cluster's output recordings (OutputFollower). market-cluster and market-matching come with it, on the
+             classpath only: the feed runs none of their services. The core keeps ADR 037 section 1's rule. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-aggregation</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.apache.kafka</groupId>
             <artifactId>kafka-clients</artifactId>
@@ -68,6 +75,15 @@
             <groupId>org.slf4j</groupId>
             <artifactId>jcl-over-slf4j</artifactId>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- T-0524: real shard clusters (SpikeCluster) for the feed's reading of the output. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-cluster</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
         </dependency>
 
         <!-- Test scope: an in-JVM single-node KRaft broker (EmbeddedKafkaBroker), no Docker. -->

@@ -118,6 +118,23 @@ class ArtioOutboundEventPollerBestPricesTest {
         verifyNoInteractions(orders);
     }
 
+    @Test
+    @DisplayName("T-0524: a cluster's reference prices (session 0) are not order events: no lookup of their instrument "
+            + "id as an order")
+    void referencePricesAreNotOrderEvents() {
+        ArtioOutboundEventPoller poller = poller();
+        poller.setSessionIds(SessionIds.cluster(1));
+
+        MatchingEvent price = mock(MatchingEvent.class);
+        when(price.eventType()).thenReturn(EventType.PRICE_REFERENCE.wireValue());
+        when(price.orderId()).thenReturn(7L); // the instrument
+        when(price.execType()).thenReturn(1); // the source: a phase change
+        when(price.fillPrice()).thenReturn(99_500_000_000L);
+        poller.route(price);
+
+        verifyNoInteractions(orders);
+    }
+
     private static MatchingEvent bestPrices(final int instrumentId, final long bid, final long ask) {
         MatchingEvent event = mock(MatchingEvent.class);
         when(event.eventType()).thenReturn(EventType.BEST_PRICES.wireValue());

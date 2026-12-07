@@ -151,11 +151,24 @@ final class ClusterSettlementSources implements AutoCloseable {
     /// @throws IllegalStateException if `market.eod.replay-endpoint` is not set, or an ingress endpoint is not of the
     ///         cluster's port layout
     static OutputFollower.Settings settings(final Environment environment, final String aeronDirectory) {
+        return settings(environment, aeronDirectory, "settlement on a matching cluster (market.eod.output-dir with "
+                + "market.transport.matching-channel.type=CLUSTER)");
+    }
+
+    /// T-0524: reads a follower's settings for a reader of gateway 1 (settlement, audit), from the same keys.
+    ///
+    /// @param environment the venue's configuration
+    /// @param aeronDirectory the gateway's media driver
+    /// @param who the reader, for the error
+    /// @return the settings
+    /// @throws IllegalStateException if `market.eod.replay-endpoint` is not set, or an ingress endpoint is not of the
+    ///         cluster's port layout
+    static OutputFollower.Settings settings(final Environment environment, final String aeronDirectory,
+            final String who) {
         String replay = environment.getProperty(PREFIX + "replay-endpoint", "").strip();
         if (replay.isEmpty()) {
-            throw new IllegalStateException("settlement on a matching cluster (market.eod.output-dir with "
-                    + "market.transport.matching-channel.type=CLUSTER) requires " + PREFIX + "replay-endpoint: "
-                    + "where the members' archives send settlement's replays, this host and a port (ADR 062)");
+            throw new IllegalStateException(who + " requires " + PREFIX + "replay-endpoint: where the members' "
+                    + "archives send gateway 1's replays, this host and a port (ADR 062, ADR 063)");
         }
         int colon = replay.lastIndexOf(':');
         String anyPort = (colon < 0 ? replay : replay.substring(0, colon)) + ":0";

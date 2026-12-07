@@ -158,8 +158,9 @@ member.
    The live stream, the ring and the replays that consumers ask the leader for are as described
    here, and consumers still read the live stream. *(T-0513: a gateway did not move to the recording.
    It reads the live stream from its own fence record on, and what was before it from an aggregation
-   replica, which is the one reader of the members' recordings: ADR 056, section 4. Market data's
-   move is T-0524's.)*
+   replica, which is the one reader of the members' recordings: ADR 056, section 4. Market data
+   stays on the live stream: the user's decision on T-0524, [ADR 063](063-consumers-read-the-output.md),
+   section 6.)*
 
    Market data's primary and standby both read the output stream, so their depth caches are the
    same; the one that holds an etcd lease (as the matching lease of T-0092 does, in place of
@@ -599,6 +600,9 @@ disk, filling gaps and readers by identity are T-0533. The user's decisions are 
 - **Where the event has no incarnation** (Topology A, and Topologies B and C until step 9 retires
   them), every id stays as it is today. RFQ's ids change with RFQ's own log (step 7, T-0310).
 - **Audit, the event feed, Kafka and settlement keep the 64-bit numbers** until step 6 (T-0524).
+  *T-0524 ([ADR 063](063-consumers-read-the-output.md)): on a cluster, audit's rows and the feed's `trades`
+  records are keyed by the record's identity, `(incarnation, shard, command number, n)`; the fill and trade
+  ids in them are unchanged.*
 
 ### Busts and corrections: not here
 
@@ -736,7 +740,7 @@ differs, "As built" at the end of the section says how. The user's decisions are
   records; one read of a shared field while it does not. No allocation.
 - The leader's output publication, its ring and its replays are as they were. The session
   processes and market data read as today. *(T-0513: a gateway still reads the live stream, and an
-  aggregation replica reads the recordings for it. Market data's move is T-0524's.)*
+  aggregation replica reads the recordings for it. Market data stays on the live stream: ADR 063.)*
 
 ### The recorder: a thread of the member, outside the service
 
@@ -901,13 +905,15 @@ publication to the service.
 - **Old snapshots are not removed.** Aeron's recording log has no public call that drops a snapshot
   entry while the member runs. They are small beside the log.
 - **The recording itself is not pruned here.** R8's "output is kept for a set time" needs a
-  setting and the readers that depend on it; it is with the consumers' move (T-0524).
+  setting and the readers that depend on it; it is with the consumers' move (T-0524). *Built by
+  T-0524 ([ADR 063](063-consumers-read-the-output.md), section 5): `market.cluster.output-retention`.*
 
 ### Reading by identity
 
 - **A reader** connects to one member's archive, finds the output recording by its stream and
   alias, and replays it. It is a class of `market-cluster`. The aggregation replicas use it
-  (T-0539). A gateway does not: it asks a replica (T-0513). Market data is T-0524's. *Settlement
+  (T-0539). A gateway does not: it asks a replica (T-0513). Market data stays on the live stream
+  (ADR 063). *Audit and the event feed do (T-0524, [ADR 063](063-consumers-read-the-output.md)).* *Settlement
   does (T-0599, [ADR 062](062-settlement-from-the-output.md)):* gateway 1 reads every shard's output
   recording from its first record, by the replicas' rule and without the log (`OutputFollower`,
   `market-aggregation`), and settles each shard's fills between its own `DAY_CLOSED` records; the
@@ -969,7 +975,8 @@ publication to the service.
   is then in R4's case, as a reader that read those records before the restore is, and its next
   start says so. A reader cannot tell by itself: such records are numbered and formed as any.
   When more consumers move to the recording (T-0524), a reader should find a member's
-  recording only once the member's check has passed; that is designed there.
+  recording only once the member's check has passed; that is designed there. *(T-0524 filed it as
+  T-0607: ADR 063, section 1, rule 7.)*
 - **"The member stops" means that this shard's member is closed: its
   service, consensus module, archive and driver. The process goes on, since it can hold a member
   of other shards, and reports the stopped member (the state gauge, an error in the log). A
@@ -1307,8 +1314,8 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
   ends exactly at a segment's end would lose its segment.)
 - **The first record is read from disk,** as the last one is today, and nothing is pruned if it
   cannot be read.
-- **Until the output has a retention time (T-0524), this frees nothing on a member whose
-  recording starts at the log's start.** A member whose recording starts later (it was started
+- **Until the output has a retention time (T-0524; built, ADR 063, section 5), this frees nothing on a member
+  whose recording starts at the log's start.** A member whose recording starts later (it was started
   from a snapshot) prunes up to its first record's entry. Pruning stays off by default.
 - **The rule is each member's own.** A reader of a member's output reads the block from the same
   member's log.
@@ -1438,7 +1445,7 @@ reader of the client block, is T-0539 (the user split step 2 in two on 2026-12-0
 - Gateways reading their state back (built in T-0513, ADR 056), and the end of the order-context
   log in Topologies B and C (T-0526).
 - Reading from followers only, and the archive's threads: with the first readers (T-0539, T-0513,
-  T-0524).
+  T-0524). *(T-0524, ADR 063, section 1: followers only; the archive's threads unchanged.)*
 
 ## Alternatives considered
 

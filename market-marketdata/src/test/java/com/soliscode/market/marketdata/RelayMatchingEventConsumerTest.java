@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.TradingState;
 

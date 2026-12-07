@@ -70,14 +70,15 @@ public final class MatchingClusterMember implements AutoCloseable {
     ///        half of it is how far the service can be ahead of the archive before an offer fails
     /// @param logTermLength the term length of the cluster's log ([#LOG_TERM_LENGTH]). A smaller one
     ///        is also the length of the archive's segment files, so that a test can prune a short log
+    /// @param outputRetentionNanos T-0524 (ADR 063, section 5): how long the output recording is kept; 0 for ever
     public record Recording(MatchingVenue.@Nullable Factory replicaFactory, long pruneIntervalNanos,
-            int termLength, int logTermLength) {
+            int termLength, int logTermLength, long outputRetentionNanos) {
 
         /// The term length of the cluster's log.
         public static final int LOG_TERM_LENGTH = 64 * 1024 * 1024;
 
         /// No second venue and no pruning.
-        public static final Recording NONE = new Recording(null, 0L, OutputRecording.TERM_LENGTH, LOG_TERM_LENGTH);
+        public static final Recording NONE = new Recording(null, 0L, OutputRecording.TERM_LENGTH, LOG_TERM_LENGTH, 0L);
 
         /// A recording with the stream's usual term length.
         ///
@@ -85,7 +86,18 @@ public final class MatchingClusterMember implements AutoCloseable {
         /// @param pruneNanos how often the member prunes its log; 0 for never
         /// @return the settings
         public static Recording of(final MatchingVenue.@Nullable Factory factory, final long pruneNanos) {
-            return new Recording(factory, pruneNanos, OutputRecording.TERM_LENGTH, LOG_TERM_LENGTH);
+            return of(factory, pruneNanos, 0L);
+        }
+
+        /// T-0524: a recording with the stream's usual term length and a retention of the output.
+        ///
+        /// @param factory builds the second venue, or `null`
+        /// @param pruneNanos how often the member prunes its log; 0 for never
+        /// @param retentionNanos how long the output recording is kept; 0 for ever
+        /// @return the settings
+        public static Recording of(final MatchingVenue.@Nullable Factory factory, final long pruneNanos,
+                final long retentionNanos) {
+            return new Recording(factory, pruneNanos, OutputRecording.TERM_LENGTH, LOG_TERM_LENGTH, retentionNanos);
         }
     }
 
@@ -177,7 +189,8 @@ public final class MatchingClusterMember implements AutoCloseable {
         this.service = serviceArg;
         this.recorder = new OutputRecorder(new OutputRecorder.Settings(specArg.memberId(), specArg.aeronDirectory(),
                 archiveClient, new File(specArg.baseDir(), "cluster"), new File(specArg.baseDir(), "archive"),
-                recording.replicaFactory(), recording.pruneIntervalNanos(), recording.termLength(), this::stopRefused),
+                recording.replicaFactory(), recording.pruneIntervalNanos(), recording.outputRetentionNanos(),
+                recording.termLength(), this::stopRefused),
                 serviceArg);
     }
 

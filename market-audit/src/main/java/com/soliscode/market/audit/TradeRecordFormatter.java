@@ -10,7 +10,10 @@ import com.soliscode.market.api.PriceScale;
 /// account, transact time, trading date, and the source and position it was read from.
 ///
 /// CSV columns: `mechanism,execType,tradeId,refTradeId,orderId,accountId,instrumentId,side,price,
-/// quantity,cumulativeQuantity,leavesQuantity,transactTimeMs,tradeDate,source,position` (no header).
+/// quantity,cumulativeQuantity,leavesQuantity,transactTimeMs,tradeDate,source,position,logIncarnation,count,
+/// recordNumber,logPosition` (no header). T-0524 (ADR 063): the last four are the identity of a matching
+/// cluster's output record (`source` is then its shard and `position` its command number; the incarnation in
+/// hex), and 0 for a record read from a queue or fed by the pollers.
 ///
 /// Thread safety: not thread-safe; reuses one buffer.
 public class TradeRecordFormatter {
@@ -64,7 +67,11 @@ public class TradeRecordFormatter {
               .append(record.transactTimeMs()).append(',')
               .append(record.tradeDate()).append(',')
               .append(record.source()).append(',')
-              .append(record.position());
+              .append(record.position()).append(',')
+              .append(Long.toHexString(record.logIncarnation())).append(',')
+              .append(record.count()).append(',')
+              .append(record.recordNumber()).append(',')
+              .append(record.logPosition());
     }
 
     private void formatJson(final TradeRecord record) {
@@ -85,6 +92,10 @@ public class TradeRecordFormatter {
               .append(",\"tradeDate\":").append(record.tradeDate())
               .append(",\"source\":").append(record.source())
               .append(",\"position\":").append(record.position())
+              .append(",\"logIncarnation\":\"").append(Long.toHexString(record.logIncarnation())).append('"')
+              .append(",\"count\":").append(record.count())
+              .append(",\"recordNumber\":").append(record.recordNumber())
+              .append(",\"logPosition\":").append(record.logPosition())
               .append('}');
     }
 }

@@ -61,6 +61,11 @@ class MatchingClusterLatencyBenchmark {
     /// so that the follower that is read is the only one, and the leader's quorum needs it.
     private static final boolean FOLLOW = Boolean.getBoolean("spike.follow");
     private static final boolean FOLLOW_ALONE = Boolean.getBoolean("spike.followAlone");
+    /// T-0524 (ADR 063, I-7): with `-Dspike.follow=true`, how many readers follow the same follower's recording
+    /// with their blocks (aggregation replicas, `-Dspike.blockReaders`, 1 by default) and without (settlement,
+    /// audit and the event feed, `-Dspike.plainReaders`, 0 by default), each with its own replay.
+    private static final int BLOCK_READERS = Integer.getInteger("spike.blockReaders", 1);
+    private static final int PLAIN_READERS = Integer.getInteger("spike.plainReaders", 0);
     /// T-0520: the length of the client block that each new order carries on the cluster's path
     /// (`-Dspike.clientBlock`; 0 for none, the command alone as before T-0520).
     private static final byte[] CLIENT_BLOCK = clientBlock(ClientBlock.TYPE_ORDER,
@@ -392,21 +397,38 @@ class MatchingClusterLatencyBenchmark {
                     AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeron(aeron)
                             .ownsAeronClient(false)
                             .controlRequestChannel(processes.archiveControlChannel(follower))
-                            .controlResponseChannel("aeron:udp?endpoint=localhost:0"));
-                    OutputRecordingReader reader = OutputRecordingReader.openFollowing(archive,
-                            processes.replayChannel(), 4400, 4401, null,
-                            (place, buffer, offset, length, entry) -> read[0]++, 20_000_000L, 4096)) {
-                LOG.info("cluster: a reader follows member {}'s recording with blocks{}", follower,
-                        FOLLOW_ALONE ? "; the other follower is stopped" : "");
-                long started = System.nanoTime();
-                while (!stopped) {
-                    if (reader.poll() == 0) {
-                        java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+                            .controlResponseChannel("aeron:udp?endpoint=localhost:0"))) {
+                java.util.List<OutputRecordingReader> readers = new java.util.ArrayList<>();
+                try {
+                    for (int i = 0; i < BLOCK_READERS; i++) {
+                        readers.add(OutputRecordingReader.openFollowing(archive, processes.replayChannel(),
+                                4400 + 2 * i, 4401 + 2 * i, null,
+                                (place, buffer, offset, length, entry) -> read[0]++, 20_000_000L, 4096));
                     }
-                    recordsRead = read[0];
+                    for (int i = 0; i < PLAIN_READERS; i++) {
+                        readers.add(OutputRecordingReader.open(archive, processes.replayChannel(), 4500 + i, null,
+                                (place, buffer, offset, length) -> read[0]++));
+                    }
+                    LOG.info("cluster: {} readers with blocks and {} without follow member {}'s recording{}",
+                            BLOCK_READERS, PLAIN_READERS, follower, FOLLOW_ALONE ? "; the other follower is stopped"
+                                    : "");
+                    long started = System.nanoTime();
+                    while (!stopped) {
+                        int work = 0;
+                        for (final OutputRecordingReader reader : readers) {
+                            work += reader.poll();
+                        }
+                        if (work == 0) {
+                            java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+                        }
+                        recordsRead = read[0];
+                    }
+                    LOG.info("cluster: the following readers read {} records in {} s, and {} waited for their "
+                            + "entries at the end", read[0], (System.nanoTime() - started) / 1_000_000_000L,
+                            readers.stream().mapToInt(OutputRecordingReader::held).sum());
+                } finally {
+                    readers.forEach(org.agrona.CloseHelper::quietClose);
                 }
-                LOG.info("cluster: the following reader read {} records in {} s, and {} waited for their entries "
-                        + "at the end", read[0], (System.nanoTime() - started) / 1_000_000_000L, reader.held());
                 LOG.info("cluster: the reader's media driver holds {} at the end", directoryUse(dir));
             }
         }

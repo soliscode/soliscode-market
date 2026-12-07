@@ -70,6 +70,7 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 /// | `output-stream-id` | 4100 | the output stream's id |
 /// | `output-ring` | 32768 | records each member keeps to serve replays; a power of two |
 /// | `log-prune-interval` | never | T-0533: how often a member prunes its log (see below) |
+/// | `output-retention` | for ever | T-0524: how long a member keeps its output recording (see below) |
 /// | `idle` | `backoff` | the members' idle strategy: `busy`, `yield` or `backoff` |
 /// | `leader-heartbeat-timeout-ms` | 10000 | how long followers wait for the leader before electing another |
 /// | `shards` | 1 | how many shards this process is a member of (one member of each) |
@@ -94,6 +95,11 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 /// `log-prune-interval` is a duration (`1h`); a prune never removes log that the newest snapshot
 /// taken before the recording's last record needs. Once a member has pruned, a member with an
 /// empty directory cannot catch up from the log alone (`RELEASES.md`).
+///
+/// T-0524 (ADR 063, section 5): `output-retention` is a duration (`7d`). Once a minute, a member removes from the
+/// front of its output recording each whole segment file last written longer ago, never the one being written;
+/// its log can then be pruned up to the entry of the recording's new first record. A consumer further behind
+/// stops with an error, and must be cleared (`settings.md`).
 @Configuration
 @Profile("matching-member")
 public class ClusterMemberConfiguration {
@@ -356,8 +362,9 @@ public class ClusterMemberConfiguration {
         LOG.info("Matching cluster member {} of shard {}, of {} (base port {}, dir {}); {}", memberId, shard, hosts,
                 spec.basePort(), spec.baseDir(), wiring);
         Duration prune = environment.getProperty(PREFIX + "log-prune-interval", Duration.class, Duration.ZERO);
+        Duration retention = environment.getProperty(PREFIX + "output-retention", Duration.class, Duration.ZERO);
         return MatchingClusterMember.launch(spec, service,
-                MatchingClusterMember.Recording.of(replica, prune.toNanos()));
+                MatchingClusterMember.Recording.of(replica, prune.toNanos(), retention.toNanos()));
     }
 
     /// T-0092: creates the orchestrator's readiness file once every member has joined its cluster

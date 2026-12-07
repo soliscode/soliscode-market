@@ -15,12 +15,12 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.cluster.MarketDataStreamReader;
 import com.soliscode.market.cluster.OutputStreamReader;
 import com.soliscode.market.marketdata.ClusterFeedSequence;
-import com.soliscode.market.marketdata.MatchingEventCodec;
 
 /// T-0266 — a market-data process's feed from the matching cluster: a [MarketDataStreamReader] on
 /// every shard's output stream, polled on one thread (`md-cluster-feed`), which decodes each

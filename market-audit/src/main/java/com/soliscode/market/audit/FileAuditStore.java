@@ -6,12 +6,17 @@ package com.soliscode.market.audit;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
 
@@ -27,6 +32,11 @@ import org.jspecify.annotations.Nullable;
 /// object per line ([BestExecutionJson]), written and flushed with the batch's trade lines before the
 /// position, and read back by [FileBestExecutionRecords].
 ///
+/// T-0524 (ADR 063, section 3): the records of a matching cluster's output are appended to the same daily files,
+/// each line with its record's identity, and the places reached in each shard are kept in one state file
+/// ([OutputPlacesFile]) with the lengths of the files a batch appends to: a start or a retry cuts back what an
+/// unfinished batch appended, so a crash between the lines and the places loses none and writes none twice.
+///
 /// Thread safety: the recorder's thread only.
 public final class FileAuditStore implements AuditStore {
 
@@ -36,6 +46,7 @@ public final class FileAuditStore implements AuditStore {
     private int writerDate;
     private @Nullable BufferedWriter bestExecutionWriter;
     private int bestExecutionDate;
+    private final OutputPlacesFile outputPlaces;
 
     /// Creates the store.
     ///
@@ -44,6 +55,76 @@ public final class FileAuditStore implements AuditStore {
     public FileAuditStore(final Path dirArg, final TradeRecordFormatter.Format format) {
         this.dir = dirArg;
         this.formatter = new TradeRecordFormatter(format);
+        this.outputPlaces = new OutputPlacesFile(dirArg);
+    }
+
+    @Override
+    public @Nullable OutputPlace outputPlace(final int shard, final long firstIncarnation) {
+        try {
+            return outputPlaces.place(shard, firstIncarnation);
+        } catch (final IOException e) {
+            throw new AuditWriteException("Failed to read the audit places in " + dir, e);
+        }
+    }
+
+    @Override
+    public void writeOutput(final List<? extends AuditRecord> records, final List<OutputPlace> places) {
+        Map<String, StringBuilder> lines = new LinkedHashMap<>();
+        for (final AuditRecord record : records) {
+            if (!(record instanceof TradeRecord trade)) {
+                throw new IllegalArgumentException("a matching cluster's output gives trade records only: " + record);
+            }
+            lines.computeIfAbsent(tradeFileName(trade.tradeDate()), name -> new StringBuilder())
+                    .append(formatter.format(trade)).append(System.lineSeparator());
+        }
+        try {
+            Files.createDirectories(dir);
+            outputPlaces.begin(List.copyOf(lines.keySet()));
+            boolean created = false;
+            for (final Map.Entry<String, StringBuilder> file : lines.entrySet()) {
+                created |= append(dir.resolve(file.getKey()), file.getValue());
+            }
+            if (created) {
+                OutputPlacesFile.force(dir); // a new daily file's name, before the places that rely on it
+            }
+            outputPlaces.commit(places);
+        } catch (final IOException | RuntimeException e) {
+            closeWriter();
+            // Read the state file again, and cut back now what this batch appended, before any other source writes.
+            outputPlaces.forget();
+            try {
+                outputPlaces.recover();
+            } catch (final IOException | RuntimeException cut) {
+                e.addSuppressed(cut); // the next write recovers first
+            }
+            throw new AuditWriteException("Failed to write " + records.size() + " audit record(s) of the output in "
+                    + dir, e);
+        }
+    }
+
+    /// Appends lines to a file and forces them.
+    ///
+    /// @return whether the file was created
+    private static boolean append(final Path file, final CharSequence text) throws IOException {
+        boolean created = !Files.exists(file);
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                StandardOpenOption.APPEND)) {
+            ByteBuffer bytes = StandardCharsets.UTF_8.encode(CharBuffer.wrap(text));
+            while (bytes.hasRemaining()) {
+                channel.write(bytes);
+            }
+            channel.force(true);
+        }
+        return created;
+    }
+
+    /// The name of a trading date's trade file.
+    ///
+    /// @param tradeDate the date, `yyyymmdd`
+    /// @return `trades-yyyy-mm-dd.log`
+    static String tradeFileName(final int tradeDate) {
+        return String.format("trades-%04d-%02d-%02d.log", tradeDate / 10_000, tradeDate / 100 % 100,
+                tradeDate % 100);
     }
 
     @Override
@@ -62,6 +143,9 @@ public final class FileAuditStore implements AuditStore {
     @Override
     public void write(final List<? extends AuditRecord> records, final int source, final long position) {
         try {
+            // T-0524: an output batch that did not finish is cut back before anything else is appended to the
+            // daily files it shares (RFQ's lines after it would be cut with it).
+            outputPlaces.recover();
             for (final AuditRecord record : records) {
                 switch (record) {
                     case TradeRecord trade -> {
@@ -100,8 +184,7 @@ public final class FileAuditStore implements AuditStore {
                 w.close();
             }
             Files.createDirectories(dir);
-            String date = String.format("%04d-%02d-%02d", tradeDate / 10_000, tradeDate / 100 % 100, tradeDate % 100);
-            w = Files.newBufferedWriter(dir.resolve("trades-" + date + ".log"), StandardCharsets.UTF_8,
+            w = Files.newBufferedWriter(dir.resolve(tradeFileName(tradeDate)), StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             writer = w;
             writerDate = tradeDate;

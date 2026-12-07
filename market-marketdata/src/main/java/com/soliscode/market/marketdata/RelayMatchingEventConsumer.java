@@ -11,6 +11,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.MatchingEventCodec;
+
 /// Relay-tier frame consumer for the T-0110 plugin-SPI relay pipeline.
 ///
 /// Owned by the standby's relay-drain thread. For every inbound

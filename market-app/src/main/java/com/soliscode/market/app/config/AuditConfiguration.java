@@ -25,7 +25,9 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
+import com.soliscode.market.aggregation.OutputFollower;
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.MatchingCommand;
@@ -97,6 +99,8 @@ public class AuditConfiguration {
     /// @param rfqIds the session layer's RFQ ids, where it runs here: the client ids of the
     ///        best-execution records, read lazily on the recorder's thread (T-0309)
     /// @param bestExecutionFeedCapacity `market.audit.best-execution-feed-capacity`
+    /// @param environment the settings (T-0524: a matching cluster's replay endpoint and shards)
+    /// @param matchingCluster the matching cluster's channel, on a cluster
     /// @return the recorder and its feeds
     @Bean(destroyMethod = "")
     public AuditRecording auditTradeRecorder(
@@ -113,18 +117,32 @@ public class AuditConfiguration {
             final @Value("${market.codec.type:SBE}") String codecType,
             final @Value("${market.audit.feed-capacity:65536}") int feedCapacity,
             final ObjectProvider<RfqIds> rfqIds,
-            final @Value("${market.audit.best-execution-feed-capacity:4096}") int bestExecutionFeedCapacity) {
+            final @Value("${market.audit.best-execution-feed-capacity:4096}") int bestExecutionFeedCapacity,
+            final Environment environment,
+            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
         // T-0309: the recorder and the admin API's reader choose the store the same way (AuditStores).
         AuditStore store = AuditStores.store(persistence.getIfAvailable(), dataSource.getIfAvailable(), eod);
         TradeDateFunction dates = tradeDates(tradingSessions.getIfAvailable());
         boolean roleDriven = "ROLE_DRIVEN".equalsIgnoreCase(topology);
         AuditSources sources = new AuditSources(feedCapacity, dates);
 
-        // Matching's executions.
-        EventLogTailerSupplier eventLog = roleDriven ? null : tailers.getIfAvailable();
-        boolean outbound = beans.getBeanNamesForType(ArtioOutboundEventPoller.class, false, false).length > 0;
-        boolean feedMatching = sources.addMatching(
-                new MatchingRoute(eventLog, roleDriven, outbound, channelType, chroniclePath, codecType));
+        // Matching's executions. T-0524 (ADR 063, section 2): on a matching cluster, every shard's output, read by
+        // gateway 1 alone; never the pollers' feed there.
+        MatchingChannelCluster cluster = EodConfiguration.isCluster(environment) ? matchingCluster.getIfAvailable()
+                : null;
+        ClusterAuditSource clusterSource = null;
+        boolean feedMatching = false;
+        if (cluster != null) {
+            clusterSource = clusterSource(environment, cluster, dates);
+            if (clusterSource != null) {
+                sources.sources().add(clusterSource);
+            }
+        } else {
+            EventLogTailerSupplier eventLog = roleDriven ? null : tailers.getIfAvailable();
+            boolean outbound = beans.getBeanNamesForType(ArtioOutboundEventPoller.class, false, false).length > 0;
+            feedMatching = sources.addMatching(
+                    new MatchingRoute(eventLog, roleDriven, outbound, channelType, chroniclePath, codecType));
+        }
 
         // RFQ trade legs.
         RfqStores rfq = rfqStores.getIfAvailable();
@@ -133,7 +151,37 @@ public class AuditConfiguration {
         BestExecutionFeed bestExecutionFeed = sources.addRfq(rfq, rfqResponses, new LazyClientIds(rfqIds),
                 bestExecutionFeedCapacity);
         return new AuditRecording(new AuditTradeRecorder(sources.sources(), store, new AuditMetrics(), BATCH_SIZE,
-                BACKOFF_NANOS), sources.feed(), feedMatching, bestExecutionFeed != null, bestExecutionFeed);
+                BACKOFF_NANOS), sources.feed(), feedMatching, bestExecutionFeed != null, bestExecutionFeed,
+                clusterSource);
+    }
+
+    /// T-0524 (ADR 063, section 2): audit's source of every shard's output, in gateway 1; `null` in another
+    /// gateway, which records no order-book trade, and in gateway 1 without its replay endpoint (with a WARN).
+    ///
+    /// @param environment the settings: the replay endpoint, the shards' members, the forks to take up at
+    /// @param cluster the matching cluster's channel
+    /// @param dates the trading dates
+    /// @return the source, or `null`
+    static @Nullable ClusterAuditSource clusterSource(final Environment environment,
+            final MatchingChannelCluster cluster, final TradeDateFunction dates) {
+        int gateway = cluster.settings().producerId();
+        if (gateway != 1) {
+            LOG.info("Audit: gateway {} records no order-book trade: gateway 1 records every shard's output", gateway);
+            return null;
+        }
+        if (environment.getProperty(ClusterSettlementSources.PREFIX + "replay-endpoint", "").isBlank()) {
+            // Not a refusal (none was decided for it): audit records no order-book trade here, and says so, as it
+            // does where it has no source. The orchestrator gives gateway 1 the endpoint.
+            LOG.warn("Audit: gateway 1 records no order-book trade: market.eod.replay-endpoint is not set, where the "
+                    + "members' archives send its replays of each shard's output (ADR 063)");
+            return null;
+        }
+        String aeronDirectory = cluster.aeron().context().aeronDirectoryName();
+        OutputFollower.Settings read = ClusterSettlementSources.settings(environment, aeronDirectory,
+                "audit on a matching cluster (gateway 1)");
+        OutputFollower.ForkList forks = OutputFollower.ForkList.parse(
+                environment.getProperty("market.output.resume-after-fork", ""));
+        return new ClusterAuditSource(() -> read, forks, dates);
     }
 
     /// Where audit could read matching's executions in this process ([AuditSources#addMatching]).
@@ -290,8 +338,11 @@ public class AuditConfiguration {
     /// @param feedRfq whether the RFQ response poller feeds it
     /// @param bestExecutionFeed T-0309: the RFQ response poller's feed of best-execution records, or
     ///        `null` where audit reads the RFQ journal itself (or no RFQ runs here)
+    /// @param clusterSource T-0524: on a matching cluster, gateway 1's source of every shard's output, released once
+    ///        the gateway has read its state back; `null` elsewhere
     public record AuditRecording(AuditTradeRecorder recorder, @Nullable AuditFeed feed, boolean feedMatching,
-                                 boolean feedRfq, @Nullable BestExecutionFeed bestExecutionFeed) {
+                                 boolean feedRfq, @Nullable BestExecutionFeed bestExecutionFeed,
+                                 @Nullable ClusterAuditSource clusterSource) {
     }
 
     /// Once every bean is made, the pollers feed the recorder (where it takes their feed), before

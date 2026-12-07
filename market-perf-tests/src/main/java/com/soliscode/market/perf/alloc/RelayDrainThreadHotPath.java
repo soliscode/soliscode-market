@@ -20,13 +20,13 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
 import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MatchingEventBroker;
-import com.soliscode.market.marketdata.MatchingEventCodec;
 
 /// JMH benchmark — Topology B/C standby relay-drain path. Codec
 /// flyweight decode of a pre-encoded `BookDelta` body, fanned to a

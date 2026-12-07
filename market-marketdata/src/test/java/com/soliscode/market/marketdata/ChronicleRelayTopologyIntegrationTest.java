@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;

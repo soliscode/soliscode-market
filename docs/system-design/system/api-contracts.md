@@ -1438,7 +1438,7 @@ A participant must treat both as opaque text and compare them as text. Neither i
 
 #### A matching shard's output recording (T-0533, ADR 054 step 1)
 
-On a venue whose matching runs as a cluster, each member records its shard's output in its own archive (Aeron Archive), beside the cluster's log. This is an interface between the venue's processes, not one for participants. No consumer of the venue reads it yet: the session processes and market data read the leader's live stream as before, until T-0513 and T-0524 move them.
+On a venue whose matching runs as a cluster, each member records its shard's output in its own archive (Aeron Archive), beside the cluster's log. This is an interface between the venue's processes, not one for participants. Its readers: the aggregation replicas (T-0539), settlement in gateway 1 (T-0599), and audit in gateway 1 and the event feed (T-0524, [ADR 063](decisions/063-consumers-read-the-output.md)), each from a follower. The session processes and market data read the leader's live stream.
 
 | | |
 |---|---|
@@ -1446,7 +1446,7 @@ On a venue whose matching runs as a cluster, each member records its shard's out
 | Alias | `market-output-` and the log's first incarnation in 16 hex digits. A fork does not change it. A recording with another first incarnation is of another log. |
 | Contents | The shard's output records, in order, each once, with none missing between two: one record to a frame, the bytes that the live output stream carries (the record header with the identity of T-0511, then the body). Every member's recording is the same sequence of bytes from its first record on. |
 | First record | Record 1, or the record after the oldest snapshot from which the member could apply its log (a member that was seeded). A reader that asks for an earlier record is refused. |
-| Retention | The recording is not pruned (a set time is with T-0524). A member keeps its log from the entry of the recording's first record on (T-0520, below), so every record's entry can be read. |
+| Retention | T-0524: with `market.cluster.output-retention` set, a member removes from the front of its recording, once a minute, the whole segment files last written longer ago, never the one being written; unset (the default), nothing. A member keeps its log from the entry of the recording's first record on (T-0520, below), so every record's entry can be read. |
 
 **A reader's place** is a record's identity with what a reader needs to find it again: the log's first incarnation, the record's incarnation, shard, command number, count, record number, and the log position of its entry. A reader starts after a place, or at the recording's first record. To find its place it reads the recording from its start; there is no index.
 
@@ -1462,6 +1462,12 @@ On a venue whose matching runs as a cluster, each member records its shard's out
 | Unavailable | The member has no output recording, or its archive ended the replay (the member stopped, or its recorder is opening the recording again). The reader can go to another member with its place. |
 
 A reader whose place is past the end of a member's recording waits: that member's recording may be behind the one that the reader read before.
+
+**T-0524 (ADR 063, section 1): the rules of the venue's consumers.** Audit and the event feed keep a place for each shard and each log (by the log's first incarnation): a new log starts at its first record; with no place, a reader starts at the first record kept and says so. Behind the kept output on every follower, the reader stops with the record it needs, the recording's first and how many are gone between. Ahead of a fork it stops, unless the operator lists the fork in `market.output.resume-after-fork` (`<shard>:<incarnation hex>`): audit then takes up at the fork's record, and the feed starts every shard again from its first record kept. Records of `PRICE_REFERENCE` (with session 0) are in the output since T-0524, for the feed; a reader that is not the feed passes them over.
+
+**Audit's keys (T-0524).** JDBC: `market_trade_records` is unique by `(shard_id, log_incarnation, seq_no, record_n)`. A row of a cluster's output: its shard, incarnation, command number (`seq_no`) and count (`record_n`), with `record_no` and `log_position`; a row of a queue (Topologies B and C, the RFQ journal): its source (0, or 15 for RFQ) and queue index, with incarnation and count 0; a row fed by the pollers: no key. Each shard's place in each log is in `audit_output_places (shard_id, first_incarnation, incarnation, command_no, record_n, record_no, log_position, updated_at)`. Files: each CSV line ends `…,source,position,logIncarnation,count,recordNumber,logPosition` (the incarnation in hex; the four 0 for a queue's record), and a JSON line has the same four fields; the places are in `output-places`.
+
+**The event feed's `trades` (T-0524).** Record version 4: `eventId` (the field a reader drops repeats by) in place of `eventSeqNo` and `rfqEventSeqNo`, with its parts `incarnation` (hex), `shard`, `commandNo` and `n`. A cluster's record: `<incarnation hex>:<shard>:<command number>:<n>`; a queue's: `q:0:<event-log index>` or, for an RFQ leg, `q:15:<journal index>`. The key is the instrument, as before (ADR 037, rule 5).
 
 #### A matching shard's log entry and the client block (T-0520 and T-0543, ADR 054 steps 2 and 3)
 
@@ -1527,7 +1533,7 @@ A text is a 16-bit length and that many bytes, one byte for each character as th
 | Not an entry | No request of a client ends at the record's position |
 | Before the kept log | The record's position is before the start of the log that the member has kept |
 
-**What a member keeps.** A member that prunes its log (`market.cluster.log-prune-interval`) removes nothing from the entry of its recording's first record on, and nothing after the snapshot that T-0533's rule pins. Until the recording itself has a retention time (T-0524), a member whose recording starts with its log frees nothing by pruning.
+**What a member keeps.** A member that prunes its log (`market.cluster.log-prune-interval`) removes nothing from the entry of its recording's first record on, and nothing after the snapshot that T-0533's rule pins. Until the recording itself has a retention time (`market.cluster.output-retention`, T-0524), a member whose recording starts with its log frees nothing by pruning.
 
 #### ExecutionReportBuilder: SBE-to-FIX Translation
 

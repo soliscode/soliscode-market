@@ -7,6 +7,8 @@ package com.soliscode.market.audit;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqClientIds;
@@ -17,6 +19,8 @@ import com.soliscode.market.api.RfqEventReader;
 /// T-0307 (ADR 049): the RFQ engine's events, from its Chronicle event journal on disk: each trade
 /// leg's record, and (T-0309, RQ-9) each RFQ's best-execution record, with the ids clients know it by.
 public final class RfqJournalSource implements AuditSource {
+
+    private static final Logger LOG = LoggerFactory.getLogger(RfqJournalSource.class);
 
     private final RfqEventJournal journal;
     private @Nullable RfqEventReader reader;
@@ -53,8 +57,9 @@ public final class RfqJournalSource implements AuditSource {
         }
         long kept = store.position(TradeRecord.SOURCE_RFQ);
         if (kept < 0) {
-            kept = journal.lastPosition();
-            store.write(List.of(), TradeRecord.SOURCE_RFQ, kept);
+            // T-0524 (ADR 063, section 7; #493's finding 2): with no position kept, from the first event kept.
+            LOG.info("Audit: no position kept for the RFQ journal; recording from the first event kept");
+            kept = 0L;
         }
         position = kept;
         reader = journal.readerAfter(kept);

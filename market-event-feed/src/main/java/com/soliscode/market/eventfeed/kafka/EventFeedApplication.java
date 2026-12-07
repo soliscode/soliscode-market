@@ -35,7 +35,9 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 public class EventFeedApplication {
 
     private static final List<String> SOURCES = List.of(VenueSources.COMMAND_LOG, VenueSources.ADMIN_BROADCAST,
-            VenueSources.EVENT_LOG, VenueSources.RFQ_EVENTS, VenueSources.BOOK_CHANGED);
+            VenueSources.EVENT_LOG, VenueSources.RFQ_EVENTS, VenueSources.BOOK_CHANGED,
+            com.soliscode.market.eventfeed.cluster.ClusterOutput.EVENTS,
+            com.soliscode.market.eventfeed.cluster.ClusterOutput.BOOKS);
 
     /// Creates the application's bean definitions holder.
     public EventFeedApplication() {
@@ -51,10 +53,12 @@ public class EventFeedApplication {
     /// The running feed.
     ///
     /// @param props the `market.event-feed.*` settings
+    /// @param environment the settings, for a matching cluster's (T-0524)
     /// @return the feed service, started
     @Bean(initMethod = "start", destroyMethod = "close")
-    public EventFeedService eventFeedService(final EventFeedProperties props) {
-        return new EventFeedService(props);
+    public EventFeedService eventFeedService(final EventFeedProperties props,
+            final org.springframework.core.env.Environment environment) {
+        return new EventFeedService(props, environment);
     }
 
     /// Health of the feed thread and its Kafka output.

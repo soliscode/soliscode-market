@@ -99,6 +99,8 @@ scopes:
     applies: "Only processes running the aggregation-replica role (a replica of the aggregation cluster under market.topology=ROLE_DRIVEN)."
   - prefix: market.cluster
     applies: "Only processes running the matching-member role (an Aeron Cluster member under market.topology=ROLE_DRIVEN)."
+  - prefix: market.output
+    applies: "On a matching cluster, the session-active role of gateway 1 (audit) and the event-feed process (its own settings, not the venue jar's)."
   - prefix: market.codec
     applies: "Topology B and C (MULTI_PROCESS_LOCAL, MULTI_MACHINE and their _PRIMARY processes) and the ROLE_DRIVEN matching-primary, matching-standby, session-active and admin-active roles; Topology A does not read it."
   - prefix: market.config
@@ -136,11 +138,11 @@ scopes:
   - prefix: market.eod.timezone
     applies: "Bound in every main venue process, but no component reads it."
   - prefix: market.eod.replay-endpoint
-    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster (market.transport.matching-channel.type=CLUSTER), read only when market.eod.output-dir is set."
+    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster (market.transport.matching-channel.type=CLUSTER): by settlement when market.eod.output-dir is set, and (T-0524) by audit, which market.audit.record (default true) turns on."
   - prefix: market.eod.archive-response-endpoint
-    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster, read only when market.eod.output-dir is set."
+    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster (market.transport.matching-channel.type=CLUSTER): by settlement when market.eod.output-dir is set, and (T-0524) by audit, which market.audit.record (default true) turns on."
   - prefix: market.eod.egress-endpoint
-    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster, read only when market.eod.output-dir is set."
+    applies: "The session-active role of gateway 1 (and its spare) on a matching cluster (market.transport.matching-channel.type=CLUSTER): by settlement when market.eod.output-dir is set, and (T-0524) by audit, which market.audit.record (default true) turns on."
   - prefix: market.features
     applies: "Every topology and process role of the main venue process."
 

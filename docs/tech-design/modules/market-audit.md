@@ -52,7 +52,10 @@
 Fields of `TradeRecord`, in the order of the CSV columns:
 
 `mechanism, execType, tradeId, refTradeId, orderId, accountId, instrumentId, side, price, quantity,
-cumulativeQuantity, leavesQuantity, transactTimeMs, tradeDate, source, position`
+cumulativeQuantity, leavesQuantity, transactTimeMs, tradeDate, source, position, logIncarnation, count,
+recordNumber, logPosition` (T-0524: the last four, the incarnation in hex, are a matching cluster's output
+record's; 0 for a record of a queue or the feed, whose `source` and `position` are as below. A cluster's record
+has its shard in `source` and its command number in `position`.)
 
 | Field | Order book | RFQ leg |
 |-------|------------|---------|
@@ -73,7 +76,10 @@ The JDBC table keeps its earlier columns (`shard_id` = source, `seq_no` = positi
 `instrument_id`, `side`, `fill_price`, `fill_qty`, `cum_qty`, `leaves_qty`, `timestamp_nanos`, set
 from `transactTimeMs`) and gains, by `market-app`'s migration `V15__audit_trade_record_fields.sql`:
 `mechanism` (default `ORDER_BOOK`), `exec_type` (2), `trade_id`, `ref_trade_id`, `account_id`,
-`transact_time_ms`, `trade_date` (each default 0). V9 created the table and `audit_watermarks`.
+`transact_time_ms`, `trade_date` (each default 0). V9 created the table and `audit_watermarks`. T-0524
+(`V24__audit_output_identity.sql`): `log_incarnation`, `record_n` (0 for a queue's row, null for a fed one),
+`record_no` and `log_position`; the unique key is `(shard_id, log_incarnation, seq_no, record_n)`; each shard's
+place in each log is in `audit_output_places`.
 
 ---
 
@@ -94,8 +100,8 @@ channel is `CHRONICLE`, else the `session-active` process).
 | Order book | `MatchingJournalSource` over matching's event log (`EventLogTailerSupplier`, not `ROLE_DRIVEN`); `MatchingJournalSource` over `ChronicleTransportEventReader` on `<chronicle-path>/events` (`ROLE_DRIVEN`, no session layer here, matching channel `CHRONICLE`; decoded by the configured codec); the feed, offered by `ArtioOutboundEventPoller.addExecutionListener`; else none, with a WARN |
 | RFQ | `RfqJournalSource` over the RFQ journal (`RfqStores.isDurable()`); the feed, offered by an `ArtioRfqResponsePoller` trade listener's `onJournaled` (each leg as read); else none |
 
-**First start.** A durable source with no kept position records its queue's end as its position
-(an empty write) before it reads, and starts there: nothing journaled before T-0307 is recorded.
+**First start.** A durable source with no kept position starts at the first event its queue keeps
+(T-0524, #493's finding 2; before, it started at the queue's end), and says so.
 
 **Thread.** A `SmartLifecycle` starts `audit-consumer` (a daemon) at context start and, at stop,
 calls `stop()` and joins for up to 5 seconds. Batch size 256 events per source; back-off 1 second.
@@ -117,6 +123,12 @@ calls `stop()` and joins for up to 5 seconds. Batch size 256 events per source; 
 - **Stop.** One last pass, then the sources and the store are closed.
 
 ---
+
+### 5.1 A matching cluster's output (T-0524, ADR 063)
+
+- **`ClusterAuditSource`** (`market-app`): gateway 1's source on a cluster. It drives an `OutputFollower` (`market-aggregation`) from the recorder's thread (`startPolled`, `poll`): every shard's output recording, read from a follower, after the place the store keeps for the shard in the recording's log, or from the first record kept. It reads nothing until the gateway has read its state back (`release`). Each `OUT_EVENT` fill, bust or correction becomes a record (`TradeRecords.ofOutput`), keyed by the output record's identity; the places reached go to the store with the batch (`AuditSource.outputPlaces`, `AuditStore.writeOutput`). A shard whose reader stops (R4, R8) is logged at ERROR, the others are read on. The other gateways have no matching source.
+- **`OutputPlace`**: a shard's place, as audit keeps it. `JdbcAuditStore` keeps it in `audit_output_places` in the batch's transaction (V24); `FileAuditStore` keeps it in `OutputPlacesFile` (`{dir}/output-places`), replaced atomically with a pending list of the files a batch appends to, which a start or a retry cuts back.
+- **`MatchingJournalSource` and `RfqJournalSource`** start at the first event kept when no position is kept (#493's finding 2).
 
 ## 6. Configuration
 

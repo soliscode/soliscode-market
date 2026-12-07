@@ -85,7 +85,27 @@ public final class TradeRecords {
         }
         return new TradeRecord(TradeRecord.ORDER_BOOK, execType, tradeId, refTradeId, orderId, accountId,
                 instrumentId, side, price, quantity, cumQty, leavesQty, timeMs,
-                tradeDates.tradeDate(instrumentId, timeMs), source, position);
+                tradeDates.tradeDate(instrumentId, timeMs), source, position, 0L, 0, 0L, 0L);
+    }
+
+    /// T-0524 (ADR 063, section 2): the record of one side of an order-book execution read from a matching
+    /// cluster's output, keyed by the output record's identity, or `null` for an event audit does not record.
+    ///
+    /// @param event the event
+    /// @param place where the output record is
+    /// @param tradeDates the trading dates
+    /// @return the record, or `null`
+    public static @Nullable TradeRecord ofOutput(final MatchingEvent event, final OutputPlace place,
+                                                 final TradeDateFunction tradeDates) {
+        TradeRecord record = ofMatching(event, place.shard(), place.commandNumber(), tradeDates);
+        if (record == null) {
+            return null;
+        }
+        return new TradeRecord(record.mechanism(), record.execType(), record.tradeId(), record.refTradeId(),
+                record.orderId(), record.accountId(), record.instrumentId(), record.side(), record.price(),
+                record.quantity(), record.cumulativeQuantity(), record.leavesQuantity(), record.transactTimeMs(),
+                record.tradeDate(), place.shard(), place.commandNumber(), place.incarnation(), place.count(),
+                place.recordNumber(), place.logPosition());
     }
 
     /// The record of one leg of an RFQ trade, or `null` for any other RFQ event.
@@ -103,6 +123,7 @@ public final class TradeRecords {
         long timeMs = event.transactTimeMs();
         return new TradeRecord(TradeRecord.RFQ, ExecType.FILL.wireValue(), event.tradeId(), 0L, event.rfqId(),
                 event.accountId(), event.instrumentId(), event.side(), event.price(), event.quantity(),
-                event.quantity(), 0L, timeMs, tradeDates.tradeDate(event.instrumentId(), timeMs), source, position);
+                event.quantity(), 0L, timeMs, tradeDates.tradeDate(event.instrumentId(), timeMs), source, position,
+                0L, 0, 0L, 0L);
     }
 }

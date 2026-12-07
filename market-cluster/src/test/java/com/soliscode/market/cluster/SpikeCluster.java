@@ -48,6 +48,8 @@ public final class SpikeCluster implements AutoCloseable {
     /// T-0533: the term length of the members' output recordings; a test of a stalled recorder
     /// makes it small before it restarts a member.
     private final int recordingTermLength;
+    /// T-0524: each member's output retention, 0 for ever; set before the members start.
+    private long outputRetentionNanos;
     /// T-0533: the term length of the cluster's log; a test of pruning makes it small, and the
     /// archive's segment files with it.
     private final int logTermLength;
@@ -332,13 +334,46 @@ public final class SpikeCluster implements AutoCloseable {
         CloseHelper.quietClose(clientDriver);
     }
 
+    /// T-0524: whether every running member has removed the front of its output recording at least once.
+    ///
+    /// @return whether each has
+    public boolean everyMemberTrimmed() {
+        for (final int index : running()) {
+            MatchingClusterMember member = member(index);
+            if (member == null || member.recorder().outputTrims() == 0L) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// T-0524: asks each running member to apply its output retention at its recorder's next turn, without waiting.
+    public void askTrim() {
+        for (final int index : running()) {
+            MatchingClusterMember member = member(index);
+            if (member != null) {
+                member.recorder().trimNow();
+            }
+        }
+    }
+
+    /// T-0524: sets each member's output retention, for the members started after.
+    ///
+    /// @param nanos how long a member keeps its output recording's segment files; 0 for ever
+    void outputRetention(final long nanos) {
+        this.outputRetentionNanos = nanos;
+    }
+
     private void launch(final int index, final MatchingClusterMember.Spec spec) {
         MatchingClusteredService service = new MatchingClusteredService(venue, outputChannel(), OUTPUT_STREAM_ID,
                 ringCapacity);
+        if (venue instanceof SpikeVenue spike) {
+            service.shard(spike.shard()); // T-0524: each record carries its shard, as a member's does
+        }
         // T-0533: the same factory builds the second venue that fills a gap in the output recording.
         members[index] = MatchingClusterMember.launch(spec, service,
                 new MatchingClusterMember.Recording(secondVenue ? venue : null, 0L, recordingTermLength,
-                        logTermLength));
+                        logTermLength, outputRetentionNanos));
     }
 
     private static int freePortBlock(final int size) {

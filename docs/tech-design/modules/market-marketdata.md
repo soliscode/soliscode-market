@@ -93,7 +93,7 @@ com.soliscode.market.marketdata/
 | `MdFixAcceptorBridge` | `onRfqTrade`: keeps the trade as the instrument's last for snapshots, with its mark, and dispatches a trade print (`bookChangeFollows` false, so full-refresh subscribers get a snapshot). `setRfqTradeMark(tag, value)` (tags 275, 625, 277, or 0 for none; value printable ASCII without spaces, not empty) is called by `market-app` from `market.market-data.rfq-trade-mark.*`. |
 | `TradePrintEvent`, `SnapshotEvent` (`market-api`, `fixmd.spi.events`) | Gain `markTag()` / `markValue()` and `lastTradeMarkTag()` / `lastTradeMarkValue()` (defaults `0` / empty). The `fix44standard` and `fix50sp2standard` plugins (`AbstractStandardMdFormatPlugin`) write `<tag>=<value>` after 271. There is no separate `rfq` flag: a mark tag of 0 is an unmarked print. |
 | `MdSbeEventDispatcher`, `MdSbeTrade`, `SbeDefaultPlugin` | An RFQ trade becomes a `TradeReport` with `mechanism` RFQ (`md-sbe-v1.xml` schema version 3, field appended). |
-| `RelayMatchingEventPublisher`, `MatchingEventCodec` | The primary publishes an RFQ trade, while it holds the lease, as sub-type `0x06` (the `Trade` body). The relay decodes it into `onRfqTrade`; a relay of the previous release throws on the unknown sub-type and `RelayMatchingEventConsumer` logs it at WARN. |
+| `RelayMatchingEventPublisher`, `MatchingEventCodec` (in `market-api` since T-0524) | The primary publishes an RFQ trade, while it holds the lease, as sub-type `0x06` (the `Trade` body). The relay decodes it into `onRfqTrade`; a relay of the previous release throws on the unknown sub-type and `RelayMatchingEventConsumer` logs it at WARN. |
 
 The depth cache is not updated by RFQ trades (nor, on this path, by order-book trades).
 

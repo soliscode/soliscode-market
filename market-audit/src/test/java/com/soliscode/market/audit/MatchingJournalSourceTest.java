@@ -19,8 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0307 (ADR 049 §4): matching's journal as an audit source: after a kept position it records
-/// each execution; on the first start (no position kept) it skips what the queue holds and keeps its
-/// end; a reader that fails part-way through that skip leaves the start to be done again whole.
+/// each execution; T-0524: on the first start (no position kept) it records from the first event kept.
 @Tag("unit")
 class MatchingJournalSourceTest {
 
@@ -78,24 +77,24 @@ class MatchingJournalSourceTest {
     }
 
     @Test
-    @DisplayName("the first start skips what the queue holds and records only what follows")
-    void theFirstStartSkipsWhatTheQueueHoldsAndRecordsOnlyWhatFollows() {
+    @DisplayName("T-0524 (#493's finding 2): with no position kept, the first start records from the first event kept")
+    void theFirstStartRecordsFromTheFirstEventKept() {
         Queue q = queueOf(3);
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, -1L, TradeDateFunction.UTC);
 
         List<AuditRecord> records = new ArrayList<>();
-        assertThat(source.poll(records, 10)).isPositive();
-        assertThat(records).isEmpty();
+        assertThat(source.poll(records, 10)).isEqualTo(3);
+        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::tradeId).containsExactly(1L, 2L, 3L);
         assertThat(source.position()).isEqualTo(3L);
 
         q.events.add(AuditFixtures.fill(2, 4L, 104L, 4, 0, 1L, 10L));
         source.poll(records, 10);
-        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::tradeId).containsExactly(4L);
+        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::tradeId).containsExactly(1L, 2L, 3L, 4L);
     }
 
     @Test
-    @DisplayName("a read that fails during the first starts skip leaves it to be done again whole")
-    void aReadThatFailsDuringTheFirstStartsSkipLeavesItToBeDoneAgainWhole() {
+    @DisplayName("T-0524: a read that fails on the first start goes on from where it got to, losing nothing")
+    void aReadThatFailsOnTheFirstStartGoesOnFromWhereItGotTo() {
         Queue q = queueOf(3);
         q.failAt = 2L;
         MatchingJournalSource source = new MatchingJournalSource(q::openAfter, -1L, TradeDateFunction.UTC);
@@ -104,8 +103,7 @@ class MatchingJournalSourceTest {
         assertThatThrownBy(() -> source.poll(records, 10)).isInstanceOf(IllegalStateException.class);
         source.poll(records, 10);
 
-        assertThat(records).as("no pre-upgrade execution recorded").isEmpty();
+        assertThat(AuditFixtures.trades(records)).extracting(TradeRecord::tradeId).containsExactly(1L, 2L, 3L);
         assertThat(source.position()).isEqualTo(3L);
-        assertThat(q.opened).isEqualTo(2);
     }
 }

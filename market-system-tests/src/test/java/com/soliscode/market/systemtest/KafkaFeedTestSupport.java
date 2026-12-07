@@ -150,26 +150,26 @@ final class KafkaFeedTestSupport {
     }
 
     /// T-0192: the records of an event stream from the standard projections run uninterrupted over the
-    /// venue's logs, by their deduplication field (`eventSeqNo`, `auditSeq`), in the JSON form of
+    /// venue's logs, by their deduplication field (`eventId` since T-0524, `auditSeq`), in the JSON form of
     /// [#dedupedEvents].
-    static Map<Long, JsonNode> referenceEvents(final VenuePaths paths, final String stream, final String dedupField) {
+    static Map<String, JsonNode> referenceEvents(final VenuePaths paths, final String stream, final String dedupField) {
         InMemoryFeedSink sink = new InMemoryFeedSink();
         runUntilIdle(paths, sink);
-        Map<Long, JsonNode> records = new TreeMap<>();
+        Map<String, JsonNode> records = new TreeMap<>();
         for (final InMemoryFeedSink.Event event : sink.events(stream)) {
             JsonNode record = toJson(event.record());
-            records.putIfAbsent(record.get(dedupField).asLong(), record);
+            records.putIfAbsent(record.get(dedupField).asText(), record);
         }
         return records;
     }
 
     /// T-0192: an event topic as a reporting consumer deduplicating on `dedupField` sees it: the first
     /// record per value (a feed restarted from its checkpoint may re-emit), without `ts`.
-    static Map<Long, JsonNode> dedupedEvents(final String bootstrap, final String topic, final String dedupField) {
-        Map<Long, JsonNode> records = new TreeMap<>();
+    static Map<String, JsonNode> dedupedEvents(final String bootstrap, final String topic, final String dedupField) {
+        Map<String, JsonNode> records = new TreeMap<>();
         for (final ConsumerRecord<String, String> record : readAll(bootstrap, topic)) {
             JsonNode value = withoutTimestamp(JSON.readTree(record.value()));
-            records.putIfAbsent(value.get(dedupField).asLong(), value);
+            records.putIfAbsent(value.get(dedupField).asText(), value);
         }
         return records;
     }

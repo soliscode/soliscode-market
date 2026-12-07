@@ -22,8 +22,16 @@ package com.soliscode.market.audit;
 /// @param leavesQuantity     the order's open quantity after it
 /// @param transactTimeMs     when it executed, epoch milliseconds (venue clock)
 /// @param tradeDate          its trading date, `yyyymmdd`
-/// @param source             where it was read: 0 matching's journal, 15 the RFQ journal
-/// @param position           its position in that source; 0 when fed by the pollers
+/// @param source             where it was read: 0 matching's journal, 15 the RFQ journal; T-0524: a
+///                           shard's number for a record of a matching cluster's output
+///                           (`logIncarnation` not 0)
+/// @param position           its position in that source; 0 when fed by the pollers; T-0524: the
+///                           command number of a shard's output record
+/// @param logIncarnation     T-0524 (ADR 063): the incarnation of a shard's output record; 0 for a
+///                           record of a queue or the pollers
+/// @param count              T-0524: the output record's count within its command, from 1; 0 otherwise
+/// @param recordNumber       T-0524: the output record's number in the shard's output; 0 otherwise
+/// @param logPosition        T-0524: where the output record's entry ends in the shard's log; 0 otherwise
 public record TradeRecord(
         int mechanism,
         int execType,
@@ -40,7 +48,11 @@ public record TradeRecord(
         long transactTimeMs,
         int tradeDate,
         int source,
-        long position) implements AuditRecord {
+        long position,
+        long logIncarnation,
+        int count,
+        long recordNumber,
+        long logPosition) implements AuditRecord {
 
     /// An order-book trade.
     public static final int ORDER_BOOK = 0;
@@ -50,6 +62,13 @@ public record TradeRecord(
     public static final int SOURCE_MATCHING = 0;
     /// The source of the RFQ engine's events (the shard the RFQ trade id reserves, ADR 048).
     public static final int SOURCE_RFQ = 15;
+
+    /// T-0524: whether the record is of a matching cluster's output, keyed by its identity.
+    ///
+    /// @return `true` for an output record
+    public boolean ofOutput() {
+        return logIncarnation != 0L;
+    }
 
     /// The mechanism's name, as written.
     ///

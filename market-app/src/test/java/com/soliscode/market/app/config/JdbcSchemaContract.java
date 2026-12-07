@@ -109,12 +109,12 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("23");
+                .getVersion().getVersion()).isEqualTo("24");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
                 "market_instrument_groups", "market_trade_records", "audit_watermarks", "rfq_dealer_allowlist",
-                "market_rfq_best_execution")) {
+                "market_rfq_best_execution", "audit_output_places")) {
             assertThat(count("SELECT COUNT(*) FROM " + table)).as(table).isZero();
         }
     }
@@ -128,7 +128,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("23");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("24");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -411,7 +411,7 @@ abstract class JdbcSchemaContract {
     void theAuditStoreWritesTradeRecordsAndThePosition() throws Exception {
         JdbcAuditStore store = new JdbcAuditStore(ds);
         TradeRecord rfq = new TradeRecord(TradeRecord.RFQ, 2, 77L, 0L, 3L, 5, 42, 0, 99_515_625_000L, 100L, 100L, 0L,
-                1_762_200_000_000L, 20_251_103, TradeRecord.SOURCE_RFQ, 1L);
+                1_762_200_000_000L, 20_251_103, TradeRecord.SOURCE_RFQ, 1L, 0L, 0, 0L, 0L);
         store.write(List.of(rfq), TradeRecord.SOURCE_RFQ, 1L);
         store.write(List.of(rfq), TradeRecord.SOURCE_RFQ, 2L);
 
@@ -421,6 +421,33 @@ abstract class JdbcSchemaContract {
         assertThat(count("SELECT trade_date FROM market_trade_records WHERE trade_id = 77")).isEqualTo(20_251_103);
         assertThat(count("SELECT position FROM audit_watermarks WHERE shard_id = 15")).isEqualTo(2);
         assertThat(store.position(TradeRecord.SOURCE_RFQ)).isEqualTo(2L);
+    }
+
+    /// T-0524 (ADR 063, section 3): V24 keys the records of a matching cluster's output by their identity, and keeps
+    /// each shard's place with them; the two sides of one fill (one command, counts 1 and 2) are two rows, and a
+    /// batch read again writes nothing.
+    @Test
+    @DisplayName("T-0524: the audit store keys output records by identity and keeps the shard's place")
+    void theAuditStoreKeysOutputRecordsByIdentity() throws Exception {
+        JdbcAuditStore store = new JdbcAuditStore(ds);
+        com.soliscode.market.audit.OutputPlace one = new com.soliscode.market.audit.OutputPlace(0x5eedL, 0x5eedL, 2,
+                40L, 1, 90L, 9_000L);
+        com.soliscode.market.audit.OutputPlace two = new com.soliscode.market.audit.OutputPlace(0x5eedL, 0x5eedL, 2,
+                40L, 2, 91L, 9_000L);
+        List<TradeRecord> sides = new java.util.ArrayList<>();
+        for (final com.soliscode.market.audit.OutputPlace at : List.of(one, two)) {
+            sides.add(new TradeRecord(TradeRecord.ORDER_BOOK, 2, 5L, 0L, at.count(), 5, 42, at.count() - 1,
+                    99_515_625_000L, 100L, 100L, 0L, 1_762_200_000_000L, 20_251_103, at.shard(),
+                    at.commandNumber(), at.incarnation(), at.count(), at.recordNumber(), at.logPosition()));
+        }
+        store.writeOutput(sides, List.of(two));
+        store.writeOutput(sides, List.of(two));
+
+        assertThat(count("SELECT COUNT(*) FROM market_trade_records WHERE shard_id = 2 AND seq_no = 40"))
+                .as("two sides, once each").isEqualTo(2);
+        assertThat(count("SELECT MAX(record_no) FROM market_trade_records WHERE shard_id = 2")).isEqualTo(91);
+        assertThat(store.outputPlace(2, 0x5eedL)).isEqualTo(two);
+        assertThat(store.outputPlace(2, 0x1L)).isNull();
     }
 
     /// T-0309 (RQ-9): V16's table takes the best-execution records, once across a replay, and the reader

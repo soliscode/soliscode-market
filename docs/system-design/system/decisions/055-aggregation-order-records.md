@@ -363,8 +363,8 @@ reports them under the same order ids. ADR 054 replaces the move (step 8, T-0525
   older than the kept log is lost:** its `ClOrdID`, account and the order as sent. The order is
   still in the engine and still trades. Its reports are passed by. It can be cancelled by an
   operator, or by its order id. Every replica is then marked incomplete.
-  - Until the output has a retention time (T-0524) and pruning is turned on (it is off by
-    default), a member keeps its whole log, and nothing is lost in this case either.
+  - Until the output has a retention time (T-0524: built, `market.cluster.output-retention`, off by
+    default) and pruning is turned on (it is off by default), a member keeps its whole log, and nothing is lost in this case either.
 - **A replica that is stopped for longer than the members keep their output** cannot read on from
   its checkpoint. It waits and is not ready (section 2), until an operator removes its
   checkpoints; it then copies a peer's. If no peer has a checkpoint that a follower still holds
@@ -460,7 +460,8 @@ as a matching member finds its peers. Every setting is in the settings catalog.
 - **A checkpoint is written whole.** At 1,000,000 records that is hundreds of megabytes each
   interval. A checkpoint of changes only is left until a measurement asks for it.
 - **A replica finds its place by reading the recording from its start** (ADR 041, "Reading by
-  identity"). An index is T-0524's.
+  identity"). An index is T-0524's. *(T-0524 left it: a starting place for every reader is T-0604's; ADR
+  063, section 1, rule 6.)*
 - **Two decisions are left to T-0513,** which is the first user of the records: how long a closed
   order's `ClOrdID` is kept, and what of a replace is kept. *(Both decided in ADR 056: 10 minutes
   by default, and the replace's block.)*

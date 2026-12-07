@@ -94,6 +94,13 @@ public final class SpikeVenue implements MatchingVenue.Factory {
         return this;
     }
 
+    /// T-0524: the shard whose fills this venue numbers, which its cluster's records carry too.
+    ///
+    /// @return the shard
+    int shard() {
+        return shard;
+    }
+
     @Override
     public MatchingVenue create(final Transport<Object, Object> output) {
         return create(output, null);

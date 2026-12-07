@@ -73,7 +73,10 @@ import com.soliscode.market.orchestrator.manifest.TopologyKind;
 ///      --market.event-feed.admin-broadcast-path=<transportRoot>/admin
 ///      --market.event-feed.checkpoint-file=<eventFeed.checkpointFile | transportRoot/event-feed/feed.checkpoint>
 /// ```
-/// The venue's command log and event log paths come from the shared overlay.
+/// The venue's command log and event log paths come from the shared overlay. T-0524 (ADR 063, section 4): on a
+/// matching cluster it reads every shard's output recording, and is also given
+/// `--market.event-feed.cluster.shards`, each shard's `[shard-<n>.]ingress-endpoints` and a `replay-endpoint` on
+/// the first port of its role's block.
 ///
 /// **Aeron channels** (T-0092): in Topology C, D and E the hosts share no file system, so the
 /// matching channel and the admin broadcast run over Aeron
@@ -305,12 +308,14 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
                 throw new IllegalStateException(
                     "Manifest declares " + processId + " but has no eventFeed section");
             }
-            return new DeployDriver.ProcessRef(hostId, roleWire, buildEventFeedCommand(m.artifact(), feed));
+            return new DeployDriver.ProcessRef(hostId, roleWire, buildEventFeedCommand(m, host, feed));
         }
         return new DeployDriver.ProcessRef(hostId, roleWire, buildCommand(m, host, role));
     }
 
-    private List<String> buildEventFeedCommand(final ArtifactSpec artifact, final EventFeedSpec feed) {
+    private List<String> buildEventFeedCommand(final DeploymentManifest m, final HostSpec host,
+            final EventFeedSpec feed) {
+        ArtifactSpec artifact = m.artifact();
         List<String> cmd = new ArrayList<>();
         cmd.add("java");
         cmd.addAll(JVM_FLAGS);
@@ -325,7 +330,25 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         String checkpoint = feed.checkpointFile();
         cmd.add("--market.event-feed.checkpoint-file="
             + (checkpoint != null ? checkpoint : transportRoot + "/event-feed/feed.checkpoint"));
+        addEventFeedClusterArgs(cmd, m, host);
         return cmd;
+    }
+
+    /// T-0524 (ADR 063, section 4): on a matching cluster the feed reads every shard's output recording: it is given
+    /// each shard's members, and the members' archives replay to the first port of the feed's block.
+    private void addEventFeedClusterArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host) {
+        if (!isCluster(m)) {
+            return;
+        }
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.MATCHING_MEMBER));
+        int shards = m.matchingShards();
+        cmd.add("--market.event-feed.cluster.shards=" + shards);
+        for (int shard = 0; shard < shards; shard++) {
+            cmd.add("--market.event-feed.cluster." + (shard == 0 ? "" : "shard-" + shard + ".") + "ingress-endpoints="
+                + ingressEndpoints(members, shard));
+        }
+        cmd.add("--market.event-feed.cluster.replay-endpoint="
+            + endpoint(host, RoleSpec.EVENT_FEED, 0).substring(UDP_ENDPOINT.length()));
     }
 
     private List<String> buildCommand(final DeploymentManifest m, final HostSpec host, final RoleSpec role) {

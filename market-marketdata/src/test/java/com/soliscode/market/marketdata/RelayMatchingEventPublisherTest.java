@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.soliscode.market.api.MatchingEventCodec;
 import com.soliscode.market.api.MatchingEventListener;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

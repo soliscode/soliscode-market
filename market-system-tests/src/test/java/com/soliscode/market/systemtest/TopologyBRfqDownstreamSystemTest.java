@@ -145,8 +145,8 @@ class TopologyBRfqDownstreamSystemTest {
         try {
             List<InMemoryFeedSink.Event> rfqTrades = awaitRfqTrades(sink, tradeId, 2);
             assertThat(rfqTrades).allSatisfy(e -> {
-                assertThat(e.record().fields()).containsEntry("mechanism", "RFQ").containsKey("rfqEventSeqNo");
-                assertThat(e.record().version()).isEqualTo(3);
+                assertThat(e.record().fields()).containsEntry("mechanism", "RFQ").containsKey("eventId");
+                assertThat(e.record().version()).as("T-0524: eventId").isEqualTo(4);
             });
             assertThat(rfqTrades).extracting(e -> e.record().fields().get("side")).containsExactlyInAnyOrder("BUY",
                     "SELL");

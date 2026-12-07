@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.cluster;
 
+import java.util.function.LongPredicate;
+
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 
@@ -66,8 +68,23 @@ public final class OutputRecordingScan {
         }
     }
 
+    /// T-0524 (ADR 063, section 1, rule 4): told when a reader takes up at a fork that its place is past.
+    @FunctionalInterface
+    public interface ForkTakeUp {
+
+        /// The reader's place was past the fork's restore boundary, and the fork is one it may take up at:
+        /// the fork's record and the records after it are delivered.
+        ///
+        /// @param reached the reader's place: the last record delivered, or the place it started after
+        /// @param fork the fork's record
+        /// @param boundary the fork's restore boundary
+        void tookUp(Place reached, Place fork, long boundary);
+    }
+
     private final long firstIncarnation;
     private final @Nullable Place after;
+    private LongPredicate takeUpAt = OutputRecordingScan::noFork;
+    private @Nullable ForkTakeUp takeUp;
     private final Handler handler;
     private boolean seeking;
     private @Nullable Place last;
@@ -96,6 +113,20 @@ public final class OutputRecordingScan {
         this.handler = handlerArg;
         this.seeking = afterArg != null;
         this.last = afterArg;
+    }
+
+    private static boolean noFork(final long incarnation) {
+        return false;
+    }
+
+    /// T-0524 (ADR 063, section 1, rule 4): the forks at which the reader takes up in place of stopping when its
+    /// place is past their restore boundary (the operator's decision, `market.output.resume-after-fork`).
+    ///
+    /// @param forks whether a fork, by the incarnation it starts, is one to take up at
+    /// @param listener told each time the reader takes up at one
+    public void takeUpAtForks(final LongPredicate forks, final ForkTakeUp listener) {
+        this.takeUpAt = forks;
+        this.takeUp = listener;
     }
 
     /// Whether the reader is still looking for its place: it has delivered nothing yet. A reader
@@ -154,10 +185,10 @@ public final class OutputRecordingScan {
         previousNumber = place.recordNumber();
         previousIncarnation = place.incarnation();
         if (seeking) {
-            seek(place, fork, parent, buffer, offset);
-            return;
-        }
-        if (fork) {
+            if (!seek(place, fork, parent, buffer, offset)) {
+                return;
+            }
+        } else if (fork) {
             checkBoundary(place, buffer, offset);
         }
         last = place;
@@ -182,12 +213,23 @@ public final class OutputRecordingScan {
         return sought.recordNumber() + 1 < firstRecordNumber;
     }
 
+    /// T-0524 (ADR 063, section 1, rule 5): how far a place is behind a recording that starts later.
+    ///
+    /// @param sought the reader's place
+    /// @param firstRecordNumber the number of the recording's first record
+    /// @return the words of the error: the record needed, the first one kept, and how many are gone between
+    public static String behindBy(final Place sought, final long firstRecordNumber) {
+        long next = sought.recordNumber() + 1;
+        return "the reader needs record " + next + " of shard " + sought.shard() + ", and the recording starts at "
+                + "record " + firstRecordNumber + ": " + (firstRecordNumber - next) + " records between are no longer "
+                + "kept";
+    }
+
     private void checkOrder(final Place place, final boolean fork, final long parent) {
         if (previousNumber == 0L) {
             Place sought = after;
             if (sought != null && startsBehind(sought, place.recordNumber())) {
-                throw new OutputRecordingException(Reason.BEHIND, "the place is record " + sought.recordNumber()
-                        + ", and the member's recording starts at record " + place.recordNumber());
+                throw new OutputRecordingException(Reason.BEHIND, behindBy(sought, place.recordNumber()));
             }
             if (sought != null && sought.recordNumber() + 1 == place.recordNumber()) {
                 // The recording starts with the record after the place (a seeded member's): the place
@@ -215,9 +257,19 @@ public final class OutputRecordingScan {
     private void checkBoundary(final Place fork, final DirectBuffer buffer, final int offset) {
         Place reached = last;
         long boundary = buffer.getLong(offset + ClusterProtocol.OUT_BODY_OFFSET + 24);
-        if (reached != null && reached.logPosition() > boundary) {
+        if (reached != null && reached.logPosition() > boundary && !tookUp(reached, fork, boundary)) {
             throw aheadOfFork(reached, fork, boundary);
         }
+    }
+
+    /// Whether the reader takes up at a fork that its place is past: the operator listed the fork.
+    private boolean tookUp(final Place reached, final Place fork, final long boundary) {
+        ForkTakeUp listener = takeUp;
+        if (listener == null || !takeUpAt.test(fork.incarnation())) {
+            return false;
+        }
+        listener.tookUp(reached, fork, boundary);
+        return true;
     }
 
     private static OutputRecordingException aheadOfFork(final Place reached, final Place fork, final long boundary) {
@@ -230,16 +282,18 @@ public final class OutputRecordingScan {
     }
 
     /// Looks for the reader's place: the record with its identity.
-    private void seek(final Place place, final boolean fork, final long parent, final DirectBuffer buffer,
+    ///
+    /// @return whether this record is delivered: only a fork the reader takes up at, while it looks
+    private boolean seek(final Place place, final boolean fork, final long parent, final DirectBuffer buffer,
             final int offset) {
         Place sought = after;
         if (sought == null) {
-            return;
+            return false;
         }
         if (place.recordNumber() == sought.recordNumber()) {
             if (place.equals(sought)) {
                 seeking = false; // found: the records after it are delivered
-                return;
+                return false;
             }
             if (place.incarnation() == sought.incarnation()) {
                 throw new OutputRecordingException(Reason.DISAGREES, "the recording holds, as record "
@@ -253,7 +307,11 @@ public final class OutputRecordingScan {
             // The scan passes the fork that follows the place's incarnation: the place, found or
             // not, must be at or before the fork's restore boundary.
             long boundary = buffer.getLong(offset + ClusterProtocol.OUT_BODY_OFFSET + 24);
-            throw aheadOfFork(sought, place, boundary);
+            if (!tookUp(sought, place, boundary)) {
+                throw aheadOfFork(sought, place, boundary);
+            }
+            seeking = false;
+            return true;
         }
         if (place.recordNumber() >= sought.recordNumber()) {
             throw new OutputRecordingException(Reason.NOT_OF_THIS_LOG, "the recording holds record "
@@ -261,5 +319,6 @@ public final class OutputRecordingScan {
                     + ", and the place is record " + sought.recordNumber() + " of incarnation "
                     + Long.toHexString(sought.incarnation()) + ", which the recording does not hold");
         }
+        return false;
     }
 }

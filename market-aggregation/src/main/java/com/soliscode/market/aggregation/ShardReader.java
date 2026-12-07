@@ -81,6 +81,8 @@ final class ShardReader implements AutoCloseable {
     private final Listener listener;
     /// T-0599: whether the log is read for each record's client block.
     private final boolean blocks;
+    /// T-0524: a consumer's rules (ADR 063, section 1), or the replica's.
+    private final Rules rules;
 
     private @Nullable AeronArchive archive;
     private @Nullable OutputRecordingReader reader;
@@ -102,6 +104,8 @@ final class ShardReader implements AutoCloseable {
     private boolean caughtUp;
     private boolean opened;
     private int behind;
+    private long behindFirst;
+    private @Nullable Place behindPlace;
     private boolean everyMemberBehind;
 
     /// Told what the reader finds when it opens a recording.
@@ -144,6 +148,24 @@ final class ShardReader implements AutoCloseable {
     ShardReader(final int shardArg, final ShardSource sourceArg, final Aeron aeronArg, final Endpoints endpoints,
             final IntSupplier leaderArg, final Supplier<@Nullable Place> placeArg,
             final OutputRecordingReader.BlockHandler handlerArg, final Listener listenerArg) {
+        this(shardArg, sourceArg, aeronArg, endpoints, Rules.REPLICA, leaderArg, placeArg, handlerArg, listenerArg);
+    }
+
+    /// T-0524: creates a reader with a consumer's rules. It opens nothing until [#doWork].
+    ///
+    /// @param shardArg the shard
+    /// @param sourceArg where the shard's members are
+    /// @param aeronArg the reader's Aeron client
+    /// @param endpoints its endpoints, and whether it reads blocks
+    /// @param rulesArg the consumer's rules
+    /// @param leaderArg the shard's leader, or [LeaderWatch#UNKNOWN]
+    /// @param placeArg the place of the last record given in the shard, or `null` before the first
+    /// @param handlerArg applies the records
+    /// @param listenerArg told where a reader with no place started
+    ShardReader(final int shardArg, final ShardSource sourceArg, final Aeron aeronArg, final Endpoints endpoints,
+            final Rules rulesArg, final IntSupplier leaderArg, final Supplier<@Nullable Place> placeArg,
+            final OutputRecordingReader.BlockHandler handlerArg, final Listener listenerArg) {
+        this.rules = rulesArg;
         this.shard = shardArg;
         this.source = sourceArg;
         this.aeron = aeronArg;
@@ -168,6 +190,32 @@ final class ShardReader implements AutoCloseable {
     ///        log is not read
     record Endpoints(String replayEndpoint, String archiveResponseEndpoint, java.time.Duration logReadInterval,
             boolean blocks) {
+    }
+
+    /// T-0524 (ADR 063, section 1): a consumer's rules for its reader.
+    ///
+    /// @param startPlaces the place to start after in a log, by the log's first incarnation, while nothing has
+    ///        been given yet; `null` to take the place supplier's alone
+    /// @param stopWhenBehind whether the reader stops when every member that is not the leader answers and starts
+    ///        after the place (R8), in place of waiting
+    /// @param takeUpAt the forks, by the incarnation they start, at which the reader takes up in place of stopping
+    /// @param takeUp told when it takes up at one
+    record Rules(@Nullable StartPlaces startPlaces, boolean stopWhenBehind, java.util.function.LongPredicate takeUpAt,
+            com.soliscode.market.cluster.OutputRecordingScan.ForkTakeUp takeUp) {
+
+        /// The replica's: its own place, waiting when behind, no fork taken up at.
+        static final Rules REPLICA = new Rules(null, false, incarnation -> false, (reached, fork, boundary) -> { });
+    }
+
+    /// T-0524: the place a consumer saved for a shard in a log.
+    @FunctionalInterface
+    interface StartPlaces {
+
+        /// The place to start after.
+        ///
+        /// @param firstIncarnation the log's first incarnation, from its recording's alias
+        /// @return the place, or `null` to start at the recording's first record
+        @Nullable Place place(long firstIncarnation);
     }
 
     /// Reads what has arrived, and applies the rule when it is due.
@@ -284,11 +332,17 @@ final class ShardReader implements AutoCloseable {
         Place after = place.get();
         List<String> passedBy = new ArrayList<>();
         behind = 0;
+        behindFirst = Long.MAX_VALUE;
         Candidate chosen = firstThatServes(led, current, after, passedBy);
         if (chosen != null) {
-            open(chosen, after);
+            open(chosen, chosen.after);
         } else if (current == NONE) {
             everyMemberBehind = behind > 0 && behind == passedBy.size();
+            if (everyMemberBehind && rules.stopWhenBehind() && behindPlace != null) {
+                throw new OutputRecordingException(OutputRecordingException.Reason.BEHIND, "shard " + shard
+                        + ": every member that is not the leader starts after the reader's place: "
+                        + com.soliscode.market.cluster.OutputRecordingScan.behindBy(behindPlace, behindFirst));
+            }
             wait(Waiting.NO_MEMBER, "no member that is not the leader can serve the replica: " + passedBy);
         }
     }
@@ -306,7 +360,7 @@ final class ShardReader implements AutoCloseable {
                 if (candidate == null) {
                     continue;
                 }
-                if (after != null || candidate.survey.firstRecordNumber() <= 1L) {
+                if (candidate.after != null || candidate.survey.firstRecordNumber() <= 1L) {
                     CloseHelper.quietClose(late == null ? null : late.archive);
                     return candidate;
                 }
@@ -340,7 +394,7 @@ final class ShardReader implements AutoCloseable {
         return true;
     }
 
-    private record Candidate(int id, AeronArchive archive, MemberRecordings.Survey survey) {
+    private record Candidate(int id, AeronArchive archive, MemberRecordings.Survey survey, @Nullable Place after) {
     }
 
     /// Connects to a member's archive and surveys it.
@@ -357,9 +411,19 @@ final class ShardReader implements AutoCloseable {
                     .controlResponseStreamId(RESPONSE_STREAM + shard * MAX_MEMBERS + id)
                     .messageTimeoutNs(ARCHIVE_TIMEOUT_NANOS));
             MemberRecordings.Survey survey = MemberRecordings.survey(connected, replayChannel, stream(2));
-            if (serves(id, survey, after, mustHaveReached, passedBy)
-                    && (!mustHaveReached || outputReached(id, connected, after, passedBy))) {
-                return new Candidate(id, connected, survey);
+            Place from;
+            try {
+                from = startPlace(after, survey);
+            } catch (final RuntimeException e) {
+                // T-0524 (ADR 063, section 1, rule 1): the consumer's store could not give its place (a database
+                // outage): the reader waits and asks again, and the shard is not stopped.
+                passedBy.add("the consumer's saved place could not be read: " + e.getMessage());
+                CloseHelper.quietClose(connected);
+                return null;
+            }
+            if (serves(id, survey, from, mustHaveReached, passedBy)
+                    && (!mustHaveReached || outputReached(id, connected, from, passedBy))) {
+                return new Candidate(id, connected, survey, from);
             }
         } catch (final AeronException | IllegalStateException e) {
             rethrowUnlessUnavailable(e, connected);
@@ -367,6 +431,12 @@ final class ShardReader implements AutoCloseable {
         }
         CloseHelper.quietClose(connected);
         return null;
+    }
+
+    /// T-0524: the place to start after: the last given, or before the first, the consumer's for the member's log.
+    private @Nullable Place startPlace(final @Nullable Place after, final MemberRecordings.Survey survey) {
+        StartPlaces saved = rules.startPlaces();
+        return after != null || saved == null ? after : saved.place(survey.firstIncarnation());
     }
 
     /// Whether a member's recordings can serve the reader; if not, why it is passed by.
@@ -382,6 +452,8 @@ final class ShardReader implements AutoCloseable {
         }
         if (holds == MemberRecordings.Holds.BEHIND) {
             behind++;
+            behindFirst = Math.min(behindFirst, survey.firstRecordNumber());
+            behindPlace = after;
             passedBy.add("member " + id + " starts at record " + survey.firstRecordNumber() + ", after the place");
             return false;
         }
@@ -438,6 +510,7 @@ final class ShardReader implements AutoCloseable {
             return;
         }
         closeMember();
+        replacement.scan().takeUpAtForks(rules.takeUpAt(), rules.takeUp());
         reader = replacement;
         opened = true;
         archive = candidate.archive;

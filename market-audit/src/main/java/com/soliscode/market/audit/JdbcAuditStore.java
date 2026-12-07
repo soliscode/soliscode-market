@@ -13,6 +13,7 @@ import java.util.List;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,8 +22,11 @@ import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqBestExecutionView;
 
 /// T-0307 (ADR 049): audit trade records in the table `market_trade_records`, each keyed by its
-/// source and position (`shard_id`, `seq_no`) and written once, with each durable source's position
-/// in `audit_watermarks` in the same transaction: a restart resumes after the position, and a replay
+/// source and position (`shard_id`, `seq_no`) and written once (T-0524, ADR 063: by `shard_id`,
+/// `log_incarnation`, `seq_no` and `record_n`: a matching cluster's output record by its shard, incarnation,
+/// command number and count, and a queue's by its source and index with incarnation and count 0), with
+/// each durable source's position in `audit_watermarks` (T-0524: each shard's place in
+/// `audit_output_places`) in the same transaction: a restart resumes after the position, and a replay
 /// writes nothing twice. Runs on H2 and PostgreSQL (T-0296).
 ///
 /// T-0309 (RQ-9): best-execution records go to `market_rfq_best_execution` (migration V16), keyed the
@@ -35,11 +39,21 @@ public final class JdbcAuditStore implements AuditStore {
     /// T-0309: the length of `record_json` (V16).
     static final int MAX_RECORD_JSON = 1_000_000;
 
-    private static final String EXISTS_SQL = "SELECT 1 FROM market_trade_records WHERE shard_id = ? AND seq_no = ?";
+    private static final String EXISTS_SQL = "SELECT 1 FROM market_trade_records WHERE shard_id = ? AND seq_no = ?"
+            + " AND log_incarnation = ? AND record_n = ?";
     private static final String INSERT_SQL = "INSERT INTO market_trade_records "
-            + "(shard_id, seq_no, mechanism, exec_type, trade_id, ref_trade_id, order_id, account_id, instrument_id,"
-            + " side, fill_price, fill_qty, cum_qty, leaves_qty, transact_time_ms, trade_date, timestamp_nanos) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "(shard_id, seq_no, log_incarnation, record_n, record_no, log_position, mechanism, exec_type, trade_id,"
+            + " ref_trade_id, order_id, account_id, instrument_id, side, fill_price, fill_qty, cum_qty, leaves_qty,"
+            + " transact_time_ms, trade_date, timestamp_nanos) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final String PLACE_SQL = "SELECT incarnation, command_no, record_n, record_no, log_position "
+            + "FROM audit_output_places WHERE shard_id = ? AND first_incarnation = ?";
+    private static final String UPDATE_PLACE_SQL = "UPDATE audit_output_places SET incarnation = ?, command_no = ?,"
+            + " record_n = ?, record_no = ?, log_position = ?, updated_at = CURRENT_TIMESTAMP"
+            + " WHERE shard_id = ? AND first_incarnation = ?";
+    private static final String INSERT_PLACE_SQL = "INSERT INTO audit_output_places (incarnation, command_no, record_n,"
+            + " record_no, log_position, updated_at, shard_id, first_incarnation)"
+            + " VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)";
     private static final Logger LOG = LoggerFactory.getLogger(JdbcAuditStore.class);
     private static final String BX_EXISTS_SQL =
             "SELECT 1 FROM market_rfq_best_execution WHERE shard_id = ? AND seq_no = ?";
@@ -80,6 +94,48 @@ public final class JdbcAuditStore implements AuditStore {
     }
 
     @Override
+    public @Nullable OutputPlace outputPlace(final int shard, final long firstIncarnation) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(PLACE_SQL)) {
+            ps.setInt(1, shard);
+            ps.setLong(2, firstIncarnation);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? new OutputPlace(firstIncarnation, rs.getLong(1), shard, rs.getLong(2), rs.getInt(3),
+                        rs.getLong(4), rs.getLong(5)) : null;
+            }
+        } catch (final SQLException e) {
+            throw new AuditWriteException("Failed to read the audit place of shard " + shard, e);
+        }
+    }
+
+    @Override
+    public void writeOutput(final List<? extends AuditRecord> records, final List<OutputPlace> places) {
+        try (Connection conn = dataSource.getConnection()) {
+            boolean autoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                for (final AuditRecord record : records) {
+                    switch (record) {
+                        case TradeRecord trade -> insert(conn, trade);
+                        case BestExecutionRecord bestExecution -> insert(conn, bestExecution);
+                    }
+                }
+                for (final OutputPlace place : places) {
+                    keepPlace(conn, place);
+                }
+                conn.commit();
+            } catch (final SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(autoCommit);
+            }
+        } catch (final SQLException e) {
+            throw new AuditWriteException("Failed to write " + records.size() + " audit record(s) of the output", e);
+        }
+    }
+
+    @Override
     public void write(final List<? extends AuditRecord> records, final int source, final long position) {
         try (Connection conn = dataSource.getConnection()) {
             boolean autoCommit = conn.getAutoCommit();
@@ -114,6 +170,8 @@ public final class JdbcAuditStore implements AuditStore {
             try (PreparedStatement ps = conn.prepareStatement(EXISTS_SQL)) {
                 ps.setInt(1, record.source());
                 ps.setLong(2, record.position());
+                ps.setLong(3, record.logIncarnation());
+                ps.setInt(4, record.count());
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         return;
@@ -126,10 +184,16 @@ public final class JdbcAuditStore implements AuditStore {
             if (keyed) {
                 ps.setInt(col++, record.source());
                 ps.setLong(col++, record.position());
+                ps.setLong(col++, record.logIncarnation());
+                ps.setInt(col++, record.count());
             } else {
                 ps.setNull(col++, Types.INTEGER);
                 ps.setNull(col++, Types.BIGINT);
+                ps.setNull(col++, Types.BIGINT);
+                ps.setNull(col++, Types.INTEGER);
             }
+            ps.setLong(col++, record.recordNumber());
+            ps.setLong(col++, record.logPosition());
             ps.setString(col++, record.mechanismName());
             ps.setInt(col++, record.execType());
             ps.setLong(col++, record.tradeId());
@@ -245,6 +309,31 @@ public final class JdbcAuditStore implements AuditStore {
                 ps.executeUpdate();
             }
         }
+    }
+
+    private static void keepPlace(final Connection conn, final OutputPlace place) throws SQLException {
+        int updated;
+        try (PreparedStatement ps = conn.prepareStatement(UPDATE_PLACE_SQL)) {
+            setPlace(ps, place);
+            updated = ps.executeUpdate();
+        }
+        if (updated == 0) {
+            try (PreparedStatement ps = conn.prepareStatement(INSERT_PLACE_SQL)) {
+                setPlace(ps, place);
+                ps.executeUpdate();
+            }
+        }
+    }
+
+    /// The place's fields, in the order the update and the insert both take them.
+    private static void setPlace(final PreparedStatement ps, final OutputPlace place) throws SQLException {
+        ps.setLong(1, place.incarnation());
+        ps.setLong(2, place.commandNumber());
+        ps.setInt(3, place.count());
+        ps.setLong(4, place.recordNumber());
+        ps.setLong(5, place.logPosition());
+        ps.setInt(6, place.shard());
+        ps.setLong(7, place.firstIncarnation());
     }
 
     @Override

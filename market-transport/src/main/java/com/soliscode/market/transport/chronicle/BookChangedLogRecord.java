@@ -82,7 +82,13 @@ public final class BookChangedLogRecord {
         return askQuantities[checkLevel(level, askLevelCount)];
     }
 
-    void reset(final int instrumentIdArg, final int bidCount, final int askCount) {
+    /// Sets the instrument and how many levels each side has; the levels are set next ([#bid], [#ask]). T-0524:
+    /// public, so that a book made from a matching cluster's market data fills one.
+    ///
+    /// @param instrumentIdArg the instrument
+    /// @param bidCount the bid levels
+    /// @param askCount the ask levels
+    public void reset(final int instrumentIdArg, final int bidCount, final int askCount) {
         this.instrumentId = instrumentIdArg;
         this.bidLevelCount = bidCount;
         this.askLevelCount = askCount;
@@ -96,12 +102,22 @@ public final class BookChangedLogRecord {
         }
     }
 
-    void bid(final int level, final long price, final long quantity) {
+    /// Sets a bid level.
+    ///
+    /// @param level zero-based level (0 = best), below the count [#reset] set
+    /// @param price its price
+    /// @param quantity its quantity
+    public void bid(final int level, final long price, final long quantity) {
         bidPrices[level] = price;
         bidQuantities[level] = quantity;
     }
 
-    void ask(final int level, final long price, final long quantity) {
+    /// Sets an ask level.
+    ///
+    /// @param level zero-based level (0 = best), below the count [#reset] set
+    /// @param price its price
+    /// @param quantity its quantity
+    public void ask(final int level, final long price, final long quantity) {
         askPrices[level] = price;
         askQuantities[level] = quantity;
     }

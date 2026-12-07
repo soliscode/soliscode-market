@@ -157,7 +157,7 @@ public final class AuditFeed implements AuditSource {
             if (mechanism == TradeRecord.RFQ) {
                 record = new TradeRecord(TradeRecord.RFQ, ints[i + 1], longs[l], 0L, longs[l + 1], ints[i + 2],
                         instrumentId, ints[i + 4], longs[l + 2], longs[l + 3], longs[l + 4], longs[l + 5], timeMs,
-                        tradeDates.tradeDate(instrumentId, timeMs), TradeRecord.SOURCE_RFQ, 0L);
+                        tradeDates.tradeDate(instrumentId, timeMs), TradeRecord.SOURCE_RFQ, 0L, 0L, 0, 0L, 0L);
             } else {
                 record = TradeRecords.ofMatching(ints[i + 1], longs[l], longs[l + 1], ints[i + 2], instrumentId,
                         ints[i + 4], longs[l + 2], longs[l + 3], longs[l + 4], longs[l + 5], timeMs,

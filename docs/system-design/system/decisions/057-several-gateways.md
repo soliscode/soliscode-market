@@ -151,7 +151,7 @@ and in fact reads no exit status at all (it keeps only a `ProcessHandle`, and re
   manifest validator refuses an RFQ role, and the coordinator a live move. Each refusal names the
   feature and its step:
   - **drop copy** (it pairs a trade's two legs by their order of arrival, so a leg on another
-    gateway pairs the wrong fills): step 6, T-0524;
+    gateway pairs the wrong fills): step 6, T-0524; *split off to T-0606 by the user (2026-12-06)*;
   - **settlement files** (each gateway would write a part of the day's positions): step 5, T-0523;
     *lifted by T-0599* ([ADR 062](062-settlement-from-the-output.md)): settlement reads every shard's output
     from its recording, whichever gateway holds the executions, and gateway 1 writes the files;

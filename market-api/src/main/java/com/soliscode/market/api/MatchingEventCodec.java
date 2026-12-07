@@ -2,14 +2,9 @@
  * Copyright 2025 Evan Bergstrom
  * SPDX-License-Identifier: Apache-2.0
  */
-package com.soliscode.market.marketdata;
+package com.soliscode.market.api;
 
 import java.util.Objects;
-
-import com.soliscode.market.api.BookChanged;
-import com.soliscode.market.api.BookDelta;
-import com.soliscode.market.api.MatchingEventListener;
-import com.soliscode.market.api.TradingState;
 
 /// Flyweight encoder / decoder for the `RelayFrameType.MATCHING_EVENT`
 /// payload body (T-0110 §2 item 1). One frame body carries exactly one

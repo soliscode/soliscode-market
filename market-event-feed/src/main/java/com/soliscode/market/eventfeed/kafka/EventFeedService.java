@@ -6,6 +6,8 @@ package com.soliscode.market.eventfeed.kafka;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -15,7 +17,10 @@ import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.StandardEnvironment;
 
+import com.soliscode.market.aggregation.OutputFollower;
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
@@ -23,12 +28,16 @@ import com.soliscode.market.eventfeed.FeedRuntime;
 import com.soliscode.market.eventfeed.FeedStatus;
 import com.soliscode.market.eventfeed.VenuePaths;
 import com.soliscode.market.eventfeed.checkpoint.FileCheckpointStore;
+import com.soliscode.market.eventfeed.cluster.ClusterOutput;
 import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
+import com.soliscode.market.eventfeed.source.VenueSources;
 import com.soliscode.market.eventfeed.venue.VenueFeed;
 import com.soliscode.market.eventfeed.venue.VenueProjections;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.text.TextCodec;
+
+import io.aeron.driver.MediaDriver;
 
 /// T-0197: runs one venue's feed ([FeedRuntime] over [VenueFeed]) into a [KafkaFeedSink] on a
 /// dedicated thread.
@@ -47,6 +56,8 @@ public final class EventFeedService implements AutoCloseable {
 
     private final FeedRuntime runtime;
     private final KafkaFeedSink sink;
+    /// T-0524: the embedded media driver of a feed that reads a matching cluster, or `null`.
+    private final @Nullable MediaDriver driver;
     private final Thread thread;
     private volatile boolean running;
     private volatile @Nullable Throwable crash;
@@ -55,14 +66,69 @@ public final class EventFeedService implements AutoCloseable {
     ///
     /// @param props the `market.event-feed.*` settings
     public EventFeedService(final EventFeedProperties props) {
+        this(props, new StandardEnvironment());
+    }
+
+    /// Builds the feed from its settings; nothing runs until [#start]. T-0524 (ADR 063, section 4): with
+    /// `market.event-feed.cluster.ingress-endpoints` set, the feed reads a matching cluster's output
+    /// ([ClusterFeedSettings]); else Topology B's queues.
+    ///
+    /// @param props the `market.event-feed.*` settings
+    /// @param environment the settings, for the cluster's
+    public EventFeedService(final EventFeedProperties props, final Environment environment) {
+        this.sink = new KafkaFeedSink(new FeedTopics(props.topicPrefix(), props.venueId()), settings(props));
+        if (ClusterFeedSettings.reads(environment)) {
+            MediaDriver embedded = ClusterFeedSettings.launchDriver(environment);
+            this.driver = embedded;
+            this.runtime = clusterRuntime(props, environment, embedded.aeronDirectoryName());
+        } else {
+            this.driver = null;
+            this.runtime = queueRuntime(props);
+        }
+        this.thread = new Thread(this::loop, "event-feed");
+    }
+
+    /// The feed over a matching cluster's output: the shards' events and books, and the admin broadcast and the RFQ
+    /// journal where their paths are set.
+    private FeedRuntime clusterRuntime(final EventFeedProperties props, final Environment environment,
+            final String aeronDirectory) {
+        ClusterOutput output = new ClusterOutput(ClusterFeedSettings.follower(environment, aeronDirectory),
+                OutputFollower.ForkList.parse(environment.getProperty("market.output.resume-after-fork", "")));
+        VenueProjections projections = VenueProjections.standardForOutput(adminSnapshots(props),
+                System::currentTimeMillis, output);
+        FeedRuntime.Builder builder = FeedRuntime.builder();
+        List<Path> venueDirs = new ArrayList<>();
+        String admin = props.adminBroadcastPath();
+        if (admin != null && !admin.isBlank()) {
+            builder.source(VenueSources.adminBroadcast(Path.of(admin)), projections.adminBroadcast());
+            venueDirs.add(Path.of(admin));
+        }
+        builder.source(output.events(), projections.eventLog());
+        String rfq = props.rfqEventLogPath();
+        if (rfq != null && !rfq.isBlank()) {
+            builder.source(VenueSources.rfqEvents(Path.of(rfq)), projections.rfqEvents());
+            venueDirs.add(Path.of(rfq));
+        }
+        return builder.source(output.books(), projections.bookChanged())
+                .stateful(projections.stateful())
+                .stateful(List.of(output))
+                .sink(sink)
+                .checkpointStore(new FileCheckpointStore(required(props.checkpointFile(), "checkpoint-file"),
+                        venueDirs))
+                .checkpointIntervalMillis(props.checkpointIntervalMillis())
+                .statusIntervalMillis(props.statusIntervalMillis())
+                .build();
+    }
+
+    /// The feed over Topology B's queues.
+    private FeedRuntime queueRuntime(final EventFeedProperties props) {
         Path eventLog = required(props.eventLogPath(), "event-log-path");
         String rfqEventLog = props.rfqEventLogPath();
         VenuePaths paths = new VenuePaths(required(props.commandLogPath(), "command-log-path"), eventLog,
                 required(props.adminBroadcastPath(), "admin-broadcast-path"),
                 rfqEventLog == null || rfqEventLog.isBlank()
                         ? VenuePaths.defaultRfqEventLogDir(eventLog) : Path.of(rfqEventLog));
-        this.sink = new KafkaFeedSink(new FeedTopics(props.topicPrefix(), props.venueId()), settings(props));
-        this.runtime = VenueFeed.builder(paths,
+        return VenueFeed.builder(paths,
                         VenueProjections.standard(adminSnapshots(props), codec(props.codec()),
                                 System::currentTimeMillis))
                 .sink(sink)
@@ -71,7 +137,6 @@ public final class EventFeedService implements AutoCloseable {
                 .checkpointIntervalMillis(props.checkpointIntervalMillis())
                 .statusIntervalMillis(props.statusIntervalMillis())
                 .build();
-        this.thread = new Thread(this::loop, "event-feed");
     }
 
     /// Starts the feed thread.
@@ -140,6 +205,10 @@ public final class EventFeedService implements AutoCloseable {
                 runtime.close();
             } finally {
                 sink.close();
+                MediaDriver embedded = driver;
+                if (embedded != null) {
+                    embedded.close();
+                }
             }
         }
     }

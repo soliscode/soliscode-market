@@ -17,6 +17,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
+
 import io.aeron.Aeron;
 import io.aeron.ChannelUri;
 import io.aeron.ChannelUriStringBuilder;
@@ -55,6 +57,8 @@ public final class OutputRecorder implements AutoCloseable {
     private static final long RETRY_PAUSE_NANOS = TimeUnit.SECONDS.toNanos(1);
     private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final long HOUSEKEEPING_NANOS = TimeUnit.SECONDS.toNanos(5);
+    /// T-0524: how often the output recording's retention is applied.
+    private static final long RETENTION_CHECK_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     private final Settings settings;
     private final MatchingClusteredService service;
@@ -89,6 +93,9 @@ public final class OutputRecorder implements AutoCloseable {
     private OutputRecording.@Nullable End pendingEnd;
     private long forcedThrough;
     private long nextPruneNanos;
+    private long nextRetentionNanos;
+    private volatile long outputTrims;
+    private volatile boolean trimAsked;
     private long nextHousekeepingNanos;
 
     /// How a member's recorder runs.
@@ -101,11 +108,13 @@ public final class OutputRecorder implements AutoCloseable {
     /// @param replicaFactory builds the second venue that fills a gap, as the member's own was built
     ///        and sharing nothing with it; `null` if the member has none (a gap is then not filled)
     /// @param pruneIntervalNanos how often to prune the member's log; 0 for never
+    /// @param outputRetentionNanos T-0524 (ADR 063, section 5): how long the output recording's segment files are
+    ///        kept; 0 for ever
     /// @param termLength the term length of a new recording's stream
     /// @param onRefused told why when the recording is refused: it stops the member
     public record Settings(int memberId, String aeronDirectory, AeronArchive.Context archiveContext, File clusterDir,
-            File archiveDir, MatchingVenue.@Nullable Factory replicaFactory, long pruneIntervalNanos, int termLength,
-            Consumer<String> onRefused) {
+            File archiveDir, MatchingVenue.@Nullable Factory replicaFactory, long pruneIntervalNanos,
+            long outputRetentionNanos, int termLength, Consumer<String> onRefused) {
     }
 
     /// Creates the recorder; [#start] runs it.
@@ -475,6 +484,7 @@ public final class OutputRecorder implements AutoCloseable {
             measureKept(opened);
             nameLog(client, opened);
         }
+        applyRetentionWhenDue(client, opened, now);
         if (pruneAsked || (settings.pruneIntervalNanos() > 0L && now - nextPruneNanos > 0)) {
             pruneAsked = false;
             nextPruneNanos = now + settings.pruneIntervalNanos();
@@ -600,6 +610,82 @@ public final class OutputRecorder implements AutoCloseable {
             pause(TimeUnit.MICROSECONDS.toNanos(200));
         }
         return position;
+    }
+
+    /// T-0524 (ADR 063, section 5): applies the output's retention once a minute while one is set, or now when asked.
+    private void applyRetentionWhenDue(final Aeron client, final MemberArchive opened, final long now) {
+        boolean due = settings.outputRetentionNanos() > 0L && now - nextRetentionNanos > 0;
+        if (trimAsked || due) {
+            trimAsked = false;
+            nextRetentionNanos = now + RETENTION_CHECK_NANOS;
+            trimOutput(client, opened, RealTime.millis());
+        }
+    }
+
+    /// T-0524 (ADR 063, section 5): removes from the front of the output recording each whole segment file whose
+    /// last change is older than the retention, never the segment being written. Its log can then be pruned up to
+    /// the entry of the recording's new first record (T-0520's rule). A failure is logged and tried again later.
+    ///
+    /// @param opened the member's archive
+    /// @param nowMillis the wall clock
+    private void trimOutput(final Aeron client, final MemberArchive opened, final long nowMillis) {
+        try {
+            MemberArchive.Recording recording = opened.describe(recordingId);
+            long written = client.countersReader().getCounterValue(counterId);
+            long newStart = trimmedStart(settings.archiveDir(), recording, written,
+                    nowMillis - TimeUnit.NANOSECONDS.toMillis(settings.outputRetentionNanos()));
+            if (newStart > recording.startPosition()) {
+                opened.archive().purgeSegments(recordingId, newStart);
+                long trimmed = outputTrims + 1; // one writer, this thread
+                outputTrims = trimmed;
+                LOG.info("Member {}: the output recording now starts at position {} (its retention)",
+                        settings.memberId(), newStart);
+            }
+        } catch (final MemberArchive.RecorderStoppedException | RecordingRefusedException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            LOG.warn("Member {}: the output recording's retention was not applied: {}", settings.memberId(),
+                    e.toString());
+        }
+    }
+
+    /// T-0524: where an output recording starts once its segment files older than a time are removed: the base of
+    /// the first segment file, from the front, that is not older, or the segment being written.
+    ///
+    /// @param archiveDir the member's archive directory
+    /// @param recording the output recording
+    /// @param written how far it is recorded: the segment file that holds this position is the one being written
+    /// @param olderThanMillis a segment file last changed before this is removed
+    /// @return the new start position, a segment file's base; the recording's start if nothing is removed
+    static long trimmedStart(final File archiveDir, final MemberArchive.Recording recording, final long written,
+            final long olderThanMillis) {
+        long segment = recording.segmentLength();
+        long start = AeronArchive.segmentFileBasePosition(recording.startPosition(), recording.startPosition(),
+                recording.termLength(), recording.segmentLength());
+        long writing = AeronArchive.segmentFileBasePosition(recording.startPosition(),
+                Math.max(recording.startPosition(), written), recording.termLength(), recording.segmentLength());
+        long newStart = start;
+        while (newStart + segment <= writing) {
+            // The archive's own name for a segment file (Archive.segmentFileName, not public).
+            File file = new File(archiveDir, recording.recordingId() + "-" + newStart + ".rec");
+            if (!file.exists() || file.lastModified() >= olderThanMillis) {
+                break;
+            }
+            newStart += segment;
+        }
+        return Math.max(newStart, recording.startPosition());
+    }
+
+    /// How many times the output recording's front was removed for its retention.
+    ///
+    /// @return the count
+    public long outputTrims() {
+        return outputTrims;
+    }
+
+    /// For tests: applies the output recording's retention now, on the recorder's thread.
+    void trimNow() {
+        trimAsked = true;
     }
 
     /// For tests: prunes now, on the recorder's thread (from a [#hook]), whoever owns the publication.

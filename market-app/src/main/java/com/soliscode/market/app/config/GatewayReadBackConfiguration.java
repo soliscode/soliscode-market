@@ -123,6 +123,7 @@ public class GatewayReadBackConfiguration {
     /// @param venueCommands T-0523: the gateway's venue command sender, for the take-up
     /// @param shardDays T-0523: what the end-of-day run knows of each shard's date
     /// @param endOfDayRun T-0523: the end-of-day run, whose start-up follows the read-back on a cluster
+    /// @param auditRecording T-0524: audit, whose source of the shards' output (gateway 1) starts after the read-back
     /// @return the read-back
     @Bean(destroyMethod = "close")
     @DependsOn("instrumentBootstrap") // an open order's symbol is its instrument's
@@ -138,7 +139,8 @@ public class GatewayReadBackConfiguration {
             final ObjectProvider<DailyVolumeStore> dailyVolumes, final ObjectProvider<PreTradeValidator> validator,
             final ObjectProvider<MeterRegistry> meters, final ObjectProvider<BreachDecision> breachDecision,
             final ObjectProvider<VenueCommandSender> venueCommands, final ObjectProvider<ShardDays> shardDays,
-            final ObjectProvider<EndOfDayRun> endOfDayRun) {
+            final ObjectProvider<EndOfDayRun> endOfDayRun,
+            final ObjectProvider<AuditConfiguration.AuditRecording> auditRecording) {
         requireReset(environment);
         String answerHost = answerHost(cluster.settings().egressChannel());
         Aeron aeron = cluster.aeron();
@@ -176,7 +178,15 @@ public class GatewayReadBackConfiguration {
         installer.setVenueCommands(venueCommands.getIfAvailable()); // T-0523: the take-up
         installer.setShardDays(shardDays.getIfAvailable()); // T-0523: each shard's date at start
         // T-0523: the end of day's start-up once the gateway is the gateway (not while it waits as a spare)
-        installer.setAfterReadBack(() -> endOfDayRun.ifAvailable(EndOfDayRun::catchUpLater));
+        installer.setAfterReadBack(() -> {
+            endOfDayRun.ifAvailable(EndOfDayRun::catchUpLater);
+            // T-0524 (ADR 063, section 2): gateway 1's audit reads every shard's output once it is the gateway
+            AuditConfiguration.AuditRecording recording = auditRecording.getIfAvailable();
+            ClusterAuditSource audit = recording == null ? null : recording.clusterSource();
+            if (audit != null) {
+                audit.release();
+            }
+        });
         List<@Nullable ShardFreshness> evidence = new ArrayList<>();
         cluster.shardTransports().forEach(transport -> evidence.add(transport.freshness()));
         BreachDecision provided = breachDecision.getIfAvailable();

@@ -60,6 +60,8 @@ class VenueEventEmissionTest {
     private MatchingInstruments instruments;
     private long seq;
     private @Nullable FakeLease lease;
+    /// T-0524: whether the processors are a matching cluster member's, which routes reference prices.
+    private boolean routed;
 
     @BeforeEach
     void setUp(final @TempDir Path dir) {
@@ -243,6 +245,24 @@ class VenueEventEmissionTest {
         assertThat(references.get(0).orderId()).isEqualTo((long) MSFT);
         assertThat(references.get(0).execType()).isEqualTo(InstrumentProcessor.PRICE_REFERENCE_PHASE_CHANGE);
         assertThat(references.get(0).fillPrice()).isEqualTo(PRICE);
+        assertThat(session.count(EventType.PRICE_REFERENCE)).as("T-0524: off a cluster, the event log only").isZero();
+    }
+
+    @Test
+    @DisplayName("T-0524: in a matching cluster member (which has no event log) a reference price is routed as a "
+            + "phase change is: the shard's output")
+    void aMembersReferencePriceIsRouted() {
+        routed = true;
+        instruments = new MatchingInstruments(this::processor);
+        instruments.getOrCreate(MSFT);
+        dispatch(buy(101, MSFT, PRICE));
+        dispatch(sell(102, MSFT, PRICE));
+        long before = session.count(EventType.PRICE_REFERENCE);
+
+        dispatch(transition(MSFT, TradingState.HALTED, AuctionSubPhase.NONE));
+
+        assertThat(session.count(EventType.PRICE_REFERENCE) - before).as("the broadcast slot: the shard's output")
+                .isEqualTo(1L);
     }
 
     @Test
@@ -569,7 +589,7 @@ class VenueEventEmissionTest {
         ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);
         Transport<MatchingCommand, MatchingEvent>[] sessionTransports = new Transport[4];
         Arrays.fill((Object[]) sessionTransports, session);
-        return new InstrumentProcessor(
+        InstrumentProcessor processor = new InstrumentProcessor(
                 instrumentId, orderManager, EngineFixtures.defaultEngine(), stopList,
                 new BookChangedBufferPool(8, 5),
                 new InstrumentStateStore(instrumentId, TradingState.CONTINUOUS),
@@ -579,6 +599,8 @@ class VenueEventEmissionTest {
                 (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) new RecordingTransport(),
                 sessionTransports, null, lease,
                 new TestSyntheticCommand(), eventLog, null);
+        processor.setVenueEventsRouted(routed);
+        return processor;
     }
 
     /// A lease this process holds or not.
