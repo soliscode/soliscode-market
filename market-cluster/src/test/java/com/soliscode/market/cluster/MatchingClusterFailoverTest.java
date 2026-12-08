@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.MatchingEvent;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// ADR 041 spike — the leader is killed under a steady flow of 200 orders a second. Afterwards:
@@ -51,8 +53,10 @@ class MatchingClusterFailoverTest {
                 lastAckAt[0] = System.nanoTime();
             });
             long[] delivered = {0};
-            OutputStreamReader reader = new OutputStreamReader(cluster.clientAeron(), cluster.outputChannel(),
-                    SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> delivered[0]++,
+            OutputStreamReader<MatchingEvent> reader = new OutputStreamReader<>(cluster.clientAeron(),
+                    cluster.outputChannel(),
+                    SpikeCluster.OUTPUT_STREAM_ID, new MatchingEventReader(), (eventNumber, command,
+                            event) -> delivered[0]++,
                     client::requestReplay);
             client.onNewLeader(reader::onNewLeader);
             Runnable work = () -> {

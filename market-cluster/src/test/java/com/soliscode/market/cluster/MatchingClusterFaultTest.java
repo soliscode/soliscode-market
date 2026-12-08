@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.MatchingEvent;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// ADR 041 spike — faults with the members in their own processes, under 200 orders a second:
@@ -97,7 +99,7 @@ class MatchingClusterFaultTest {
         private final long[] ackLatency = new long[1 << 16];
         private final long[] delivered = {0};
         private final ClusterCommandClient client;
-        private final OutputStreamReader reader;
+        private final OutputStreamReader<MatchingEvent> reader;
         private final Runnable work;
         private long firstAckAfter;
         private long faultAt;
@@ -106,8 +108,9 @@ class MatchingClusterFaultTest {
             this.processes = processesArg;
             Arrays.fill(ackLatency, -1L);
             this.client = processesArg.client(1, this::onAck);
-            this.reader = new OutputStreamReader(processesArg.clientAeron(), processesArg.outputChannel(),
-                    SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> delivered[0]++,
+            this.reader = new OutputStreamReader<>(processesArg.clientAeron(), processesArg.outputChannel(),
+                    SpikeCluster.OUTPUT_STREAM_ID, new MatchingEventReader(), (eventNumber, command,
+                            event) -> delivered[0]++,
                     client::requestReplay);
             client.onNewLeader(reader::onNewLeader);
             this.work = () -> {

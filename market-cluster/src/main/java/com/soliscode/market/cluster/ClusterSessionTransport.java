@@ -49,7 +49,7 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     private static final long HOLD_AT_NEXT = -2L;
 
     private final ClusterCommandClient client;
-    private final OutputStreamReader reader;
+    private final OutputStreamReader<MatchingEvent> reader;
     private volatile @Nullable ShardFreshness freshness;
     private long arrivedThrough;
     private final Object lock = new Object();
@@ -87,27 +87,10 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
         for (int i = 0; i < RING; i++) {
             ring[i] = new MutableMatchingEvent();
         }
-        this.reader = new OutputStreamReader(aeron, outputChannel, outputStreamId,
+        this.reader = new OutputStreamReader<>(aeron, outputChannel, outputStreamId, new MatchingEventReader(),
                 (eventNumber, command, event) -> keep(eventNumber, event), this::requestReplay);
-        client.onNewLeader(reader::onNewLeader);
-        client.onRecords(reader::expect);
-        // T-0543: a fence record of this producer with a later epoch fences this process, and a
-        // record of an incarnation that the log did not have before is a log restored under it.
-        reader.onFence((number, producer, epoch) -> fenceRecordSeen(producer, epoch));
-        reader.watchIncarnation(client::logIncarnation, this::incarnationSeen);
-        client.onReplayRefused(reader::replayRefused);
-    }
-
-    private void fenceRecordSeen(final int producer, final int epoch) {
-        synchronized (lock) {
-            client.fenceRecordSeen(producer, epoch);
-        }
-    }
-
-    private void incarnationSeen(final long incarnation) {
-        synchronized (lock) {
-            client.incarnationSeen(incarnation);
-        }
+        // T-0616: the reader's fences and incarnations reach the client under the lock that sends take.
+        client.follow(reader, lock);
     }
 
     /// Connects to a shard. Blocks until a leader accepts the session.
@@ -533,7 +516,7 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// the transport or sends.
     ///
     /// @param listener the listener
-    public void onAck(final ClusterCommandClient.AckListener listener) {
+    public void onAck(final ShardClient.AckListener listener) {
         synchronized (lock) {
             client.onAck(listener);
         }
@@ -631,7 +614,7 @@ public final class ClusterSessionTransport implements Transport<MatchingCommand,
     /// thread that polls or sends, under the transport's lock: it must not block.
     ///
     /// @param listener the listener
-    public void onFenced(final ClusterCommandClient.FenceListener listener) {
+    public void onFenced(final ShardClient.FenceListener listener) {
         synchronized (lock) {
             client.onFenced(listener);
         }

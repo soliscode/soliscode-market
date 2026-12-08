@@ -451,9 +451,17 @@ abstract class ClusteredServiceHarness {
         long refusedFrom;
         long refusedOldest;
         int ackEpoch;
+        /// T-0616: every reply offered while [#capture] is set, copied whole.
+        final List<byte[]> replies = new ArrayList<>();
+        boolean capture;
 
         @Override
         public long offer(final DirectBuffer buffer, final int offset, final int length) {
+            if (capture) {
+                byte[] copy = new byte[length];
+                buffer.getBytes(offset, copy);
+                replies.add(copy);
+            }
             int kind = ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.KIND_OFFSET));
             if (kind == ClusterProtocol.INCARNATION_REPLY) {
                 replyIncarnation = buffer.getLong(offset + ClusterProtocol.REPLY_INCARNATION_OFFSET);

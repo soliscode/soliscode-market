@@ -8,6 +8,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import org.agrona.DirectBuffer;
 
+import com.soliscode.market.api.MatchingEvent;
+
 import io.aeron.Aeron;
 
 /// T-0266 — a market-data process's reader of one shard's output stream: it delivers the stream's
@@ -31,7 +33,7 @@ public final class MarketDataStreamReader implements AutoCloseable {
     public static final long REFRESH_RETRY_NANOS = 5_000_000_000L;
 
     private final ClusterCommandClient client;
-    private final OutputStreamReader reader;
+    private final OutputStreamReader<MatchingEvent> reader;
     private final OutputStreamReader.MarketDataHandler handler;
     private final String endpoint;
     private final long token = ThreadLocalRandom.current().nextLong() | 1L;
@@ -44,8 +46,8 @@ public final class MarketDataStreamReader implements AutoCloseable {
         this.client = clientArg;
         this.handler = handlerArg;
         this.endpoint = outputChannel;
-        this.reader = new OutputStreamReader(aeron, outputChannel, outputStreamId, (number, command, event) -> { },
-                client::requestReplay);
+        this.reader = new OutputStreamReader<>(aeron, outputChannel, outputStreamId, new MatchingEventReader(),
+                (number, command, event) -> { }, client::requestReplay);
         reader.startAtFirstRecordReceived();
         reader.onMarketData(new OutputStreamReader.MarketDataHandler() {
             @Override

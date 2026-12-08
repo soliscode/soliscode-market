@@ -6,7 +6,6 @@ package com.soliscode.market.cluster;
 
 import org.agrona.DirectBuffer;
 
-import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.Transport;
 
 /// ADR 041 — the layout of the messages between the matching cluster and its clients.
@@ -24,7 +23,7 @@ import com.soliscode.market.api.Transport;
 /// | 20 | clientSequence | long: the number of the client's message that the request came from, or 0 (T-0543) |
 /// | 28 | body | per kind |
 ///
-/// Bodies: [#COMMAND] — an SBE `MatchingCommand` ([#COMMAND_LENGTH] bytes) and, for a new order, its
+/// Bodies: [#COMMAND] — an SBE `MatchingCommand` ([MatchingProtocol#COMMAND_LENGTH] bytes) and, for a new order, its
 /// client block behind it (T-0520, below); [#SUSPENDED] — a client block alone;
 /// [#COLLAR] — price protection ordinal (int), width
 /// in basis points (int), collar reference ordinal (int); [#REPLAY] — the first and last event
@@ -44,7 +43,7 @@ import com.soliscode.market.api.Transport;
 ///
 /// **The client block** (T-0520, ADR 054; ADR 041, "The client block in the log entry"): the order
 /// as the gateway accepted it, in `market-api`'s `ClientBlock` layout, at most
-/// [#MAX_BLOCK_LENGTH] bytes. A new order's [#COMMAND] carries it behind the command; the service
+/// [MatchingProtocol#MAX_BLOCK_LENGTH] bytes. A new order's [#COMMAND] carries it behind the command; the service
 /// copies and decodes the command alone. An order that entered suspended has no command: its entry
 /// is a [#SUSPENDED], a numbered request that the service passes by, writing one
 /// [#OUT_SUSPENDED] record with no body. Readers of the log's recording decode the block
@@ -118,15 +117,19 @@ import com.soliscode.market.api.Transport;
 /// [#MIG_ACTIVATED], [#MIG_REFUSED]: target command number (long).
 public final class ClusterProtocol {
 
-    /// Ingress kind: a matching command.
+    /// Ingress kind: a command of the shard's service (T-0616: its body is the service's; a matching
+    /// shard's is laid out in [MatchingProtocol]).
     public static final int COMMAND = 1;
     /// Ingress kind: a market-order collar change (ADR 041 item 2: configuration through the log).
     public static final int COLLAR = 2;
     /// Ingress kind: a consumer asks the leader to publish the output stream again from an event.
     public static final int REPLAY = 3;
     /// Ingress kind: a market-data consumer asks for every book and trading state of the shard (T-0266).
-    /// Kind 4 is the service's state digest.
     public static final int BOOK_REFRESH = 5;
+    /// Ingress kind: a state digest request (T-0616: moved from the matching service). Every member
+    /// computes a CRC of its state, so that a test, or an operator, can check the members agree.
+    /// Changes no state, takes no command number.
+    public static final int DIGEST = 4;
     /// Ingress kind: a consumer asks to be added to the output stream's destinations (T-0266).
     public static final int ADD_OUTPUT_DESTINATION = 6;
     // Kind 7 was FENCE (T-0269) until T-0543: [#OPEN_EPOCH] is the fence now. It is not used again.
@@ -216,16 +219,12 @@ public final class ClusterProtocol {
     /// and the shard closes the sender's session.
     public static final int WRONG_VERSION = 5;
     /// Outcome: done, and nothing changed, because the shard's command numbers are past what a fill
-    /// id holds ([#FILL_ID_COMMAND_LIMIT], T-0511).
+    /// id holds ([MatchingProtocol#FILL_ID_COMMAND_LIMIT], T-0511).
     public static final int EXHAUSTED = 6;
 
     /// Outcome: done, and nothing changed: a [#FORK] whose incarnation is 0 or could be taken for one
     /// the log has had (T-0511), or a request whose length is not one its kind can have (T-0520).
     public static final int REFUSED = 7;
-
-    /// The highest command number a fill id holds (T-0511; `FillIdAllocator`, 39 bits). Past it
-    /// nothing reaches the matching engine.
-    public static final long FILL_ID_COMMAND_LIMIT = (1L << 39) - 1;
 
     /// Offset of the kind.
     public static final int KIND_OFFSET = 0;
@@ -353,13 +352,6 @@ public final class ClusterProtocol {
     /// the client block).
     public static final int MAX_MESSAGE_LENGTH = 2048;
 
-    /// The length of the SBE `MatchingCommand` in a [#COMMAND] (it has no SBE header).
-    public static final int COMMAND_LENGTH = 164;
-
-    /// The longest client block (T-0520): what is left of an entry after its header and the
-    /// command. It is `ClientBlock.MAX_LENGTH`.
-    public static final int MAX_BLOCK_LENGTH = MAX_MESSAGE_LENGTH - HEADER_LENGTH - COMMAND_LENGTH;
-
     /// The longest output-stream record, header included (T-0266; T-0511 made it 1,048 from 1,024,
     /// for the longer header): a market-data record holds a book
     /// snapshot of `market.matching.book-changed-max-depth` levels a side, or a delta of
@@ -372,32 +364,36 @@ public final class ClusterProtocol {
     private ClusterProtocol() {
     }
 
-    /// T-0520: whether an ingress message of at least a header has a length that its kind can have.
-    /// Only lengths are looked at, never a field's value, except the length that an
-    /// [#ADD_OUTPUT_DESTINATION] states for its endpoint.
+    /// T-0616: whether a kind is one that every shard reads alike, whatever its service: the others
+    /// ([#COMMAND] among them) are the service's, and so are their lengths.
+    ///
+    /// @param kind the kind, without its format version
+    /// @return whether the shard reads it
+    public static boolean isShared(final int kind) {
+        return switch (kind) {
+            case INCARNATION, FORK, OPEN_EPOCH, REPLAY, ADD_OUTPUT_DESTINATION, ALIVE, SESSION_LOGON, SESSION_LOGOFF,
+                    DIGEST -> true;
+            default -> false;
+        };
+    }
+
+    /// T-0520: whether an ingress message of a shared kind ([#isShared]), of at least a header, has a
+    /// length that its kind can have. Only lengths are looked at, never a field's value, except the
+    /// length that a session entry or an [#ADD_OUTPUT_DESTINATION] states. T-0616: a kind that is not
+    /// shared is the service's to check; here it is only held to [#MAX_MESSAGE_LENGTH].
     ///
     /// @param kind the message's kind, without its format version
     /// @param buffer the message
     /// @param offset where the message starts
     /// @param length the message's length, header included
-    /// @return whether the service may read the message's body
+    /// @return whether the shard may read the message's body
     public static boolean wholeEntry(final int kind, final DirectBuffer buffer, final int offset, final int length) {
         int body = length - HEADER_LENGTH;
         if (length > MAX_MESSAGE_LENGTH || body < shortestBody(kind)) {
             return false;
         }
-        if (kind == COMMAND) {
-            return body == COMMAND_LENGTH || body >= COMMAND_LENGTH + ClientBlock.MIN_LENGTH;
-        }
-        if (kind == SUSPENDED) {
-            return body <= MAX_BLOCK_LENGTH; // a block alone is no longer than one behind a command
-        }
         if (kind == ALIVE || kind == OPEN_EPOCH) {
             return body == shortestBody(kind); // T-0543: these have one length
-        }
-        if (kind == SUSPENDED_END) {
-            int stated = buffer.getShort(offset + HEADER_LENGTH + Long.BYTES + Integer.BYTES) & 0xFFFF;
-            return stated <= MAX_CLORDID_LENGTH && body == shortestBody(kind) + stated;
         }
         if (kind == SESSION_LOGON || kind == SESSION_LOGOFF) {
             int stated = buffer.getShort(offset + HEADER_LENGTH + Integer.BYTES) & 0xFFFF;
@@ -410,23 +406,17 @@ public final class ClusterProtocol {
         return true;
     }
 
-    /// The shortest body of an ingress kind: what the service reads of it at fixed offsets.
+    /// The shortest body of a shared ingress kind: what the shard reads of it at fixed offsets.
     ///
     /// @param kind the kind
-    /// @return the length; 0 for a kind with no body, and for one this release does not know
+    /// @return the length; 0 for a kind with no body, and for one that is not shared
     static int shortestBody(final int kind) {
         return switch (kind) {
-            case COMMAND -> COMMAND_LENGTH;
-            case SUSPENDED -> ClientBlock.MIN_LENGTH;
-            case COLLAR, MIGRATE_ACTIVATE -> 12;
-            case SUSPENDED_END -> Long.BYTES + Integer.BYTES + Short.BYTES;
             case FORK, REPLAY -> 16;
-            case BOOK_REFRESH, INCARNATION -> 8;
+            case INCARNATION -> 8;
             case OPEN_EPOCH -> 16; // T-0588: the asker's token, then the lease token
             case SESSION_LOGON, SESSION_LOGOFF -> Integer.BYTES + Short.BYTES;
-            case ADD_OUTPUT_DESTINATION, MIGRATE_BEGIN, MIGRATE_FENCE, MIGRATE_CANCEL -> 4;
-            case MIGRATE_LOAD -> 20;
-            case MIGRATE_APPLY -> 20 + COMMAND_LENGTH;
+            case ADD_OUTPUT_DESTINATION -> 4;
             default -> 0;
         };
     }

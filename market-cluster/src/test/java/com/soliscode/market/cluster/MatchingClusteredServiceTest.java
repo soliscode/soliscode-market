@@ -98,7 +98,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(member.service.eventNumber()).isEqualTo(events);
 
         Member restored = new Member(new int[] {MOVING});
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         assertThat(digest(restored)).as("the collar is part of the state").isEqualTo(digest(member));
         // The same number of commands and records, and no collar: a cancel of a move that is not on.
         Member withoutCollar = new Member(new int[] {MOVING});
@@ -186,7 +186,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
                 "aeron:udp?endpoint=b:2");
 
         Member restored = new Member(new int[] {MOVING}, MANUAL, List.of("aeron:udp?endpoint=b:2"));
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         assertThat(restored.service.startDestinations()).as("from the snapshot, once")
                 .containsExactly("aeron:udp?endpoint=b:2");
 
@@ -212,7 +212,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
             fragments.add(copy);
             return 64L;
         }, member.service.snapshotState());
-        MatchingClusteredService.SnapshotAssembler assembler = new MatchingClusteredService.SnapshotAssembler();
+        ShardService.SnapshotAssembler assembler = new ShardService.SnapshotAssembler();
         for (final UnsafeBuffer fragment : fragments) {
             assertThat(assembler.complete()).isFalse();
             assembler.onFragment(fragment, 0, fragment.capacity(), header);
@@ -220,7 +220,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(assembler.complete()).isTrue();
 
         Member restored = new Member(new int[] {MOVING, STAYING}, MANUAL, List.of());
-        restored.service.restoreState(assembler.bytes(), restored.venue);
+        restored.service.restoreState(assembler.bytes());
         restored.epoch = member.epoch; // the marks of the snapshot hold the source's epoch
         assertThat(restored.service.commandNumber()).as("the grant and four requests").isEqualTo(5L);
         assertThat(restored.service.eventNumber()).isEqualTo(member.service.eventNumber());
@@ -257,7 +257,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         Member restored = new Member(new int[] {MOVING});
         long commandsBefore = restored.service.commandNumber();
         long eventsBefore = restored.service.eventNumber();
-        assertThatThrownBy(() -> restored.service.restoreState(out.toByteArray(), restored.venue))
+        assertThatThrownBy(() -> restored.service.restoreState(out.toByteArray()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("version 2").hasMessageContaining("reads version 10 only");
         assertThat(restored.service.commandNumber()).as("nothing of it was read").isEqualTo(commandsBefore);
@@ -292,20 +292,20 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         for (final byte[] bytes : List.of(wrongMagic, newer, beforeFillOrders, beforeVenueMarks, beforeTokens,
                 beforeSessions, beforeGivenEpochs, older, beforeRecording)) {
             Member member = new Member(new int[] {MOVING});
-            assertThatThrownBy(() -> member.service.restoreState(bytes, member.venue))
+            assertThatThrownBy(() -> member.service.restoreState(bytes))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("atching service snapshot");
         }
         Member previous = new Member(new int[] {MOVING});
-        assertThatThrownBy(() -> previous.service.restoreState(beforeGivenEpochs, previous.venue))
+        assertThatThrownBy(() -> previous.service.restoreState(beforeGivenEpochs))
                 .as("T-0543: a snapshot of version 5, whose marks hold the producers' own epochs")
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("version 5")
                 .hasMessageContaining("reads version 10 only");
         Member member = new Member(new int[] {MOVING});
-        assertThatThrownBy(() -> member.service.restoreState(laterCommand, member.venue))
+        assertThatThrownBy(() -> member.service.restoreState(laterCommand))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("venue at command 1, service at 5");
 
         UnsafeBuffer notASnapshot = new UnsafeBuffer(new byte[8]);
-        assertThatThrownBy(() -> new MatchingClusteredService.SnapshotAssembler().onFragment(notASnapshot, 0, 8,
+        assertThatThrownBy(() -> new ShardService.SnapshotAssembler().onFragment(notASnapshot, 0, 8,
                 header)).isInstanceOf(IllegalStateException.class);
     }
 
@@ -640,7 +640,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).as("a later record").isEqualTo(0x7777L);
 
         Member restored = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         assertThat(restored.service.incarnation()).as("the incarnation is in the snapshot").isEqualTo(0x7777L);
         fork(restored, INCARNATION | (1L << 62), 0L);
         assertThat(session.outcome).as("and so is the list of those before").isEqualTo(ClusterProtocol.REFUSED);
@@ -714,7 +714,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         MutableMatchingCommand resting = order(MOVING, 0, 100);
         command(member, 1, resting);
         long restingOrder = resting.orderId();
-        member.service.commandNumberForTest(ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        member.service.commandNumberForTest(MatchingProtocol.FILL_ID_COMMAND_LIMIT);
         assertThat(member.service.commandRangeUsed()).isEqualTo(1.0);
         byte[] venueBefore = venueBytes(member);
         int fillsBefore = member.fills().size();
@@ -722,7 +722,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         MutableMatchingCommand crossing = order(MOVING, 1, 100).clOrdId("C-CROSS");
         command(member, 2, crossing);
         assertThat(session.outcome).as("a done request").isEqualTo(ClusterProtocol.APPLIED);
-        assertThat(session.command).isEqualTo(ClusterProtocol.FILL_ID_COMMAND_LIMIT + 1);
+        assertThat(session.command).isEqualTo(MatchingProtocol.FILL_ID_COMMAND_LIMIT + 1);
         MatchingEvent reject = lastEvent(member);
         assertThat(reject.orderId()).isEqualTo(crossing.orderId());
         assertThat(reject.clOrdId()).as("the command's ClOrdID, copied from its bytes").isEqualTo("C-CROSS");
@@ -889,7 +889,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
                 .isEqualTo(ClusterProtocol.OUT_MIGRATION);
         assertThat(record.getInt(body)).isEqualTo(ClusterProtocol.MIG_TAP);
         assertThat(length).as("subtype, instrument, command number, time, and the command: no block")
-                .isEqualTo(body + 8 + 16 + ClusterProtocol.COMMAND_LENGTH);
+                .isEqualTo(body + 8 + 16 + MatchingProtocol.COMMAND_LENGTH);
         int commandLength = codec.encode(order, encodeBuffer, 0);
         byte[] tapped = new byte[commandLength];
         record.getBytes(body + 8 + 16, tapped);
@@ -930,7 +930,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(record.getLong(ClusterProtocol.OUT_COMMAND_OFFSET)).isEqualTo(3L);
         assertThat(record.getInt(ClusterProtocol.OUT_COUNT_OFFSET)).isEqualTo(1);
         assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
-        assertThat(OutputRecording.isRecord(record, 0, length)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
         assertThat(member.events).as("no processor saw it").hasSize(venueEvents);
         assertThat(venueBytes(member)).as("no book changed").isEqualTo(venueBefore);
 
@@ -938,7 +938,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(session.outcome).as("a resend").isEqualTo(ClusterProtocol.DUPLICATE);
         assertThat(member.service.eventNumber()).isEqualTo(events + 1);
 
-        member.service.commandNumberForTest(ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        member.service.commandNumberForTest(MatchingProtocol.FILL_ID_COMMAND_LIMIT);
         suspended(member, 3, block, block.length);
         assertThat(session.outcome).as("past the fill id's range it is written all the same").isEqualTo(
                 ClusterProtocol.APPLIED);
@@ -952,9 +952,9 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
     @DisplayName("T-0520: a numbered request of a length its kind cannot have is refused unread, on every member")
     void aNumberedRequestOfAWrongLengthIsRefusedUnread() {
         int[][] shortBodies = {
-            {ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH - 1},
-            {ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH + 1},
-            {ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH + ClientBlock.MIN_LENGTH - 1},
+            {ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH - 1},
+            {ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH + 1},
+            {ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH + ClientBlock.MIN_LENGTH - 1},
             {ClusterProtocol.SUSPENDED, 0},
             {ClusterProtocol.SUSPENDED, ClientBlock.MIN_LENGTH - 1},
             {ClusterProtocol.SUSPENDED, ClientBlock.MAX_LENGTH + 1},
@@ -964,7 +964,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
             {ClusterProtocol.MIGRATE_CANCEL, 3},
             {ClusterProtocol.MIGRATE_ACTIVATE, 11},
             {ClusterProtocol.MIGRATE_LOAD, 19},
-            {ClusterProtocol.MIGRATE_APPLY, 20 + ClusterProtocol.COMMAND_LENGTH - 1},
+            {ClusterProtocol.MIGRATE_APPLY, 20 + MatchingProtocol.COMMAND_LENGTH - 1},
             // T-0543: the new entries
             {ClusterProtocol.SUSPENDED_END, 0},
             {ClusterProtocol.SUSPENDED_END, 11},
@@ -1000,7 +1000,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         }
         assertThat(digest(second)).isEqualTo(digest(first));
         Member restored = new Member(new int[] {MOVING});
-        restored.service.restoreState(first.service.snapshotState(), restored.venue);
+        restored.service.restoreState(first.service.snapshotState());
         assertThat(digest(restored)).as("a snapshot after them restores").isEqualTo(digest(first));
     }
 
@@ -1061,21 +1061,21 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
     @Test
     @DisplayName("T-0520: the limits of the protocol and of the client block are one")
     void theProtocolsLimitsAreTheBlocks() {
-        assertThat(ClusterProtocol.MAX_BLOCK_LENGTH).isEqualTo(ClientBlock.MAX_LENGTH);
+        assertThat(MatchingProtocol.MAX_BLOCK_LENGTH).isEqualTo(ClientBlock.MAX_LENGTH);
         assertThat(codec.encode(order(MOVING, 0, 100), encodeBuffer, 0)).as("the SBE command, with no header")
-                .isEqualTo(ClusterProtocol.COMMAND_LENGTH);
-        assertThat(ClusterProtocol.HEADER_LENGTH + ClusterProtocol.COMMAND_LENGTH + ClientBlock.MAX_LENGTH)
+                .isEqualTo(MatchingProtocol.COMMAND_LENGTH);
+        assertThat(ClusterProtocol.HEADER_LENGTH + MatchingProtocol.COMMAND_LENGTH + ClientBlock.MAX_LENGTH)
                 .isEqualTo(ClusterProtocol.MAX_MESSAGE_LENGTH);
         assertThat(ClusterProtocol.FORMAT_VERSION).as("T-0606's formats").isEqualTo(6);
-        assertThat(ClusterProtocol.MAX_BLOCK_LENGTH).as("the header grew by the client's sequence number")
+        assertThat(MatchingProtocol.MAX_BLOCK_LENGTH).as("the header grew by the client's sequence number")
                 .isEqualTo(1856);
         assertThat(ClusterProtocol.HEADER_LENGTH).isEqualTo(28);
         assertThat(ClusterProtocol.CLIENT_SEQUENCE_OFFSET).isEqualTo(20);
-        assertThat(ClusterProtocol.wholeEntry(ClusterProtocol.ALIVE, ingress, 0, ClusterProtocol.HEADER_LENGTH))
+        assertThat(MatchingProtocol.wholeEntry(ClusterProtocol.ALIVE, ingress, 0, ClusterProtocol.HEADER_LENGTH))
                 .isTrue();
-        assertThat(ClusterProtocol.wholeEntry(MatchingClusteredService.DIGEST, ingress, 0,
+        assertThat(MatchingProtocol.wholeEntry(MatchingClusteredService.DIGEST, ingress, 0,
                 ClusterProtocol.HEADER_LENGTH)).isTrue();
-        assertThat(ClusterProtocol.wholeEntry(99, ingress, 0, ClusterProtocol.HEADER_LENGTH))
+        assertThat(MatchingProtocol.wholeEntry(99, ingress, 0, ClusterProtocol.HEADER_LENGTH))
                 .as("an unknown kind is left to the service, which ignores it").isTrue();
     }
 
@@ -1118,7 +1118,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).isEqualTo(INCARNATION);
         assertThat(record.getInt(ClusterProtocol.OUT_SHARD_OFFSET)).isEqualTo(3);
         assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
-        assertThat(OutputRecording.isRecord(record, 0, length)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
         assertThat(member.events).as("the venue saw nothing").isEmpty();
 
         command(member, 1, order(MOVING, 0, 100));
@@ -1197,7 +1197,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(member.open(PRODUCER + 1)).as("another producer is still served").isEqualTo(1);
         assertThat(member.service.commandNumber()).isEqualTo(commands + 2);
         Member restored = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         int offers = session.grantOffers;
         ingress.putLong(ClusterProtocol.HEADER_LENGTH, 0x5555L);
         restored.controlOpen();
@@ -1281,7 +1281,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         member.logNanos = -1L;
 
         Member restored = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         commandIn(restored, given, 1, order(MOVING, 0, 100));
         assertThat(session.outcome).as("the mark came back").isEqualTo(ClusterProtocol.DUPLICATE);
         commandIn(restored, old, 2, order(MOVING, 0, 101));
@@ -1293,7 +1293,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(digest(restored)).isNotZero();
 
         Member twin = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
-        twin.service.restoreState(member.service.snapshotState(), twin.venue);
+        twin.service.restoreState(member.service.snapshotState());
         assertThat(canonicalDigest(twin)).as("two members restored from it are the same").isEqualTo(
                 canonicalDigest(member));
     }
@@ -1379,7 +1379,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
             assertThat(record.getLong(ClusterProtocol.OUT_COMMAND_OFFSET)).isEqualTo(commands + 1);
             assertThat(record.getInt(ClusterProtocol.OUT_COUNT_OFFSET)).isEqualTo(1);
             assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
-            assertThat(OutputRecording.isRecord(record, 0, length)).isTrue();
+            assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
 
             bodyLength = body(entry[0]);
             member.send(entry[0], request, bodyLength);
@@ -1420,7 +1420,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(ClusterProtocol.MAX_CLORDID_LENGTH).isEqualTo(64);
 
         // Past the fill id's range they are written all the same: the engine has no part in them.
-        member.service.commandNumberForTest(ClusterProtocol.FILL_ID_COMMAND_LIMIT);
+        member.service.commandNumberForTest(MatchingProtocol.FILL_ID_COMMAND_LIMIT);
         for (final int[] entry : entries) {
             long before = member.service.eventNumber();
             member.send(entry[0], ++request, body(entry[0]));
@@ -1429,7 +1429,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         }
 
         Member restored = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         assertThat(canonicalDigest(restored)).as("a snapshot after them restores").isEqualTo(canonicalDigest(member));
     }
 
@@ -1480,7 +1480,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         long snapshotAt = member.service.eventNumber();
 
         Member restored = new Member(new int[] {MOVING}, MANUAL, List.of(), false);
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         restored.epoch = member.epoch;
         restored.service.onRoleChange(Cluster.Role.LEADER);
         command(restored, 3, order(MOVING, 0, 102));

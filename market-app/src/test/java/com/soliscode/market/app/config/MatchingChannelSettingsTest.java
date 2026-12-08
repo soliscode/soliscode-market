@@ -18,8 +18,8 @@ import org.springframework.core.convert.support.ConfigurableConversionService;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
-import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.cluster.ClusterSessionTransport;
+import com.soliscode.market.cluster.ShardClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -51,11 +51,11 @@ class MatchingChannelSettingsTest {
 
         verify(shard).stopAtRestore();
         verify(shard).aliveEvery(3_000_000_000L);
-        ArgumentCaptor<ClusterCommandClient.FenceListener> listener =
-                ArgumentCaptor.forClass(ClusterCommandClient.FenceListener.class);
+        ArgumentCaptor<ShardClient.FenceListener> listener =
+                ArgumentCaptor.forClass(ShardClient.FenceListener.class);
         verify(shard).onFenced(listener.capture());
-        listener.getValue().onFenced(ClusterCommandClient.Fenced.LOG_RESTORED);
-        listener.getValue().onFenced(ClusterCommandClient.Fenced.NEWER_EPOCH);
+        listener.getValue().onFenced(ShardClient.Fenced.LOG_RESTORED);
+        listener.getValue().onFenced(ShardClient.Fenced.NEWER_EPOCH);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (exits.isEmpty() && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(5);
@@ -70,7 +70,7 @@ class MatchingChannelSettingsTest {
         ClusterSessionTransport fencedShard = mock(ClusterSessionTransport.class);
         MatchingChannelCluster.watch(new ClusterSessionTransport[] {fencedShard}, gateway, fencedGuard, "session");
         verify(fencedShard).onFenced(listener.capture());
-        listener.getValue().onFenced(ClusterCommandClient.Fenced.NEWER_EPOCH);
+        listener.getValue().onFenced(ShardClient.Fenced.NEWER_EPOCH);
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (fencedExits.isEmpty() && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(5);
@@ -85,7 +85,7 @@ class MatchingChannelSettingsTest {
         verify(admin, never()).stopAtRestore();
         verify(admin, never()).aliveEvery(anyLong());
         verify(admin).onFenced(listener.capture());
-        assertThatCode(() -> listener.getValue().onFenced(ClusterCommandClient.Fenced.NEWER_EPOCH))
+        assertThatCode(() -> listener.getValue().onFenced(ShardClient.Fenced.NEWER_EPOCH))
                 .doesNotThrowAnyException();
     }
 

@@ -6,7 +6,7 @@ package com.soliscode.market.aggregation;
 
 import java.util.List;
 
-import com.soliscode.market.cluster.MatchingClusterMember;
+import com.soliscode.market.cluster.ShardMember;
 
 /// T-0539 (ADR 055) — where a shard's members are: the host of each member, by member id, and the
 /// cluster's base port. A member's archive and ingress are found from them by the member's port
@@ -75,6 +75,6 @@ public record ShardSource(List<String> hosts, int basePort) {
     ///
     /// @return `id=host:port,...`
     public String ingressEndpoints() {
-        return MatchingClusterMember.Spec.ingressEndpoints(hosts, basePort);
+        return ShardMember.Spec.ingressEndpoints(hosts, basePort);
     }
 }

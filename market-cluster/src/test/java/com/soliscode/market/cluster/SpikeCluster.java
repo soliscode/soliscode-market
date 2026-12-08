@@ -43,7 +43,7 @@ public final class SpikeCluster implements AutoCloseable {
     private final int ringCapacity;
     private final int basePort;
     private final int outputPort;
-    private final MatchingClusterMember.Spec[] specs;
+    private final ShardMember.Spec[] specs;
     private final @Nullable MatchingClusterMember[] members;
     /// T-0533: the term length of the members' output recordings; a test of a stalled recorder
     /// makes it small before it restarts a member.
@@ -134,10 +134,10 @@ public final class SpikeCluster implements AutoCloseable {
         for (int i = 0; i < memberCountArg; i++) {
             hosts.add(HOST);
         }
-        this.specs = new MatchingClusterMember.Spec[memberCountArg];
+        this.specs = new ShardMember.Spec[memberCountArg];
         this.members = new MatchingClusterMember[memberCountArg];
         for (int i = 0; i < memberCountArg; i++) {
-            specs[i] = new MatchingClusterMember.Spec(i, List.copyOf(hosts), basePort,
+            specs[i] = new ShardMember.Spec(i, List.copyOf(hosts), basePort,
                     dirArg.resolve("member-" + i).toFile(), true, idleArg, heartbeatTimeoutMsArg);
         }
         for (int i = 0; i < memberCountArg; i++) {
@@ -250,7 +250,7 @@ public final class SpikeCluster implements AutoCloseable {
     /// @param producerId the producer
     /// @param listener receives acks
     /// @return the client
-    public ClusterCommandClient client(final int producerId, final ClusterCommandClient.AckListener listener) {
+    public ClusterCommandClient client(final int producerId, final ShardClient.AckListener listener) {
         return ClusterCommandClient.connect(clientAeronDirectory(), ingressEndpoints(),
                 "aeron:udp?endpoint=" + HOST + ":0", producerId, 1 << 16,
                 Duration.ofMillis(Math.max(500, heartbeatTimeoutMs)).toNanos(), listener);
@@ -364,7 +364,7 @@ public final class SpikeCluster implements AutoCloseable {
         this.outputRetentionNanos = nanos;
     }
 
-    private void launch(final int index, final MatchingClusterMember.Spec spec) {
+    private void launch(final int index, final ShardMember.Spec spec) {
         MatchingClusteredService service = new MatchingClusteredService(venue, outputChannel(), OUTPUT_STREAM_ID,
                 ringCapacity);
         if (venue instanceof SpikeVenue spike) {
@@ -376,7 +376,7 @@ public final class SpikeCluster implements AutoCloseable {
                         logTermLength, outputRetentionNanos));
     }
 
-    private static int freePortBlock(final int size) {
+    static int freePortBlock(final int size) {
         for (int attempt = 0; attempt < 50; attempt++) {
             int base = 20_000 + 50 * ThreadLocalRandom.current().nextInt(400);
             if (free(base, size)) {

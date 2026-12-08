@@ -119,7 +119,7 @@ final class SpikeProcesses implements AutoCloseable {
     ///
     /// @return the endpoints
     String ingressEndpoints() {
-        return MatchingClusterMember.Spec.ingressEndpoints(java.util.Collections.nCopies(memberCount, "localhost"),
+        return ShardMember.Spec.ingressEndpoints(java.util.Collections.nCopies(memberCount, "localhost"),
                 basePort);
     }
 
@@ -135,7 +135,7 @@ final class SpikeProcesses implements AutoCloseable {
     /// @param producerId the producer
     /// @param listener receives acks
     /// @return the client
-    ClusterCommandClient client(final int producerId, final ClusterCommandClient.AckListener listener) {
+    ClusterCommandClient client(final int producerId, final ShardClient.AckListener listener) {
         return ClusterCommandClient.connect(clientDriver.aeronDirectoryName(), ingressEndpoints(),
                 "aeron:udp?endpoint=localhost:0", producerId, 1 << 16,
                 Duration.ofMillis(Math.max(500, heartbeatTimeoutMs)).toNanos(), listener);

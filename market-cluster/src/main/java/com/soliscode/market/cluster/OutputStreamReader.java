@@ -6,7 +6,6 @@ package com.soliscode.market.cluster;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
@@ -17,8 +16,6 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.transport.codec.sbe.SbeCodec;
 
 import io.aeron.Aeron;
 import io.aeron.Subscription;
@@ -36,7 +33,9 @@ import io.aeron.logbuffer.Header;
 /// leader's last events may never have arrived.
 ///
 /// Thread safety: one thread.
-public final class OutputStreamReader implements AutoCloseable {
+///
+/// @param <E> the service's event (T-0616)
+public final class OutputStreamReader<E> implements AutoCloseable {
 
     /// Asks the leader for part of the stream again.
     @FunctionalInterface
@@ -54,15 +53,17 @@ public final class OutputStreamReader implements AutoCloseable {
     public static final int HOLD = 8192;
 
     /// Receives each event, once, in order.
+    ///
+    /// @param <E> the service's event
     @FunctionalInterface
-    public interface EventHandler {
+    public interface EventHandler<E> {
 
         /// One event of the stream.
         ///
         /// @param eventNumber its number
         /// @param commandNumber the command it came from
         /// @param event the event; valid only during the call
-        void onEvent(long eventNumber, long commandNumber, MatchingEvent event);
+        void onEvent(long eventNumber, long commandNumber, E event);
     }
 
     /// Receives the stream's migration records ([ClusterProtocol#OUT_MIGRATION]), once each, in
@@ -132,14 +133,13 @@ public final class OutputStreamReader implements AutoCloseable {
     private static final long START_AT_NEXT = -2L;
 
     private final Subscription subscription;
-    private final EventHandler handler;
+    private final EventHandler<E> handler;
+    /// T-0616: the service's events.
+    private final EventReader<E> events;
     private final ReplayRequester replayRequester;
     private final UnsafeBuffer held = new UnsafeBuffer(BufferUtil.allocateDirectAligned(HOLD * SLOT, 64));
     private final long[] heldNumbers = new long[HOLD];
     private final int[] heldLengths = new int[HOLD];
-    private final SbeCodec codec = new SbeCodec();
-    private final ByteBuffer decodeBuffer = BufferUtil.allocateDirectAligned(ClusterProtocol.MAX_RECORD_LENGTH, 64);
-    private final UnsafeBuffer decodeView = new UnsafeBuffer(decodeBuffer);
     private final FragmentHandler fragmentHandler = this::onFragment;
     private volatile boolean newImage;
     private MigrationHandler migrationHandler = (number, subtype, instrumentId, buffer, offset, length) -> { };
@@ -182,15 +182,18 @@ public final class OutputStreamReader implements AutoCloseable {
     /// @param aeron the consumer's Aeron client
     /// @param channel the stream's channel at this consumer
     /// @param streamId its stream id
+    /// @param eventsArg T-0616: reads the service's events from their records
     /// @param handlerArg receives the events
     /// @param replayRequesterArg asks the leader for the stream from an event number (through the
     ///        cluster log); returns whether the request was sent
     public OutputStreamReader(final Aeron aeron, final String channel, final int streamId,
-            final EventHandler handlerArg, final ReplayRequester replayRequesterArg) {
+            final EventReader<E> eventsArg, final EventHandler<E> handlerArg,
+            final ReplayRequester replayRequesterArg) {
         // A publication's records offered before this consumer's image connected never reach it:
         // when an image connects, ask for everything after the last record delivered.
         this.subscription = aeron.addSubscription(channel, streamId, image -> newImage = true, image -> { });
         this.handler = handlerArg;
+        this.events = eventsArg;
         this.replayRequester = replayRequesterArg;
     }
 
@@ -593,8 +596,7 @@ public final class OutputStreamReader implements AutoCloseable {
             }
         }
         long command = buffer.getLong(offset + ClusterProtocol.OUT_COMMAND_OFFSET);
-        decodeView.putBytes(0, buffer, body, length - ClusterProtocol.OUT_BODY_OFFSET);
-        handler.onEvent(number, command, codec.decode(decodeBuffer, 0));
+        handler.onEvent(number, command, events.read(buffer, body, length - ClusterProtocol.OUT_BODY_OFFSET));
     }
 
     private void requestReplay(final long to, final boolean force) {

@@ -19,9 +19,9 @@ import org.springframework.core.env.Profiles;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.cluster.ClusterProtocol;
 import com.soliscode.market.cluster.ClusterSessionTransport;
+import com.soliscode.market.cluster.ShardClient;
 import com.soliscode.market.cluster.ShardFreshness;
 import com.soliscode.market.cluster.ShardedClusterTransport;
 
@@ -182,13 +182,13 @@ public final class MatchingChannelCluster implements AutoCloseable {
     /// T-0543: a fenced producer stops its process, with a status of its own. Called on a thread that
     /// polls or sends, under the transport's lock: the exit runs on a thread of its own.
     private static void fenced(final @Nullable AeronClientTerminationGuard guard, final String name,
-            final ClusterCommandClient.Fenced reason) {
+            final ShardClient.Fenced reason) {
         if (guard == null) {
             LOG.error("Matching channel ({}): the producer is fenced ({}), and sends nothing more", name, reason);
             return;
         }
         // T-0522 (ADR 057, section 7): 71 for a fence only; a restored log is a stop to read back (72).
-        if (reason == ClusterCommandClient.Fenced.LOG_RESTORED) {
+        if (reason == ShardClient.Fenced.LOG_RESTORED) {
             guard.stopToReadBack(name + ": the shard's log was restored under this process");
         } else {
             guard.stopFenced(name + ": another process of this producer has opened a newer epoch");

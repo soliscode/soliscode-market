@@ -24,6 +24,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.cluster.ClusterProtocol;
+import com.soliscode.market.cluster.MatchingEventReader;
 import com.soliscode.market.cluster.OutputRecordingException;
 import com.soliscode.market.cluster.OutputRecordingReader;
 import com.soliscode.market.test.SharedPortAllocator;
@@ -246,7 +247,7 @@ class FailoverRtoSystemTest {
                             assertThat(entry.kind()).isEqualTo(ClusterProtocol.COMMAND);
                             found.add(block);
                         }
-                    })) {
+                    }, MatchingEventReader.SHORTEST_BODY)) {
             // The member is stopped, so its recording ends: the reader then says that the archive
             // ended the replay. What was found by then is the answer, and the caller tries the next member.
             try {

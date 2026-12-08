@@ -36,6 +36,7 @@ import com.soliscode.market.cluster.MatchingClusterMember;
 import com.soliscode.market.cluster.MatchingClusteredService;
 import com.soliscode.market.cluster.MatchingVenue;
 import com.soliscode.market.cluster.OutputRecorder;
+import com.soliscode.market.cluster.ShardMember;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.BookChangedBufferPool;
 import com.soliscode.market.matching.FillEntryPool;
@@ -345,7 +346,7 @@ public class ClusterMemberConfiguration {
         String shardPrefix = shard == 0 ? "" : "shard-" + shard + ".";
         int memberId = Integer.parseInt(required(environment, "member-id"));
         List<String> hosts = List.of(required(environment, "hosts").split(","));
-        MatchingClusterMember.Spec spec = new MatchingClusterMember.Spec(memberId, hosts,
+        ShardMember.Spec spec = new ShardMember.Spec(memberId, hosts,
                 Integer.parseInt(required(environment, shardPrefix + "base-port")),
                 new File(required(environment, shardPrefix + "dir")), false,
                 environment.getProperty(PREFIX + "idle", "backoff"),

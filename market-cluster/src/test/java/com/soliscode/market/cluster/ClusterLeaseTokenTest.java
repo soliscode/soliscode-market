@@ -53,7 +53,7 @@ class ClusterLeaseTokenTest {
             SpikeCluster.await(() -> gateway.unacknowledged() == 0, TIMEOUT, gateway::poll, "the firm's order");
 
             List<Integer> oldOutcomes = new ArrayList<>();
-            List<ClusterCommandClient.Fenced> oldTold = new ArrayList<>();
+            List<ShardClient.Fenced> oldTold = new ArrayList<>();
             ClusterCommandClient old = decider(cluster, 5L, oldOutcomes, oldTold);
             assertThat(old.send(breach(BreachAction.ALERT))).isEqualTo(1L);
             SpikeCluster.await(() -> old.unacknowledged() == 0, TIMEOUT, old::poll, "the old holder's state");
@@ -68,17 +68,17 @@ class ClusterLeaseTokenTest {
             old.send(breach(BreachAction.REJECT_NEW));
             SpikeCluster.await(old::fenced, TIMEOUT, old::poll, "the old holder to be refused");
             assertThat(oldOutcomes).containsOnly(ClusterProtocol.STALE_EPOCH);
-            assertThat(oldTold).containsExactly(ClusterCommandClient.Fenced.NEWER_EPOCH);
+            assertThat(oldTold).containsExactly(ShardClient.Fenced.NEWER_EPOCH);
             assertThat(service.commandNumber()).as("nothing of the old holder was applied").isEqualTo(commands);
 
             // The old holder's open, made again under its lower token, lands after the new holder's.
-            List<ClusterCommandClient.Fenced> lateTold = new ArrayList<>();
+            List<ShardClient.Fenced> lateTold = new ArrayList<>();
             ClusterCommandClient late = cluster.client(DECIDER, (request, outcome, command) -> { });
             late.leaseToken(5L);
             late.onFenced(lateTold::add);
             late.openEpoch();
             SpikeCluster.await(late::fenced, TIMEOUT, late::poll, "the late open to be refused");
-            assertThat(lateTold).containsExactly(ClusterCommandClient.Fenced.SUPERSEDED);
+            assertThat(lateTold).containsExactly(ShardClient.Fenced.SUPERSEDED);
             assertThat(late.epoch()).as("given no epoch").isZero();
             assertThat(service.commandNumber()).as("no grant, no command number").isEqualTo(commands);
 
@@ -108,7 +108,7 @@ class ClusterLeaseTokenTest {
     }
 
     private static ClusterCommandClient decider(final SpikeCluster cluster, final long token,
-            final List<Integer> outcomes, final List<ClusterCommandClient.Fenced> told) {
+            final List<Integer> outcomes, final List<ShardClient.Fenced> told) {
         ClusterCommandClient client = cluster.client(DECIDER, (request, outcome, command) -> outcomes.add(outcome));
         client.leaseToken(token);
         client.onFenced(told::add);

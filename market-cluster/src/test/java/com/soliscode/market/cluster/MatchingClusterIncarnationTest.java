@@ -22,6 +22,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.VenueIds;
 
 import io.aeron.archive.client.AeronArchive;
@@ -126,7 +127,7 @@ class MatchingClusterIncarnationTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Ids kept = new Ids();
-            OutputStreamReader reader = reader(cluster, client, kept);
+            OutputStreamReader<MatchingEvent> reader = reader(cluster, client, kept);
             Runnable work = () -> {
                 client.poll();
                 reader.poll(256);
@@ -242,7 +243,8 @@ class MatchingClusterIncarnationTest {
             try (AeronArchive archive = cluster.archive(0);
                     OutputRecordingReader blocks = OutputRecordingReader.openWithBlocks(archive,
                             cluster.replayChannel(0), 4350, 4351, MatchingClusterClientBlockTest.logRecording(cluster,
-                                    0), lostPlace, (place, buffer, offset, length, entry) -> given.add(place))) {
+                                    0), lostPlace, (place, buffer, offset, length, entry) -> given.add(place),
+                                            MatchingEventReader.SHORTEST_BODY)) {
                 assertThatThrownBy(() -> SpikeCluster.await(() -> {
                     blocks.poll();
                     return false;
@@ -386,7 +388,7 @@ class MatchingClusterIncarnationTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
             Ids ids = new Ids();
-            OutputStreamReader reader = reader(cluster, client, ids);
+            OutputStreamReader<MatchingEvent> reader = reader(cluster, client, ids);
             Runnable work = () -> {
                 client.poll();
                 reader.poll(256);
@@ -407,7 +409,7 @@ class MatchingClusterIncarnationTest {
         ClusterCommandClient client = cluster.client(1, (request, outcome, command) -> { });
         Ids ids = new Ids();
         ids.fromEvent = fromEvent;
-        OutputStreamReader reader = reader(cluster, client, ids);
+        OutputStreamReader<MatchingEvent> reader = reader(cluster, client, ids);
         Runnable work = () -> {
             client.poll();
             reader.poll(256);
@@ -423,8 +425,8 @@ class MatchingClusterIncarnationTest {
     private static OutputStreamReader reader(final SpikeCluster cluster, final ClusterCommandClient client,
             final Ids ids) {
         OutputStreamReader[] own = new OutputStreamReader[1];
-        own[0] = new OutputStreamReader(cluster.clientAeron(), cluster.outputChannel(),
-                SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> {
+        own[0] = new OutputStreamReader<>(cluster.clientAeron(), cluster.outputChannel(),
+                SpikeCluster.OUTPUT_STREAM_ID, new MatchingEventReader(), (eventNumber, command, event) -> {
                     if (eventNumber <= ids.fromEvent) {
                         return;
                     }

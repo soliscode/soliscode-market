@@ -76,7 +76,8 @@ class MatchingClusterOutputRetentionTest {
     /// file being removed is refused by the archive, and a reader then passes the member by and asks again).
     private static long firstRecord(final SpikeCluster cluster, final int member) {
         try (AeronArchive archive = cluster.archive(member)) {
-            return MemberRecordings.survey(archive, cluster.replayChannel(member), 4370 + member).firstRecordNumber();
+            return MemberRecordings.survey(archive, cluster.replayChannel(member), 4370 + member,
+                    MatchingEventReader.SHORTEST_BODY).firstRecordNumber();
         } catch (final io.aeron.exceptions.AeronException e) {
             return 0L;
         }

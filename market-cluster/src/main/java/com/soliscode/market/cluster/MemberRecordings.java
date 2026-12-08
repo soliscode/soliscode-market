@@ -75,20 +75,23 @@ public final class MemberRecordings {
     /// @param archive a client of the member's archive
     /// @param replayChannel the channel on which the archive replays to the caller
     /// @param replayStreamId its stream
+    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
+    ///        (a matching shard's is [MatchingEventReader#SHORTEST_BODY])
     /// @return what the archive holds
     /// @throws OutputRecordingException with [OutputRecordingException.Reason#UNAVAILABLE] if the
     ///         member has no output recording, or several, or names no log recording, or several
-    public static Survey survey(final AeronArchive archive, final String replayChannel, final int replayStreamId) {
+    public static Survey survey(final AeronArchive archive, final String replayChannel, final int replayStreamId,
+            final int eventBody) {
         MemberArchive reader = MemberArchive.ofClient(archive.context().aeron(), archive, replayChannel,
                 replayStreamId);
         try {
-            return survey(archive, reader);
+            return survey(archive, reader, eventBody);
         } finally {
             reader.close();
         }
     }
 
-    private static Survey survey(final AeronArchive archive, final MemberArchive reader) {
+    private static Survey survey(final AeronArchive archive, final MemberArchive reader, final int eventBody) {
         List<MemberArchive.Recording> output = new ArrayList<>(reader.find(OutputRecording.ALIAS_PREFIX,
                 OutputRecording.STREAM_ID));
         if (output.size() != 1) {
@@ -103,7 +106,7 @@ public final class MemberRecordings {
             reader.replay(recording.recordingId(), recording.startPosition(),
                     Math.min(end, recording.startPosition() + recording.termLength()),
                     (buffer, offset, length, header) -> {
-                        if (OutputRecording.isRecord(buffer, offset, length)) {
+                        if (OutputRecording.isRecord(buffer, offset, length, eventBody)) {
                             first[0] = buffer.getLong(offset + ClusterProtocol.OUT_EVENT_OFFSET);
                         }
                         return false; // the first message only
@@ -121,11 +124,13 @@ public final class MemberRecordings {
     /// @param archive a client of the member's archive
     /// @param replayChannel the channel on which the archive replays to the caller
     /// @param replayStreamId its stream
+    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
+    ///        (a matching shard's is [MatchingEventReader#SHORTEST_BODY])
     /// @return the last record's number, 0 if the recording holds none
     /// @throws OutputRecordingException with [OutputRecordingException.Reason#UNAVAILABLE] if the
     ///         member has no output recording, or several
     public static long lastRecordNumber(final AeronArchive archive, final String replayChannel,
-            final int replayStreamId) {
+            final int replayStreamId, final int eventBody) {
         MemberArchive reader = MemberArchive.ofClient(archive.context().aeron(), archive, replayChannel,
                 replayStreamId);
         try {
@@ -135,7 +140,8 @@ public final class MemberRecordings {
                 throw new OutputRecordingException(OutputRecordingException.Reason.UNAVAILABLE, "the member's "
                         + "archive holds " + output.size() + " output recordings");
             }
-            OutputRecording.End last = OutputRecording.readEnd(reader, output.get(0), end(archive, output.get(0)));
+            OutputRecording.End last = OutputRecording.readEnd(reader, output.get(0), end(archive, output.get(0)),
+                    eventBody);
             return last == null ? 0L : last.number();
         } catch (final RecordingRefusedException e) {
             throw new OutputRecordingException(OutputRecordingException.Reason.UNAVAILABLE, "the end of the "

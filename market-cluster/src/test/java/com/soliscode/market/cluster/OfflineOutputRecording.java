@@ -71,7 +71,8 @@ final class OfflineOutputRecording implements AutoCloseable {
     /// The recording's last record.
     OutputRecording.End end() {
         MemberArchive.Recording recording = recording();
-        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition());
+        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition(),
+                MatchingEventReader.SHORTEST_BODY);
         if (end == null) {
             throw new IllegalStateException("the recording is empty");
         }
@@ -86,7 +87,7 @@ final class OfflineOutputRecording implements AutoCloseable {
     long appendLostEnd(final int count) {
         MemberArchive.Recording recording = recording();
         OutputRecording.End end = end();
-        OutputStream lost = new OutputStream(64);
+        OutputStream lost = new OutputStream(64, new MatchingEventWriter());
         lost.shard(end.record().getInt(ClusterProtocol.OUT_SHARD_OFFSET));
         lost.incarnation(end.record().getLong(ClusterProtocol.OUT_INCARNATION_OFFSET));
         lost.restoreEventNumber(end.number());

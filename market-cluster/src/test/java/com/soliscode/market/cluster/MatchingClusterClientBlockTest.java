@@ -321,7 +321,7 @@ class MatchingClusterClientBlockTest {
                             cluster.replayChannel(0), 4326, 4336, logRecording(cluster, 0), justBefore,
                             (place, buffer, offset, length, entry) -> {
                                 throw new AssertionError("record " + place.recordNumber() + " was delivered");
-                            })) {
+                            }, MatchingEventReader.SHORTEST_BODY)) {
                 assertThat(reader.lastDelivered()).isEqualTo(justBefore);
                 assertThatThrownBy(() -> SpikeCluster.await(() -> {
                     reader.poll();
@@ -799,7 +799,7 @@ class MatchingClusterClientBlockTest {
                             reads.add(new Read(place, ClusterProtocol.kindOf(buffer.getInt(offset
                                     + ClusterProtocol.OUT_KIND_OFFSET)), entry));
                             last[0] = place.recordNumber();
-                        })) {
+                        }, MatchingEventReader.SHORTEST_BODY)) {
             SpikeCluster.await(() -> {
                 reader.poll();
                 return last[0] >= through;

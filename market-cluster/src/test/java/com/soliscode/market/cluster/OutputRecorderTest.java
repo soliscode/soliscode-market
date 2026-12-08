@@ -145,7 +145,8 @@ class OutputRecorderTest {
                 dir.resolve("archive").toFile(), () -> false);
         MemberArchive.Recording recording = member.describe(recordingId);
 
-        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition());
+        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition(),
+                MatchingEventReader.SHORTEST_BODY);
 
         assertThat(end).isNotNull();
         assertThat(end.number()).isEqualTo(3L);
@@ -158,7 +159,7 @@ class OutputRecorderTest {
     @Test
     @DisplayName("T-0543: a recording with a fence, session, alive and suspended-end record is read, and its end found")
     void aRecordingWithTheNewRecordsIsRead() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.incarnation(THIS_LOG);
         List<byte[]> records = new ArrayList<>();
         stream.beginEntry(1L, 100L);
@@ -179,7 +180,8 @@ class OutputRecorderTest {
                 dir.resolve("archive").toFile(), () -> false);
         MemberArchive.Recording recording = member.describe(recordingId);
 
-        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition());
+        OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition(),
+                MatchingEventReader.SHORTEST_BODY);
         assertThat(end).isNotNull();
         assertThat(end.number()).as("the last record, an alive entry's, is a whole record").isEqualTo(6L);
         assertThat(end.position()).isEqualTo(recording.stopPosition());
@@ -190,7 +192,7 @@ class OutputRecorderTest {
                 (place, buffer, offset, length) -> {
                     delivered.add(ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)));
                     positions.add(place.logPosition());
-                })) {
+                }, MatchingEventReader.SHORTEST_BODY)) {
             await(() -> {
                 reader.poll();
                 return delivered.size() >= 6;
@@ -207,7 +209,7 @@ class OutputRecorderTest {
     void aReaderThatStopsStaysStopped() {
         // Records 1 to 4 of this log, a fork as record 5 with the restore boundary before record 4's
         // entry, then two records of the new incarnation.
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.incarnation(THIS_LOG);
         List<byte[]> records = new ArrayList<>();
         for (long number = 1; number <= 4; number++) {
@@ -228,7 +230,8 @@ class OutputRecorderTest {
         List<Long> delivered = new ArrayList<>();
 
         try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4390, null,
-                (place, buffer, offset, length) -> delivered.add(place.recordNumber()))) {
+                (place, buffer, offset, length) -> delivered.add(place.recordNumber()),
+                MatchingEventReader.SHORTEST_BODY)) {
             OutputRecordingException stopped = null;
             long deadline = System.nanoTime() + 20_000_000_000L;
             while (stopped == null && System.nanoTime() < deadline) {
@@ -259,7 +262,7 @@ class OutputRecorderTest {
         OutputRecordingException unavailable = null;
         for (int attempt = 0; attempt < 200 && unavailable == null; attempt++) {
             try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4391 + attempt,
-                    null, (place, buffer, offset, length) -> { }, 0L)) {
+                    null, (place, buffer, offset, length) -> { }, MatchingEventReader.SHORTEST_BODY, 0L)) {
                 reader.poll();
             } catch (final OutputRecordingException e) {
                 unavailable = e;
@@ -275,7 +278,8 @@ class OutputRecorderTest {
         for (int attempt = 0; attempt < 200 && !latched; attempt++) {
             List<Long> delivered = new ArrayList<>();
             try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4700 + attempt,
-                    null, (place, buffer, offset, length) -> delivered.add(place.recordNumber()), 0L)) {
+                    null, (place, buffer, offset, length) -> delivered.add(place.recordNumber()),
+                            MatchingEventReader.SHORTEST_BODY, 0L)) {
                 OutputRecordingException first = stopOf(reader);
                 if (first != null) {
                     long until = System.nanoTime() + 300_000_000L;
@@ -300,7 +304,7 @@ class OutputRecorderTest {
     }
 
     private static List<byte[]> records(final int count) {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.incarnation(THIS_LOG);
         List<byte[]> records = new ArrayList<>();
         for (long number = 1; number <= count; number++) {
@@ -324,13 +328,13 @@ class OutputRecorderTest {
         service.createVenue();
         service.incarnationForTest(THIS_LOG);
         return new OutputRecorder(new OutputRecorder.Settings(0, driver.mediaDriver().aeronDirectoryName(),
-                archiveClient, new File(dir.toFile(), "cluster"), dir.resolve("archive").toFile(), null, 0L,
+                archiveClient, new File(dir.toFile(), "cluster"), dir.resolve("archive").toFile(), false, 0L,
                 0L, 64 * 1024, stopped::add), service);
     }
 
     /// Makes an output recording of one record, as a member of the log with that first incarnation.
     private long record(final long firstIncarnation) {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.incarnation(firstIncarnation);
         stream.beginEntry(1L, 100L);
         stream.incarnationChanged(0L, 1L, 0L, 0L);

@@ -438,8 +438,8 @@ final class MemberArchive {
     private static final class SnapshotState implements Fragments {
         private final MessageHeaderDecoder messageHeader = new MessageHeaderDecoder();
         private final SnapshotMarkerDecoder marker = new SnapshotMarkerDecoder();
-        private final MatchingClusteredService.SnapshotAssembler state =
-                new MatchingClusteredService.SnapshotAssembler();
+        private final ShardService.SnapshotAssembler state =
+                new ShardService.SnapshotAssembler();
         private final int atMost;
         private boolean serviceState;
 

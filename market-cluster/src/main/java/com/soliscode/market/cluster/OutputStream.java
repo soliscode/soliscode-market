@@ -12,15 +12,12 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
-import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.transport.codec.sbe.SbeCodec;
-import com.soliscode.market.transport.codec.sbe.generated.MatchingEventEncoder;
 
 import io.aeron.ExclusivePublication;
 import io.aeron.Publication;
 
-/// ADR 041 item 3 — the matching engine's output: one stream of numbered events, written by the
+/// ADR 041 item 3 — a shard's output: one stream of numbered events, written by the
 /// leader and read by every consumer.
 ///
 /// The engine's processors send their events here, as they send them to a session transport today.
@@ -53,7 +50,6 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
 
     private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final int REPLAY_BATCH = 256;
-    private static final int EVENT_CLORDID_OFFSET = MatchingEventEncoder.clOrdIdEncodingOffset();
     private static final int RECORD_BATCH = 256;
 
     /// T-0533: where the stream of a gap's filler writes the records that the recording lacks.
@@ -86,7 +82,8 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private final int[] lengths;
     private final ByteBuffer encodeBuffer = BufferUtil.allocateDirectAligned(SLOT, 64);
     private final UnsafeBuffer encodeView = new UnsafeBuffer(encodeBuffer);
-    private final SbeCodec codec = new SbeCodec();
+    /// T-0616: the service's events, as [ClusterProtocol#OUT_EVENT] bodies.
+    private final EventWriter writer;
 
     private @Nullable ExclusivePublication publication;
     private boolean leader;
@@ -103,10 +100,6 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private long entryPosition;
     /// T-0511: where the last entry that wrote a record ends in the log.
     private long lastOutputPosition;
-    /// T-0269: the order of the command being applied, whose events carry its ClOrdID; 0 for none.
-    private long echoOrderId;
-    private @Nullable DirectBuffer echoBuffer;
-    private int echoOffset;
     private long offerFailures;
     private boolean replaying;
     private long replayNext;
@@ -133,11 +126,13 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     /// Creates the stream.
     ///
     /// @param capacityArg how many events the ring keeps for replay; a power of two
-    OutputStream(final int capacityArg) {
+    /// @param writerArg T-0616: writes the service's events into their records
+    OutputStream(final int capacityArg, final EventWriter writerArg) {
         if (Integer.bitCount(capacityArg) != 1) {
             throw new IllegalArgumentException("capacity must be a power of two: " + capacityArg);
         }
         this.capacity = capacityArg;
+        this.writer = writerArg;
         this.mask = capacityArg - 1;
         this.ring = new UnsafeBuffer(BufferUtil.allocateDirectAligned(capacityArg * SLOT, 64));
         this.lengths = new int[capacityArg];
@@ -170,19 +165,6 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     /// @param mutedArg whether to drop events
     void muted(final boolean mutedArg) {
         this.muted = mutedArg;
-    }
-
-    /// T-0269: while a command is applied, its order's events carry the command's ClOrdID, where the
-    /// matching engine left it out: a session process that never saw the command (the spare of the
-    /// one that sent it) can tell the participant's order by it.
-    ///
-    /// @param orderId the command's order, or 0 when the command has been applied
-    /// @param buffer the command, SBE-encoded
-    /// @param offset where its ClOrdID starts
-    void echoClOrdId(final long orderId, final DirectBuffer buffer, final int offset) {
-        this.echoOrderId = buffer.getByte(offset) == 0 ? 0L : orderId;
-        this.echoBuffer = buffer;
-        this.echoOffset = offset;
     }
 
     /// Starts an entry of the log that may write records: they belong to its command number, are
@@ -336,17 +318,15 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
 
     @Override
     public boolean send(final Object message) {
-        if (muted || !(message instanceof MatchingEvent event)) {
+        if (muted) {
+            return true;
+        }
+        int body = ClusterProtocol.OUT_BODY_OFFSET;
+        int length = writer.write(message, encodeView, body);
+        if (length < 0) {
             return true;
         }
         encodeView.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_EVENT));
-        int body = ClusterProtocol.OUT_BODY_OFFSET;
-        int length = codec.encodeEvent(event, encodeBuffer, body);
-        DirectBuffer echo = echoBuffer;
-        if (echoOrderId != 0L && echo != null && event.orderId() == echoOrderId
-                && encodeView.getByte(body + EVENT_CLORDID_OFFSET) == 0) {
-            encodeView.putBytes(body + EVENT_CLORDID_OFFSET, echo, echoOffset, MatchingEventEncoder.clOrdIdLength());
-        }
         publish(body + length);
         return true;
     }

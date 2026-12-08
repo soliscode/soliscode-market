@@ -8,7 +8,6 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
-import com.soliscode.market.transport.codec.sbe.generated.MatchingEventEncoder;
 
 import io.aeron.ChannelUri;
 import io.aeron.CommonContext;
@@ -76,13 +75,14 @@ public final class OutputRecording {
     /// @param buffer the bytes
     /// @param offset where they start
     /// @param length their length
+    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
     /// @return whether they are a record
-    static boolean isRecord(final DirectBuffer buffer, final int offset, final int length) {
+    static boolean isRecord(final DirectBuffer buffer, final int offset, final int length, final int eventBody) {
         if (length < ClusterProtocol.OUT_BODY_OFFSET || length > ClusterProtocol.MAX_RECORD_LENGTH) {
             return false;
         }
         int kindField = buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET);
-        int body = bodyLength(ClusterProtocol.kindOf(kindField));
+        int body = bodyLength(ClusterProtocol.kindOf(kindField), eventBody);
         return ClusterProtocol.versionOf(kindField) == ClusterProtocol.FORMAT_VERSION
                 && body >= 0 && length >= ClusterProtocol.OUT_BODY_OFFSET + body
                 && buffer.getLong(offset + ClusterProtocol.OUT_EVENT_OFFSET) > 0L;
@@ -91,9 +91,9 @@ public final class OutputRecording {
     /// The shortest body of a record of a kind: what a reader of that kind reads of it.
     ///
     /// @return the length, or -1 for a kind that this release does not write
-    private static int bodyLength(final int kind) {
+    private static int bodyLength(final int kind, final int eventBody) {
         return switch (kind) {
-            case ClusterProtocol.OUT_EVENT -> MatchingEventEncoder.BLOCK_LENGTH;
+            case ClusterProtocol.OUT_EVENT -> eventBody;
             case ClusterProtocol.OUT_MIGRATION, ClusterProtocol.OUT_REFRESHED -> 8;
             case ClusterProtocol.OUT_MD -> ClusterProtocol.OUT_MD_BODY_OFFSET - ClusterProtocol.OUT_BODY_OFFSET;
             case ClusterProtocol.OUT_INCARNATION -> ClusterProtocol.OUT_INCARNATION_BODY_LENGTH;
@@ -112,14 +112,15 @@ public final class OutputRecording {
     /// @param archive the member's archive
     /// @param recording the recording
     /// @param end where the recording stops
+    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
     /// @return the end, or `null` if the recording holds no record
     /// @throws RecordingRefusedException if a record that is not whole is followed by another, or
     ///         two records in a row are not numbered in a row
     static @Nullable End readEnd(final MemberArchive archive, final MemberArchive.Recording recording,
-            final long end) {
+            final long end, final int eventBody) {
         long from = termStart(recording, end);
         while (true) {
-            EndScan scan = new EndScan(recording.recordingId(), from);
+            EndScan scan = new EndScan(recording.recordingId(), from, eventBody);
             archive.replay(recording.recordingId(), from, end, scan);
             if (scan.number > 0L) {
                 return new End(scan.number, scan.record, scan.length, scan.endPosition);
@@ -138,15 +139,16 @@ public final class OutputRecording {
     /// @param archive the member's archive
     /// @param recording the recording
     /// @param end where the recording stops
+    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
     /// @return the position at which the first record's entry ends, or -1 if the recording's first
     ///         bytes are not a record (it holds none, or a torn one)
     static long firstEntryPosition(final MemberArchive archive, final MemberArchive.Recording recording,
-            final long end) {
+            final long end, final int eventBody) {
         long[] position = {-1L};
         long stop = Math.min(end, recording.startPosition() + recording.termLength());
         archive.replay(recording.recordingId(), recording.startPosition(), stop,
                 (buffer, offset, length, header) -> {
-                    if (isRecord(buffer, offset, length)) {
+                    if (isRecord(buffer, offset, length, eventBody)) {
                         position[0] = buffer.getLong(offset + ClusterProtocol.OUT_POSITION_OFFSET);
                     }
                     return false; // the first message only
@@ -179,9 +181,11 @@ public final class OutputRecording {
         private int length;
         private long endPosition;
         private boolean broken;
+        private final int eventBody;
 
-        EndScan(final long recordingIdArg, final long from) {
+        EndScan(final long recordingIdArg, final long from, final int eventBodyArg) {
             this.recordingId = recordingIdArg;
+            this.eventBody = eventBodyArg;
             this.endPosition = from;
         }
 
@@ -192,7 +196,7 @@ public final class OutputRecording {
                 throw new RecordingRefusedException("output recording " + recordingId + " holds bytes that are not "
                         + "a record, before " + header.position() + ", and records after them");
             }
-            if (!isRecord(buffer, offset, messageLength)) {
+            if (!isRecord(buffer, offset, messageLength, eventBody)) {
                 broken = true;
                 return true;
             }

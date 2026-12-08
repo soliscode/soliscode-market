@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -41,7 +42,7 @@ class ClusterEpochFenceTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             MatchingClusteredService service = cluster.service(leader);
             List<Integer> oldOutcomes = new ArrayList<>();
-            List<ClusterCommandClient.Fenced> told = new ArrayList<>();
+            List<ShardClient.Fenced> told = new ArrayList<>();
             ClusterCommandClient old = cluster.client(PRODUCER, (request, outcome, command) ->
                     oldOutcomes.add(outcome));
             old.onFenced(told::add);
@@ -76,7 +77,7 @@ class ClusterEpochFenceTest {
             SpikeCluster.await(old::fenced, TIMEOUT, old::poll, "the old process to be told");
             assertThat(oldOutcomes).as("it is told that its epoch is stale").isNotEmpty()
                     .containsOnly(ClusterProtocol.STALE_EPOCH);
-            assertThat(told).containsExactly(ClusterCommandClient.Fenced.NEWER_EPOCH);
+            assertThat(told).containsExactly(ShardClient.Fenced.NEWER_EPOCH);
             assertThat(old.send(order(10))).as("a fenced client keeps no request").isEqualTo(
                     ClusterCommandClient.FENCED);
             assertThat(old.sendAlive()).isEqualTo(ClusterCommandClient.FENCED);
@@ -131,7 +132,7 @@ class ClusterEpochFenceTest {
         try (SpikeCluster cluster = new SpikeCluster(SpikeCluster.workDir("epoch-fence-idle"), 3,
                 new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 10)) {
             int leader = cluster.awaitLeader(TIMEOUT);
-            List<ClusterCommandClient.Fenced> told = new ArrayList<>();
+            List<ShardClient.Fenced> told = new ArrayList<>();
             try (ClusterSessionTransport first = transport(cluster, PRODUCER);
                     ClusterSessionTransport second = transport(cluster, PRODUCER)) {
                 first.onFenced(told::add);
@@ -155,7 +156,7 @@ class ClusterEpochFenceTest {
                 assertThat(second.fenceRecord()).isGreaterThan(first.fenceRecord());
                 SpikeCluster.await(first::fenced, TIMEOUT, work, "the first process to read the fence record");
 
-                assertThat(told).containsExactly(ClusterCommandClient.Fenced.NEWER_EPOCH);
+                assertThat(told).containsExactly(ShardClient.Fenced.NEWER_EPOCH);
                 assertThat(first.requestNumber()).as("it learnt it without sending anything").isEqualTo(sent);
                 assertThat(first.send(order(2))).as("a fenced transport sends nothing").isFalse();
                 assertThat(first.send(order(2), 5L)).isFalse();
@@ -189,7 +190,7 @@ class ClusterEpochFenceTest {
             SpikeCluster.await(() -> earlier.epoch() != 0, TIMEOUT, earlier::poll, "an earlier start's epoch");
 
             // A fence record of an earlier start, read while opening: kept, and judged at the grant.
-            List<ClusterCommandClient.Fenced> told = new ArrayList<>();
+            List<ShardClient.Fenced> told = new ArrayList<>();
             List<Integer> outcomes = new ArrayList<>();
             ClusterCommandClient client = cluster.client(PRODUCER, (request, outcome, command) ->
                     outcomes.add(outcome));
@@ -224,7 +225,7 @@ class ClusterEpochFenceTest {
             // Another process's fence record that arrives before the client's own answer: the late
             // client's request is in the log, another process opens after it, and the late client
             // reads that process's fence record before it reads its own grant.
-            List<ClusterCommandClient.Fenced> lateTold = new ArrayList<>();
+            List<ShardClient.Fenced> lateTold = new ArrayList<>();
             ClusterCommandClient late = cluster.client(PRODUCER, (request, outcome, command) -> { });
             late.onFenced(lateTold::add);
             SpikeCluster.await(() -> late.incarnation() != 0L, TIMEOUT, late::poll, "the shard's incarnation");
@@ -253,14 +254,14 @@ class ClusterEpochFenceTest {
             SpikeCluster.await(late::fenced, TIMEOUT, late::poll, "the late client's own answer");
             assertThat(late.epoch()).as("its own epoch was given before the other's").isPositive()
                     .isLessThan(other.epoch());
-            assertThat(lateTold).as("fenced at the grant").containsExactly(ClusterCommandClient.Fenced.NEWER_EPOCH);
+            assertThat(lateTold).as("fenced at the grant").containsExactly(ShardClient.Fenced.NEWER_EPOCH);
             assertThat(late.send(order(2))).isEqualTo(ClusterCommandClient.FENCED);
 
             // A higher epoch after the grant fences at once.
             assertThat(client.fenced()).isFalse();
             client.fenceRecordSeen(PRODUCER, other.epoch());
             assertThat(client.fenced()).isTrue();
-            assertThat(told).containsExactly(ClusterCommandClient.Fenced.NEWER_EPOCH);
+            assertThat(told).containsExactly(ShardClient.Fenced.NEWER_EPOCH);
             client.fenceRecordSeen(PRODUCER, other.epoch() + 1);
             assertThat(told).as("told once").hasSize(1);
             earlier.close();
@@ -432,15 +433,15 @@ class ClusterEpochFenceTest {
                 new SpikeVenue(1, 1 << 10), "backoff", RESEND_MS, 1 << 10)) {
             int leader = cluster.awaitLeader(TIMEOUT);
             MatchingClusteredService service = cluster.service(leader);
-            List<ClusterCommandClient.Fenced> told = new ArrayList<>();
-            List<ClusterCommandClient.Fenced> adminTold = new ArrayList<>();
+            List<ShardClient.Fenced> told = new ArrayList<>();
+            List<ShardClient.Fenced> adminTold = new ArrayList<>();
             try (ClusterSessionTransport gateway = transport(cluster, PRODUCER);
                     ClusterSessionTransport admin = transport(cluster, PRODUCER + 1)) {
                 gateway.stopAtRestore(); // it holds state made from the shard's output
                 gateway.onFenced(told::add);
                 admin.onFenced(adminTold::add);
                 // Two clients that read no output: one that stops at a restore, and one that does not.
-                List<ClusterCommandClient.Fenced> askingTold = new ArrayList<>();
+                List<ShardClient.Fenced> askingTold = new ArrayList<>();
                 List<Integer> plainOutcomes = new ArrayList<>();
                 ClusterCommandClient asking = cluster.client(PRODUCER + 2, (request, outcome, command) -> { });
                 asking.stopAtRestore();
@@ -499,7 +500,7 @@ class ClusterEpochFenceTest {
 
                 // Each reads a record of the new incarnation in the output.
                 SpikeCluster.await(gateway::fenced, TIMEOUT, work, "the gateway to stop");
-                assertThat(told).containsExactly(ClusterCommandClient.Fenced.LOG_RESTORED);
+                assertThat(told).containsExactly(ShardClient.Fenced.LOG_RESTORED);
                 assertThat(gateway.send(order(3))).as("it sends nothing more").isFalse();
 
                 SpikeCluster.await(() -> admin.epoch() > adminEpoch, TIMEOUT, work, "the other producer's new epoch");
@@ -515,7 +516,7 @@ class ClusterEpochFenceTest {
                 // connected client the new incarnation when the fork is applied.
                 SpikeCluster.await(asking::fenced, TIMEOUT, work, "the client that stops at a restore");
                 assertThat(asking.incarnation()).as("the shard's incarnation, as it was told").isEqualTo(forked);
-                assertThat(askingTold).containsExactly(ClusterCommandClient.Fenced.LOG_RESTORED);
+                assertThat(askingTold).containsExactly(ShardClient.Fenced.LOG_RESTORED);
                 assertThat(asking.send(order(6))).isEqualTo(ClusterCommandClient.FENCED);
                 assertThat(asking.logIncarnation()).as("it keeps the incarnation that its state was made in")
                         .isEqualTo(first);
@@ -655,7 +656,7 @@ class ClusterEpochFenceTest {
             int leader = cluster.awaitLeader(TIMEOUT);
             MatchingClusteredService service = cluster.service(leader);
             List<String> acks = new ArrayList<>();
-            List<ClusterCommandClient.Fenced> told = new ArrayList<>();
+            List<ShardClient.Fenced> told = new ArrayList<>();
             ClusterCommandClient client = cluster.client(PRODUCER, (request, outcome, command) ->
                     acks.add(request + ":" + outcome));
             client.onFenced(told::add);
@@ -756,8 +757,9 @@ class ClusterEpochFenceTest {
             List<long[]> asked = new ArrayList<>();
             boolean[] forward = {true};
             ClusterCommandClient client = cluster.client(PRODUCER + 1, (request, outcome, command) -> { });
-            try (OutputStreamReader reader = new OutputStreamReader(cluster.clientAeron(), cluster.outputChannel(),
-                    SpikeCluster.OUTPUT_STREAM_ID, (number, command, event) -> { },
+            try (OutputStreamReader<MatchingEvent> reader = new OutputStreamReader<>(cluster.clientAeron(),
+                    cluster.outputChannel(),
+                    SpikeCluster.OUTPUT_STREAM_ID, new MatchingEventReader(), (number, command, event) -> { },
                     (from, to) -> {
                         asked.add(new long[] {from, to});
                         return !forward[0] || client.requestReplay(from, to);

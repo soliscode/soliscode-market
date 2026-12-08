@@ -74,7 +74,7 @@ public final class ForkShardLogMain {
         /// Sets what receives the outcomes.
         ///
         /// @param listener the listener
-        void onAck(ClusterCommandClient.AckListener listener);
+        void onAck(ShardClient.AckListener listener);
 
         /// Polls the shard's answers.
         ///
@@ -138,7 +138,7 @@ public final class ForkShardLogMain {
             }
 
             @Override
-            public void onAck(final ClusterCommandClient.AckListener listener) {
+            public void onAck(final ShardClient.AckListener listener) {
                 client.onAck(listener);
             }
 

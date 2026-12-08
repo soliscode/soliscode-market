@@ -48,7 +48,7 @@ class MatchingClusterLogMarkerTest {
                             .isEqualTo(MatchingClusterClientBlockTest.logRecording(cluster, member));
 
                     MemberRecordings.Survey survey = MemberRecordings.survey(archive, cluster.replayChannel(member),
-                            4340 + member);
+                            4340 + member, MatchingEventReader.SHORTEST_BODY);
                     assertThat(survey.firstRecordNumber()).isEqualTo(1L);
                     assertThat(survey.firstIncarnation()).isEqualTo(cluster.service(leader).rootIncarnation());
                     assertThat(survey.holds(null)).isEqualTo(MemberRecordings.Holds.YES);
@@ -60,7 +60,7 @@ class MatchingClusterLogMarkerTest {
                             (place, buffer, offset, length, entry) -> {
                                 places.add(place);
                                 blocks[0] += entry.block() == null ? 0 : 1;
-                            }, Duration.ofMillis(20).toNanos(), 4096)) {
+                            }, Duration.ofMillis(20).toNanos(), 4096, MatchingEventReader.SHORTEST_BODY)) {
                         SpikeCluster.await(() -> {
                             reader.poll();
                             return places.size() >= records;

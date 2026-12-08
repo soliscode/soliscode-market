@@ -49,7 +49,7 @@ class VenueCommandServiceTest extends ClusteredServiceHarness {
         assertThat(member.service.eventNumber()).as("id 0 is applied each time").isEqualTo(events + 3);
 
         Member restored = new Member(new int[] {MOVING, STAYING});
-        restored.service.restoreState(member.service.snapshotState(), restored.venue);
+        restored.service.restoreState(member.service.snapshotState());
         long restoredEvents = restored.service.eventNumber();
         command(restored, 1, killSwitch(first));
         assertThat(restored.service.eventNumber()).as("the marks are in the snapshot").isEqualTo(restoredEvents);

@@ -201,7 +201,7 @@ public final class ClientBlockReader {
             }
             int kind = ClusterProtocol.kindOf(kindField);
             int blockOffset = ClusterProtocol.HEADER_LENGTH + (kind == ClusterProtocol.COMMAND
-                    ? ClusterProtocol.COMMAND_LENGTH : 0);
+                    ? MatchingProtocol.COMMAND_LENGTH : 0);
             boolean hasBlock = kind == ClusterProtocol.SUSPENDED
                     || (kind == ClusterProtocol.COMMAND && length > blockOffset);
             int commandType = kind == ClusterProtocol.COMMAND && length >= blockOffset
@@ -224,7 +224,7 @@ public final class ClientBlockReader {
             if (kind != ClusterProtocol.SUSPENDED_END) {
                 return null;
             }
-            int fixed = ClusterProtocol.shortestBody(kind);
+            int fixed = MatchingProtocol.shortestBody(kind);
             int stated = bodyLength < fixed ? -1 : buffer.getShort(body + fixed - Short.BYTES) & 0xFFFF;
             if (stated < 0 || stated > ClusterProtocol.MAX_CLORDID_LENGTH || bodyLength != fixed + stated) {
                 throw refused(Reason.BAD_LENGTH, place, "a suspended order's end with a body of " + bodyLength

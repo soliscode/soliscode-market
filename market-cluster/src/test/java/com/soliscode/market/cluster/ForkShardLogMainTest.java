@@ -131,7 +131,7 @@ class ForkShardLogMainTest {
         private int forkOutcome = ClusterProtocol.APPLIED;
         private boolean applyOnDuplicate;
         private boolean keepsParent;
-        private ClusterCommandClient.AckListener listener = (request, outcome, command) -> { };
+        private ShardClient.AckListener listener = (request, outcome, command) -> { };
 
         FakeShard(final long incarnationArg, final long boundaryArg) {
             this.incarnation = incarnationArg;
@@ -164,7 +164,7 @@ class ForkShardLogMainTest {
         }
 
         @Override
-        public void onAck(final ClusterCommandClient.AckListener listenerArg) {
+        public void onAck(final ShardClient.AckListener listenerArg) {
             this.listener = listenerArg;
         }
 

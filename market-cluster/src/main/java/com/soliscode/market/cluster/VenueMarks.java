@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.cluster;
 
-import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.VenueCommandIds;
 import com.soliscode.market.matching.SnapshotBuffer;
 
@@ -21,16 +20,12 @@ final class VenueMarks {
 
     private final long[] marks = new long[VenueCommandIds.MAX_PRODUCER + 1];
 
-    /// Admits a command: `true` (and the mark raised) for a venue command whose id is above its
-    /// producer's mark, or with id 0, and for every other command.
+    /// Admits a venue command by its id: `true` (and the mark raised) for an id above its producer's
+    /// mark, or 0. T-0616: the service tells which of its commands are venue commands, and their ids.
     ///
-    /// @param command the command
+    /// @param id the command's venue id ([VenueCommandIds])
     /// @return `false` if it is to be passed over
-    boolean admit(final MatchingCommand command) {
-        if (!VenueCommandIds.isVenueCommand(command.commandType(), command.instrumentId())) {
-            return true;
-        }
-        long id = command.orderId();
+    boolean admit(final long id) {
         if (id <= 0L) {
             return true;
         }

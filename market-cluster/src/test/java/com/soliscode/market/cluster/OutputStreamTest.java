@@ -17,7 +17,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("every event gets the next number and other messages are ignored")
     void everyEventGetsTheNextNumberAndOtherMessagesAreIgnored() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.send(event(1));
         stream.send("not an event");
         stream.send(event(2));
@@ -27,7 +27,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("muted events get no number")
     void mutedEventsGetNoNumber() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.muted(true);
         stream.send(event(1));
         stream.muted(false);
@@ -38,7 +38,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("a follower offers nothing and a without publication leader counts its failures")
     void aFollowerOffersNothingAndAWithoutPublicationLeaderCountsItsFailures() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.send(event(1));
         assertThat(stream.offerFailures()).isZero();
         stream.leader(true);
@@ -51,7 +51,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("the event number continues from a snapshot")
     void theEventNumberContinuesFromASnapshot() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.restoreEventNumber(41);
         stream.send(event(1));
         assertThat(stream.eventNumber()).isEqualTo(42);
@@ -60,7 +60,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("a followers replay request is ignored")
     void aFollowersReplayRequestIsIgnored() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.send(event(1));
         stream.replay(1, 1);
         assertThat(stream.doWork()).isZero();
@@ -69,7 +69,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("T-0543: a replay from below the ring is refused whole with the ring's oldest record")
     void aReplayFromBelowTheRingIsRefused() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.leader(true);
         for (int i = 1; i <= 40; i++) {
             stream.send(event(i));
@@ -89,7 +89,7 @@ class OutputStreamTest {
     @Test
     @DisplayName("T-0543: a member restored from a snapshot refuses a replay from before the snapshot")
     void aRestoredMemberRefusesAReplayFromBeforeItsSnapshot() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.restoreEventNumber(41);
         stream.leader(true);
         assertThat(stream.replay(41, 41)).as("the snapshot's own record is not in the ring").isEqualTo(42L);

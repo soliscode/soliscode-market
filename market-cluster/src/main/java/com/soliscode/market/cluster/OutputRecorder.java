@@ -61,7 +61,7 @@ public final class OutputRecorder implements AutoCloseable {
     private static final long RETENTION_CHECK_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     private final Settings settings;
-    private final MatchingClusteredService service;
+    private final ShardService service;
     private final RecordingHandover handover;
     private final Thread thread;
 
@@ -105,15 +105,15 @@ public final class OutputRecorder implements AutoCloseable {
     /// @param archiveContext a client context of the member's archive
     /// @param clusterDir the member's cluster directory
     /// @param archiveDir the member's archive directory
-    /// @param replicaFactory builds the second venue that fills a gap, as the member's own was built
-    ///        and sharing nothing with it; `null` if the member has none (a gap is then not filled)
+    /// @param fillGaps T-0616: whether the member's service can make a detached copy of itself
+    ///        ([ShardService#detachedCopy]) to fill a gap in the recording; a gap is not filled if not
     /// @param pruneIntervalNanos how often to prune the member's log; 0 for never
     /// @param outputRetentionNanos T-0524 (ADR 063, section 5): how long the output recording's segment files are
     ///        kept; 0 for ever
     /// @param termLength the term length of a new recording's stream
     /// @param onRefused told why when the recording is refused: it stops the member
     public record Settings(int memberId, String aeronDirectory, AeronArchive.Context archiveContext, File clusterDir,
-            File archiveDir, MatchingVenue.@Nullable Factory replicaFactory, long pruneIntervalNanos,
+            File archiveDir, boolean fillGaps, long pruneIntervalNanos,
             long outputRetentionNanos, int termLength, Consumer<String> onRefused) {
     }
 
@@ -121,7 +121,7 @@ public final class OutputRecorder implements AutoCloseable {
     ///
     /// @param settingsArg how it runs
     /// @param serviceArg the member's service
-    public OutputRecorder(final Settings settingsArg, final MatchingClusteredService serviceArg) {
+    public OutputRecorder(final Settings settingsArg, final ShardService serviceArg) {
         this.settings = settingsArg;
         this.service = serviceArg;
         this.handover = serviceArg.recordingHandover();
@@ -372,7 +372,7 @@ public final class OutputRecorder implements AutoCloseable {
             final MemberArchive.Recording found, final long root) {
         MemberArchive.Recording recording = awaitStopped(opened, found);
         long stop = recording.stopPosition();
-        OutputRecording.End end = OutputRecording.readEnd(opened, recording, stop);
+        OutputRecording.End end = OutputRecording.readEnd(opened, recording, stop, service.shortestEventBody());
         long cut = end == null ? recording.startPosition() : end.position();
         if (cut < stop) {
             LOG.warn("Member {}: output recording {} ends with {} bytes that are not a whole record; cut off",
@@ -506,7 +506,8 @@ public final class OutputRecorder implements AutoCloseable {
             fills = filled;
         }
         long end = awaitRecorded(client);
-        OutputRecording.End last = OutputRecording.readEnd(opened, opened.describe(recordingId), end);
+        OutputRecording.End last = OutputRecording.readEnd(opened, opened.describe(recordingId), end,
+                service.shortestEventBody());
         long recorded = last == null ? 0L : last.number();
         if (recorded != next - 1) {
             throw new IllegalStateException("the output recording ends with record " + recorded + ", and the "
@@ -548,8 +549,7 @@ public final class OutputRecorder implements AutoCloseable {
     /// Starts a filler for a gap that begins at record `next`: a second venue, from the newest
     /// snapshot taken before the recording's last record, so that the record is made again and compared.
     private OutputGapFiller startFiller(final MemberArchive opened, final long next) {
-        MatchingVenue.Factory replicaFactory = settings.replicaFactory();
-        if (replicaFactory == null) {
+        if (!settings.fillGaps()) {
             throw new IllegalStateException("the member has no factory for a second venue: the gap in the output "
                     + "recording from record " + next + " cannot be filled");
         }
@@ -562,7 +562,7 @@ public final class OutputRecorder implements AutoCloseable {
             throw new IllegalStateException("the member keeps no snapshot before record " + (atMost + 1)
                     + " with the log after it: the gap in the output recording cannot be filled");
         }
-        return OutputGapFiller.start(opened, service, replicaFactory, base, next,
+        return OutputGapFiller.start(opened, service, base, next,
                 last == null ? null : last.record(), last == null ? 0 : last.length(), this::write);
     }
 
@@ -713,7 +713,8 @@ public final class OutputRecorder implements AutoCloseable {
         try {
             long written = client.countersReader().getCounterValue(counterId);
             MemberArchive.Recording recording = opened.describe(recordingId);
-            OutputRecording.End end = OutputRecording.readEnd(opened, recording, written);
+            OutputRecording.End end = OutputRecording.readEnd(opened, recording, written,
+                    service.shortestEventBody());
             MemberArchive.Recording log = opened.log();
             if (end == null || log == null) {
                 return;
@@ -722,7 +723,8 @@ public final class OutputRecorder implements AutoCloseable {
             forcedThrough = end.position();
             MemberArchive.Snapshot pin = pin(opened.snapshots(), end.number(), log.startPosition());
             // T-0520: read from disk at each prune, as the end is: one message of the recording.
-            long firstEntry = OutputRecording.firstEntryPosition(opened, recording, end.position());
+            long firstEntry = OutputRecording.firstEntryPosition(opened, recording, end.position(),
+                    service.shortestEventBody());
             if (pin != null) {
                 purgeBefore(opened, log, pin, end.number(), firstEntry);
             }

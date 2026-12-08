@@ -53,9 +53,9 @@ class ClientBlockReaderTest {
         byte[] block = block(ClientBlock.TYPE_ORDER, 77L, "CL-77");
 
         assertThat(feed(walk, 96L, ClusterProtocol.ALIVE, new byte[0], 0)).as("before the first place").isTrue();
-        assertThat(feed(walk, 320L, ClusterProtocol.COMMAND, block, ClusterProtocol.COMMAND_LENGTH)).isTrue();
+        assertThat(feed(walk, 320L, ClusterProtocol.COMMAND, block, MatchingProtocol.COMMAND_LENGTH)).isTrue();
         assertThat(entries).as("both records of the entry").hasSize(2);
-        assertThat(feed(walk, 480L, ClusterProtocol.COMMAND, block, ClusterProtocol.COMMAND_LENGTH))
+        assertThat(feed(walk, 480L, ClusterProtocol.COMMAND, block, MatchingProtocol.COMMAND_LENGTH))
                 .as("an entry that no place asks for").isTrue();
         assertThat(feed(walk, 640L, ClusterProtocol.SUSPENDED, block(ClientBlock.TYPE_SUSPENDED, 78L, "CL-78"), 0))
                 .as("the last place: the replay stops").isFalse();
@@ -88,9 +88,9 @@ class ClientBlockReaderTest {
         List<Place> places = List.of(place(1, 64L, 1), place(2, 128L, 1), place(3, 192L, 1));
         ClientBlockReader.Walk walk = new ClientBlockReader.Walk(places, entries);
 
-        feed(walk, 64L, ClusterProtocol.COMMAND, new byte[0], ClusterProtocol.COMMAND_LENGTH);
+        feed(walk, 64L, ClusterProtocol.COMMAND, new byte[0], MatchingProtocol.COMMAND_LENGTH);
         feed(walk, 128L, ClusterProtocol.ALIVE, new byte[0], 0);
-        feed(walk, 192L, ClusterProtocol.MIGRATE_APPLY, new byte[0], 20 + ClusterProtocol.COMMAND_LENGTH);
+        feed(walk, 192L, ClusterProtocol.MIGRATE_APPLY, new byte[0], 20 + MatchingProtocol.COMMAND_LENGTH);
         walk.finish();
 
         assertThat(entries).hasSize(3).allSatisfy(entry -> assertThat(entry.block()).isNull());
@@ -104,11 +104,11 @@ class ClientBlockReaderTest {
         byte[] newer = block(ClientBlock.TYPE_ORDER, 5L, "C");
         assertThat(newer[0]).as("T-0584: this release writes version 3").isEqualTo((byte) 3);
         newer[0] = 4;
-        assertRefused(Reason.UNKNOWN_VERSION, newer, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH,
+        assertRefused(Reason.UNKNOWN_VERSION, newer, ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH,
                 "version 4");
         byte[] older = block(ClientBlock.TYPE_ORDER, 5L, "C");
         older[0] = 1; // T-0520's block, which has no counted value: its texts are 8 bytes earlier
-        assertRefused(Reason.UNKNOWN_VERSION, older, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH,
+        assertRefused(Reason.UNKNOWN_VERSION, older, ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH,
                 "version 1");
 
         byte[] cancel = block(ClientBlock.TYPE_SUSPENDED, 5L, "C");
@@ -117,12 +117,12 @@ class ClientBlockReaderTest {
 
         byte[] lying = block(ClientBlock.TYPE_ORDER, 5L, "C");
         lying[4]++;
-        assertRefused(Reason.BAD_LENGTH, lying, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH, "says");
+        assertRefused(Reason.BAD_LENGTH, lying, ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH, "says");
         assertRefused(Reason.BAD_LENGTH, new byte[5], ClusterProtocol.SUSPENDED, 0, "shortest");
 
         byte[] badBasis = block(ClientBlock.TYPE_ORDER, 5L, "C");
         badBasis[144] = 9; // T-0584: the notional basis's price basis, which no gateway writes
-        assertRefused(Reason.BAD_VALUE, badBasis, ClusterProtocol.COMMAND, ClusterProtocol.COMMAND_LENGTH,
+        assertRefused(Reason.BAD_VALUE, badBasis, ClusterProtocol.COMMAND, MatchingProtocol.COMMAND_LENGTH,
                 "notional basis 9");
     }
 
@@ -135,7 +135,7 @@ class ClientBlockReaderTest {
 
         clientSequence = 41L;
         feed(walk, 64L, ClusterProtocol.COMMAND, block(ClientBlock.TYPE_REPLACE, 77L, "CL-78"),
-                ClusterProtocol.COMMAND_LENGTH);
+                MatchingProtocol.COMMAND_LENGTH);
         clientSequence = 42L;
         feed(walk, 128L, ClusterProtocol.SESSION_LOGON, session(5, "SENDER-é"), 0);
         clientSequence = 43L;
@@ -145,7 +145,7 @@ class ClientBlockReaderTest {
         clientSequence = 0L;
         feed(walk, 320L, ClusterProtocol.ALIVE, new byte[0], 0);
         clientSequence = Long.MAX_VALUE;
-        feed(walk, 384L, ClusterProtocol.COMMAND, new byte[0], ClusterProtocol.COMMAND_LENGTH);
+        feed(walk, 384L, ClusterProtocol.COMMAND, new byte[0], MatchingProtocol.COMMAND_LENGTH);
         walk.finish();
 
         assertThat(entries).hasSize(6);
@@ -270,7 +270,7 @@ class ClientBlockReaderTest {
         int at = sessionHeader(64L);
         message.putInt(at + ClusterProtocol.KIND_OFFSET, 2 << 24 | ClusterProtocol.COMMAND); // version 2, T-0520's
         assertThatThrownBy(() -> walk.onMessage(message, 0, at + ClusterProtocol.HEADER_LENGTH
-                + ClusterProtocol.COMMAND_LENGTH, header(64L)))
+                + MatchingProtocol.COMMAND_LENGTH, header(64L)))
                 .isInstanceOfSatisfying(ClientBlockException.class,
                         e -> assertThat(e.reason()).isEqualTo(Reason.OTHER_FORMAT))
                 .hasMessageContaining("format version 2").hasMessageContaining("log position 64");

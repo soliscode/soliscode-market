@@ -20,7 +20,7 @@ import io.aeron.logbuffer.Header;
 /// member's recording lacks.
 ///
 /// It runs a second service of the shard with a venue of its own and no cluster behind it
-/// ([MatchingClusteredService#detachedCopy]), loads the member's newest snapshot taken before the
+/// ([ShardService#detachedCopy]), loads the member's newest snapshot taken before the
 /// recording's last record, and applies the member's recorded log from that snapshot's position,
 /// with the log's own timestamps and positions. The service's output stream writes the records
 /// that the recording lacks to the [OutputStream.FillSink], after it has compared the recording's
@@ -36,13 +36,13 @@ final class OutputGapFiller {
     private static final Logger LOG = LoggerFactory.getLogger(OutputGapFiller.class);
 
     private final MemberArchive archive;
-    private final MatchingClusteredService service;
+    private final ShardService service;
     private final long logRecordingId;
     private final MessageHeaderDecoder messageHeader = new MessageHeaderDecoder();
     private final SessionMessageHeaderDecoder sessionHeader = new SessionMessageHeaderDecoder();
     private long position;
 
-    private OutputGapFiller(final MemberArchive archiveArg, final MatchingClusteredService serviceArg,
+    private OutputGapFiller(final MemberArchive archiveArg, final ShardService serviceArg,
             final long logRecordingIdArg, final long positionArg) {
         this.archive = archiveArg;
         this.service = serviceArg;
@@ -101,8 +101,7 @@ final class OutputGapFiller {
     /// Starts a fill.
     ///
     /// @param archive the member's archive
-    /// @param live the member's service
-    /// @param replicaFactory builds the second venue
+    /// @param live the member's service, which makes the second one
     /// @param base where the fill starts
     /// @param from the number of the first record that the recording lacks
     /// @param lastRecord the recording's last record, compared with the one made again; `null` if
@@ -110,14 +109,14 @@ final class OutputGapFiller {
     /// @param lastLength its length
     /// @param sink where the records go
     /// @return the filler, at the base's position
-    static OutputGapFiller start(final MemberArchive archive, final MatchingClusteredService live,
-            final MatchingVenue.Factory replicaFactory, final Base base, final long from,
+    static OutputGapFiller start(final MemberArchive archive, final ShardService live, final Base base,
+            final long from,
             final @Nullable DirectBuffer lastRecord, final int lastLength, final OutputStream.FillSink sink) {
         MemberArchive.Recording log = archive.log();
         if (log == null) {
             throw new IllegalStateException("the member has no log recording");
         }
-        MatchingClusteredService detached = live.detachedCopy(replicaFactory);
+        ShardService detached = live.detachedCopy();
         MemberArchive.Snapshot snapshot = base.snapshot();
         detached.startDetached(snapshot == null ? null : archive.readSnapshot(snapshot.recordingId()));
         detached.output().fill(sink, from, lastRecord, lastLength);

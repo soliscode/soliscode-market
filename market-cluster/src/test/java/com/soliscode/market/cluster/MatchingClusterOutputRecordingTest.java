@@ -160,7 +160,7 @@ class MatchingClusterOutputRecordingTest {
                 OutputRecordingScan.Place other = new OutputRecordingScan.Place(firstIncarnation + 1,
                         place.incarnation(), 0, place.commandNumber(), 1, 500L, place.logPosition());
                 assertThatThrownBy(() -> OutputRecordingReader.open(archive, cluster.replayChannel(1), 4310, other,
-                        (p, buffer, offset, length) -> { }))
+                        (p, buffer, offset, length) -> { }, MatchingEventReader.SHORTEST_BODY))
                         .isInstanceOfSatisfying(OutputRecordingException.class, e -> assertThat(e.reason())
                                 .isEqualTo(OutputRecordingException.Reason.NOT_OF_THIS_LOG));
             }
@@ -364,7 +364,7 @@ class MatchingClusterOutputRecordingTest {
                             buffer.getBytes(offset, bytes);
                             records.add(bytes);
                             last[0] = place.recordNumber();
-                        })) {
+                        }, MatchingEventReader.SHORTEST_BODY)) {
             SpikeCluster.await(() -> {
                 reader.poll();
                 return last[0] >= through;

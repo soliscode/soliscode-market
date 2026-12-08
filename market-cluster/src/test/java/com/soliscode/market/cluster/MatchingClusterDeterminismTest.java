@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.matching.CollarReference;
 import com.soliscode.market.matching.MarketOrderPriceProtection;
 
@@ -41,8 +42,10 @@ class MatchingClusterDeterminismTest {
             ClusterCommandClient client = cluster.client(1, (request, outcome, command) ->
                     outcomes.add(new long[] {request, outcome, command}));
             long[] delivered = {0};
-            OutputStreamReader reader = new OutputStreamReader(cluster.clientAeron(), cluster.outputChannel(),
-                    SpikeCluster.OUTPUT_STREAM_ID, (eventNumber, command, event) -> delivered[0]++,
+            OutputStreamReader<MatchingEvent> reader = new OutputStreamReader<>(cluster.clientAeron(),
+                    cluster.outputChannel(),
+                    SpikeCluster.OUTPUT_STREAM_ID, new MatchingEventReader(), (eventNumber, command,
+                            event) -> delivered[0]++,
                     client::requestReplay);
             Runnable work = () -> {
                 client.poll();

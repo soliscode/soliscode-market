@@ -312,7 +312,7 @@ class OutputStreamRecordingTest {
     }
 
     private static OutputStream stream(final int capacity) {
-        OutputStream stream = new OutputStream(capacity);
+        OutputStream stream = new OutputStream(capacity, new MatchingEventWriter());
         stream.shard(0);
         stream.incarnation(INCARNATION);
         return stream;

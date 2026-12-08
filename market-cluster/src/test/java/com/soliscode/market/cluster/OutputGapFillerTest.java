@@ -85,44 +85,50 @@ class OutputGapFillerTest {
     @Test
     @DisplayName("what is a record: this format's version, a known kind, a number, and a length that fits")
     void whatIsARecord() {
-        OutputStream stream = new OutputStream(16);
+        OutputStream stream = new OutputStream(16, new MatchingEventWriter());
         stream.incarnation(0xA1L);
         stream.beginEntry(1L, 100L);
         stream.refreshed(1L);
         UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH + 8]);
         int length = stream.read(1L, record);
-        assertThat(OutputRecording.isRecord(record, 0, length)).isTrue();
-        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET - 1)).isFalse();
-        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.MAX_RECORD_LENGTH + 1)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET - 1,
+                MatchingEventReader.SHORTEST_BODY)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.MAX_RECORD_LENGTH + 1,
+                MatchingEventReader.SHORTEST_BODY)).isFalse();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_REFRESHED); // version 0
-        assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isFalse();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(0));
-        assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isFalse();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_ALIVE + 1));
-        assertThat(OutputRecording.isRecord(record, 0, length)).as("kind 11 is not written").isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, length,
+                MatchingEventReader.SHORTEST_BODY)).as("kind 11 is not written").isFalse();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, 2 << 24 | ClusterProtocol.OUT_REFRESHED);
-        assertThat(OutputRecording.isRecord(record, 0, length)).as("T-0543: a record of format 2, T-0520's").isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, length,
+                MatchingEventReader.SHORTEST_BODY)).as("T-0543: a record of format 2, T-0520's").isFalse();
         // T-0520: a suspended order's record is its header alone. T-0543: so are a suspended order's
         // end, a session's logon or logoff, and an alive entry's.
         for (final int kind : new int[] {ClusterProtocol.OUT_SUSPENDED, ClusterProtocol.OUT_SUSPENDED_END,
             ClusterProtocol.OUT_SESSION, ClusterProtocol.OUT_ALIVE}) {
             record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(kind));
-            assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).as("kind %d", kind)
+            assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET,
+                    MatchingEventReader.SHORTEST_BODY)).as("kind %d", kind)
                     .isTrue();
         }
         // T-0543: a fence record has its producer and epoch: its header alone is not one.
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_FENCE));
-        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET,
+                MatchingEventReader.SHORTEST_BODY)).isFalse();
         assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET
-                + ClusterProtocol.OUT_FENCE_BODY_LENGTH - 1)).isFalse();
+                + ClusterProtocol.OUT_FENCE_BODY_LENGTH - 1, MatchingEventReader.SHORTEST_BODY)).isFalse();
         assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET
-                + ClusterProtocol.OUT_FENCE_BODY_LENGTH)).isTrue();
+                + ClusterProtocol.OUT_FENCE_BODY_LENGTH, MatchingEventReader.SHORTEST_BODY)).isTrue();
         record.putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.versioned(ClusterProtocol.OUT_REFRESHED));
         record.putLong(ClusterProtocol.OUT_EVENT_OFFSET, 0L);
-        assertThat(OutputRecording.isRecord(record, 0, length)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isFalse();
 
         // T-0543: the records as the stream writes them.
-        OutputStream entries = new OutputStream(16);
+        OutputStream entries = new OutputStream(16, new MatchingEventWriter());
         entries.incarnation(0xA1L);
         entries.beginEntry(1L, 100L);
         entries.fence(7, 42);
@@ -140,7 +146,8 @@ class OutputGapFillerTest {
                     .isEqualTo(kinds[number - 1]);
             assertThat(written).isEqualTo(ClusterProtocol.OUT_BODY_OFFSET
                     + (number == 1 ? ClusterProtocol.OUT_FENCE_BODY_LENGTH : 0));
-            assertThat(OutputRecording.isRecord(record, 0, written)).as("record %d", number).isTrue();
+            assertThat(OutputRecording.isRecord(record, 0, written,
+                    MatchingEventReader.SHORTEST_BODY)).as("record %d", number).isTrue();
         }
         entries.read(1L, record);
         assertThat(record.getInt(ClusterProtocol.OUT_BODY_OFFSET)).as("the fence record's producer").isEqualTo(7);
@@ -151,9 +158,10 @@ class OutputGapFillerTest {
         stream.beginEntry(2L, 200L);
         stream.incarnationChanged(0xA1L, 2L, 200L, 100L);
         int forkLength = stream.read(2L, record);
-        assertThat(OutputRecording.isRecord(record, 0, forkLength)).isTrue();
-        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET)).isFalse();
-        assertThat(OutputRecording.isRecord(record, 0, forkLength - 1)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, forkLength, MatchingEventReader.SHORTEST_BODY)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, ClusterProtocol.OUT_BODY_OFFSET,
+                MatchingEventReader.SHORTEST_BODY)).isFalse();
+        assertThat(OutputRecording.isRecord(record, 0, forkLength - 1, MatchingEventReader.SHORTEST_BODY)).isFalse();
 
         assertThat(OutputRecording.firstIncarnation(OutputRecording.channel(0xBEEFL, 65_536))).isEqualTo(0xBEEFL);
         // The stream's MTU is the channel's own, and the longest record fits one frame with its header.

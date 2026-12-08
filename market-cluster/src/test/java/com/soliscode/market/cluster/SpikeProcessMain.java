@@ -76,7 +76,7 @@ public final class SpikeProcessMain {
         MatchingClusteredService service = new MatchingClusteredService(venue,
                 outputChannel, SpikeCluster.OUTPUT_STREAM_ID, 1 << 16);
         // T-0533: the member records its output, with a second venue to fill a gap from.
-        OutputRecorder recorder = MatchingClusterMember.launch(new MatchingClusterMember.Spec(memberId, hosts,
+        OutputRecorder recorder = MatchingClusterMember.launch(new ShardMember.Spec(memberId, hosts,
                 basePort, dir, fresh, idle, heartbeatTimeoutMs), service,
                 MatchingClusterMember.Recording.of(venue, 0L)).recorder();
         LagSampler lag = new LagSampler(recorder);

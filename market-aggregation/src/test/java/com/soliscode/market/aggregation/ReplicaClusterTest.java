@@ -33,6 +33,7 @@ import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.cluster.ClusterCommandClient;
 import com.soliscode.market.cluster.ClusterProtocol;
+import com.soliscode.market.cluster.MatchingEventReader;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
 import com.soliscode.market.cluster.SpikeCluster;
 import com.soliscode.market.cluster.SpikeVenue;
@@ -311,7 +312,8 @@ class ReplicaClusterTest {
         for (int member = 0; member < 3; member++) {
             try (io.aeron.archive.client.AeronArchive archive = shard.cluster.archive(member)) {
                 out.append(member).append('=').append(com.soliscode.market.cluster.MemberRecordings.survey(archive,
-                        shard.cluster.replayChannel(member), 4390 + member)).append(' ');
+                        shard.cluster.replayChannel(member), 4390 + member,
+                                MatchingEventReader.SHORTEST_BODY)).append(' ');
             } catch (final RuntimeException e) {
                 out.append(member).append('=').append(e).append(' ');
             }

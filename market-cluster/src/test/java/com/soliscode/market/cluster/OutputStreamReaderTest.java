@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 import io.aeron.Aeron;
@@ -52,7 +53,7 @@ class OutputStreamReaderTest {
     private ExclusivePublication publication;
     private final List<Long> events = new ArrayList<>();
     private final List<long[]> requests = new ArrayList<>();
-    private OutputStreamReader reader;
+    private OutputStreamReader<MatchingEvent> reader;
 
     @BeforeEach
     void start() {
@@ -60,7 +61,8 @@ class OutputStreamReaderTest {
                 .threadingMode(ThreadingMode.SHARED).dirDeleteOnStart(true).dirDeleteOnShutdown(true));
         aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
         publication = aeron.addExclusivePublication(CHANNEL, STREAM);
-        reader = new OutputStreamReader(aeron, CHANNEL, STREAM, (number, command, event) -> events.add(number),
+        reader = new OutputStreamReader<>(aeron, CHANNEL, STREAM, new MatchingEventReader(), (number, command,
+                event) -> events.add(number),
                 (from, to) -> requests.add(new long[] {from, to}));
         await(publication::isConnected);
     }
@@ -426,7 +428,7 @@ class OutputStreamReaderTest {
 
     /// A stream of an incarnation whose next record is the one after `last`.
     private static OutputStream stream(final long incarnation, final long last) {
-        OutputStream stream = new OutputStream(64);
+        OutputStream stream = new OutputStream(64, new MatchingEventWriter());
         stream.shard(0);
         stream.incarnation(incarnation);
         stream.restoreEventNumber(last);

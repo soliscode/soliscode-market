@@ -528,8 +528,10 @@ class ClusterSessionEntriesTest {
             List<Long> served = new ArrayList<>();
             ClusterCommandClient asker = cluster.client(0, (request, outcome, command) -> { });
             asker.onReplayRefused((from, ringOldest) -> answers.add(new long[] {from, ringOldest}));
-            try (OutputStreamReader reader = new OutputStreamReader(cluster.clientAeron(), cluster.outputChannel(),
-                    SpikeCluster.OUTPUT_STREAM_ID, (number, command, event) -> served.add(number),
+            try (OutputStreamReader<MatchingEvent> reader = new OutputStreamReader<>(cluster.clientAeron(),
+                    cluster.outputChannel(),
+                    SpikeCluster.OUTPUT_STREAM_ID, new MatchingEventReader(), (number, command,
+                            event) -> served.add(number),
                     (from, to) -> true)) {
                 reader.startAtFirstRecordReceived();
                 Runnable work = () -> {
